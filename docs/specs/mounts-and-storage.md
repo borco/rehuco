@@ -460,11 +460,11 @@ The system chooses *how* to perform a move/rename rather than assuming:
   counts only, never a line per file: the checksums verified before copying, the files copied (what this run wrote and
   its size, and apart what an earlier run had written) to the destination folder, the checksums verified after, the
   files no checksum covers compared byte for byte, and the files and folders of the original that are gone from its
-  folder -- the whole original, whichever step or earlier run took each -- with how many items could not be removed. A
-  rename says *renamed* with its two places, and its two verifies when the Files page asks for them. A run that goes
-  on from a later phase, or starts over with an earlier copy kept, says so first; a canceled run says *canceled*, with
-  where its copy stays when it was kept, and a copy taken back says what was removed. A wait and a pause with a reason
-  are the queue's own lines.
+  folder -- the whole original, whichever step or earlier run took each -- with how many files and folders could not
+  be removed. A rename says *renamed* with its two places, and its two verifies when the Files page asks for them. A
+  run that goes on from a later phase, or starts over with an earlier copy kept, says so first; a canceled run says
+  *canceled*, with where its copy stays when it was kept, and a copy taken back says what was removed. A wait and a
+  pause with a reason are the queue's own lines.
 - **The document stays editable** while its move runs, and the record may be renamed: the copy holds its record and
   every file as tracked locations, so its reads follow the rename.
 - A **cancel** removes what the copy wrote and the folders it made, and nothing that was there before, for as long as
@@ -483,7 +483,11 @@ The system chooses *how* to perform a move/rename rather than assuming:
 - **A cleanup that could not remove everything keeps its listing** (#712), and the move ends done but not clean. Retry
   then runs that cleanup again and nothing else — no check, no copy — and ends clean once all of it went, or not clean
   again with what is still there. The listing is saved with the queue, and so is where the record was, for the Tasks
-  dock to show.
+  dock to show. What the move says of them is short whatever the count (#708): up to three are named with the
+  system's reason, more are counted by kind and grouped by reason, with the first three named and a pointer to the
+  log, which holds one WARNING per item. A named item's path starts at the folder the record was in, which the
+  removal's line and the row's *Show Source* give; a WARNING carries the whole path. The task row, the log line and
+  the banner read the same text.
 - **A read-only original is removed too** (#711). Archives carry the modes and attributes of what they stored.
   Windows refuses to remove a file or folder whose read-only attribute is set; POSIX asks the folder holding it, so a
   file in a read-only folder is refused whatever its own mode. A refused removal makes the path writable and tries once

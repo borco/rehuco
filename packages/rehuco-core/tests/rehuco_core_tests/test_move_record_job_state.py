@@ -15,6 +15,7 @@ from pytest_mock import MockerFixture
 from rehuco_core import (
     DEFAULT_TASK_JOB_REGISTRY,
     RECORD_MOVE_KIND,
+    Leftover,
     LeftoversRemoved,
     MoveMode,
     MovePhase,
@@ -35,7 +36,7 @@ from rehuco_core_tests.test_move_record_job import (  # noqa: F401  # pylint: di
     target_of,
 )
 
-LEFT: Final = ["content.zip (Access is denied)"]
+LEFT: Final = [Leftover("content.zip", "Access is denied", folder=False)]
 """What a cleanup that could not remove everything says it left."""
 
 

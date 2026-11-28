@@ -67,6 +67,7 @@ from .tasks import (
     JobWaiting,
 )
 from .tc_backups_jobs import DEFAULT_DELETER_PROVIDER
+from .verified_copy import name_list
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -322,6 +323,8 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
             self.__joined += result is JoinResult.JOINED
             # nothing may be put there while it is split, so what keeps it so is always said
             if result is JoinResult.NONE and len(joiner.left) == told and is_split(folder):
+                # the outcome names only the first few, so the log names each (#708), as the joiner's own are
+                LOG.warning("%s was not joined: %s.", folder, STILL_SPLIT_REASONS[bucketing])
                 self.__left += (f"{folder}: {STILL_SPLIT_REASONS[bucketing]}",)
         for joiner in joiners.values():
             self.__left += joiner.left
@@ -437,7 +440,8 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
     def __found(self) -> JobOutcome:
         """What the runs did, in one line.
 
-        :returns: the outcome, not clean when a folder was left split, or an entry where it is.
+        :returns: the outcome, not clean when a folder was left split, or an entry where it is: the first few are
+            named and the rest counted (#708), the log naming each.
         """
         if not (self.__moved or self.__joined or self.__left):
             return JobOutcome(NOTHING_TO_REBALANCE)
@@ -446,7 +450,7 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
         summary = f"{self.__moved} {moves}, {self.__joined} {folders} joined"
         if not self.__left:
             return JobOutcome(summary)
-        return JobOutcome(f"{summary}; left: {'; '.join(self.__left)}", clean=False)
+        return JobOutcome(f"{summary}; left: {name_list(self.__left, separator='; ')}", clean=False)
 
 
 DEFAULT_TASK_JOB_REGISTRY.register(BUCKET_REBALANCE_KIND, RebalanceBucketsJob)

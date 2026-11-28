@@ -18,6 +18,7 @@ from pytest_mock import MockerFixture
 from rehuco_core import (
     ChecksumReport,
     JobWaiting,
+    Leftover,
     LeftoversRemoved,
     MoveMode,
     MovePhase,
@@ -284,7 +285,10 @@ def test_a_cleanup_left_with_its_shares_answering_is_reported_not_waited_for(
     * check the move is done, its outcome naming the item
     """
     record = make_record(roots[SOURCE_ROOT])
-    mocker.patch(f"{MODULE}.remove_leftovers", return_value=LeftoversRemoved(0, 0, ["kept.txt (Access is denied)"]))
+    mocker.patch(
+        f"{MODULE}.remove_leftovers",
+        return_value=LeftoversRemoved(0, 0, [Leftover("kept.txt", "Access is denied", folder=False)]),
+    )
     job = mover(record, host)
     real = VerifiedCopy.detach_source
 
@@ -466,7 +470,8 @@ def test_a_move_given_up_on_in_its_cleanup_with_its_source_away_leaves_the_rest(
     synchronous_threads(mocker)
     offline(mocker, roots[SOURCE_ROOT])
     mocker.patch(
-        f"{MODULE}.remove_leftovers", return_value=LeftoversRemoved(0, 0, ["content.zip (The network name is gone)"])
+        f"{MODULE}.remove_leftovers",
+        return_value=LeftoversRemoved(0, 0, [Leftover("content.zip", "The network name is gone", folder=False)]),
     )
     job = mover(record, host)
     with raises(JobWaiting):
