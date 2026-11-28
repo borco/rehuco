@@ -11,8 +11,15 @@ from uuid import UUID
 
 from pytest import LogCaptureFixture, mark, raises
 from pytest_mock import MockerFixture
-from rehuco_core import JobCanceled, JobPaused, LeftoversRemoved, MoveMode, MovePhase
-from rehuco_core.move_step_log import MoveStepLog, counted, size_text
+from rehuco_core import JobCanceled, JobPaused, Leftover, LeftoversRemoved, MoveMode, MovePhase
+from rehuco_core.move_step_log import (
+    MAX_NAMED_LEFTOVERS,
+    MoveStepLog,
+    counted,
+    leftover_counts,
+    leftovers_text,
+    size_text,
+)
 
 from rehuco_core_tests.test_move_record_job import (  # noqa: F401  # pylint: disable=unused-import
     DESTINATION_ROOT,
@@ -186,6 +193,42 @@ def test_a_cancel_keeping_the_copy_says_where_it_stays_and_a_retry_says_it_start
     assert said(caplog)[0] == "starting over with 1 file of an earlier copy kept, each checked again"
 
 
+def test_a_move_that_leaves_many_items_says_how_many_not_each(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
+) -> None:
+    """The outcome of a move that left a great many items stays short, naming only the first few (#708).
+
+    **Test steps:**
+
+    * make the cleanup leave two hundred files and eighteen folders of the record's folder, and move a record
+    * check the outcome is not clean, counts them by kind and reason, names three from the folder the record was in,
+      and holds none of the others
+    """
+    record = make_record(roots[SOURCE_ROOT])
+    left = [
+        Leftover(str(record.parent / f"file{index:03}.bin"), "Access is denied", folder=False) for index in range(200)
+    ]
+    left += [
+        Leftover(str(record.parent / f"folder{index:02}"), "The directory is not empty", folder=True)
+        for index in range(18)
+    ]
+    mocker.patch(f"{MODULE}.remove_leftovers", return_value=LeftoversRemoved(0, 0, left))
+    job = mover(record, host)
+
+    job.run(control)
+
+    assert job.outcome is not None and not job.outcome.clean
+    assert job.outcome.summary.startswith(
+        f"Moved to {target_of(roots).parent}; 200 files and 18 folders of the original could not be removed "
+        "(Access is denied: 200; The directory is not empty: 18), the first: "
+        + ", ".join(str(Path(record.parent.name) / f"file{index:03}.bin") for index in range(3))
+        + ". The log names each."
+    )
+    assert str(record.parent) not in job.outcome.summary
+    assert "file003.bin" not in job.outcome.summary
+    assert len(job.outcome.summary) < 400
+
+
 def test_a_move_that_leaves_part_of_its_original_says_so(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, caplog: LogCaptureFixture, mocker: MockerFixture
 ) -> None:
@@ -193,17 +236,24 @@ def test_a_move_that_leaves_part_of_its_original_says_so(
 
     **Test steps:**
 
-    * make the cleanup remove three files and one folder and leave one item, and move a record
-    * check the removal line counts them and says one item could not be removed
+    * make the cleanup remove three files and one folder and leave one file and one folder, and move a record
+    * check the removal line counts them and says one file and one folder could not be removed
     """
     record = make_record(roots[SOURCE_ROOT])
-    mocker.patch(f"{MODULE}.remove_leftovers", return_value=LeftoversRemoved(3, 1, ["kept.txt (Access is denied)"]))
+    mocker.patch(
+        f"{MODULE}.remove_leftovers",
+        return_value=LeftoversRemoved(
+            3,
+            1,
+            [Leftover("kept.txt", "Access is denied", folder=False), Leftover("kept", "Access is denied", folder=True)],
+        ),
+    )
 
     with caplog.at_level(logging.INFO):
         mover(record, host).run(control)
 
     assert said(caplog)[-1] == (
-        f"removed 3 files and 1 folder from {record.parent.parent}; 1 item could not be removed"
+        f"removed 3 files and 1 folder from {record.parent.parent}; 1 file and 1 folder could not be removed"
     )
 
 
@@ -332,6 +382,101 @@ def test_a_size_reads_in_the_largest_unit_above_one(size: int, text: str) -> Non
     * check each reads right
     """
     assert size_text(size) == text
+
+
+# endregion
+
+
+# region the leftovers
+
+
+HELD: Final = Path("roots") / "held"
+"""The folder the leftovers' record was in."""
+
+
+def leftovers(files: int, folders: int = 0) -> list[Leftover]:
+    """Items that stayed.
+
+    :param files: how many files.
+    :param folders: how many folders.
+    :returns: the files, then the folders, each in :data:`HELD` and refused for its kind's reason.
+    """
+    return [Leftover(str(HELD / f"f{index}"), "Access is denied", folder=False) for index in range(files)] + [
+        Leftover(str(HELD / f"d{index}"), "The directory is not empty", folder=True) for index in range(folders)
+    ]
+
+
+@mark.parametrize(
+    ("files", "folders", "text"),
+    [
+        (1, 0, "1 file"),
+        (0, 1, "1 folder"),
+        (2, 1, "2 files and 1 folder"),
+        (214, 18, "214 files and 18 folders"),
+    ],
+)
+def test_leftovers_are_counted_by_kind(files: int, folders: int, text: str) -> None:
+    """Files and folders that stayed are counted apart, a kind with none left out.
+
+    **Test steps:**
+
+    * count leftovers of each mix
+    * check each reads right
+    """
+    assert leftover_counts(leftovers(files, folders)) == text
+
+
+def test_a_few_leftovers_are_each_named_with_their_reason() -> None:
+    """Up to the cap, every item is named, from the folder the record was in.
+
+    **Test steps:**
+
+    * word as many leftovers as the cap allows
+    * check each is named with its reason
+    """
+    assert leftovers_text(leftovers(MAX_NAMED_LEFTOVERS), str(HELD)) == (
+        "could not remove from the original: f0 (Access is denied); f1 (Access is denied); f2 (Access is denied)"
+    )
+
+
+def test_more_leftovers_than_the_cap_are_counted_by_reason_and_the_first_named() -> None:
+    """One over the cap, the text counts instead of naming each.
+
+    **Test steps:**
+
+    * word the cap's worth of files and one folder
+    * check the counts, the reasons, the first names and the pointer to the log
+    """
+    assert leftovers_text(leftovers(MAX_NAMED_LEFTOVERS, 1), str(HELD)) == (
+        "3 files and 1 folder of the original could not be removed "
+        "(Access is denied: 3; The directory is not empty: 1), the first: f0, f1, f2. The log names each."
+    )
+
+
+def test_a_leftover_is_named_from_the_folder_holding_it() -> None:
+    """An item's path is read from the folder down, its folders kept.
+
+    **Test steps:**
+
+    * name an item two folders below a folder
+    * check the path starts below the folder
+    """
+    item = Leftover(str(HELD / "Intro" / "sub" / "part.bin"), "Access is denied", folder=False)
+
+    assert item.within(str(HELD)) == str(Path("Intro") / "sub" / "part.bin")
+
+
+def test_a_leftover_outside_the_folder_keeps_its_whole_path() -> None:
+    """An item the folder does not hold is named whole, never guessed at.
+
+    **Test steps:**
+
+    * name an item from a folder beside its own
+    * check its whole path is kept
+    """
+    item = Leftover(str(HELD / "part.bin"), "Access is denied", folder=False)
+
+    assert item.within(str(HELD.parent / "other")) == item.path
 
 
 # endregion

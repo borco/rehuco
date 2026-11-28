@@ -2,11 +2,12 @@
 :mod:`test_rebalance_buckets_job`, whose fixtures are imported by name, tests the rest of the job.
 """
 
+import logging
 from pathlib import Path
 from unittest.mock import MagicMock
 from uuid import UUID
 
-from pytest import fixture, mark
+from pytest import LogCaptureFixture, fixture, mark
 from pytest_mock import MockerFixture
 from rehuco_core import (
     BUCKETS_MARKER,
@@ -164,7 +165,7 @@ def test_an_inner_folder_is_joined_before_the_one_around_it(
 
 @mark.usefixtures("rules")
 def test_a_pinned_bucket_keeps_a_folder_no_rule_buckets_split(
-    job: RebalanceBucketsJob, control: MagicMock, fab: Path
+    job: RebalanceBucketsJob, control: MagicMock, fab: Path, caplog: LogCaptureFixture
 ) -> None:
     """The owner's *never split* keeps it, as any folder; unlike in a bucketed one it is said, since nothing may be put
     there meanwhile.
@@ -173,16 +174,18 @@ def test_a_pinned_bucket_keeps_a_folder_no_rule_buckets_split(
 
     * mark a bucket of a folder no rule buckets never to be split
     * run the job
-    * verify nothing moved, and the outcome says why
+    * verify nothing moved, and the outcome and a warning in the log say why
     """
     mark_split(fab)
     file_record(fab / "a", "abc")
     (fab / "a" / BUCKETS_MARKER).mkdir()
 
-    job.run(control)
+    with caplog.at_level(logging.WARNING):
+        job.run(control)
 
     assert is_split(fab)
     reason = "no layout buckets it any more, but a bucket in it is marked never to be split"
+    assert f"{fab} was not joined: {reason}." in caplog.text
     assert job.outcome == JobOutcome(f"0 moves, 0 folders joined; left: {fab}: {reason}", clean=False)
 
 

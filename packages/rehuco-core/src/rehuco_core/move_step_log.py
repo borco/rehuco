@@ -7,7 +7,8 @@ videos costs the log four lines a move. The Tasks dock's log and a document's sh
 """
 
 import logging
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -15,7 +16,10 @@ from .checksum_reporting import checksum_report_summary
 from .move_phases import MoveMode, MovePhase
 from .rehu_checksums import ChecksumReport
 from .resource_scoping import is_directory_scoped
-from .verified_copy import CopyJournal, CopyTally, LeftoversRemoved, name_list
+from .verified_copy import CopyJournal, CopyTally, Leftover, LeftoversRemoved, name_list
+
+MAX_NAMED_LEFTOVERS: Final = 3
+"""How many items a move that left some of its original behind names in its outcome (#708); the log names each."""
 
 SIZE_UNITS: Final = ("bytes", "KiB", "MiB", "GiB", "TiB")
 """What :func:`size_text` counts in, each a thousand and twenty-four of the one before."""
@@ -29,6 +33,38 @@ def counted(count: int, noun: str) -> str:
     :returns: for example ``1 file`` or ``3 files``.
     """
     return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def leftover_counts(left: Sequence[Leftover]) -> str:
+    """How many files and folders of an original could not be removed (#708).
+
+    :param left: what stayed.
+    :returns: for example ``214 files and 18 folders``, or ``1 file``.
+    """
+    folders = sum(item.folder for item in left)
+    counts = ((len(left) - folders, "file"), (folders, "folder"))
+    return " and ".join(counted(count, noun) for count, noun in counts if count)
+
+
+def leftovers_text(left: Sequence[Leftover], held: str) -> str:
+    """What a move says of the original it could not remove: every item when few, how many and why when not (#708).
+
+    The text is the task row's, a line of the log and a banner's, so it is short whatever the count: an item is named
+    from the folder the record was in, which the removal's own line and the row's *Show Source* give, and the log holds
+    one WARNING per item, each with its whole path.
+
+    :param left: what stayed, not empty.
+    :param held: the folder the record's own entry was in.
+    :returns: for example ``214 files and 18 folders of the original could not be removed (Access is denied: 214; The
+        directory is not empty: 18), the first: a, b, c. The log names each.``
+    """
+    if len(left) <= MAX_NAMED_LEFTOVERS:
+        named = "; ".join(f"{item.within(held)} ({item.reason})" for item in left)
+        return f"could not remove from the original: {named}"
+    reasons = "; ".join(f"{reason}: {count}" for reason, count in Counter(item.reason for item in left).most_common())
+    first = ", ".join(item.within(held) for item in left[:MAX_NAMED_LEFTOVERS])
+    stayed = f"{leftover_counts(left)} of the original could not be removed ({reasons})"
+    return f"{stayed}, the first: {first}. The log names each."
 
 
 def size_text(size: int) -> str:
@@ -127,7 +163,7 @@ class MoveStepLog:
         :param removal: what it did.
         :param left: the folder the record's own entry was in.
         """
-        stayed = f"; {counted(len(removal.left), 'item')} could not be removed" if removal.left else ""
+        stayed = f"; {leftover_counts(removal.left)} could not be removed" if removal.left else ""
         self.__say(
             f"removed {counted(removal.files, 'file')} and {counted(removal.folders, 'folder')} from {left}{stayed}"
         )

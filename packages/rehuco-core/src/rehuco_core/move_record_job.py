@@ -70,7 +70,7 @@ from .checksum_trust import DEFAULT_CHECKSUM_TRUST, ChecksumTrust
 from .constants import EXCLUDED_FILE_PATTERNS
 from .move_cleanup import MoveCleanup
 from .move_phases import COPYING_PHASES, MoveMode, MovePhase
-from .move_step_log import MoveStepLog
+from .move_step_log import MoveStepLog, leftovers_text
 from .prefix_buckets import (
     BucketChain,
     BucketSplitter,
@@ -698,7 +698,7 @@ class MoveRecordJob(TaskJobBase):
         self.cleanup, self.leftover = None, cleanup if removal.left else None
         if removal.left:
             self.__outcome = JobOutcome(
-                f"Moved to {destination}; could not remove from the original: {'; '.join(removal.left)}", clean=False
+                f"Moved to {destination}; {leftovers_text(removal.left, cleanup.left)}", clean=False
             )
         else:
             self.__outcome = JobOutcome(f"Moved to {destination}")

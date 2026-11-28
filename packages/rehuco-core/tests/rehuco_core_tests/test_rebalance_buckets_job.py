@@ -435,6 +435,31 @@ def test_an_entry_left_where_it_is_is_told_by_the_outcome(
 
 
 @mark.usefixtures("found", "fab")
+def test_many_folders_left_split_are_counted_not_all_named(
+    job: RebalanceBucketsJob, control: MagicMock, joiner: MagicMock
+) -> None:
+    """The outcome names the first few folders left split and counts the rest (#708).
+
+    **Test steps:**
+
+    * have the joiner leave five folders split
+    * run the job
+    * verify the outcome names three and counts two more
+    """
+    left = joiner.return_value
+    left.join.return_value = JoinResult.NONE
+    left.left = tuple(f"folder{index}: a reason" for index in range(5))
+    joiner.side_effect = [MagicMock(left=()), MagicMock(left=()), left]
+
+    job.run(control)
+
+    assert job.outcome == JobOutcome(
+        "0 moves, 0 folders joined; left: folder0: a reason; folder1: a reason; folder2: a reason (and 2 more)",
+        clean=False,
+    )
+
+
+@mark.usefixtures("found", "fab")
 def test_a_halted_join_is_not_split_again_in_the_same_run(
     job: RebalanceBucketsJob, control: MagicMock, joiner: MagicMock, splitter: MagicMock
 ) -> None:

@@ -33,7 +33,7 @@ import os
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, override
 
 from borco_core import remove_file, remove_folder
 
@@ -94,14 +94,15 @@ class SourceChangedError(VerifiedCopyError):
     before it is detached. Nothing was removed."""
 
 
-def name_list(names: Iterable[str]) -> str:
+def name_list(names: Iterable[str], *, separator: str = ", ") -> str:
     """Up to :data:`~rehuco_core.rehu_content_files.MAX_NAMED_UNREADABLE` names, and a count of the rest.
 
     :param names: the names, in the order to show them.
+    :param separator: what goes between two of them; a list of sentences takes ``"; "``.
     :returns: for example ``a.zip, b.zip, c.zip (and 2 more)``.
     """
     names = list(names)
-    named = ", ".join(names[:MAX_NAMED_UNREADABLE])
+    named = separator.join(names[:MAX_NAMED_UNREADABLE])
     remaining = len(names) - MAX_NAMED_UNREADABLE
     return named if remaining <= 0 else f"{named} (and {remaining} more)"
 
@@ -284,18 +285,48 @@ class CopyTally:
 
 
 @dataclass(frozen=True, slots=True)
+class Leftover:
+    """One file or folder of a source that :func:`remove_leftovers` could not remove (#708).
+
+    :param path: where it is.
+    :param reason: what the system said.
+    :param folder: whether it is a folder.
+    """
+
+    path: str
+    reason: str
+    folder: bool
+
+    @override
+    def __str__(self) -> str:
+        """The item as a sentence names it: ``<path> (<reason>)``."""
+        return f"{self.path} ({self.reason})"
+
+    def within(self, folder: str) -> str:
+        """The item's path as read from a folder holding it (#708).
+
+        :param folder: the folder.
+        :returns: the path from the folder down; the whole path when the item is not in it.
+        """
+        try:
+            return str(Path(self.path).relative_to(folder))
+        except ValueError:
+            return self.path
+
+
+@dataclass(frozen=True, slots=True)
 class LeftoversRemoved:
     """What :func:`remove_leftovers` did (#713).
 
     :param files: the source's files that are gone: removed by it, or gone before it looked -- the ``.rehu`` the detach
         took, what an earlier pass removed -- so a pass run again still counts the whole original.
     :param folders: its folders that are gone, counted the same way.
-    :param left: what could not be removed, as a sentence per item.
+    :param left: what could not be removed, an item each.
     """
 
     files: int
     folders: int
-    left: list[str]
+    left: list[Leftover]
 
 
 def remove_leftovers(files: Iterable[str], folders: Iterable[str]) -> LeftoversRemoved:
@@ -312,12 +343,12 @@ def remove_leftovers(files: Iterable[str], folders: Iterable[str]) -> LeftoversR
     """
     files, folders = list(files), list(folders)
     ours = {Path(folder) for folder in folders}
-    left: list[str] = []
+    left: list[Leftover] = []
     for path in files:
         try:
             remove_file(Path(path), missing_ok=True, parent_is_ours=Path(path).parent in ours)
         except OSError as error:
-            left.append(f"{path} ({error.strerror or error})")
+            left.append(Leftover(path, error.strerror or str(error), folder=False))
     kept_files = len(left)
     for path in reversed(folders):
         try:
@@ -325,9 +356,9 @@ def remove_leftovers(files: Iterable[str], folders: Iterable[str]) -> LeftoversR
         except FileNotFoundError:
             continue
         except OSError as error:
-            left.append(f"{path} ({error.strerror or error})")
-    for line in left:
-        LOG.warning("Could not remove %s from the original after its copy verified.", line)
+            left.append(Leftover(path, error.strerror or str(error), folder=True))
+    for item in left:
+        LOG.warning("Could not remove %s from the original after its copy verified.", item)
     return LeftoversRemoved(len(files) - kept_files, len(folders) - (len(left) - kept_files), left)
 
 

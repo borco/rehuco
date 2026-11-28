@@ -20,6 +20,7 @@ from rehuco_core import (
     JobControl,
     JobPaused,
     JobWaiting,
+    Leftover,
     LeftoversRemoved,
     LinkInRecordError,
     MoveMode,
@@ -474,7 +475,10 @@ def test_what_the_original_kept_is_said_in_the_outcome(
     * check the outcome is not clean and names it
     """
     record = make_record(roots[SOURCE_ROOT])
-    mocker.patch(f"{MODULE}.remove_leftovers", return_value=LeftoversRemoved(0, 0, ["kept.txt (Access is denied)"]))
+    mocker.patch(
+        f"{MODULE}.remove_leftovers",
+        return_value=LeftoversRemoved(0, 0, [Leftover("kept.txt", "Access is denied", folder=False)]),
+    )
     job = mover(record, host)
 
     job.run(control)

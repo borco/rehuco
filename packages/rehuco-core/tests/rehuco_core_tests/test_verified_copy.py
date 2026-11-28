@@ -14,6 +14,7 @@ from pytest import LogCaptureFixture, mark, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     CopyJournal,
+    Leftover,
     LeftoversRemoved,
     LinkInRecordError,
     Relocation,
@@ -491,7 +492,7 @@ def copied_and_checked(tmp_path: Path) -> tuple[Path, VerifiedCopy, CopyJournal,
     return record, copy, journal, list(report.statuses)
 
 
-def remove_original(copy: VerifiedCopy, journal: CopyJournal, verified: list[str]) -> tuple[Relocation, list[str]]:
+def remove_original(copy: VerifiedCopy, journal: CopyJournal, verified: list[str]) -> tuple[Relocation, list[Leftover]]:
     """Run the move's last step whole: bring the copy level, detach the original, remove what is left of it.
 
     :param copy: the copy.
@@ -585,7 +586,7 @@ def test_an_original_in_read_only_folders_goes_and_the_folder_above_is_untouched
 
     _, left = remove_original(copy, journal, list(report.statuses))
 
-    assert [line.split(" (")[0] for line in left] == [str(record.parent)]
+    assert [item.path for item in left] == [str(record.parent)]
     assert tree(record.parent) == []
     assert above.stat().st_mode == mode_above
     os.chmod(above, 0o755)
@@ -711,7 +712,7 @@ def test_a_checksum_record_that_will_not_go_yet_is_left_for_the_cleanup(
 
     assert not record.exists()
     assert "Could not remove the checksum record" in caplog.text
-    assert [line.split(" (")[0] for line in left] == [str(record.with_suffix(".checksum")), str(record.parent)]
+    assert [item.path for item in left] == [str(record.with_suffix(".checksum")), str(record.parent)]
 
 
 def test_what_will_not_go_is_reported_and_the_rest_removed(tmp_path: Path, mocker: MockerFixture) -> None:
@@ -728,7 +729,7 @@ def test_what_will_not_go_is_reported_and_the_rest_removed(tmp_path: Path, mocke
 
     _, left = remove_original(copy, journal, verified)
 
-    assert [line.split(" (")[0] for line in left] == [
+    assert [item.path for item in left] == [
         str(record.parent / "sub" / "part.bin"),
         str(record.parent / "sub"),
         str(record.parent),
@@ -751,7 +752,7 @@ def test_a_lock_left_beside_the_record_keeps_its_folder(tmp_path: Path) -> None:
 
     _, left = remove_original(copy, journal, verified)
 
-    assert [line.split(" (")[0] for line in left] == [str(record.parent)]
+    assert [item.path for item in left] == [str(record.parent)]
     assert tree(record.parent) == [lock_path_for(record).name]
 
 
