@@ -10,7 +10,7 @@ import math
 from collections.abc import Hashable
 from typing import Final, override
 
-from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QPoint, QPointF, QRect, QSize, Qt
+from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QPoint, QPointF, QRect, QSize
 from PySide6.QtGui import QPainter, QTextCharFormat, QTextLayout, QTextLine, QTextOption
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
@@ -22,28 +22,29 @@ type ModelIndex = QModelIndex | QPersistentModelIndex
 """What Qt hands a delegate method; the persistent form arrives from a view holding onto an index."""
 
 LAYOUT_CHARACTERS: Final = str.maketrans({"\n": "\u2028", "\t": " "})
-"""What a record with links has replaced before it is laid out, so it reads as ``drawText`` draws the same message
-without links: a `QTextLayout` is one paragraph and breaks at a line separator, never at a newline, and it sets a tab
-at a tab stop where the plain path draws one space. One character for one, so a link's offsets still hold."""
+"""What a message has replaced before it is laid out: a `QTextLayout` is one paragraph and breaks at a line separator,
+never at a newline, and it sets a tab at a tab stop where one space reads better in a table cell. One character for
+one, so a link's offsets still hold."""
 
 
 class LogMessageDelegate(QStyledItemDelegate):
-    """Paints a record's formatted message, word-wrapped, and reports the height that takes.
+    """Paints a record's formatted message, wrapped, and reports the height that takes.
 
     **The message is wrapped, not elided.** A log line is often the one thing a reader came for -- a
     path, an exception's text -- and the end of it is where the answer usually is, so it is laid out
     over as many lines as it needs and the row grows. That only works if the view resizes its rows to
-    the height reported here (:class:`~.log_view.LogView` does).
+    the height reported here (:class:`~.log_view.LogView` does). It is wrapped at a word boundary **or
+    anywhere**: a path or an address has no break in it, and would otherwise run out of the cell's right
+    edge as one cut line (#709: a 20,000-character record must read whole).
 
     The message drawn is :attr:`~.log_entry.LogEntry.message`, formatted once when the record arrived,
     so a repaint never re-runs a `logging.Formatter` and a record whose arguments were mutable reads
     the same whenever it is scrolled into view.
 
-    **A record's links are underlined in the palette's link color** (the highlighted-text color on a selected row),
-    and :meth:`link_at` answers which one is under a point. A record with none takes the plain path it always took --
-    drawn, measured and wrapped by ``drawText`` -- and a record with some is laid out by one
-    :class:`~PySide6.QtGui.QTextLayout`, which paint, size and hit-testing all read, so what is drawn, what room it is
-    given and what a click lands on cannot disagree.
+    **Every message is laid out by one** :class:`~PySide6.QtGui.QTextLayout`, which paint, size and hit-testing
+    all read, so what is drawn, what room it is given and what a click lands on cannot disagree. A record's links
+    are underlined in it, in the palette's link color (the highlighted-text color on a selected row), and
+    :meth:`link_at` answers which one is under a point.
 
     A row whose :attr:`~.log_model.LogModel.Roles.ENTRY` is not a :class:`~.log_entry.LogEntry` is
     handed to the base delegate untouched, the same deference its sibling delegate shows.
@@ -68,12 +69,7 @@ class LogMessageDelegate(QStyledItemDelegate):
                 pen = painter.pen()
                 pen.setBrush(option.palette.highlightedText())
                 painter.setPen(pen)
-            if entry.links:
-                LogMessageDelegate.__layout(option, entry).draw(painter, QPointF(self.text_rect(option).topLeft()))
-            else:
-                painter.drawText(
-                    self.text_rect(option), Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap, entry.message
-                )
+            LogMessageDelegate.__layout(option, entry).draw(painter, QPointF(self.text_rect(option).topLeft()))
         finally:
             painter.restore()
 
@@ -96,16 +92,13 @@ class LogMessageDelegate(QStyledItemDelegate):
         text_rect = self.text_rect(option)
         if not isinstance(entry, LogEntry) or text_rect.width() <= 0:
             # nothing to measure a wrap against: a column with no width yet (the first layout pass)
-            # would make boundingRect wrap at every character and report an absurd height
+            # would wrap at every character and report an absurd height
             return super().sizeHint(option, index)
-        if entry.links:
-            layout = LogMessageDelegate.__layout(option, entry)
-            lines = LogMessageDelegate.__lines(layout)
-            width = math.ceil(max(line.naturalTextWidth() for line in lines))
-            height = math.ceil(sum(line.height() for line in lines))
-            return QSize(width + 2 * TEXT_HPADDING, height + 2 * TEXT_VPADDING)
-        wrapped = option.fontMetrics.boundingRect(text_rect, Qt.TextFlag.TextWordWrap, entry.message)
-        return QSize(wrapped.width() + 2 * TEXT_HPADDING, wrapped.height() + 2 * TEXT_VPADDING)
+        layout = LogMessageDelegate.__layout(option, entry)
+        lines = LogMessageDelegate.__lines(layout)
+        width = math.ceil(max((line.naturalTextWidth() for line in lines), default=0))
+        height = math.ceil(sum(line.height() for line in lines))
+        return QSize(width + 2 * TEXT_HPADDING, height + 2 * TEXT_VPADDING)
 
     def link_at(self, option: QStyleOptionViewItem, index: ModelIndex, pos: QPoint) -> Hashable | None:
         """The link drawn at ``pos`` in a message cell.
@@ -155,14 +148,14 @@ class LogMessageDelegate(QStyledItemDelegate):
 
     @staticmethod
     def __layout(option: QStyleOptionViewItem, entry: LogEntry) -> QTextLayout:
-        """Lay a record with links out in its cell: wrapped at the text rect's width, each link underlined and drawn
-        in the link color.
+        """Lay a record out in its cell: wrapped at the text rect's width, each link underlined and drawn in the link
+        color.
 
-        Wrapped at a word boundary **or anywhere**, which a link needs and ``drawText``'s plain word wrap does not give:
-        an address has no break in it, and would run out of the cell's right edge.
+        Wrapped at a word boundary **or anywhere**, which ``drawText``'s plain word wrap does not give: a path or an
+        address has no break in it, and would run out of the cell's right edge.
 
         :param option: the cell's rect, font, palette and state.
-        :param entry: the record, with links.
+        :param entry: the record.
         :returns: the laid-out text, with its first line at the origin; draw it at the text rect's corner.
         """
         selected = QStyle.StateFlag.State_Selected in option.state
@@ -197,6 +190,6 @@ class LogMessageDelegate(QStyledItemDelegate):
         """The lines of a laid-out text, top to bottom.
 
         :param layout: the text, laid out.
-        :returns: its lines; at least one, since a record's message is never empty once it has links.
+        :returns: its lines, top to bottom.
         """
         return [layout.lineAt(row) for row in range(layout.lineCount())]

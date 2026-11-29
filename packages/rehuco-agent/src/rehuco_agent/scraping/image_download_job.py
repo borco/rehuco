@@ -16,6 +16,9 @@ from .image_pipeline import acquire
 
 LOG: Final = logging.getLogger(__name__)
 
+DOWNLOAD_FAILURE: Final = "Could not download {url}: {error}"
+"""What a failed download says, on the document's banner and so in its record (#709)."""
+
 
 class ImageDownloadJob:
     """Fetches one image URL and hands the result to the GUI thread.
@@ -86,6 +89,11 @@ class ImageDownloadJob:
             self.failed.emit(job, error)
 
     @property
+    def url(self) -> str:
+        """The image's URL."""
+        return self.__url
+
+    @property
     def slot(self) -> int | None:
         """The ``<stem>NN`` slot this download is destined for, or ``None`` for the next free one."""
         return self.__slot
@@ -95,25 +103,29 @@ class ImageDownloadJob:
 
         Runs on whatever thread `~.scraper_executor.ScraperExecutor` hands it to. The blanket catch is
         the point, the same one `~.scrape_job.ScrapeJob.run` makes: an exception escaping a pool thread
-        is printed by the pool and reaches no log dock, and the document's log is the one place a
-        download failure can be diagnosed from.
+        is printed by the pool and reaches no log dock. The failure is written by whoever shows it -- the
+        document's banner, in :data:`DOWNLOAD_FAILURE`'s words, as its record (#709) -- and here only when its document
+        closed meanwhile and nobody will.
         """
         try:
             result = acquire(self.__url, self.__referrer)
         except Exception as error:  # pylint: disable=broad-exception-caught
-            LOG.warning("Could not download %s: %s", self.__url, error)
-            self.__deliver(self.__relay.failure, error)
+            if not self.__deliver(self.__relay.failure, error):
+                # nobody will show it -- its document closed meanwhile -- so it is written here, about that document
+                LOG.warning("%s", DOWNLOAD_FAILURE.format(url=self.__url, error=error))
             return
         self.__deliver(self.__relay.downloaded, result)
 
-    def __deliver(self, signal: SignalInstance, payload: object) -> None:
+    def __deliver(self, signal: SignalInstance, payload: object) -> bool:
         """Send ``payload`` to the GUI thread through one of the relay's worker-side signals, with this job --
         nothing for a job whose relay went with its document while the download ran, whose outcome is nobody's.
 
         :param signal: which of the relay's signals to emit.
         :param payload: what the signal carries after the job.
+        :returns: whether it was sent.
         """
         try:
             signal.emit(self, payload)
         except RuntimeError:  # the relay was deleted with its document while the download ran
-            pass
+            return False
+        return True

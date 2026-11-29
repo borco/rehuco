@@ -1,10 +1,11 @@
 """Tests for `ImageDownloads` (#73): a document's acquired screenshots, however they arrived."""
 
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, cast
 
-from borco_pyside.widgets import MessageBannerRow, MessageBannerSeverity
+from borco_pyside.widgets import MessageBannerSeverity
 from pytest import LogCaptureFixture, fixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -16,6 +17,7 @@ from rehuco_agent.documents.image_downloads import (
 )
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.fields.image_organizer import ImageOrganizer
+from rehuco_agent.scraping.image_download_job import DOWNLOAD_FAILURE
 from rehuco_agent.scraping.image_pipeline import AcquiredImage, NotAnImageError
 from rehuco_agent.scraping.protocols import PageFetcher
 from rehuco_agent.scraping.registry import ScraperRegistry
@@ -34,6 +36,9 @@ SELECTION_HTML: Final = '<p>Some <b>selected</b> text <img src="https://example.
 """A selection's own markup, which is scraped as the page instead of fetching it again."""
 
 WAIT_TIMEOUT_MS: Final = 2000
+
+OWNER_LOGGER: Final = "rehuco_agent.documents.image_downloads"
+"""The logger `ImageDownloads` writes its own records to, apart from the banner's."""
 
 
 class SyncExecutor:  # pylint: disable=missing-function-docstring,too-few-public-methods
@@ -101,17 +106,31 @@ def model(path: Path | None = PATH) -> RehuDocumentModel:
     return result
 
 
-def warning(text: str) -> MessageBannerRow:
-    """The warning row a failure is expected to put on the banner.
+type Shown = tuple[MessageBannerSeverity, str, bool]
+"""A notice as :func:`shown` reads it: its severity, its text, and whether the reader may dismiss it."""
+
+
+def warning(text: str) -> Shown:
+    """The banner a failure is expected to show: a warning the reader may dismiss (#709).
 
     :param text: the failure's message.
-    :returns: the row.
+    :returns: the notice, as :func:`shown` reads it.
     """
-    return MessageBannerRow(MessageBannerSeverity.WARNING, text)
+    return (MessageBannerSeverity.WARNING, text, True)
 
 
-@fixture
-def organizer(mocker: MockerFixture) -> ImageOrganizer:
+def shown(image_downloads: ImageDownloads) -> list[Shown]:
+    """What ``image_downloads``' notice says, in order -- compared this way since a notice's dismiss is a closure,
+    which never equals another.
+
+    :param image_downloads: the downloads whose notice to read.
+    :returns: each notice, as a :data:`Shown`.
+    """
+    return [(notice.severity, notice.text, notice.dismiss is not None) for notice in image_downloads.notice]
+
+
+@fixture(name="organizer")
+def fixture_organizer(mocker: MockerFixture) -> ImageOrganizer:
     """A mock `ImageOrganizer`, standing in for the resource's directory writer."""
     return mocker.create_autospec(ImageOrganizer, instance=True)
 
@@ -221,17 +240,18 @@ def test_acquire_local_refuses_with_no_organizer() -> None:
     assert not image_downloads.notice
 
 
-def test_an_unreadable_dropped_file_is_logged_and_shown_on_the_banner(
+def test_an_unreadable_dropped_file_is_shown_on_the_banner_for_its_strip_to_log(
     mocker: MockerFixture, organizer: ImageOrganizer, caplog: LogCaptureFixture
 ) -> None:
-    """A path that cannot be read never reaches the organizer, and says why in the log and on the
-    banner alike (#73).
+    """A path that cannot be read never reaches the organizer, and says why on the banner, whose strip writes the
+    same sentence as its record -- so it is not written here as well (#73, #709).
 
     **Test steps:**
 
     * stand in for `acquire` raising `OSError`
     * acquire a local file
-    * verify the organizer was never asked to write, and one warning row carries the logged sentence
+    * verify the organizer was never asked to write, one dismissible warning carries the sentence, and nothing
+      logged it
     """
     mocker.patch("rehuco_agent.documents.image_downloads.acquire", side_effect=OSError("unreadable"))
     image_downloads = downloads(model(), organizer)
@@ -240,20 +260,21 @@ def test_an_unreadable_dropped_file_is_logged_and_shown_on_the_banner(
 
     cast(object, organizer.acquire).assert_not_called()  # type: ignore[attr-defined]
     message = READ_FAILURE.format(error="unreadable")
-    assert message in caplog.text
-    assert image_downloads.notice == [warning(message)]
+    assert message not in caplog.text
+    assert shown(image_downloads) == [warning(message)]
 
 
-def test_a_dropped_non_image_is_logged_and_shown_on_the_banner(
+def test_a_dropped_non_image_is_shown_on_the_banner_for_its_strip_to_log(
     mocker: MockerFixture, organizer: ImageOrganizer, caplog: LogCaptureFixture
 ) -> None:
-    """A source recognized as not an image is reported the same way (#73).
+    """A source recognized as not an image is reported the same way (#73, #709).
 
     **Test steps:**
 
     * stand in for `acquire` raising `NotAnImageError`
     * acquire a local file
-    * verify the organizer was never asked to write, and one warning row carries the logged sentence
+    * verify the organizer was never asked to write, one dismissible warning carries the sentence, and nothing
+      logged it
     """
     mocker.patch("rehuco_agent.documents.image_downloads.acquire", side_effect=NotAnImageError("not an image"))
     image_downloads = downloads(model(), organizer)
@@ -262,8 +283,8 @@ def test_a_dropped_non_image_is_logged_and_shown_on_the_banner(
 
     cast(object, organizer.acquire).assert_not_called()  # type: ignore[attr-defined]
     message = READ_FAILURE.format(error="not an image")
-    assert message in caplog.text
-    assert image_downloads.notice == [warning(message)]
+    assert message not in caplog.text
+    assert shown(image_downloads) == [warning(message)]
 
 
 def test_acquire_local_rescans_and_emits_acquired_on_success(
@@ -291,29 +312,31 @@ def test_acquire_local_rescans_and_emits_acquired_on_success(
     assert not image_downloads.notice
 
 
-def test_a_failed_local_write_is_logged_with_its_traceback_and_shown_on_the_banner(
+def test_a_failed_local_write_logs_its_traceback_at_debug_and_is_shown_on_the_banner(
     mocker: MockerFixture, organizer: ImageOrganizer, caplog: LogCaptureFixture
 ) -> None:
-    """A write that fails on disk is an unexpected error: logged with its traceback, and on the banner
-    too, rather than vanishing once the log is closed (#73).
+    """A write that fails on disk is an unexpected error: its traceback is written at debug level, and the warning
+    itself is the banner, whose strip writes it as its record (#73, #709).
 
     **Test steps:**
 
     * stand in for `acquire` succeeding, but the organizer's write raising `OSError`
-    * acquire a local file
-    * verify the log record carries the exception, and one warning row carries its sentence
+    * acquire a local file, capturing debug records
+    * verify the one record of the sentence is a debug one carrying the exception, and one dismissible warning
+      carries the sentence
     """
     acquired_image = AcquiredImage(data=b"pixels", extension=".jpg")
     mocker.patch("rehuco_agent.documents.image_downloads.acquire", return_value=acquired_image)
     cast(object, organizer.acquire).side_effect = OSError("disk full")  # type: ignore[attr-defined]
     image_downloads = downloads(model(), organizer)
 
-    image_downloads.acquire_local([Path("/fake/photo.jpg")])
+    with caplog.at_level(logging.DEBUG, logger=OWNER_LOGGER):
+        image_downloads.acquire_local([Path("/fake/photo.jpg")])
 
     message = LOCAL_WRITE_FAILURE.format(error="disk full")
     (record,) = [record for record in caplog.records if record.getMessage() == message]
-    assert record.exc_info is not None
-    assert image_downloads.notice == [warning(message)]
+    assert (record.levelno, record.exc_info is not None) == (logging.DEBUG, True)
+    assert shown(image_downloads) == [warning(message)]
 
 
 def test_acquire_local_gives_a_warning_banner_row_when_the_set_is_full(
@@ -335,7 +358,7 @@ def test_acquire_local_gives_a_warning_banner_row_when_the_set_is_full(
 
     image_downloads.acquire_local([Path("/fake/photo.jpg")])
 
-    assert image_downloads.notice == [warning(LOCAL_WRITE_FAILURE.format(error="the set is full"))]
+    assert shown(image_downloads) == [warning(LOCAL_WRITE_FAILURE.format(error="the set is full"))]
 
 
 def test_a_multi_file_drop_is_one_batch_rescanned_once_with_a_row_per_failure(
@@ -367,7 +390,7 @@ def test_a_multi_file_drop_is_one_batch_rescanned_once_with_a_row_per_failure(
         image_downloads.acquire_local([Path("/fake/one.jpg"), Path("/fake/two.jpg"), Path("/fake/three.png")])
 
     rescan.assert_called_once_with()
-    assert image_downloads.notice == [
+    assert shown(image_downloads) == [
         warning(READ_FAILURE.format(error="two unreadable")),
         warning(LOCAL_WRITE_FAILURE.format(error="the set is full")),
     ]
@@ -390,7 +413,7 @@ def test_a_failure_repeated_across_a_drop_shows_once(mocker: MockerFixture, orga
 
     image_downloads.acquire_local([Path("/fake/one.jpg"), Path("/fake/two.jpg")])
 
-    assert image_downloads.notice == [warning(LOCAL_WRITE_FAILURE.format(error="the set is full"))]
+    assert shown(image_downloads) == [warning(LOCAL_WRITE_FAILURE.format(error="the set is full"))]
 
 
 def test_a_drop_that_writes_nothing_does_not_rescan(
@@ -584,32 +607,32 @@ def test_detach_discards_a_result_that_arrives_afterward(
     cast(object, organizer.acquire).assert_not_called()  # type: ignore[attr-defined]
 
 
-def test_a_failed_download_write_is_logged_with_its_traceback_and_shown_on_the_banner(
+def test_a_failed_download_write_logs_its_traceback_at_debug_and_is_shown_on_the_banner(
     qtbot: QtBot, mocker: MockerFixture, organizer: ImageOrganizer, caplog: LogCaptureFixture
 ) -> None:
-    """A downloaded image whose write fails on disk is logged with its traceback, and lands on the
-    banner once the busy row clears -- a download that succeeded and one that was lost must not look
-    alike (#73).
+    """A downloaded image whose write fails on disk writes its traceback at debug level, and lands on the banner
+    once the busy row clears -- a download that succeeded and one that was lost must not look alike (#73); the
+    warning itself is the banner's record, its strip's to write (#709).
 
     **Test steps:**
 
     * stand in for a successful download whose write raises `OSError`
-    * submit a URL
-    * verify the log record carries the exception, and one warning row carries its sentence
+    * submit a URL, capturing debug records, and wait until the busy row clears
+    * verify the one record of the sentence is a debug one carrying the exception, and one dismissible warning
+      carries the sentence
     """
     acquired_image = AcquiredImage(data=b"pixels", extension=".jpg")
     mocker.patch("rehuco_agent.scraping.image_download_job.acquire", return_value=acquired_image)
     cast(object, organizer.acquire).side_effect = OSError("disk full")  # type: ignore[attr-defined]
     image_downloads = downloads(model(), organizer)
-
-    with qtbot.waitSignal(image_downloads.changed, timeout=WAIT_TIMEOUT_MS):
-        image_downloads.submit(URL, None)
-    qtbot.wait(20)
-
     message = DOWNLOAD_WRITE_FAILURE.format(error="disk full")
+
+    with caplog.at_level(logging.DEBUG, logger=OWNER_LOGGER):
+        image_downloads.submit(URL, None)
+        qtbot.waitUntil(lambda: shown(image_downloads) == [warning(message)], timeout=WAIT_TIMEOUT_MS)
+
     (record,) = [record for record in caplog.records if record.getMessage() == message]
-    assert record.exc_info is not None
-    assert image_downloads.notice == [warning(message)]
+    assert (record.levelno, record.exc_info is not None) == (logging.DEBUG, True)
 
 
 def test_on_result_gives_a_warning_banner_row_when_the_set_is_full(
@@ -633,7 +656,7 @@ def test_on_result_gives_a_warning_banner_row_when_the_set_is_full(
         image_downloads.submit(URL, None)
     qtbot.wait(20)
 
-    assert image_downloads.notice == [warning(DOWNLOAD_WRITE_FAILURE.format(error="the set is full"))]
+    assert shown(image_downloads) == [warning(DOWNLOAD_WRITE_FAILURE.format(error="the set is full"))]
 
 
 def test_on_failed_sets_the_warning_row(qtbot: QtBot, mocker: MockerFixture, organizer: ImageOrganizer) -> None:
@@ -643,7 +666,7 @@ def test_on_failed_sets_the_warning_row(qtbot: QtBot, mocker: MockerFixture, org
 
     * stand in for a failed download
     * submit a URL
-    * verify the notice carries a single warning row
+    * verify the notice carries a single warning row, naming the URL and the error
     """
     mocker.patch("rehuco_agent.scraping.image_download_job.acquire", side_effect=OSError("network down"))
     image_downloads = downloads(model(), organizer)
@@ -652,7 +675,7 @@ def test_on_failed_sets_the_warning_row(qtbot: QtBot, mocker: MockerFixture, org
         image_downloads.submit(URL, None)
     qtbot.wait(20)
 
-    assert image_downloads.notice == [warning("network down")]
+    assert shown(image_downloads) == [warning(DOWNLOAD_FAILURE.format(url=URL, error="network down"))]
 
 
 def test_detach_discards_a_failure_that_arrives_afterward(organizer: ImageOrganizer) -> None:
@@ -788,7 +811,10 @@ def test_each_failed_image_of_a_page_keeps_its_own_row(
     image_downloads.submit_page(PAGE_DROP)
     qtbot.waitUntil(lambda: len(image_downloads.notice) == 2, timeout=WAIT_TIMEOUT_MS)
 
-    assert image_downloads.notice == [warning("one unreachable"), warning("two unreachable")]
+    assert shown(image_downloads) == [
+        warning(DOWNLOAD_FAILURE.format(url="https://x/one.jpg", error="one unreachable")),
+        warning(DOWNLOAD_FAILURE.format(url="https://x/two.jpg", error="two unreachable")),
+    ]
 
 
 def test_page_result_discards_on_a_path_change(qtbot: QtBot, mocker: MockerFixture, organizer: ImageOrganizer) -> None:
@@ -922,73 +948,6 @@ def test_page_failure_sets_the_warning_row(qtbot: QtBot, organizer: ImageOrganiz
     assert len(image_downloads.notice) == 1
     assert image_downloads.notice[0].severity == MessageBannerSeverity.WARNING
     assert "example.com" in image_downloads.notice[0].text
-
-
-# endregion
-
-# region notice ordering
-
-
-def test_notice_shows_the_page_row_before_the_download_row(organizer: ImageOrganizer) -> None:
-    """Both a busy page scrape and a busy download can stand at once; the page row leads (#73).
-
-    **Test steps:**
-
-    * submit a page scrape and a plain download, both held by executors that never run
-    * verify the notice carries both rows, page first
-    """
-
-    class NeverRunningExecutor:  # pylint: disable=missing-class-docstring,missing-function-docstring,too-few-public-methods
-        def submit(self, job: object) -> None:
-            del job
-
-    image_downloads = downloads(
-        model(), organizer, registry=FakeRegistry({PAGE_URL: FakeScraper()}), executor=NeverRunningExecutor()
-    )
-
-    image_downloads.submit_page(PAGE_DROP)
-    image_downloads.submit(URL, None)
-
-    assert len(image_downloads.notice) == 2
-    assert "page" in image_downloads.notice[0].text.lower()
-
-
-def test_the_last_failure_is_suppressed_while_a_second_download_is_in_flight(
-    qtbot: QtBot, mocker: MockerFixture, organizer: ImageOrganizer
-) -> None:
-    """A last failure is suppressed while another download is still running -- the same *busy beats
-    last-outcome* ordering `.ScrapeActions.notice` uses (#73).
-
-    **Test steps:**
-
-    * fail one download synchronously, then submit a second one held forever in flight
-    * verify the notice shows only the busy row, not the earlier failure
-    """
-
-    class OnceThenNeverExecutor:  # pylint: disable=missing-function-docstring,too-few-public-methods
-        """Runs the first job it is given (so it fails synchronously); holds every later one pending."""
-
-        def __init__(self) -> None:
-            self.__ran_once = False
-
-        def submit(self, job: object) -> None:
-            if not self.__ran_once:
-                self.__ran_once = True
-                job.run()  # type: ignore[attr-defined]
-
-    mocker.patch("rehuco_agent.scraping.image_download_job.acquire", side_effect=OSError("network down"))
-    executor = OnceThenNeverExecutor()
-    image_downloads = downloads(model(), organizer, executor=executor)
-
-    with qtbot.waitSignal(image_downloads.changed, timeout=WAIT_TIMEOUT_MS):
-        image_downloads.submit("https://x/fails.jpg", None)
-    qtbot.wait(20)
-    assert image_downloads.notice == [warning("network down")]
-
-    image_downloads.submit(URL, None)
-
-    assert len(image_downloads.notice) == 1
-    assert image_downloads.notice[0].severity == MessageBannerSeverity.INFO
 
 
 # endregion

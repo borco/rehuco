@@ -16,8 +16,8 @@ class ElidedLabel(QLabel):
     shortens the text to fit, rather than dictating width from its content. Set the content with
     :meth:`set_text`, not ``setText``. When a ``href`` is given, the visible (elided) text is wrapped
     in a hyperlink to the **full** target, so the link stays clickable while only the display is
-    shortened (pair with ``setOpenExternalLinks(True)`` or a ``linkActivated`` connection). While the
-    text is actually elided, the full text is shown in a tooltip (cleared once it fits again).
+    shortened (pair with ``setOpenExternalLinks(True)`` or a ``linkActivated`` connection). The full text
+    is **never** a tooltip: a long value's would cover half the screen (#709).
 
     :param parent: optional Qt parent.
     :param rich: (keyword) draw plain text as escaped rich text too, so the label is as tall with a link as
@@ -41,10 +41,9 @@ class ElidedLabel(QLabel):
 
         :param text: the full, un-elided text.
         :param href: the hyperlink target the elided text links to; empty for plain text.
-        :param hint: what the link does, shown in the tooltip alongside (or instead of) the full text --
-            e.g. an action a click performs that "open this link" wouldn't otherwise suggest. Ignored
-            without a ``href``.
-        :param tooltip: rich text shown as the tooltip in place of the full text and the hint.
+        :param hint: what the link does, shown as the tooltip -- e.g. an action a click performs that
+            "open this link" wouldn't otherwise suggest. Ignored without a ``href``.
+        :param tooltip: rich text shown as the tooltip in place of the hint.
         """
         self.__tooltip = tooltip
         self.__full = text
@@ -94,8 +93,9 @@ class ElidedLabel(QLabel):
         super().changeEvent(event)
 
     def __render(self) -> None:
-        """Re-render the label with the full text middle-elided to the current width, showing the
-        full text in a tooltip only while it is actually elided."""
+        """Re-render the label with the full text middle-elided to the current width. The tooltip is only ever the
+        one the caller gave, or the link's hint: never the full text, which for a long value covers half the screen
+        (#709)."""
         if not self.__full:
             self.setText("")
             self.setToolTip("")
@@ -112,13 +112,10 @@ class ElidedLabel(QLabel):
             self.setText(f'<a href="{href}" style="color:{color};">{html.escape(elided)}</a>')
         elif self.__rich:
             self.setTextFormat(Qt.TextFormat.RichText)
-            color = self.text_color()  # pylint: disable=assignment-from-none
+            text_color = self.text_color()  # pylint: disable=assignment-from-none
             text = html.escape(elided)
-            self.setText(f'<span style="color:{color.name()};">{text}</span>' if color is not None else text)
+            self.setText(f'<span style="color:{text_color.name()};">{text}</span>' if text_color is not None else text)
         else:
             self.setTextFormat(Qt.TextFormat.PlainText)
             self.setText(elided)
-        tooltip = self.__full if elided != self.__full else ""
-        if self.__href and self.__hint:
-            tooltip = f"{tooltip}\n{self.__hint}" if tooltip else self.__hint
-        self.setToolTip(self.__tooltip or tooltip)
+        self.setToolTip(self.__tooltip or (self.__hint if self.__href else ""))

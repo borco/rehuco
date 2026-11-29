@@ -1,10 +1,12 @@
 """Tests for `ImageDownloadJob` (#73): fetches one image URL and hands the result to the GUI thread."""
 
+import logging
+
 from PySide6.QtCore import QCoreApplication, QEvent
 from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.scraping.image_download_job import ImageDownloadJob
+from rehuco_agent.scraping.image_download_job import DOWNLOAD_FAILURE, ImageDownloadJob
 from rehuco_agent.scraping.image_pipeline import AcquiredImage
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
@@ -83,26 +85,53 @@ def test_a_job_whose_relay_went_with_its_document_reports_into_nothing(qtbot: Qt
     job.run()
 
 
-def test_run_emits_failed_and_logs_on_any_exception(
+def test_run_emits_failed_on_any_exception_and_leaves_its_record_to_the_banner(
     qtbot: QtBot, mocker: MockerFixture, caplog: LogCaptureFixture, delete_at_teardown: DeleteAtTeardown
 ) -> None:
-    """Any exception `acquire` raises is caught, logged under this module, and relayed through
-    `failed` -- the blanket catch that keeps an escaping exception from being silently swallowed by the
-    pool thread instead of reaching the document's log (#73).
+    """Any exception `acquire` raises is caught and relayed through `failed` -- the blanket catch that keeps an
+    escaping exception from being silently swallowed by the pool thread (#73). The job writes nothing itself: the
+    failure is the document's banner, whose strip writes it in `DOWNLOAD_FAILURE`'s words (#709).
 
     **Test steps:**
 
     * stand in for `acquire` raising
     * run the job
-    * verify `failed` fired with that error and it was logged with the URL
+    * verify `failed` fired with that error, the job names its URL, and no record was written
     """
     error = ValueError("boom")
     mocker.patch("rehuco_agent.scraping.image_download_job.acquire", side_effect=error)
     relay = delete_at_teardown(ImageDownloadJob.Relay())
     job = ImageDownloadJob(URL, None, relay=relay)
 
-    with qtbot.waitSignal(relay.failed, timeout=1000) as blocker:
+    with caplog.at_level(logging.DEBUG), qtbot.waitSignal(relay.failed, timeout=1000) as blocker:
         job.run()
 
     assert blocker.args == [job, error]
-    assert URL in caplog.text
+    assert job.url == URL
+    assert not caplog.records
+
+
+def test_a_failure_whose_relay_went_with_its_document_is_written_by_the_job(
+    mocker: MockerFixture, caplog: LogCaptureFixture
+) -> None:
+    """A failure nobody will show -- the relay went with its document while the download ran -- is written by the job
+    itself, in its banner's words, so it is never left unrecorded (#709).
+
+    **Test steps:**
+
+    * stand in for `acquire` raising, and build a job over a relay then deleted
+    * run the job
+    * verify it wrote the failure as one warning naming the URL and the error
+    """
+    mocker.patch("rehuco_agent.scraping.image_download_job.acquire", side_effect=OSError("network down"))
+    relay = ImageDownloadJob.Relay()
+    job = ImageDownloadJob(URL, None, relay=relay)
+    relay.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+    with caplog.at_level(logging.WARNING):
+        job.run()
+
+    assert [(record.levelno, record.getMessage()) for record in caplog.records] == [
+        (logging.WARNING, DOWNLOAD_FAILURE.format(url=URL, error="network down"))
+    ]

@@ -322,11 +322,9 @@ def notice_buttons(view: PlayerView) -> list[QToolButton]:
     """The remedies a view's banner offers.
 
     :param view: the view.
-    :returns: the buttons of its rows.
+    :returns: the remedy buttons of its rows; a dismiss button is no remedy, and is left out.
     """
-    banner = view.findChild(MessageBanner)
-    assert isinstance(banner, MessageBanner)
-    return banner.findChildren(QToolButton)
+    return [button for button in banner_of(view).findChildren(QToolButton) if button.defaultAction() is not None]
 
 
 def notices(view: PlayerView) -> list[str]:
@@ -335,9 +333,18 @@ def notices(view: PlayerView) -> list[str]:
     :param view: the view.
     :returns: the texts of its rows.
     """
+    return [row.text for row in banner_of(view).rows]
+
+
+def banner_of(view: PlayerView) -> MessageBanner:
+    """A view's notice banner.
+
+    :param view: the view.
+    :returns: the banner.
+    """
     banner = view.findChild(MessageBanner)
     assert isinstance(banner, MessageBanner)
-    return [label.text() for label in banner.findChildren(QLabel) if label.wordWrap()]
+    return banner
 
 
 def label_text(view: PlayerView, name: str) -> str:

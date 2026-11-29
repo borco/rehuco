@@ -129,16 +129,18 @@ def test_result_ready_fires_once_on_success(qtbot: QtBot, delete_at_teardown: De
     assert blocker.args == [job, result]
 
 
-def test_no_matching_scraper_logs_and_emits_nothing(
+def test_no_matching_scraper_fails_with_no_fetch_and_no_record(
     qtbot: QtBot, caplog: LogCaptureFixture, delete_at_teardown: DeleteAtTeardown
 ) -> None:
-    """No scraper for the host is a warning, never a crash and never a fetch (#269).
+    """No scraper for the host is a failure, never a crash and never a fetch (#269); the job writes no warning of
+    its own, since the failure is the document's banner, whose strip writes it (#709).
 
     **Test steps:**
 
     * build a job whose registry matches nothing
-    * run the job
-    * verify the fetcher was never called and `result_ready` never fired
+    * run the job and wait for `failed`
+    * verify the fetcher was never called, `result_ready` never fired, `failed` named the host, and no warning was
+      written
     """
     registry = FakeRegistry({})
     fetcher = FakeFetcher()
@@ -147,13 +149,37 @@ def test_no_matching_scraper_logs_and_emits_nothing(
     received: list[object] = []
     relay.result_ready.connect(lambda _job, payload: received.append(payload))
 
-    with caplog.at_level("WARNING"):
+    with caplog.at_level("WARNING"), qtbot.waitSignal(relay.failed, timeout=1000) as blocker:
         job.run()
-    qtbot.wait(50)
 
     assert not fetcher.calls
     assert not received
-    assert f"No scraper matches example.com ({URL})." in caplog.text
+    assert blocker.args is not None
+    assert str(blocker.args[1]) == f"No scraper matches example.com ({URL})."
+    assert not caplog.records
+
+
+def test_a_failure_whose_relay_went_with_its_document_is_written_by_the_job(caplog: LogCaptureFixture) -> None:
+    """A failure nobody will show -- the relay went with its document while the job ran -- is written by the job
+    itself, so it is never left unrecorded (#709).
+
+    **Test steps:**
+
+    * build a job whose registry matches nothing, over a relay then deleted
+    * run the job
+    * verify it wrote the failure as one warning
+    """
+    relay = ScrapeJob.Relay()
+    job = ScrapeJob(URL, FakeRegistry({}), fetcher=FakeFetcher(), relay=relay)  # type: ignore[arg-type]
+    relay.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+    with caplog.at_level("WARNING"):
+        job.run()
+
+    assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
+        ("WARNING", f"No scraper matches example.com ({URL}).")
+    ]
 
 
 def test_an_unticked_scraper_is_fetched_over_http(
@@ -270,16 +296,17 @@ def test_a_forced_fetcher_overrides_dispatch(
     browser_cls.assert_not_called()
 
 
-def test_a_failed_fetch_is_caught_and_logged(
+def test_a_failed_fetch_is_caught_and_left_to_the_banner(
     qtbot: QtBot, caplog: LogCaptureFixture, delete_at_teardown: DeleteAtTeardown
 ) -> None:
-    """A fetch that raises is logged, not left to crash the pool thread it would run on (#269).
+    """A fetch that raises is caught, not left to crash the pool thread it would run on (#269), and written by
+    nobody here: the failure is the document's banner, whose strip writes it (#709).
 
     **Test steps:**
 
     * build a job whose fetcher raises
-    * run the job
-    * verify `result_ready` never fired
+    * run the job and wait for `failed`
+    * verify `result_ready` never fired and no warning was written
     """
     scraper = FakeScraper()
     registry = FakeRegistry({URL: scraper})
@@ -289,12 +316,11 @@ def test_a_failed_fetch_is_caught_and_logged(
     received: list[object] = []
     relay.result_ready.connect(lambda _job, payload: received.append(payload))
 
-    with caplog.at_level("WARNING"):
+    with caplog.at_level("WARNING"), qtbot.waitSignal(relay.failed, timeout=1000):
         job.run()
-    qtbot.wait(50)
 
     assert not received
-    assert "Could not fetch" in caplog.text
+    assert not caplog.records
 
 
 def test_a_raising_scraper_is_caught_and_logged(
@@ -395,7 +421,14 @@ def test_a_scraper_returning_a_mapping_yields_the_same_result_as_the_dataclass(
     qtbot: QtBot, delete_at_teardown: DeleteAtTeardown
 ) -> None:
     """A script returning a JSON-shaped mapping directly is normalized the same as one returning the
-    dataclass (#340)."""
+    dataclass (#340).
+
+    **Test steps:**
+
+    * build a job whose scraper returns a plain mapping instead of a `ScrapeResult`
+    * run the job and wait for `result_ready`
+    * verify the emitted result equals the `ScrapeResult` with the same fields, description and images
+    """
     dataclass_result = ScrapeResult(fields={"title": "T"}, description="d", images=())
     mapping_result = {"fields": {"title": "T"}, "description": "d", "images": []}
     scraper = FakeScraper(result=mapping_result)
@@ -413,8 +446,16 @@ def test_a_scraper_returning_a_mapping_yields_the_same_result_as_the_dataclass(
 def test_an_invalid_result_fails_only_that_scrape(
     qtbot: QtBot, caplog: LogCaptureFixture, delete_at_teardown: DeleteAtTeardown
 ) -> None:
-    """A scraper's result failing the scrape-result schema is logged with the scraper's label and the
-    URL, and never reaches `result_ready` (#340) -- non-fatal, per-script, the same as an import error."""
+    """A scraper's result failing the scrape-result schema fails with the scraper's label and the URL, and never
+    reaches `result_ready` (#340) -- non-fatal, per-script, the same as an import error. The job writes no warning
+    of its own: the failure is the document's banner, whose strip writes it (#709).
+
+    **Test steps:**
+
+    * build a job whose scraper returns a result the schema refuses
+    * run the job and wait for `failed`
+    * verify `result_ready` never fired, `failed` named the scraper and the URL, and no warning was written
+    """
     bad_result = ScrapeResult(fields={"current_size": 5}, description=None, images=())
     scraper = FakeScraper(label="Bad", result=bad_result)
     registry = FakeRegistry({URL: scraper})
@@ -424,18 +465,25 @@ def test_an_invalid_result_fails_only_that_scrape(
     received: list[object] = []
     relay.result_ready.connect(lambda _job, payload: received.append(payload))
 
-    with caplog.at_level("WARNING"):
+    with caplog.at_level("WARNING"), qtbot.waitSignal(relay.failed, timeout=1000) as blocker:
         job.run()
-    qtbot.wait(50)
 
     assert not received
-    assert "Bad returned an invalid result" in caplog.text
-    assert URL in caplog.text
+    assert blocker.args is not None
+    assert "Bad returned an invalid result" in str(blocker.args[1])
+    assert URL in str(blocker.args[1])
+    assert not caplog.records
 
 
 def test_scrape_raises_for_no_matching_scraper(delete_at_teardown: DeleteAtTeardown) -> None:
     """`scrape()` raises `ScrapeError` (the synchronous half `run()`/the CLI use) rather than returning
-    `None`."""
+    `None`.
+
+    **Test steps:**
+
+    * build a job over a registry no scraper matches
+    * verify `scrape()` raises `ScrapeError` naming the host
+    """
     relay = delete_at_teardown(ScrapeJob.Relay())
     job = ScrapeJob(URL, FakeRegistry({}), fetcher=FakeFetcher(), relay=relay)  # type: ignore[arg-type]
 
@@ -488,7 +536,13 @@ def test_a_login_required_error_from_the_fetcher_becomes_a_login_message(delete_
 
 def test_scrape_raises_when_the_fetcher_raises_fetcherror(delete_at_teardown: DeleteAtTeardown) -> None:
     """`scrape()` wraps a `FetchError` (the browser fetcher's own failure mode) as a `ScrapeError`, the
-    same as a `requests.RequestException` (#278)."""
+    same as a `requests.RequestException` (#278).
+
+    **Test steps:**
+
+    * build a job whose fetcher raises `FetchError`
+    * verify `scrape()` raises `ScrapeError` saying it could not fetch
+    """
     registry = FakeRegistry({URL: FakeScraper()})
     fetcher = FakeFetcher(error=FetchError("could not start the browser"))
     relay = delete_at_teardown(ScrapeJob.Relay())
@@ -499,7 +553,13 @@ def test_scrape_raises_when_the_fetcher_raises_fetcherror(delete_at_teardown: De
 
 
 def test_scrape_raises_when_the_fetch_fails() -> None:
-    """`scrape()` raises `ScrapeError` when the fetcher raises, rather than returning `None`."""
+    """`scrape()` raises `ScrapeError` when the fetcher raises, rather than returning `None`.
+
+    **Test steps:**
+
+    * build a job whose fetcher raises `requests.RequestException`
+    * verify `scrape()` raises `ScrapeError` saying it could not fetch
+    """
     registry = FakeRegistry({URL: FakeScraper()})
     job = ScrapeJob(URL, registry, fetcher=FakeFetcher(error=RequestException("boom")))  # type: ignore[arg-type]
 
@@ -541,7 +601,14 @@ def test_a_job_given_no_relay_runs_and_reports_nothing() -> None:
 
 
 def test_no_matching_scraper_emits_failed_with_the_host(qtbot: QtBot, delete_at_teardown: DeleteAtTeardown) -> None:
-    """`failed` fires on the GUI thread with a `NoScraperError` naming the host (#272)."""
+    """`failed` fires on the GUI thread with a `NoScraperError` naming the host (#272).
+
+    **Test steps:**
+
+    * build a job over a registry no scraper matches
+    * run the job and wait for `failed`
+    * verify it carried the job and a `NoScraperError` whose host is the URL's
+    """
     registry = FakeRegistry({})
     relay = delete_at_teardown(ScrapeJob.Relay())
     job = ScrapeJob(URL, registry, fetcher=FakeFetcher(), relay=relay)  # type: ignore[arg-type]
@@ -558,7 +625,14 @@ def test_no_matching_scraper_emits_failed_with_the_host(qtbot: QtBot, delete_at_
 
 
 def test_a_failed_fetch_emits_failed(qtbot: QtBot, delete_at_teardown: DeleteAtTeardown) -> None:
-    """`failed` fires on the GUI thread with the `ScrapeError` a failed fetch raised (#272)."""
+    """`failed` fires on the GUI thread with the `ScrapeError` a failed fetch raised (#272).
+
+    **Test steps:**
+
+    * build a job whose fetcher raises `requests.RequestException`
+    * run the job and wait for `failed`
+    * verify its error says it could not fetch
+    """
     scraper = FakeScraper()
     registry = FakeRegistry({URL: scraper})
     fetcher = FakeFetcher(error=RequestException("boom"))
@@ -573,7 +647,14 @@ def test_a_failed_fetch_emits_failed(qtbot: QtBot, delete_at_teardown: DeleteAtT
 
 
 def test_an_invalid_result_emits_failed(qtbot: QtBot, delete_at_teardown: DeleteAtTeardown) -> None:
-    """`failed` fires on the GUI thread when the scraper's result fails the schema (#272)."""
+    """`failed` fires on the GUI thread when the scraper's result fails the schema (#272).
+
+    **Test steps:**
+
+    * build a job whose scraper returns a result the schema refuses
+    * run the job and wait for `failed`
+    * verify its error names the scraper as having returned an invalid result
+    """
     bad_result = ScrapeResult(fields={"current_size": 5}, description=None, images=())
     scraper = FakeScraper(label="Bad", result=bad_result)
     registry = FakeRegistry({URL: scraper})
@@ -589,7 +670,14 @@ def test_an_invalid_result_emits_failed(qtbot: QtBot, delete_at_teardown: Delete
 
 
 def test_a_raising_scraper_emits_failed(qtbot: QtBot, delete_at_teardown: DeleteAtTeardown) -> None:
-    """`failed` fires on the GUI thread when the scraper itself raises (#272)."""
+    """`failed` fires on the GUI thread when the scraper itself raises (#272).
+
+    **Test steps:**
+
+    * build a job whose scraper's `scrape_page` raises `RuntimeError`
+    * run the job and wait for `failed`
+    * verify its error says scraping the URL failed
+    """
 
     class RaisingScraper(FakeScraper):  # pylint: disable=missing-class-docstring
         def scrape_page(self, page: Page) -> ScrapeResult:
@@ -611,7 +699,14 @@ def test_a_raising_scraper_emits_failed(qtbot: QtBot, delete_at_teardown: Delete
 def test_publisher_and_page_url_are_set_after_a_successful_scrape(
     qtbot: QtBot, delete_at_teardown: DeleteAtTeardown
 ) -> None:
-    """`publisher`/`page_url` name the scraper and page that actually ran, after any redirect (#272)."""
+    """`publisher`/`page_url` name the scraper and page that actually ran, after any redirect (#272).
+
+    **Test steps:**
+
+    * build a job whose fetch redirects to a URL another scraper claims
+    * run the job and wait for `result_ready`
+    * verify `publisher` is the redirected scraper's and `page_url` is the redirected URL
+    """
     original_scraper = FakeScraper(label="Original", publisher="Original Co")
     redirected_result = ScrapeResult(fields={"title": "Redirected"}, description=None, images=())
     redirected_scraper = FakeScraper(label="Redirected", publisher="Redirected Co", result=redirected_result)
@@ -706,7 +801,13 @@ def test_a_bare_refetch_request_is_filled_with_the_same_url_and_the_default_dela
     delete_at_teardown: DeleteAtTeardown,
 ) -> None:
     """A request naming neither a URL nor a range is a plain retry of the same URL after the job-wide
-    default pause (#368)."""
+    default pause (#368).
+
+    **Test steps:**
+
+    * build a job whose fetch answers 503 and whose scraper asks for a re-fetch naming only a message
+    * verify `scrape()` raises `RefetchRequestedError` carrying the job's URL, the default delay and the message
+    """
     registry = FakeRegistry({URL: RefetchingScraper(RefetchRequestedError("busy"))})
     fetcher = FakeFetcher(page=Page(url=URL, final_url=URL, html="", status=503))
     relay = delete_at_teardown(ScrapeJob.Relay())
@@ -720,7 +821,13 @@ def test_a_bare_refetch_request_is_filled_with_the_same_url_and_the_default_dela
 
 def test_a_scraper_ignoring_an_error_status_fails_as_the_fetch_used_to(delete_at_teardown: DeleteAtTeardown) -> None:
     """A scraper that parses a 503 page instead of asking again fails with the same "Could not fetch"
-    the fetcher itself used to raise, so a scraper unaware of statuses behaves exactly as before (#368)."""
+    the fetcher itself used to raise, so a scraper unaware of statuses behaves exactly as before (#368).
+
+    **Test steps:**
+
+    * build a job whose fetch answers 503 and whose scraper does not ask for a re-fetch
+    * verify `scrape()` raises `ScrapeError` saying it could not fetch the URL, with HTTP 503
+    """
     registry = FakeRegistry({URL: FakeScraper()})
     fetcher = FakeFetcher(page=Page(url=URL, final_url=URL, html="", status=503))
     relay = delete_at_teardown(ScrapeJob.Relay())
@@ -732,7 +839,14 @@ def test_a_scraper_ignoring_an_error_status_fails_as_the_fetch_used_to(delete_at
 
 def test_a_page_after_a_503_is_scraped_normally(delete_at_teardown: DeleteAtTeardown) -> None:
     """The next attempt's fetch is independent of the last: a sequence of pages from one fetcher reaches
-    the scraper in order, the 200 one producing a result (#368)."""
+    the scraper in order, the 200 one producing a result (#368).
+
+    **Test steps:**
+
+    * build a fetcher answering a 503 page, then a 200 page, and a scraper asking again on a 503
+    * verify the first job's `scrape()` raises `RefetchRequestedError`
+    * verify a second job's `scrape()` returns the scraper's result, and the fetcher was asked for the URL twice
+    """
     scraper = RefetchingScraper(RefetchRequestedError("busy"))
     fetcher = FakeFetcher(
         pages=[
@@ -758,12 +872,24 @@ def test_a_page_after_a_503_is_scraped_normally(delete_at_teardown: DeleteAtTear
     ("refetch", "expected"), [param(1, 5.0, id="first"), param(2, 10.0, id="second"), param(5, 25.0, id="fifth")]
 )
 def test_each_refetch_waits_its_number_times_a_draw_from_the_range(refetch: int, expected: float) -> None:
-    """The n-th re-fetch waits n times a draw, so the waits run 5, 10, 15... for a draw of 5."""
+    """The n-th re-fetch waits n times a draw, so the waits run 5, 10, 15... for a draw of 5.
+
+    **Test steps:**
+
+    * call `refetch_delay` for the parametrized re-fetch number, with a chooser that always draws 5
+    * verify the delay is that number times 5
+    """
     assert refetch_delay((4.0, 6.0), refetch, lambda _low, _high: 5.0) == expected
 
 
 def test_the_draw_is_taken_from_the_requested_range() -> None:
-    """The range the request named is what is drawn from -- the growth multiplies the draw, not the range."""
+    """The range the request named is what is drawn from -- the growth multiplies the draw, not the range.
+
+    **Test steps:**
+
+    * call `refetch_delay` for the third re-fetch with the default range and a chooser recording its bounds
+    * verify the chooser was called once, with the default range unscaled
+    """
     seen: list[tuple[float, float]] = []
 
     def choose(low: float, high: float) -> float:

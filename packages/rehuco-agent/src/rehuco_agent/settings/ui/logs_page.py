@@ -47,6 +47,9 @@ class LogsPage(QWidget):
     which re-caps every log surface already open -- the reason this page's settings object is reactive
     rather than a value read at construction.
 
+    A third spin box sets how many lines of its text a notice banner shows (#709): every strip follows it on Save,
+    and it reaches the banners shown after that, while one on screen keeps its own.
+
     The **Log file** frame does the same for the run log file ([[appendices.logging#run-log-file]]): its
     size and backup count reach the running handler on Save. Its location and the space it uses are
     facts about the disk rather than settings, so they are read again whenever the page is shown and
@@ -82,6 +85,7 @@ class LogsPage(QWidget):
             or self.__ui.resource_limit_spin_box.value() != settings.resource_limit
             or self.__ui.log_file_size_spin_box.value() != settings.file_size_mb
             or self.__ui.log_file_backups_spin_box.value() != settings.file_backups
+            or self.__ui.banner_lines_spin_box.value() != settings.banner_lines
         )
 
     def save_changes(self) -> None:
@@ -96,6 +100,7 @@ class LogsPage(QWidget):
         settings.resource_limit = self.__ui.resource_limit_spin_box.value()
         settings.file_size_mb = self.__ui.log_file_size_spin_box.value()
         settings.file_backups = self.__ui.log_file_backups_spin_box.value()
+        settings.banner_lines = self.__ui.banner_lines_spin_box.value()
         settings.save(persistent_settings())
 
     def drop_changes(self) -> None:
@@ -115,6 +120,7 @@ class LogsPage(QWidget):
         self.__ui.resource_limit_spin_box.setValue(settings.resource_limit)
         self.__ui.log_file_size_spin_box.setValue(settings.file_size_mb)
         self.__ui.log_file_backups_spin_box.setValue(settings.file_backups)
+        self.__ui.banner_lines_spin_box.setValue(settings.banner_lines)
         self.__show_clamp_note()
 
     def __show_log_file(self) -> None:

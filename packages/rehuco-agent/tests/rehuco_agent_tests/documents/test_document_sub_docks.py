@@ -13,7 +13,7 @@ from typing import Final
 import PySide6QtAds as QtAds
 from borco_pyside.qtads import QtAdsFocusTracker
 from borco_pyside.widgets import MessageBanner
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 from pytest import fixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -107,14 +107,14 @@ def test_a_teardown_takes_every_dock_and_action_back_out_of_the_host(
     other_model.rename_error = "could not rename"
     assert host.dock_manager.dockWidgetsMap()
     assert host.actions()
-    assert host.banner.findChildren(QLabel)
+    assert host.banner.rows
 
     sub_docks.teardown()
     flush_deferred_deletes()
 
     assert not host.dock_manager.dockWidgetsMap()
     assert not host.actions()
-    assert not host.banner.findChildren(QLabel)
+    assert not host.banner.rows
 
 
 def test_a_teardown_lets_go_of_every_model_connection(host: BareHost, model: RehuDocumentModel) -> None:

@@ -526,16 +526,16 @@ def test_rescan_images_reinstalls_the_image_scanner() -> None:
     assert lister_of(model.image_scanner) is scan_rehu_screenshot_files
 
 
-def test_rename_location_logs_the_attempt_before_the_move_runs(
+def test_rename_location_logs_the_attempt_even_when_the_move_fails(
     mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The attempt is logged *before* the move is tried, so the log records what was asked for even
-    when the move then fails.
+    """The attempt is logged before the move is tried, so the log records what was asked for even when the move then
+    fails -- the failure itself being the banner's record, which its strip writes (#709).
 
     **Test steps:**
 
     * make the core rename fail, capturing the log around it
-    * verify the "Attempting" info record precedes the error record
+    * verify the "Attempting" info record was written and the failure is on ``rename_error``
     """
     model = RehuDocumentModel(RehuDocument({"type": "Tutorial"}, TUTORIALS / "old_file.rehu"))
     mocker.patch("rehuco_agent.documents.rehu_document_model.rename_rehu_resource", side_effect=OSError("boom"))
@@ -543,8 +543,8 @@ def test_rename_location_logs_the_attempt_before_the_move_runs(
     with caplog.at_level(logging.INFO):
         model.rename_location("new_name")
 
-    levels = [record.levelno for record in caplog.records]
-    assert levels.index(logging.INFO) < levels.index(logging.ERROR)
+    assert any(record.getMessage().startswith("Attempting") for record in caplog.records)
+    assert model.rename_error
 
 
 def test_rename_location_reports_a_failed_move_without_touching_the_document(mocker: MockerFixture) -> None:
@@ -1039,7 +1039,13 @@ def test_add_source_gives_a_primary_with_a_publisher_but_no_url_the_url() -> Non
 
 
 def test_add_source_compares_urls_after_trimming(model: RehuDocumentModel, document: RehuDocument) -> None:
-    """A scraped URL with stray whitespace still matches the source that has it (#386)."""
+    """A scraped URL with stray whitespace still matches the source that has it (#386).
+
+    **Test steps:**
+
+    * call ``add_source`` with the primary's URL padded by spaces
+    * verify there is still one source and the model is not dirty
+    """
     model.add_source("Whatever", "  https://example.com  ")
 
     assert len(document.sources) == 1
@@ -1095,7 +1101,14 @@ def test_add_source_fills_only_the_empty_publisher_of_the_matching_entry() -> No
 
 def test_add_source_fills_the_primary_publisher_when_its_own_url_matches() -> None:
     """The matching entry being the primary goes through the `publisher` setter, so the fill dirties and
-    notifies exactly as an edit through that field does (#366)."""
+    notifies exactly as an edit through that field does (#366).
+
+    **Test steps:**
+
+    * build a model over a primary holding a URL and no publisher
+    * call ``add_source`` with that same URL and a publisher
+    * verify the document's publisher is the scraped one and the model is dirty
+    """
     document = RehuDocument({"type": "Tutorial", "sources": [{"url": "https://example.com/page", "primary": True}]})
     model = RehuDocumentModel(document)
 
@@ -1134,7 +1147,13 @@ def test_add_source_appends_when_the_primary_already_has_a_url(
 
 
 def test_add_source_is_a_no_op_for_a_duplicate_url(model: RehuDocumentModel, document: RehuDocument) -> None:
-    """A source already present by `url` is never duplicated (#272)."""
+    """A source already present by `url` is never duplicated (#272).
+
+    **Test steps:**
+
+    * call ``add_source`` with the primary's own URL under another publisher
+    * verify the sources are unchanged and the model is not dirty
+    """
     model.add_source("Whatever", "https://example.com")
 
     assert document.sources == [{"title": "Foo", "publisher": "Bar", "url": "https://example.com", "primary": True}]
@@ -2159,7 +2178,13 @@ def test_assigning_sources_makes_the_top_entry_the_primary() -> None:
 
 
 def test_an_empty_title_on_the_top_source_stays_the_title() -> None:
-    """The model's fields are the top source's own values, even when empty (#386)."""
+    """The model's fields are the top source's own values, even when empty (#386).
+
+    **Test steps:**
+
+    * open a document with one source, then assign sources whose new top has a URL and no title
+    * verify ``title`` is empty rather than the lower entry's, and ``url`` is the new top's
+    """
     document = RehuDocument({"type": "Tutorial", "sources": [{"url": "https://a.example", "primary": True}]})
     model = RehuDocumentModel(document)
 
@@ -2170,7 +2195,13 @@ def test_an_empty_title_on_the_top_source_stays_the_title() -> None:
 
 
 def test_editing_the_title_updates_the_top_source_entry() -> None:
-    """A scalar edit is reflected in ``sources`` at once (#386)."""
+    """A scalar edit is reflected in ``sources`` at once (#386).
+
+    **Test steps:**
+
+    * open a document with one titled source, then set ``title``
+    * verify the top entry of ``sources`` carries the new title
+    """
     document = RehuDocument({"type": "Tutorial", "sources": [{"title": "Old", "primary": True}]})
     model = RehuDocumentModel(document)
 
@@ -4147,19 +4178,15 @@ def test_a_deferred_load_logs_as_a_read_not_a_revert(
     assert not any("Reverted" in message for message in messages)
 
 
-def test_a_lock_is_logged_as_a_warning_in_the_banners_own_words(
-    scoped_sink: Callable[..., RecordingSink], qtbot: QtBot
-) -> None:
-    """Every lock reason the banner would show is also a warning in that resource's log (#200).
-
-    Banner parity: a reader who dismissed a banner -- or never had one on screen, because the dock was
-    closed -- can still find out why a document is locked. The same words, so the two cannot disagree.
+def test_a_lock_leaves_its_record_to_the_banner(scoped_sink: Callable[..., RecordingSink], qtbot: QtBot) -> None:
+    """A lock reason's record is its banner's, which the document's strip writes as the banner appears (#709): the
+    model writes no copy of it, so the log never says it twice.
 
     **Test steps:**
 
     * attach a sink for a locked document's path
     * build the model over it
-    * verify each lock reason's own message was recorded as a warning
+    * verify it is locked, and wrote no warning
     """
     sink = scoped_sink(LOGGED_PATH)
 
@@ -4167,22 +4194,20 @@ def test_a_lock_is_logged_as_a_warning_in_the_banners_own_words(
     qtbot.wait(10)
 
     assert model.lock_reasons
-    assert sink.messages_at(logging.WARNING) == [reason.message for reason in model.lock_reasons]
+    assert sink.messages_at(logging.WARNING) == []
 
 
-def test_an_upgrade_offer_is_logged_as_an_info(
+def test_an_upgrade_offer_leaves_its_record_to_the_banner(
     mocker: MockerFixture, scoped_sink: Callable[..., RecordingSink], qtbot: QtBot
 ) -> None:
-    """The upgrade offer the banner shows is also an info in that resource's log (#200).
-
-    An info, not a warning, for the same reason it is one in the banner: nothing is wrong, there is
-    simply something better available.
+    """The upgrade offer's record is its banner's, which the document's strip writes as the banner appears (#709): the
+    model writes no copy of it.
 
     **Test steps:**
 
     * mock a file stamped at an older format version, and attach a sink for its path
     * load it and wrap it in a model
-    * verify the offer was recorded, and as an info rather than a warning
+    * verify the offer stands, and the model wrote neither an info nor a warning
     """
     mocker.patch.object(Path, "read_text", return_value=json.dumps({FORMAT_VERSION_KEY: 1, "type": "Tutorial"}))
     sink = scoped_sink(LOGGED_PATH)
@@ -4191,7 +4216,7 @@ def test_an_upgrade_offer_is_logged_as_an_info(
     qtbot.wait(10)
 
     assert model.upgradable
-    assert any("upgrades it" in message for message in sink.messages_at(logging.INFO))
+    assert sink.messages_at(logging.INFO) == []
     assert sink.messages_at(logging.WARNING) == []
 
 
@@ -4221,17 +4246,17 @@ def test_a_clean_current_document_reports_nothing_about_its_state(
     assert sink.messages_at(logging.INFO) == []
 
 
-def test_a_failed_rename_is_logged_as_an_error(scoped_sink: Callable[..., RecordingSink], qtbot: QtBot) -> None:
-    """A failed rename is an error in the log, in the words the banner shows (#200).
-
-    The third banner source, and the only one whose record is written where it happens rather than at a
-    state transition -- a failure is not a state to be recomputed.
+def test_a_failed_rename_leaves_its_record_to_the_banner(
+    scoped_sink: Callable[..., RecordingSink], qtbot: QtBot
+) -> None:
+    """A failed rename's record is its banner's, which the document's strip writes as the banner appears (#709): the
+    model only says it on ``rename_error``.
 
     **Test steps:**
 
     * attach a sink over everything, since a path-less document's records are unscoped
     * attempt to rename a document that has no location yet
-    * verify the failure was recorded as an error, saying the same thing as ``rename_error``
+    * verify ``rename_error`` says why, and the model wrote no error
     """
     model = RehuDocumentModel.create_new()
     sink = scoped_sink()
@@ -4240,7 +4265,27 @@ def test_a_failed_rename_is_logged_as_an_error(scoped_sink: Callable[..., Record
     qtbot.wait(10)
 
     assert model.rename_error
-    assert model.rename_error in sink.messages_at(logging.ERROR)
+    assert sink.messages_at(logging.ERROR) == []
+
+
+def test_dismissing_a_rename_error_clears_it_and_its_held_record(qtbot: QtBot) -> None:
+    """The banner's ``[x]`` on a failed rename forgets the failure and the record it offered to find holders of (#709).
+
+    **Test steps:**
+
+    * set a rename failure and the record it holds
+    * dismiss it
+    * verify both are cleared
+    """
+    del qtbot
+    model = RehuDocumentModel.create_new()
+    model.rename_held = Path("held.rehu")
+    model.rename_error = "Could not rename it."
+
+    model.dismiss_rename_error()
+
+    assert model.rename_error == ""
+    assert model.rename_held is None
 
 
 # endregion

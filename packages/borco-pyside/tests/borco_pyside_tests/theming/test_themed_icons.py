@@ -15,7 +15,7 @@ SVG: bytes = (
     b'<rect width="10" height="10" style="fill:rgb(0,0,0)"/></svg>'
 )
 
-STAR_GLYPH = ""
+STAR_GLYPH = "\ue46a"
 """Phosphor's "star" glyph -- a real, solid icon shape guaranteed present in the loaded test font."""
 
 

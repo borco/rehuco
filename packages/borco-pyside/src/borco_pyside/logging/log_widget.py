@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from typing import Final
 
 import cbor2
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QItemSelectionModel, Signal
 from PySide6.QtGui import QAction, QColor
-from PySide6.QtWidgets import QSizePolicy, QToolBar, QWidget
+from PySide6.QtWidgets import QAbstractItemView, QSizePolicy, QToolBar, QWidget
 
-from ..theming import ActionIconThemeHandler
+from ..theming import ActionIconThemeHandler, Glyph
 from .log_bridge import DEFAULT_LOG_LIMIT, LogBridge
 from .log_entry import LogEntry
 from .log_filter_model import LogFilterModel
@@ -79,6 +79,8 @@ class LogWidget(QWidget):
     :param band_colors: the level column's tint per band
         (:class:`~.log_level_delegate.LogLevelDelegate`).
     :param limit: how many entries this surface keeps, or ``None`` for all of them; see :attr:`limit`.
+    :param pin_glyph: what a pinned row is marked with
+        (:attr:`~.log_level_delegate.LogLevelDelegate.pin_glyph`); omitted draws a fallback glyph.
     """
 
     link_activated = Signal(object)
@@ -91,6 +93,7 @@ class LogWidget(QWidget):
         icons: LogWidgetIcons | None = None,
         band_colors: Mapping[LogLevelBand, QColor] | None = None,
         limit: int | None = DEFAULT_LOG_LIMIT,
+        pin_glyph: Glyph | None = None,
     ) -> None:
         super().__init__(parent)
         self.__model: Final = LogModel(self, limit=limit)
@@ -108,7 +111,7 @@ class LogWidget(QWidget):
         }
 
         self.__setup_toolbar(icons or LogWidgetIcons())
-        self.__setup_view(band_colors)
+        self.__setup_view(band_colors, pin_glyph)
         self.__setup_controls()
 
     # region construction
@@ -150,15 +153,17 @@ class LogWidget(QWidget):
             if icon:
                 ActionIconThemeHandler(action, icon)
 
-    def __setup_view(self, band_colors: Mapping[LogLevelBand, QColor] | None) -> None:
-        """Point the view at the filtered model and hand it its tints.
+    def __setup_view(self, band_colors: Mapping[LogLevelBand, QColor] | None, pin_glyph: Glyph | None) -> None:
+        """Point the view at the filtered model and hand it its tints and its pin mark.
 
         :param band_colors: the tint per band, or ``None`` to leave every band plain.
+        :param pin_glyph: the pinned rows' mark, or ``None`` for the fallback glyph.
         """
         view = self.__ui.log_view
         view.setModel(self.__proxy)
         if band_colors is not None:
             view.band_colors = band_colors
+        view.pin_glyph = pin_glyph
         view.follow_tail = self.__ui.follow_tail_action.isChecked()
 
     def __setup_controls(self) -> None:
@@ -169,7 +174,7 @@ class LogWidget(QWidget):
         claiming to follow while the view does not is worse than no button.
         """
         ui = self.__ui
-        ui.clear_action.triggered.connect(self.clear)
+        ui.clear_action.triggered.connect(self.__on_clear_triggered)
         for band, action in self.__band_actions.items():
             action.toggled.connect(lambda checked, band=band: self.__proxy.set_band_visible(band, checked))
             self.__proxy.set_band_visible(band, action.isChecked())
@@ -207,9 +212,40 @@ class LogWidget(QWidget):
         """
         self.__model.limit = limit
 
-    def clear(self) -> None:
-        """Empty this surface, and only this surface."""
-        self.__model.clear()
+    def clear(self, *, skip_pinned: bool = False) -> None:
+        """Empty this surface, and only this surface.
+
+        :param skip_pinned: keep the pinned records (:meth:`~.log_model.LogModel.pin`); the reader's Clear does, a
+            surface moving on to another subject does not.
+        """
+        self.__model.clear(skip_pinned=skip_pinned)
+
+    def show_pin(self, pin: int) -> bool:
+        """Bring the record carrying ``pin`` into view, selected, and keep it there.
+
+        Every filter is lifted first -- all four bands shown, the search emptied -- so the record is shown whatever the
+        reader had narrowed the view to; and following the tail stops, or the next record would scroll it away.
+
+        :param pin: the pin id (:class:`~borco_core.logging.LogPin`).
+        :returns: whether a record carrying it is here; when not, the filters are still lifted and nothing is selected.
+        """
+        ui = self.__ui
+        for action in self.__band_actions.values():
+            action.setChecked(True)
+        ui.search_edit.clear()
+        ui.follow_tail_action.setChecked(False)
+        view = ui.log_view
+        view.clearSelection()
+        row = self.__model.row_for_pin(pin)
+        if row is None:
+            return False
+        index = self.__proxy.mapFromSource(self.__model.index(row, 0))
+        # through the selection model, not selectRow: that one reads the keyboard modifiers last seen, so a Ctrl still
+        # held (or last pressed) would toggle the row instead of selecting it
+        flags = QItemSelectionModel.SelectionFlag
+        view.selectionModel().setCurrentIndex(index, flags.ClearAndSelect | flags.Rows)
+        view.scrollTo(index, QAbstractItemView.ScrollHint.PositionAtCenter)
+        return True
 
     def handle_log_records(self, entries: Sequence[LogEntry]) -> None:
         """Take a batch of entries -- the `LogRecordSink` contract, forwarded to the model.
@@ -250,6 +286,10 @@ class LogWidget(QWidget):
     # endregion
 
     # region controls
+
+    def __on_clear_triggered(self) -> None:
+        """Empty this surface at the reader's Clear, keeping the records of the notices still on screen."""
+        self.clear(skip_pinned=True)
 
     def __on_follow_tail_toggled(self, checked: bool) -> None:
         """Apply the toolbar toggle to the view.

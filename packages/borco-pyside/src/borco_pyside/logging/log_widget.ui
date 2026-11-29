@@ -49,7 +49,7 @@
     <string>Clear</string>
    </property>
    <property name="toolTip">
-    <string>Clear this log view. Other log views, and what a newly opened one replays, are unaffected.</string>
+    <string>Clear this log view, keeping the pinned records of the notices still on screen. Other log views, and what a newly opened one replays, are unaffected.</string>
    </property>
   </action>
   <action name="show_debugs_action">

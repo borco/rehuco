@@ -46,3 +46,8 @@ class LogEntry:
     """Which parts of :attr:`message` are links, placed in it **once**, when the record arrived, for the same reason
     the message is formatted once: a repaint must not search for them again. Empty for a record with none -- which is
     drawn, wrapped and searched exactly as it always was."""
+
+    pin: int | None = None
+    """The pin id of the notice this record is shown by (:class:`~borco_core.logging.LogPin`), read off the record
+    once, when it arrived; ``None`` for a record no notice shows. A surface keeps a record whose pin it was told to
+    keep (:meth:`~.log_model.LogModel.pin`) through its Clear and its rollover."""

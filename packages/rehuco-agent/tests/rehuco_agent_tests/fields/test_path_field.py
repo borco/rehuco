@@ -148,12 +148,13 @@ def test_viewer_tracks_the_bound_value(qtbot: QtBot, model: RehuDocumentModel) -
 
 
 def test_a_narrow_line_elides_the_text(qtbot: QtBot, model: RehuDocumentModel) -> None:
-    """Squeezing the line elides the link's text in the middle.
+    """Squeezing the line elides the link's text in the middle, and the full path never becomes the tooltip: a long
+    one would cover half the screen (#709).
 
     **Test steps:**
 
     * seed a long location, build the viewer and show it at a narrow width
-    * verify the tooltip, shown only while the text is elided, starts with the full path
+    * verify the text is elided, and the tooltip is the reveal hint alone
     """
     model.location = "C:/" + "/".join(["a_long_folder_name"] * 8)
     field = PathField("location")
@@ -162,7 +163,8 @@ def test_a_narrow_line_elides_the_text(qtbot: QtBot, model: RehuDocumentModel) -
     viewer.resize(200, viewer.sizeHint().height())
     viewer.show()
 
-    assert viewer.toolTip().startswith(str(Path(model.location)))
+    assert "…" in viewer.text()
+    assert viewer.toolTip() == REVEAL_HINT
 
 
 # endregion

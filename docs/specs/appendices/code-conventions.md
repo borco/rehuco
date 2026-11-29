@@ -219,7 +219,9 @@ Facts about Qt and PySide that cost time to find, beyond the thread rules above.
 - **Layout and sizing**: a `QSplitter` takes its maximum from its children; `heightForWidth` is expanded to the minimum
   (release it before measuring) and is -1 with no text; a framed `QLabel` indents unless `indent` is 0; PySide has no
   `QWIDGETSIZE_MAX`. A hidden widget's grid row drops its spacing, a visible empty wrapper keeps it; a field on two
-  viewer tabs returns a row per tab from `make_viewer_rows` (#620).
+  viewer tabs returns a row per tab from `make_viewer_rows` (#620). A widget shown or hidden from inside a sibling's
+  `resizeEvent`, during the parent layout's own pass, asks for a relayout Qt drops, and the parent keeps the old
+  height: queue the change (`MessageBanner`'s *more lines* line, #709).
 - **Views and editors**: a second view over listed rows gets no reset; two `ScintillaEdit`s share a document by
   `setDocPointer` (#575). A combo item grayed by `ForegroundRole` stays pickable (#618). `ItemListEditor` takes a
   `delegate=`, since a column delegate set later misses its `closeEditor`; a class promoted in a `.ui` needs its own
@@ -228,7 +230,8 @@ Facts about Qt and PySide that cost time to find, beyond the thread rules above.
   instead (4ad99fa, #630); one Qt replaces (`QColumnView`'s preview column) is looked up each time (#570). Focus given
   to an off-screen widget crashed Qt once its document closed (#631). A child of a background tab is not hidden, only
   not visible, so "on screen" is `isVisible()`.
-- **Painting**: `ElidedLabel` re-sets its tooltip on every resize, so pass `tooltip=` (#639). A `QLabel` pixmap does
+- **Painting**: `ElidedLabel` re-sets its tooltip on every resize, so pass `tooltip=` (#639); it never makes the full
+  text a tooltip, which for a long value covers half the screen (#709). A `QLabel` pixmap does
   not follow the palette: build it from `recolored_svg_icon`, and redraw on `PaletteChange` and `EnabledChange`
   (#649).
 - **`QTextLayout`** (#700): a `QTextLine` is a view of its layout, so a line taken from a temporary one

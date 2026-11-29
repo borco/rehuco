@@ -39,9 +39,11 @@ from .item_list_editor import ItemListEditor
 from .item_protocols import ItemEditor, ItemOrderingEditor, ItemViewer
 from .key_sequence_recorder import KeySequenceRecorder
 from .layout_helpers import equal_height_column, equal_width_row
+from .line_capped_label import LineCappedLabel
 from .line_edit_clear_action import LineEditClearActionFilter
 from .line_edit_helpers import resync_line_edit, write_through_or_none
 from .message_banner import (
+    DEFAULT_MAX_LINES,
     MessageBanner,
     MessageBannerRow,
     MessageBannerSeverity,
@@ -61,6 +63,7 @@ from .wrapping_label import WrappingLabel
 
 __all__ = [
     "CARD_LIST_COMMANDS",
+    "DEFAULT_MAX_LINES",
     "LIST_EDITOR_COMMANDS",
     "ActionButtonColumn",
     "BandTreeView",
@@ -91,6 +94,7 @@ __all__ = [
     "ItemOrderingEditor",
     "ItemViewer",
     "KeySequenceRecorder",
+    "LineCappedLabel",
     "LineEditClearActionFilter",
     "MessageBanner",
     "MessageBannerRow",

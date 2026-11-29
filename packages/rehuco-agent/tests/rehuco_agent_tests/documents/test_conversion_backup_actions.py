@@ -528,3 +528,91 @@ def test_a_declined_bin_refusal_logs_instead_of_reporting_a_failure(
 
 
 # endregion
+
+
+# region dismissing the notice (#709)
+
+
+def test_a_dismissed_notice_stays_away_while_the_backups_stay_the_same(
+    qtbot: QtBot, actions: ConversionBackupActions
+) -> None:
+    """The banner's ``[x]`` takes the notice down, and a re-read finding the same backups leaves it down; the backups
+    themselves are untouched.
+
+    **Test steps:**
+
+    * dismiss the notice, waiting for ``changed``
+    * re-read the inventory
+    * verify the notice is empty and the backups are still retained
+    """
+    with qtbot.waitSignal(actions.changed, timeout=1000):
+        actions.dismiss_notice()
+
+    actions.refresh()
+
+    assert actions.notice == ""
+    assert actions.retained
+
+
+def test_a_dismissed_notice_comes_back_once_the_backups_change(
+    actions: ConversionBackupActions, inventory: Any
+) -> None:
+    """Backups that changed since the notice was dismissed are news the reader has not seen, so it shows again.
+
+    **Test steps:**
+
+    * dismiss the notice
+    * report one more backup, and re-read the inventory
+    * verify the notice is back, counting the new number
+    """
+    actions.dismiss_notice()
+    inventory.return_value = make_backups(files=4)
+
+    actions.refresh()
+
+    assert "5 files" in actions.notice
+
+
+def test_a_dismissal_is_one_records_and_another_reading_the_same_still_shows(
+    actions: ConversionBackupActions, model: RehuDocumentModel
+) -> None:
+    """A dismissed notice is that record's: another record whose backups sum up the same -- a preview moving on --
+    still shows its own, and so does the first once it is back, the dismissal having been let go.
+
+    **Test steps:**
+
+    * dismiss the notice, then move the document to another path holding the same backups and re-read
+    * verify the notice shows
+    * move back and re-read, and verify it shows there too
+    """
+    first = model.path
+    actions.dismiss_notice()
+
+    model.path = DIRECTORY.with_name("other") / "info.rehu"
+    actions.refresh()
+    assert "4 files" in actions.notice
+
+    model.path = first
+    actions.refresh()
+    assert "4 files" in actions.notice
+
+
+def test_dismissing_with_no_notice_changes_nothing(
+    qtbot: QtBot, model: RehuDocumentModel, mocker: MockerFixture, delete_at_teardown: DeleteAtTeardown
+) -> None:
+    """A resource with no backups has no notice to dismiss, and says nothing changed.
+
+    **Test steps:**
+
+    * build the actions over a resource holding no backups
+    * dismiss, watching ``changed``
+    * verify it did not fire
+    """
+    mocker.patch(f"{ACTIONS_MODULE}.conversion_backups", return_value=make_backups(files=0))
+    actions = delete_at_teardown(ConversionBackupActions(model))
+
+    with qtbot.assertNotEmitted(actions.changed):
+        actions.dismiss_notice()
+
+
+# endregion

@@ -3,7 +3,6 @@
 from pathlib import Path
 
 from borco_pyside.widgets import MessageBanner
-from PySide6.QtWidgets import QLabel
 from pytest import mark, raises
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.document_sub_docks import CHANGED_ON_DISK_MESSAGE, CONFLICT_MESSAGE
@@ -24,7 +23,7 @@ def banner_rows(widget: DocumentWidget) -> list[str]:
     """
     banner = widget.findChild(MessageBanner)
     assert isinstance(banner, MessageBanner)
-    return [label.text() for label in banner.findChildren(QLabel)]
+    return [row.text for row in banner.rows]
 
 
 def refused(qtbot: QtBot, tmp_path: Path) -> tuple[DocumentWidget, RehuDocumentModel]:

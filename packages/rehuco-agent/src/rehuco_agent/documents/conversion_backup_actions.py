@@ -17,6 +17,7 @@ to the toolbar is the one action that sentence is about.
 """
 
 import logging
+from pathlib import Path
 from typing import Final
 
 import humanize
@@ -104,6 +105,9 @@ class ConversionBackupActions(QObject):
         self.__model: Final = model
         self.__parent: Final = parent
         self.__backups: ConversionBackups | None = None
+        self.__dismissed: tuple[Path | None, str] = (None, "")
+        """The record whose notice the reader dismissed, and the notice as it read (#709): not shown again while that
+        record's backups stay as they are."""
 
         self.__discard_action: Final = QAction(DISCARD_LABEL, self)
         self.__discard_action.setToolTip(DISCARD_TOOLTIP)
@@ -137,7 +141,25 @@ class ConversionBackupActions(QObject):
         none.
 
         Names the size, because the reason to act on retained backups at all is usually that they
-        occupy space.
+        occupy space. Empty too once the reader dismissed it (:meth:`dismiss_notice`), until the backups change.
+        """
+        notice = self.__current_notice()
+        return "" if (self.__model.path, notice) == self.__dismissed else notice
+
+    def dismiss_notice(self) -> None:
+        """Stop showing the notice at the reader's word: its banner's ``[x]`` (#709). It comes back once the backups
+        it describes change -- another is kept, or some are discarded -- since that is news the reader has not seen.
+        The backups themselves are left as they are."""
+        notice = self.notice
+        if not notice:
+            return
+        self.__dismissed = (self.__model.path, notice)
+        self.changed.emit()
+
+    def __current_notice(self) -> str:
+        """What the notice says about this record's backups now, dismissed or not.
+
+        :returns: the sentence, or an empty string when there are no backups.
         """
         backups = self.__retained_backups()
         if backups is None:
@@ -160,6 +182,10 @@ class ConversionBackupActions(QObject):
             return
         path = self.__model.path if not self.__model.pending else None
         self.__backups = conversion_backups(path) if path is not None else None
+        # a dismissal holds only while what it dismissed still reads the same: once the backups changed, or another
+        # record is shown, it is let go, so the notice coming back to the same words later is news again
+        if self.__dismissed != (self.__model.path, self.__current_notice()):
+            self.__dismissed = (None, "")
         self.__discard_action.setVisible(self.retained)
         self.changed.emit()
 

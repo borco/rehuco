@@ -5,16 +5,19 @@ Kept apart from `test_scrape_actions.py`, whose fakes and fixtures it imports, s
 cap; its autouse fixture is imported by name so it runs here too.
 """
 
+import logging
 from pathlib import Path
 from typing import Final, cast
 
-from borco_pyside.widgets import MessageBannerRow, MessageBannerSeverity
+from borco_pyside.widgets import MessageBannerSeverity
+from pytest import LogCaptureFixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents import scrape_actions
 from rehuco_agent.documents.image_downloads import ImageDownloads
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.documents.scrape_actions import ScrapeActions
+from rehuco_agent.logged_banner import Notice
 from rehuco_agent.scraping.results import Page
 from rehuco_agent.scraping.scrape_job import MAX_REFETCHES
 from rehuco_agent.scraping.sites.artstation import ArtStation
@@ -107,7 +110,7 @@ def test_cancel_stops_a_waiting_chain(qtbot: QtBot, image_downloads: ImageDownlo
     doc_actions.submit(drop())
     qtbot.waitUntil(lambda: countdown_row(doc_actions) is not None, timeout=WAIT_TIMEOUT_MS)
 
-    action = cast(MessageBannerRow, countdown_row(doc_actions)).action
+    action = cast(Notice, countdown_row(doc_actions)).action
     assert action is not None
     action.trigger()
     qtbot.waitUntil(lambda: not doc_actions.notice, timeout=WAIT_TIMEOUT_MS)
@@ -194,16 +197,16 @@ def test_each_refetch_is_scheduled_by_its_own_number(
 
 
 def test_the_countdown_row_ticks(qtbot: QtBot, image_downloads: ImageDownloads) -> None:
-    """A waiting re-fetch's row is a WARNING naming the reason, the URL, the seconds left and the
-    attempt, re-said each second as the clock runs down (#368).
+    """A waiting re-fetch's row is a WARNING naming the reason, the URL and the attempt, with the seconds left as
+    its live part, re-said each second as the clock runs down (#368, #709).
 
     **Test steps:**
 
     * answer 503 then 200, with a 60 s wait on a hand-set clock
     * submit a drop and wait until the countdown row shows
-    * verify the row is a WARNING whose text names the reason, the URL, 60 s and attempt 2
+    * verify the row is a WARNING whose text names the reason, the URL and attempt 2, and whose live part says 60 s
     * advance the clock by 2.5 s and wait for the actions to report a change
-    * verify the row's text now says 58 s, still attempt 2
+    * verify the row's live part now says 58 s
     * detach the actions
     """
     doc_model = model()
@@ -211,15 +214,81 @@ def test_the_countdown_row_ticks(qtbot: QtBot, image_downloads: ImageDownloads) 
     doc_actions = refetching_actions(doc_model, SequenceFetcher(503, 200), image_downloads, delay=60.0, clock=clock)
     doc_actions.submit(drop())
     qtbot.waitUntil(lambda: countdown_row(doc_actions) is not None, timeout=WAIT_TIMEOUT_MS)
-    row = cast(MessageBannerRow, countdown_row(doc_actions))
+    row = cast(Notice, countdown_row(doc_actions))
     assert row.severity == MessageBannerSeverity.WARNING
-    assert row.text == f"Example answered 503 — trying {URL} in 60 s (attempt 2 of {MAX_REFETCHES + 1})"
+    assert row.text == f"Example answered 503 — trying {URL} (attempt 2 of {MAX_REFETCHES + 1})"
+    assert row.live == "in 60 s"
 
     clock.now += 2.5
     with qtbot.waitSignal(doc_actions.changed, timeout=WAIT_TIMEOUT_MS):
         pass
 
-    assert f"in 58 s (attempt 2 of {MAX_REFETCHES + 1})" in cast(MessageBannerRow, countdown_row(doc_actions)).text
+    assert cast(Notice, countdown_row(doc_actions)).live == "in 58 s"
+    doc_actions.detach()
+
+
+def test_the_countdown_text_holds_still_while_its_live_part_ticks(
+    qtbot: QtBot, image_downloads: ImageDownloads
+) -> None:
+    """Only a waiting re-fetch's live part changes from one tick to the next; its text -- the banner's record -- stays
+    the same, so the strip writes it once per attempt rather than once a second (#709).
+
+    **Test steps:**
+
+    * answer 503 then 200, with a 60 s wait on a hand-set clock
+    * submit a drop and wait until the countdown row shows, keeping its text and live part
+    * advance the clock by 1 s and wait for the actions to report a change
+    * verify the row's text is the same, and its live part is not
+    * detach the actions
+    """
+    doc_model = model()
+    clock = FakeClock()
+    doc_actions = refetching_actions(doc_model, SequenceFetcher(503, 200), image_downloads, delay=60.0, clock=clock)
+    doc_actions.submit(drop())
+    qtbot.waitUntil(lambda: countdown_row(doc_actions) is not None, timeout=WAIT_TIMEOUT_MS)
+    before = cast(Notice, countdown_row(doc_actions))
+
+    clock.now += 1.0
+    with qtbot.waitSignal(doc_actions.changed, timeout=WAIT_TIMEOUT_MS):
+        pass
+    after = cast(Notice, countdown_row(doc_actions))
+
+    assert after.text == before.text
+    assert after.live != before.live
+    doc_actions.detach()
+
+
+def test_a_refetch_in_flight_says_which_attempt_it_is(
+    qtbot: QtBot, image_downloads: ImageDownloads, caplog: LogCaptureFixture
+) -> None:
+    """A later attempt in flight shows the whole URL and its number, and the actions write no line of their own for
+    an attempt starting: the banner's strip writes that sentence as the banner's record (#709).
+
+    **Test steps:**
+
+    * answer 503 then 200, through an executor that holds each job; submit a drop and wait until it holds one
+    * verify the banner names the whole URL
+    * run the held job, and wait until the executor holds the second attempt's
+    * verify the banner names the URL and attempt 2
+    * verify the actions logged nothing starting with *Scraping*
+    * detach the actions
+    """
+    caplog.set_level(logging.INFO, logger=scrape_actions.__name__)
+    doc_model = model()
+    executor = HoldingExecutor()
+    doc_actions = refetching_actions(doc_model, SequenceFetcher(503, 200), image_downloads, executor=executor)
+    doc_actions.submit(drop())
+    qtbot.waitUntil(lambda: bool(executor.jobs), timeout=WAIT_TIMEOUT_MS)
+    first = [notice.text for notice in doc_actions.notice]
+
+    executor.run_next()
+    qtbot.waitUntil(lambda: bool(executor.jobs), timeout=WAIT_TIMEOUT_MS)
+
+    assert first == [f"Scraping {URL}…"]
+    assert [(notice.severity, notice.text) for notice in doc_actions.notice] == [
+        (MessageBannerSeverity.INFO, f"Scraping {URL} (attempt 2 of {MAX_REFETCHES + 1})…")
+    ]
+    assert not [record for record in caplog.records if record.getMessage().startswith("Scraping")]
     doc_actions.detach()
 
 
@@ -311,7 +380,7 @@ def test_a_cancel_arriving_after_its_drop_ended_is_ignored(qtbot: QtBot, image_d
     doc_actions = refetching_actions(doc_model, SequenceFetcher(503, 200), image_downloads, delay=60.0)
     doc_actions.submit(drop())
     qtbot.waitUntil(lambda: countdown_row(doc_actions) is not None, timeout=WAIT_TIMEOUT_MS)
-    action = cast(MessageBannerRow, countdown_row(doc_actions)).action
+    action = cast(Notice, countdown_row(doc_actions)).action
     assert action is not None
 
     action.trigger()

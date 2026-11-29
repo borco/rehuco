@@ -16,11 +16,12 @@ from pathlib import Path
 from typing import Final, cast
 
 from borco_core.logging import LogScope
-from borco_pyside.widgets import MessageBannerRow, MessageBannerSeverity
+from borco_pyside.widgets import MessageBannerSeverity
 from PySide6.QtCore import QObject, Signal
 
 from ..fields.image_organizer import ImageOrganizer
-from ..scraping.image_download_job import ImageDownloadJob
+from ..logged_banner import Notice
+from ..scraping.image_download_job import DOWNLOAD_FAILURE, ImageDownloadJob
 from ..scraping.image_pipeline import AcquiredImage, ImageBytes, NotAnImageError, acquire
 from ..scraping.protocols import PageFetcher
 from ..scraping.registry import ScraperRegistry, shared_scraper_registry
@@ -42,8 +43,8 @@ READ_FAILURE: Final = "Could not acquire a dropped image: {error}"
 LOCAL_WRITE_FAILURE: Final = "Could not write a dropped image to disk: {error}"
 DOWNLOAD_WRITE_FAILURE: Final = "Could not write a downloaded image to disk: {error}"
 """What an acquisition that fails on this side of the network says -- a dropped file that would not
-read, or bytes in hand that would not write. The same sentence goes to the document's log and to its
-banner, so a row on the banner can be found again in the log, traceback and all."""
+read, or bytes in hand that would not write. The banner says it, and its strip writes the same sentence to the
+document's log as the banner's record (#709)."""
 
 
 class ImageDownloads(QObject):  # pylint: disable=too-many-instance-attributes
@@ -64,11 +65,11 @@ class ImageDownloads(QObject):  # pylint: disable=too-many-instance-attributes
     re-fetch a resource's screenshots from their source page -- a redesign, a broken link fixed, a
     higher-resolution asset -- without touching anything else the ``.rehu`` carries.
 
-    **Every failure is a warning row on the banner**, not only a line in the log: a download that failed,
-    a page no scraper reads, a dropped file that would not read, a write that was refused or failed.
+    **Every failure is a warning banner**, written to the log as the banner's record by its strip: a download that
+    failed, a page no scraper reads, a dropped file that would not read, a write that was refused or failed.
     Failures are kept per **batch** -- everything one gesture set off: a drop's files, a page's images, a
     scrape's images -- so a batch that fails several ways shows each way once, and the next batch
-    replaces them (:meth:`__begin_batch`).
+    replaces them (:meth:`__begin_batch`); the reader may send one away sooner (:meth:`dismiss_failure`).
 
     :param model: the document these downloads are about.
     :param image_organizer: what writes an acquired image's bytes to disk; ``None`` (a document with no
@@ -138,26 +139,47 @@ class ImageDownloads(QObject):  # pylint: disable=too-many-instance-attributes
     # region What the document shows
 
     @property
-    def notice(self) -> list[MessageBannerRow]:
-        """The document's inline strip rows for a download or a page scrape in flight, then -- once
-        nothing is running -- one warning row per distinct failure of the last batch.
+    def notice(self) -> list[Notice]:
+        """The document's inline strip banners for a download or a page scrape in flight, then -- once
+        nothing is running -- one dismissible warning per distinct failure of the last batch.
 
         Only what was asked from where the document is now: a preview moving on to another record (#381) leaves
         the last one's downloads to land and be discarded, and says nothing about them."""
         path = self.__model.path
-        rows: list[MessageBannerRow] = []
+        notices: list[Notice] = []
         pages = path in self.__pending_pages.values()
         downloads = path in self.__pending.values()
         if pages:
-            rows.append(MessageBannerRow(MessageBannerSeverity.INFO, BUSY_PAGE_MESSAGE))
+            notices.append(Notice(MessageBannerSeverity.INFO, BUSY_PAGE_MESSAGE))
         if downloads:
-            rows.append(MessageBannerRow(MessageBannerSeverity.INFO, BUSY_MESSAGE))
+            notices.append(Notice(MessageBannerSeverity.INFO, BUSY_MESSAGE))
         if not downloads and not pages:
             # distinct, in the order they happened: a page whose every image hit the same full set
             # says so once, not once per image
             failures = dict.fromkeys(failure for submitted, failure in self.__failures if submitted == path)
-            rows.extend(MessageBannerRow(MessageBannerSeverity.WARNING, failure) for failure in failures)
-        return rows
+            notices.extend(
+                Notice(
+                    MessageBannerSeverity.WARNING,
+                    failure,
+                    dismiss=lambda failure=failure: self.dismiss_failure(failure),
+                )
+                for failure in failures
+            )
+        return notices
+
+    def dismiss_failure(self, failure: str) -> None:
+        """Forget one of the last batch's failures at the reader's word: its banner's ``[x]`` (#709). Its record
+        stays in the log, unpinned.
+
+        :param failure: the failure's sentence, as its banner says it.
+        """
+        path = self.__model.path
+        kept = [entry for entry in self.__failures if entry != (path, failure)]
+        if len(kept) == len(self.__failures):
+            return
+        self.__failures.clear()
+        self.__failures.extend(kept)
+        self.changed.emit()
 
     def detach(self) -> None:
         """Stop reacting to this document's own downloads, for a document that is being closed.
@@ -257,16 +279,16 @@ class ImageDownloads(QObject):  # pylint: disable=too-many-instance-attributes
             self.__failures.clear()
 
     def __fail(self, message: str, *, with_traceback: bool = False) -> None:
-        """Log ``message`` and keep it for the banner (:attr:`notice`).
+        """Keep ``message`` for the banner (:attr:`notice`), whose strip writes it to the log as the banner's record
+        (#709).
 
-        :param message: what failed -- the same sentence in the log and on the banner.
-        :param with_traceback: log the exception being handled along with it: an unexpected ``OSError``
-            from a write, rather than a refusal the message already explains in full.
+        :param message: what failed -- the same sentence on the banner and in its record.
+        :param with_traceback: also write the exception being handled, at debug level: an unexpected ``OSError``
+            from a write, rather than a refusal the message already explains in full -- the warning itself is the
+            banner's record, so this one only adds where it came from.
         """
         if with_traceback:
-            LOG.exception("%s", message)
-        else:
-            LOG.warning("%s", message)
+            LOG.debug("%s", message, exc_info=True)
         # every caller has just checked the document is where the work was asked from
         self.__failures.append((cast(Path, self.__model.path), message))
 
@@ -330,19 +352,28 @@ class ImageDownloads(QObject):  # pylint: disable=too-many-instance-attributes
         self.acquired.emit()
 
     def __on_failed(self, job: ImageDownloadJob, error: object) -> None:
-        """Record a download's failure for the banner, on the GUI thread.
-
-        Not logged here: `~rehuco_agent.scraping.image_download_job.ImageDownloadJob.run` already logged
-        it, on the worker, under the scope the download was submitted in.
+        """Record a download's failure for the banner, on the GUI thread, in
+        :data:`~rehuco_agent.scraping.image_download_job.DOWNLOAD_FAILURE`'s words -- which the banner's strip writes
+        to the log as its record (#709), or this does, under the scope it was asked in, when no banner will show it.
 
         :param job: the job that just failed, dropped from :attr:`__pending` either way.
         :param error: the exception `~rehuco_agent.scraping.image_download_job.ImageDownloadJob.run`
             caught.
         """
         submitted_path = self.__pending.pop(job, None)
+        failure = DOWNLOAD_FAILURE.format(url=job.url, error=error)
         if self.__detached or submitted_path is None:
+            # its document closed meanwhile, so no banner will show it: written here, the one record of it
+            LOG.warning("%s", failure)
             return
-        self.__failures.append((submitted_path, str(error)))
+        if self.__model.path != submitted_path:
+            # nor for a document moved on: written here, about the record it was asked for, and not kept for a banner
+            # that would write it again were the document to come back
+            with LogScope.open(submitted_path):
+                LOG.warning("%s", failure)
+            self.changed.emit()
+            return
+        self.__failures.append((submitted_path, failure))
         self.changed.emit()
 
     def __on_page_result(self, job: ScrapeJob, result: object) -> None:
@@ -380,6 +411,15 @@ class ImageDownloads(QObject):  # pylint: disable=too-many-instance-attributes
         """
         submitted_path = self.__pending_pages.pop(job, None)
         if self.__detached or submitted_path is None:
+            # its document closed meanwhile, so no banner will show it: written here, the one record of it
+            LOG.warning("%s", error)
+            return
+        if self.__model.path != submitted_path:
+            # nor for a document moved on: written here, about the record it was asked for, and not kept for a banner
+            # that would write it again were the document to come back; a banner's own record is its strip's (#709)
+            with LogScope.open(submitted_path):
+                LOG.warning("%s", error)
+            self.changed.emit()
             return
         self.__failures.append((submitted_path, str(error)))
         self.changed.emit()

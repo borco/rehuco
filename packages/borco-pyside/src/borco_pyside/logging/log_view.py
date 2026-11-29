@@ -8,6 +8,7 @@ from PySide6.QtGui import QAction, QColor, QGuiApplication, QKeySequence, QMouse
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QStyleOptionViewItem, QTableView, QWidget
 
 from ..shortcuts import Command, CommandScope, bind_or_apply
+from ..theming import Glyph
 from .log_level_band import LogLevelBand
 from .log_level_delegate import LogLevelDelegate
 from .log_message_delegate import LogMessageDelegate
@@ -90,6 +91,9 @@ class LogView(QTableView):
         # the message delegate reports a wrapped message's real height; without this the view would ask
         # for a uniform one and clip every line but the first
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        # by the pixel, not the row: a record taller than the viewport (#709: 20,000 characters) is otherwise shown
+        # only from where its row starts or ends, and the lines between can never be scrolled to
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
 
         self.setItemDelegateForColumn(LEVEL_COLUMN, self.__level_delegate)
         self.setItemDelegateForColumn(MESSAGE_COLUMN, self.__message_delegate)
@@ -128,6 +132,20 @@ class LogView(QTableView):
         :param band_colors: the new tint per band.
         """
         self.__level_delegate.band_colors = band_colors
+        self.viewport().update()
+
+    @property
+    def pin_glyph(self) -> Glyph | None:
+        """What a pinned row is marked with -- see :attr:`~.log_level_delegate.LogLevelDelegate.pin_glyph`."""
+        return self.__level_delegate.pin_glyph
+
+    @pin_glyph.setter
+    def pin_glyph(self, glyph: Glyph | None) -> None:
+        """Redraw the pinned rows' mark with ``glyph``; the repaint is this class's to do, as for :attr:`band_colors`.
+
+        :param glyph: the mark, or ``None`` for the delegate's fallback.
+        """
+        self.__level_delegate.pin_glyph = glyph
         self.viewport().update()
 
     # region following the tail

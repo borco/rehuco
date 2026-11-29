@@ -232,6 +232,15 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
         """
         return self.__finding_clean
 
+    def dismiss_finding(self) -> None:
+        """Forget the last run's finding at the reader's word: its banner's ``[x]`` (#709). Its record stays in the
+        log, unpinned, and the next run's finding is shown as usual."""
+        if not self.__finding:
+            return
+        self.__finding = ""
+        self.__finding_clean = True
+        self.finding_changed.emit()
+
     def detach(self) -> None:
         """Stop listening, for a document that is being closed.
 

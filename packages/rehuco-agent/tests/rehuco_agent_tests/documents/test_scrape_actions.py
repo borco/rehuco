@@ -6,13 +6,14 @@ from pathlib import Path
 from typing import Final, cast
 from unittest.mock import call
 
-from borco_pyside.widgets import MessageBannerRow, MessageBannerSeverity
+from borco_pyside.widgets import MessageBannerSeverity
 from pytest import fixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.image_downloads import ImageDownloads
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.documents.scrape_actions import ScrapeActions
+from rehuco_agent.logged_banner import Notice
 from rehuco_agent.scraping.protocols import PageFetcher, RefetchRequestedError
 from rehuco_agent.scraping.registry import ScraperRegistry
 from rehuco_agent.scraping.results import Page, ScrapedImage, ScrapeResult
@@ -217,8 +218,12 @@ def refetching_actions(  # pylint: disable=too-many-arguments
     return build_actions(doc_model, registry, executor, fetcher, image_downloads, delay=delay, clock=clock)
 
 
-def countdown_row(doc_actions: ScrapeActions) -> MessageBannerRow | None:
-    """The banner's waiting re-fetch row, if one shows."""
+def countdown_row(doc_actions: ScrapeActions) -> Notice | None:
+    """The banner's waiting re-fetch row, if one shows -- the one notice carrying an action (**Cancel**).
+
+    :param doc_actions: the actions whose notice to read.
+    :returns: the countdown notice, or ``None``.
+    """
     return next((row for row in doc_actions.notice if row.action is not None), None)
 
 
@@ -865,7 +870,7 @@ def test_the_busy_row_appears_while_a_scrape_is_in_flight(image_downloads: Image
     * submit a drop
     * verify there is exactly one banner row
     * verify it is an INFO row
-    * verify its text names the host
+    * verify its text names the whole URL, which is what its record then says too
     """
     doc_model = model()
 
@@ -881,7 +886,7 @@ def test_the_busy_row_appears_while_a_scrape_is_in_flight(image_downloads: Image
 
     assert len(doc_actions.notice) == 1
     assert doc_actions.notice[0].severity == MessageBannerSeverity.INFO
-    assert "example.com" in doc_actions.notice[0].text
+    assert doc_actions.notice[0].text == f"Scraping {URL}…"
 
 
 # endregion

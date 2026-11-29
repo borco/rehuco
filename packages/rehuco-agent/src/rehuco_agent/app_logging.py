@@ -5,6 +5,7 @@ the standard library's for anything importing it absolutely, which the app's ent
 """
 
 import logging
+from collections.abc import Callable
 from functools import lru_cache
 from typing import Final
 
@@ -13,6 +14,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QWidget
 
 from .fields.colors import ERROR_COLOR, INFO_COLOR, WARNING_COLOR
+from .glyphs import LOG_PIN_GLYPH
 from .log_link_relay import LogLinkRelay
 from .settings.logs_settings import shared_logs_settings
 
@@ -98,8 +100,66 @@ def shared_log_link_relay() -> LogLinkRelay:
     return LogLinkRelay()
 
 
+class WindowLog:
+    """The window's own log surface, for a strip of notice banners outside any document to keep its records in and
+    open on a double-click (#709): the player's, the Roots panel's and the window's own.
+
+    Attached by the main window with its log surface, and forgotten when that surface is destroyed; without one -- in
+    a test with no window -- a banner's record is still written, only not pinned anywhere.
+    """
+
+    def __init__(self) -> None:
+        self.__log_widget: LogWidget | None = None
+        self.__reveal: Callable[[], None] | None = None
+        self.__token: object | None = None
+
+    @property
+    def log_widget(self) -> LogWidget | None:
+        """The window's log surface, or ``None`` before the window attached it."""
+        return self.__log_widget
+
+    def attach(self, log_widget: LogWidget, reveal: Callable[[], None]) -> None:
+        """Name the window's log surface and how to bring its dock to the front, until the surface is destroyed.
+
+        :param log_widget: the surface.
+        :param reveal: shows and raises its dock.
+        """
+        self.__log_widget = log_widget
+        self.__reveal = reveal
+        # a token rather than the widget: by `destroyed`, its wrapper can no longer be compared
+        token = object()
+        self.__token = token
+        log_widget.destroyed.connect(lambda: self.__forget(token))
+
+    def __forget(self, token: object) -> None:
+        """Forget the surface that was destroyed, unless another was attached since.
+
+        :param token: the attachment that ended.
+        """
+        if token is self.__token:
+            self.__log_widget = None
+            self.__reveal = None
+
+    def reveal(self) -> None:
+        """Show and raise the window's Log dock, if there is one."""
+        if self.__reveal is not None:
+            self.__reveal()
+
+
+@lru_cache(maxsize=1)
+def shared_window_log() -> WindowLog:
+    """The window's log surface, for the strips outside a document (#709).
+
+    An ``lru_cache`` accessor for the reason :func:`shared_log_bridge` is one: the player is built inside a document,
+    layers with no other reason to know where the window keeps its log.
+
+    :returns: the shared holder.
+    """
+    return WindowLog()
+
+
 def build_log_widget(parent: QWidget | None = None, *, limit: int | None = DEFAULT_LOG_LIMIT) -> LogWidget:
-    """Build a `LogWidget` wearing this app's icons and colors, its link clicks reported to the shared relay.
+    """Build a `LogWidget` wearing this app's icons, colors and pin mark, its link clicks reported to the shared relay.
 
     One place, so the app-wide dock and every resource's dock are recognizably the same surface -- the
     thing that differs between them is which records they are shown, not how they look.
@@ -108,6 +168,8 @@ def build_log_widget(parent: QWidget | None = None, *, limit: int | None = DEFAU
     :param limit: how many records the surface keeps, or ``None`` for all of them.
     :returns: the widget, not yet attached to the bridge.
     """
-    widget = LogWidget(parent, icons=LOG_WIDGET_ICONS, band_colors=LOG_BAND_COLORS, limit=limit)
+    widget = LogWidget(
+        parent, icons=LOG_WIDGET_ICONS, band_colors=LOG_BAND_COLORS, limit=limit, pin_glyph=LOG_PIN_GLYPH
+    )
     widget.link_activated.connect(shared_log_link_relay().activated)
     return widget

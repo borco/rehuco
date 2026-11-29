@@ -27,7 +27,7 @@ from borco_pyside.qtads import (
 )
 from borco_pyside.shortcuts import BindingRole
 from borco_pyside.theming import ActionIconThemeHandler, ThemeManager, ThemeMenu, ThemeModel
-from borco_pyside.widgets import MessageBannerRow, MessageBannerSeverity, ToolBarStretch
+from borco_pyside.widgets import MessageBannerSeverity, ToolBarStretch
 from PySide6.QtCore import QByteArray, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QIcon, QShowEvent
 from PySide6.QtWidgets import (
@@ -60,7 +60,13 @@ from rehuco_core import (
 from rehuco_core.access import Catalog, ChangeFeed, KeyRelocation, Records, ResourceKey
 from rehuco_core.notify import RootNotifiers
 
-from .app_logging import LOG_VIEW_ICON_RESOURCE, build_log_widget, shared_log_bridge, shared_log_link_relay
+from .app_logging import (
+    LOG_VIEW_ICON_RESOURCE,
+    build_log_widget,
+    shared_log_bridge,
+    shared_log_link_relay,
+    shared_window_log,
+)
 from .archives import ARCHIVE_EXTENSIONS
 from .commands import (
     CLOSE_ALL,
@@ -97,6 +103,7 @@ from .documents.save_or_prompt_retry import save_or_prompt_retry
 from .documents.unsaved_changes import UnsavedChanges
 from .fields.type_field import type_label
 from .glyphs import TAB_CLOSE_GLYPH
+from .logged_banner import LoggedBanner, Notice
 from .main_window_ui import Ui_MainWindow
 from .node_host import NodeHost
 from .node_status_indicator import NodeStatusIndicator
@@ -396,6 +403,10 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # the app-wide log surface, built before the docking system that hosts it: the dock is placed in
         # __setup_docking_system, but the widget is this window's for its whole life (#200)
         self.__log_widget: Final = build_log_widget(limit=shared_logs_settings().app_limit)
+        # the log the strips outside a document keep their banners' records in, and open on a double-click
+        # (#709): the window's own strip, the Roots panel's and every player's
+        shared_window_log().attach(self.__log_widget, self.__reveal_log_dock)
+        self.__logged_banner: Final = LoggedBanner.for_window(self.__ui.banner)
 
         # same shape, for the task queue (#202): the engine and its store exist for the window's whole
         # life, restored here -- before the dock that shows them is built -- so the widget's own model
@@ -645,8 +656,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
     def __show_root_overlaps(self) -> None:
         """Say on the window's banner which roots of the open ``.rehuco`` overlap, and which records a scan found
         under two names -- whether or not the Root Catalog dock is showing (#498); nothing once all is clean."""
-        self.__ui.banner.set_rows(
-            [MessageBannerRow(MessageBannerSeverity.WARNING, line) for line in self.__root_catalog.overlaps.messages]
+        self.__logged_banner.show(
+            [Notice(MessageBannerSeverity.WARNING, line) for line in self.__root_catalog.overlaps.messages]
         )
 
     def __on_status_message(self, text: str) -> None:
@@ -1120,6 +1131,11 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         for root_id, folder in mapped.items():
             if not self.__root_catalog.map_root(root_id, folder):
                 QMessageBox.warning(self, "Map Roots", self.__root_catalog.save_error)
+
+    def __reveal_log_dock(self) -> None:
+        """Show the window's Log dock as :meth:`__reveal_rehuco_dock` shows the Root Catalog one, for a double-clicked
+        banner outside a document (#709)."""
+        self.__reveal_dock(self.__log_dock)
 
     def __reveal_catalog_docks(self) -> None:
         """Show both docks of a catalog just opened (#461): the Browsers dock, then the Root Catalog dock, which
