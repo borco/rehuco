@@ -10,7 +10,7 @@ from pytest_mock import MockerFixture
 from rehuco_agent.scraping.cli import scrape_url_to_json, write_scrape_schema
 from rehuco_agent.scraping.protocols import RefetchRequestedError
 from rehuco_agent.scraping.registry import ScraperRegistry
-from rehuco_agent.scraping.results import SCRAPE_RESULT_SCHEMA_TEXT, Page, ScrapeResult
+from rehuco_agent.scraping.results import SCRAPE_RESULT_SCHEMA_TEXT, Page, ScrapedLicenseText, ScrapeResult
 from rehuco_agent.scraping.scrape_job import MAX_REFETCHES
 from requests import RequestException
 
@@ -83,6 +83,28 @@ def test_scrape_url_to_json_prints_to_stdout(mocker: MockerFixture, capsys: pyte
 
     assert scrape_url_to_json(URL, scrapers_folder=None, output=None) == 0
     assert json.loads(capsys.readouterr().out) == {"fields": {"title": "T"}, "description": None, "images": []}
+
+
+def test_scrape_url_to_json_prints_the_license_texts(mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:
+    """A result's license texts are printed with the rest (#703).
+
+    **Test steps:**
+
+    * scrape a URL whose scraper returns a license's text
+    * verify the printed JSON carries the text under its license id
+    """
+    text = ScrapedLicenseText("Standard License", "https://www.fab.com/eula", "The terms.")
+    result = ScrapeResult(fields={"title": "T"}, description=None, images=(), license_terms={"fab-standard": text})
+    _mock_registry(mocker, FakeScraper(result=result))
+    mocker.patch(
+        "rehuco_agent.scraping.http_fetcher.HttpPageFetcher.fetch",
+        return_value=Page(url=URL, final_url=URL, html="<html></html>"),
+    )
+
+    assert scrape_url_to_json(URL, scrapers_folder=None, output=None) == 0
+    assert json.loads(capsys.readouterr().out)["license_terms"] == {
+        "fab-standard": {"title": "Standard License", "url": "https://www.fab.com/eula", "text": "The terms."}
+    }
 
 
 def test_scrape_url_to_json_prints_non_ascii_as_utf8(mocker: MockerFixture, capsys: pytest.CaptureFixture[str]) -> None:

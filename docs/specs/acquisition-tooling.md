@@ -203,7 +203,7 @@ structural, both plain classes:
   ([[acquisition-tooling#library-scan-job]]) reads an item through the same mapping, handing the scraper a
   fetcher over its own lease.
 
-A `ScrapeResult` holds three things. **`fields`** is a plain mapping spelled from `SCRAPED_FIELD_NAMES`
+A `ScrapeResult` holds three things, and optionally a fourth. **`fields`** is a plain mapping spelled from `SCRAPED_FIELD_NAMES`
 ([[field-schema#resource-types]], e.g. `"title"`, `"advertised_duration"`) — the part of the plugin field-name
 vocabulary a web page can actually show, not restricted to any one type's declared set: a scraper returns
 whatever it found, and picking out what fits the document a result is applied to happens where it is applied, not
@@ -220,7 +220,9 @@ are the `(slot, url, referrer)` triples the image pipeline of
 [[acquisition-tooling#drag-drop-aids]] downloads, substituting the real stem in. A scraper decides for itself whether
 any of `images` are also referenced in `description` — ArtStation and Udemy download images without ever mentioning
 them in the description text, while a scraper that embeds several of what it downloads directly into the description
-is equally supported.
+is equally supported. **`license_terms`** (#703), optional, is the text of each license the result's `licenses` name, by
+license id: `title`, `url` or `null`, and `text` as Markdown. A result without it stays valid, since user scripts
+return results too; `--scrape` prints it with the rest and writes no file.
 
 A result is a proposal. A field the scraper could not find is absent, never filled with a guess, and the editor shows
 what arrived beside what was there.
@@ -307,8 +309,10 @@ listing (#702, the license bullet below), which only a persona logged in to Fab 
   Logged out, as any plain HTTP request is, it answers `401`: the owned license needs **Use browser** ticked for Fab
   and a persona logged in to it. Whatever stops the answer being read (a login wall, a refusal, a challenge page, an
   item not acquired, tiers that name no license) leaves the scrape as the listing alone gives it, with one line in
-  the log; it never fails the scrape. The state carries no acquisition time, so `acquired` stays the scan's, and the
-  license texts are not read by a drop.
+  the log; it never fails the scrape. The state carries no acquisition time, so `acquired` stays the scan's.
+  **The license texts** (#703) are read by a drop, one per license the result names, from the path its owned tier
+  gives or else the `url` it states, over plain HTTP as *Refresh License* reads them, and carried in the result's
+  `license_terms`; a text that cannot be read costs that text and a warning, never the scrape.
 - **Never written**: `acquired` (the library's), the measured counts, a size or a count the listing does not
   state, a kind it does not name (`unknown` instead).
 - **A listing that answers 404** (delisted: 102 of 4,250 in the owner's library) fails the drop with *This Fab

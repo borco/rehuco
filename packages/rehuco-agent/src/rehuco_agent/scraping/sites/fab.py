@@ -25,8 +25,11 @@ from requests import HTTPError, RequestException
 
 from ..html_markdown import HtmlMarkdown
 from ..http_fetcher import HttpPageFetcher
+from ..library_site import StoreOfflineError
 from ..protocols import FetchError, LoginRequiredError, PageFetcher, PageGoneError, RefetchRequestedError
-from ..results import Page, ScrapedImage, ScrapeResult
+from ..results import Page, ScrapedImage, ScrapedLicenseText, ScrapeResult
+from .fab_license_texts import FabLicenseTexts, fetch_public_json
+from .fab_site import LICENSES, SITE_URL
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -38,9 +41,6 @@ UID_PATTERN: Final = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4
 
 LISTING_PATH: Final = re.compile(rf"^(?:/[a-z]{{2}}(?:-[A-Za-z]{{2}})?)?/listings/({UID_PATTERN})/?$")
 """A listing page's path, ``/listings/<uid>``, with the locale segment Fab may put before it; the capture is the uid."""
-
-SITE_URL: Final = "https://www.fab.com"
-"""Where Fab is; the origin of every address below."""
 
 LISTING_URL: Final = SITE_URL + "/listings/{uid}"
 """A listing's page: the URL its record's source holds, whatever form the drop took."""
@@ -54,9 +54,6 @@ FORMAT_JSON_URL: Final = SITE_URL + "/i/listings/{uid}/asset-formats/{code}"
 LIBRARY_ASSET_URL: Final = SITE_URL + "/library/assets/{entitlement}"
 """An owned item's page in the account's library, by its entitlement's uid: where a listing that left the store is
 still found (#684)."""
-
-EULA_URL: Final = SITE_URL + "/eula"
-"""Where Fab states the Standard License."""
 
 STATE_URL: Final = SITE_URL + "/i/users/me/listings-states/{uid}"
 """What the account owns of one listing (#702): answers only a session logged in, ``401`` to a plain request."""
@@ -87,19 +84,6 @@ PACK_KIND: Final = "pack"
 
 UNKNOWN_KIND: Final = "unknown"
 """What an item no table here classifies is."""
-
-LICENSES: Final = {
-    ("standard", "personal"): ("fab-standard", EULA_URL),
-    ("standard", "professional"): ("fab-standard", EULA_URL),
-    ("standard", "uefn-reference-only"): ("fab-uefn-reference-only", EULA_URL),
-    ("cc", "cc-by"): ("cc-by-4.0", "https://creativecommons.org/licenses/by/4.0/"),
-    ("legacy", "legacy-uem"): ("fab-ue-only", ""),
-}
-"""Fab's license ``(group, slug)`` to the record's short id and the URL of its terms ([[assets#licenses]]); the
-Marketplace license is limited to Unreal Engine, so it is the ``fab-ue-only`` restriction, with no terms page, and
-the Standard License's *UEFN - Reference only* tier is a restriction too, so it has an id of its own. A pair
-not here, as a listing of several tiers, is left out: the account's state of the listing, or its library, names
-those that are owned (:meth:`Fab.apply_owned_licenses`)."""
 
 OWNED_LICENSE_ORDER: Final = (
     ("standard", "professional"),
@@ -196,7 +180,7 @@ class Fab:
 
         :param url: the listing page dropped.
         :param fetcher: what to fetch with.
-        :returns: the listing's fields, description and images.
+        :returns: the listing's fields, description and images, and the text of each license it names (#703).
         :raises PageGoneError: the listing answers 404.
         :raises FetchError: the listing's JSON is unreadable.
         :raises RefetchRequestedError: Fab refused for the moment.
@@ -204,16 +188,24 @@ class Fab:
         """
         result = self.scrape_listing(url, fetcher)
         uid = str(result.fields["site_id"])
-        tiers = Fab.__owned_tiers(fetcher, uid)
-        if not tiers:
-            return result
         fields = dict(result.fields)
-        Fab.apply_owned_licenses(fields, tiers)
-        if "licenses" not in fields:
-            # tiers that name nothing a license id can be made of: what the listing offered is not taken away
-            Fab.__not_read(uid, "the answer names no license")
-            return result
-        return ScrapeResult(fields=fields, description=result.description, images=result.images)
+        paths: dict[str, str] = {}
+        tiers = Fab.__owned_tiers(fetcher, uid)
+        if tiers:
+            owned = dict(result.fields)
+            paths = Fab.apply_owned_licenses(owned, tiers)
+            if "licenses" in owned:
+                fields = owned
+            else:
+                # tiers that name nothing a license id can be made of: what the listing offered is not taken away
+                paths = {}
+                Fab.__not_read(uid, "the answer names no license")
+        return ScrapeResult(
+            fields=fields,
+            description=result.description,
+            images=result.images,
+            license_terms=Fab.__license_texts(fields.get("licenses"), paths),
+        )
 
     def scrape_listing(self, url: str, fetcher: PageFetcher) -> ScrapeResult:
         """Read a listing from its JSON, and each of its formats from theirs, asking nothing of the account.
@@ -331,6 +323,33 @@ class Fab:
             description=None,
             images=tuple(ScrapedImage(slot, url, page_url) for slot, url in enumerate(urls)),
         )
+
+    @staticmethod
+    def __license_texts(licenses: object, paths: Mapping[str, str]) -> dict[str, ScrapedLicenseText]:
+        """The text of each license a drop's result names (#703), read from where Fab states it.
+
+        Each is read over plain HTTP, no login needed. One that cannot be read costs that text only, never the scrape.
+
+        :param licenses: the result's ``licenses`` entries.
+        :param paths: the path naming each license's text, by id, from the owned tiers; a license not here is read by
+            the ``url`` it states.
+        :returns: the texts, by license id; a license Fab states no text for has none.
+        """
+        reader = FabLicenseTexts(fetch_public_json)
+        texts: dict[str, ScrapedLicenseText] = {}
+        for entry in licenses if isinstance(licenses, list) else []:
+            license_id, license_url = str(entry["license"]), entry.get("url", "")
+            path = paths.get(license_id) or FabLicenseTexts.path_of_url(license_url)
+            if path is None:
+                continue
+            try:
+                terms = reader.read(path)
+            except (StoreOfflineError, FetchError) as error:
+                LOG.warning("The text of the license %s could not be read: %s", license_id, error)
+                continue
+            if terms is not None:
+                texts[license_id] = ScrapedLicenseText(terms.title, terms.url, terms.text)
+        return texts
 
     @staticmethod
     def __rank(tier: OwnedTier) -> int:

@@ -20,6 +20,7 @@ import math
 import random
 import time
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 from typing import Final, cast
 
@@ -27,6 +28,7 @@ from borco_core.logging import LogScope
 from borco_pyside.widgets import MessageBannerSeverity
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
+from rehuco_core import LicenseTerms
 
 from ..logged_banner import Notice
 from ..scraping.protocols import PageFetcher, RefetchRequestedError
@@ -79,6 +81,9 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
     **Images go through `.ImageDownloads`** (#73), the same seam a URL dropped directly on the images
     sub-dock uses: this class only hands over each `~rehuco_agent.scraping.results.ScrapedImage`'s URL,
     referrer and slot, and never touches a file itself.
+
+    **A result's license texts are held, not written** (#703, [[assets#licenses]]): each license the record has no
+    text for takes the one the result carries, a dirty edit like the fields, and the record's Save writes it.
 
     **A re-fetch waits here, visibly** (#368): while one is pending, its banner row counts down to the
     next attempt and carries a **Cancel** action. At most `~.scrape_job.MAX_REFETCHES` are made per drop;
@@ -440,5 +445,23 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
             declared=declared_field_names(model),
             write_field=model.write_declared_field,
         )
+        self.__hold_license_texts(result)
         for image in images:
             self.__image_downloads.submit(image.url, image.referrer, image.slot)
+
+    def __hold_license_texts(self, result: ScrapeResult) -> None:
+        """Hold the text a result read for each license the record has none for (#703, [[assets#licenses]]), as a
+        preset picked in the License dock does: a dirty edit the next Save writes to the ``.rehuterms``.
+
+        A license that already has a text -- saved, or typed and not yet saved -- keeps it: replacing one is *Refresh
+        License*'s, with its confirmation.
+
+        :param result: the applied result.
+        """
+        model = self.__model
+        for license_id, scraped in result.license_terms.items():
+            held = model.license_terms
+            if held is not None and held.get(license_id) is not None:
+                LOG.info("The license %s keeps the text it has.", license_id)
+                continue
+            model.hold_license_text(license_id, LicenseTerms(scraped.title, scraped.url, date.today(), scraped.text))

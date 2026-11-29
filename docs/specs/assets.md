@@ -186,7 +186,9 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   coming after under its own group and slug, with no `url` -- and an id met twice is kept once, its text read from
   the first tier of it. The tiers are the library entry's, never the public listing's, which offers all of them. A
   Fab URL dropped on a record reads them from the account's own state of that listing, when the persona browser is
-  logged in to Fab, by the same rule (#702); the text of each is not read by a drop.
+  logged in to Fab, by the same rule (#702), and **reads the text of each** (#703): a license the record has no text for
+  holds the one read, as a preset picked in the dock does, and the record's next Save writes it; a text the record
+  already has, saved or typed, is kept.
 - **What Fab gives** (#686): each owned item names its license(s) as a `group` (`name`, `slug`, `url`) and a `path`
   (`license/standard/reference-plus-source`, `license/cc/cc-by`, `license/legacy/uem`). **The `path` is the stable
   identifier** and the short id is derived from it; the label is not (*Creative Commons* and *Creative Commons
