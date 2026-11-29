@@ -20,9 +20,10 @@ from ..browser_fetcher import PersonaLease
 from ..library_site import LibraryEntry, ScannedItem
 from ..protocols import FetchError, PageGoneError
 from ..results import InvalidScrapeResultError, ScrapeResult
-from .fab import HOSTS, LIBRARY_ASSET_URL, LISTING_URL, SITE_URL, Fab, OwnedTier
+from .fab import HOSTS, LIBRARY_ASSET_URL, LISTING_URL, Fab, OwnedTier
 from .fab_license_texts import FabLicenseTexts
 from .fab_session_fetcher import FabSessionFetcher
+from .fab_site import SITE_URL
 
 LOG: Final = logging.getLogger(__name__)
 

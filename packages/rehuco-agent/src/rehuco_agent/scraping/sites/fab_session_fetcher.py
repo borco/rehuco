@@ -19,7 +19,8 @@ from selenium.common.exceptions import TimeoutException, WebDriverException
 from ..browser_fetcher import PersonaLease
 from ..library_site import StoreOfflineError, StorePausedError
 from ..results import Page
-from .fab import HOSTS, SITE_URL
+from .fab import HOSTS
+from .fab_site import SITE_URL
 
 LOG: Final = logging.getLogger(__name__)
 

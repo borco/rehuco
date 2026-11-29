@@ -3,7 +3,7 @@
 import importlib.resources
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Final, cast
 
 import fastjsonschema
@@ -68,6 +68,39 @@ class ScrapedImage:
         url = cast(str, mapping["url"])
         referrer = mapping.get("referrer")
         return ScrapedImage(slot=slot, url=url, referrer=referrer if isinstance(referrer, str) else None)
+
+
+@dataclass(frozen=True)
+class ScrapedLicenseText:
+    """The text of one license a scrape read (#703, [[assets#licenses]]), not yet held by a record.
+
+    :param title: what the text is titled (``Standard License``).
+    :param url: where it was read from, or `None` for terms with no address.
+    :param text: the terms, as Markdown.
+    """
+
+    title: str
+    url: str | None
+    text: str
+
+    def to_json(self) -> dict[str, object]:
+        """This text's JSON-shaped mapping ([[acquisition-tooling#scraper-protocols]])."""
+        return {"title": self.title, "url": self.url, "text": self.text}
+
+    @staticmethod
+    def from_mapping(mapping: Mapping[str, object]) -> ScrapedLicenseText:
+        """Build one text from its already-validated JSON-shaped mapping.
+
+        :param mapping: one value of a validated result's ``license_terms``.
+        :returns: the built text.
+        """
+        # schema-guaranteed by the caller (`ScrapeResult.from_mapping` validates before this runs)
+        url = mapping.get("url")
+        return ScrapedLicenseText(
+            title=cast(str, mapping["title"]),
+            url=url if isinstance(url, str) else None,
+            text=cast(str, mapping["text"]),
+        )
 
 
 SCRAPED_FIELD_NAMES: Final = (
@@ -171,24 +204,32 @@ class ScrapeResult:
     :param images: images to download, in the order their slots were assigned. A scraper decides for
         itself whether any of these are also referenced in :attr:`description` -- nothing here requires
         it.
+    :param license_terms: the text of each license the result's ``licenses`` name, by license id, for the ones the
+        scraper could read (#703); a record takes the ones it holds no text for. Optional: a result without it stays
+        valid, since user scripts return results too.
     """
 
     fields: Mapping[str, object]
     description: str | None
     images: tuple[ScrapedImage, ...]
+    license_terms: Mapping[str, ScrapedLicenseText] = field(default_factory=dict)
 
     def to_json(self) -> dict[str, object]:
         """This result's JSON-shaped mapping ([[acquisition-tooling#scraper-protocols]]): what a scraper
         may return directly, what `to_json`/`from_mapping` round-trip, and what
         ``rehuco-agent --scrape`` prints.
 
-        :returns: ``{"fields": {...}, "description": str|None, "images": [{"slot", "url", "referrer"}]}``.
+        :returns: ``{"fields": {...}, "description": str|None, "images": [{"slot", "url", "referrer"}]}``, and
+            ``"license_terms": {id: {"title", "url", "text"}}`` when the result carries any.
         """
-        return {
+        result: dict[str, object] = {
             "fields": dict(self.fields),
             "description": self.description,
             "images": [image.to_json() for image in self.images],
         }
+        if self.license_terms:
+            result["license_terms"] = {key: terms.to_json() for key, terms in self.license_terms.items()}
+        return result
 
     @staticmethod
     def from_mapping(mapping: Mapping[str, object]) -> ScrapeResult:
@@ -213,7 +254,9 @@ class ScrapeResult:
             if isinstance(value, float):
                 fields[name] = int(value)
         description = cast("str | None", mapping.get("description"))
-        return ScrapeResult(fields=fields, description=description, images=images)
+        raw_terms = cast("Mapping[str, Mapping[str, object]]", mapping.get("license_terms", {}))
+        license_terms = {key: ScrapedLicenseText.from_mapping(entry) for key, entry in raw_terms.items()}
+        return ScrapeResult(fields=fields, description=description, images=images, license_terms=license_terms)
 
     @classmethod
     def coerce(cls, result: object) -> ScrapeResult:

@@ -75,6 +75,20 @@
       }
     },
     "description": { "type": ["string", "null"] },
+    "license_terms": {
+      "type": "object",
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["title", "text"],
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string" },
+          "url": { "type": ["string", "null"] },
+          "text": { "type": "string" }
+        }
+      }
+    },
     "images": {
       "type": "array",
       "items": {

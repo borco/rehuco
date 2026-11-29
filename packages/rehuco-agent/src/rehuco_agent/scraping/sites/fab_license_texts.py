@@ -1,9 +1,10 @@
 """The text of a Fab license ([[assets#licenses]], [[acquisition-tooling#library-scan-job]], #684, #688): one reader for
-what the library scan saves with a new record and what *Refresh License* compares a record's saved text with.
+what the library scan saves with a new record, what a dropped listing's result carries (#703) and what *Refresh
+License* compares a record's saved text with.
 
 Fab has two kinds of text: the Standard License, public JSON whose ``body`` is HTML, and Creative Commons BY's plain
-legal code, a page of its own. The Marketplace license has none. **Neither needs the account**, so a refresh reads them
-over plain HTTP; the scan hands in its own way of fetching Fab's JSON, the persona's.
+legal code, a page of its own. The Marketplace license has none. **Neither needs the account**, so a refresh and a
+drop read them over plain HTTP; the scan hands in its own way of fetching Fab's JSON, the persona's.
 
 A text is read with its line endings as LF, whatever the server sent: a saved text is compared with a fresh one, and
 the same terms must not differ for the way a page ends its lines.
@@ -22,7 +23,7 @@ from ..html_markdown import HtmlMarkdown
 from ..http_fetcher import HttpPageFetcher
 from ..library_site import StoreOfflineError
 from ..protocols import FetchError, LoginRequiredError
-from .fab import EULA_URL, LICENSES, SITE_URL
+from .fab_site import EULA_URL, LICENSES, SITE_URL
 
 LOG: Final = logging.getLogger(__name__)
 
