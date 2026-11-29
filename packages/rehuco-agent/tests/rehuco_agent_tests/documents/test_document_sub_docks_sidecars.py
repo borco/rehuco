@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Final
 
 from borco_pyside.widgets import MessageBanner
-from PySide6.QtWidgets import QLabel, QLineEdit
+from PySide6.QtWidgets import QLineEdit
 from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -34,7 +34,7 @@ def banner_rows(widget: DocumentWidget) -> list[str]:
     """
     banner = widget.findChild(MessageBanner)
     assert isinstance(banner, MessageBanner)
-    return [label.text() for label in banner.findChildren(QLabel)]
+    return [row.text for row in banner.rows]
 
 
 def title_editor(widget: DocumentWidget, title: str) -> QLineEdit:

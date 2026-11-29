@@ -5,6 +5,7 @@ from typing import Final, cast
 
 from borco_pyside.core import SimpleProperty
 from borco_pyside.logging import DEFAULT_LOG_LIMIT
+from borco_pyside.widgets import DEFAULT_MAX_LINES
 from PySide6.QtCore import QObject, QSettings
 
 from .persistent_settings import persistent_settings
@@ -14,6 +15,7 @@ APP_LIMIT_KEY: Final = "app_limit"
 RESOURCE_LIMIT_KEY: Final = "resource_limit"
 FILE_SIZE_MB_KEY: Final = "file_size_mb"
 FILE_BACKUPS_KEY: Final = "file_backups"
+BANNER_LINES_KEY: Final = "banner_lines"
 
 MINIMUM_APP_LIMIT: Final = 1
 """The smallest the app-wide limit can be set to -- one record, which is what the models themselves
@@ -46,13 +48,25 @@ DEFAULT_FILE_BACKUPS: Final = 2
 is not a size to shrink to -- turning file logging off entirely isn't offered here, the way an app-wide
 in-app limit can't be either."""
 
+MINIMUM_BANNER_LINES: Final = 1
+"""A banner always shows a line of its text."""
+
+MAXIMUM_BANNER_LINES: Final = 20
+"""A banner never takes the window, whatever the setting says."""
+
+DEFAULT_BANNER_LINES: Final = DEFAULT_MAX_LINES
+"""How many lines of its text a notice banner shows before *... and N more lines* (#709): the rest is read in the
+log, where every banner's record is, a double-click away. Counts text lines only -- the *more lines* line and a live
+countdown come on top."""
+
 BYTES_PER_MB: Final = 1_000_000
 """Decimal MB, matching the units `humanize.naturalsize` reports the file's own usage in."""
 
 
 class LogsSettings(QObject):
     """How many records the app-wide log surface and each resource's own keep
-    ([[appendices.logging#configured-limits]]).
+    ([[appendices.logging#configured-limits]]), the run log file's size, and how many lines a notice banner shows
+    before the rest is read in the log (#709).
 
     A reactive ``QObject``, following `ImageViewerSettings` rather than the plain dataclass most of this
     app's settings use: a limit lowered in the settings dialog has to reach the surfaces **already
@@ -85,6 +99,10 @@ class LogsSettings(QObject):
 
     file_backups = SimpleProperty(DEFAULT_FILE_BACKUPS)
     """How many rotated run log files are kept alongside the live one."""
+
+    banner_lines = SimpleProperty(DEFAULT_BANNER_LINES)
+    """How many lines of its text a notice banner shows (#709). Every strip follows a change, which reaches the
+    banners shown after it: one already on screen keeps the number it was shown with."""
 
     @property
     def effective_resource_limit(self) -> int | None:
@@ -136,6 +154,13 @@ class LogsSettings(QObject):
                 cast(int, settings.value(FILE_BACKUPS_KEY, DEFAULT_FILE_BACKUPS, type=int)),
             ),
         )
+        self.banner_lines = max(
+            MINIMUM_BANNER_LINES,
+            min(
+                MAXIMUM_BANNER_LINES,
+                cast(int, settings.value(BANNER_LINES_KEY, DEFAULT_BANNER_LINES, type=int)),
+            ),
+        )
         settings.endGroup()
 
     def save(self, settings: QSettings) -> None:
@@ -148,6 +173,7 @@ class LogsSettings(QObject):
         settings.setValue(RESOURCE_LIMIT_KEY, self.resource_limit)
         settings.setValue(FILE_SIZE_MB_KEY, self.file_size_mb)
         settings.setValue(FILE_BACKUPS_KEY, self.file_backups)
+        settings.setValue(BANNER_LINES_KEY, self.banner_lines)
         settings.endGroup()
 
 

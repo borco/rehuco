@@ -39,7 +39,8 @@ no range of its own -- drawn at random rather than a fixed beat a rate limiter c
 later re-fetch waits longer (:func:`refetch_delay`)."""
 
 REFETCH_COUNTDOWN_MESSAGE: Final = "{message} — trying {url} in {seconds} s (attempt {attempt} of {attempts})"
-"""What a scrape waiting to re-fetch says, in the document's banner and on the ``--scrape`` CLI's stderr."""
+"""What a scrape waiting to re-fetch says on the ``--scrape`` CLI's stderr; the document's banner says it in two
+parts, the seconds apart (`~rehuco_agent.documents.scrape_actions.REFETCH_WAITING_MESSAGE`, #709)."""
 
 REFETCH_GAVE_UP_MESSAGE: Final = "{message} — gave up after {count} failed fetches"
 """The failure a scrape ends with once all ``MAX_REFETCHES + 1`` of its attempts were refused -- counted
@@ -67,8 +68,9 @@ class ScrapeError(Exception):
     """A scrape could not produce a result -- no scraper matched, the fetch failed, or the scraper's
     own result failed `~.results.SCRAPE_RESULT_SCHEMA`.
 
-    Raised by `ScrapeJob.scrape`, the synchronous half both `ScrapeJob.run` (which logs it instead of
-    letting it escape a pool thread) and the ``--scrape`` CLI (which prints it and exits 1) consume."""
+    Raised by `ScrapeJob.scrape`, the synchronous half both `ScrapeJob.run` (which hands it to its relay's
+    :attr:`~ScrapeJob.Relay.failed` instead of letting it escape a pool thread, the document's banner writing it to the
+    log, #709) and the ``--scrape`` CLI (which prints it and exits 1) consume."""
 
 
 class NoScraperError(ScrapeError):
@@ -182,18 +184,17 @@ class ScrapeJob:  # pylint: disable=too-many-instance-attributes
         success.
 
         Never fires when no scraper matched, when the fetch failed or landed on a login wall, or when the
-        scraper's own result failed the scrape-result schema -- each of those is logged instead
-        (:meth:`ScrapeJob.scrape` raises `ScrapeError` for all, :meth:`ScrapeJob.run` catches and logs it).
+        scraper's own result failed the scrape-result schema -- each of those is :attr:`failed` instead
+        (:meth:`ScrapeJob.scrape` raises `ScrapeError` for all, :meth:`ScrapeJob.run` catches it).
         Applying the result to an editor, and discarding it if the document has since closed or been renamed,
         is the caller's job."""
 
         failed = Signal(object, object)
         """Fires on the GUI thread with the job and its `ScrapeError`, exactly once per job, whenever neither
         :attr:`result_ready` nor :attr:`refetch_requested` does -- no scraper matched, the fetch failed or
-        landed on a login wall, or the result failed the scrape-result schema. Fires alongside the same
-        `LOG.warning`/`LOG.exception` call :meth:`ScrapeJob.run` always made; this is what lets a caller show
-        the refusal beside an open document (e.g. a `MessageBanner` row) rather than read it only from the
-        log."""
+        landed on a login wall, or the result failed the scrape-result schema. A refusal is written to the log by
+        whoever shows it -- the document's banner, whose record it becomes (#709) -- and an unexpected exception is
+        also logged with its traceback by :meth:`ScrapeJob.run`."""
 
         refetch_requested = Signal(object, object)
         """Fires on the GUI thread with the job, exactly once, when its scraper asked for the page again
@@ -255,7 +256,8 @@ class ScrapeJob:  # pylint: disable=too-many-instance-attributes
         makes: `matches` and `scrape_page` are user-written code, an exception escaping a pool thread
         is printed by the pool and reaches no log dock, and the document's log is the one place a
         broken script can be diagnosed from. A `ScrapeError` -- an expected refusal or a bad result --
-        is logged as a warning rather than with a traceback; anything else still gets `LOG.exception`
+        is left to the document's banner, whose record it becomes, rather than logged with a traceback;
+        anything else still gets `LOG.exception`
         and is wrapped as a `ScrapeError` before reaching the relay's ``failed``. A re-fetch request is
         neither: it is logged as information and reaches its ``refetch_requested``.
         """
@@ -265,26 +267,31 @@ class ScrapeJob:  # pylint: disable=too-many-instance-attributes
             LOG.info("%s; a re-fetch of %s was requested.", request.message, request.url)
             self.__deliver(lambda relay: relay.refetch, request)
         except ScrapeError as error:
-            LOG.warning(str(error))
-            self.__deliver(lambda relay: relay.failure, error)
+            # no record here: the failure is the document's banner, whose strip writes it in the same words, and
+            # `ScrapeActions` writes it itself when no banner will show it (#709)
+            if not self.__deliver(lambda relay: relay.failure, error):
+                # nobody will show it -- its document closed meanwhile -- so it is written here, about that document
+                LOG.warning("%s", error)
         except Exception as error:  # pylint: disable=broad-exception-caught
             LOG.exception("Scraping %s failed.", self.__url)
             self.__deliver(lambda relay: relay.failure, ScrapeError(f"Scraping {self.__url} failed: {error}"))
 
-    def __deliver(self, pick: Callable[[ScrapeJob.Relay], SignalInstance], payload: object) -> None:
+    def __deliver(self, pick: Callable[[ScrapeJob.Relay], SignalInstance], payload: object) -> bool:
         """Send ``payload`` to the GUI thread through one of the relay's worker-side signals, with this job --
         nothing for a job given no relay, and nothing for one whose relay went with its document while the job ran:
         a document closed mid-scrape lets the attempt finish (`ScrapeActions.detach`), and its outcome is nobody's.
 
         :param pick: which of the relay's signals to emit.
         :param payload: what the signal carries after the job.
+        :returns: whether it was sent.
         """
         if self.__relay is None:
-            return
+            return False
         try:
             pick(self.__relay).emit(self, payload)
         except RuntimeError:  # the relay was deleted with its document while the scrape ran
-            pass
+            return False
+        return True
 
     def scrape(self) -> ScrapeResult:
         """Resolve, refuse or fetch, re-resolve a redirect, parse, validate -- the synchronous half of

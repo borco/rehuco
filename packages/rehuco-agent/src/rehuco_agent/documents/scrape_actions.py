@@ -22,20 +22,19 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final, cast
-from urllib.parse import urlsplit
 
 from borco_core.logging import LogScope
-from borco_pyside.widgets import MessageBannerRow, MessageBannerSeverity
+from borco_pyside.widgets import MessageBannerSeverity
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 
+from ..logged_banner import Notice
 from ..scraping.protocols import PageFetcher, RefetchRequestedError
 from ..scraping.registry import ScraperRegistry, shared_scraper_registry
 from ..scraping.results import Page, ScrapeResult
 from ..scraping.scrape_application import ScrapeApplication, ScrapeTarget
 from ..scraping.scrape_job import (
     MAX_REFETCHES,
-    REFETCH_COUNTDOWN_MESSAGE,
     REFETCH_GAVE_UP_MESSAGE,
     ScrapeJob,
     refetch_delay,
@@ -48,14 +47,24 @@ from .rehu_document_model import RehuDocumentModel
 
 LOG: Final = logging.getLogger(__name__)
 
-BUSY_MESSAGE: Final = "Scraping {host}…"
-"""What the banner says while a drop's scrape is in flight."""
+BUSY_MESSAGE: Final = "Scraping {url}…"
+"""What the banner says while a drop's first attempt is in flight -- and its record, the one line saying the scrape
+started, written by the banner's strip (#709)."""
+
+BUSY_ATTEMPT_MESSAGE: Final = "Scraping {url} (attempt {attempt} of {attempts})…"
+""":data:`BUSY_MESSAGE` for a later attempt, a re-fetch in flight."""
 
 CANCEL_TEXT: Final = "Cancel"
 """The label of a waiting re-fetch's banner action."""
 
+REFETCH_WAITING_MESSAGE: Final = "{message} — trying {url} (attempt {attempt} of {attempts})"
+"""What a scrape waiting to re-fetch says on the document's banner -- and in its record, once per attempt (#709)."""
+
+REFETCH_COUNTDOWN: Final = "in {seconds} s"
+"""The banner's live part under :data:`REFETCH_WAITING_MESSAGE`: re-said every second, never logged (#709)."""
+
 COUNTDOWN_TICK_MS: Final = 1000
-"""How often a waiting re-fetch's banner row is re-said, so its countdown reads down a second at a time."""
+"""How often a waiting re-fetch's countdown is re-said, so it reads down a second at a time."""
 
 
 class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
@@ -165,34 +174,49 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
     # region What the document shows
 
     @property
-    def notice(self) -> list[MessageBannerRow]:
-        """The document's inline strip rows: one per drop not yet resolved -- the busy row while an
-        attempt is in flight, or a countdown with a **Cancel** action while a re-fetch waits -- followed by
-        the last failure as a warning, if one stands and nothing is running, replaced by the next drop's
-        own outcome. A page no scraper matches is a failure like any other: the drop did not do what it
-        was dropped for.
+    def notice(self) -> list[Notice]:
+        """The document's inline strip banners: one per drop not yet resolved -- the busy banner while an
+        attempt is in flight, or the attempt waiting, its countdown the live part, with a **Cancel** action while a
+        re-fetch waits -- followed by the last failure as a warning, if one stands and nothing is running, replaced by
+        the next drop's own outcome or sent away by the reader (:meth:`dismiss_failure`). A page no scraper matches is
+        a failure like any other: the drop did not do what it was dropped for.
 
         Only the drops made where the document is now: one still in flight for a record a preview moved on from
         (#381) lands and is discarded, and says nothing here meanwhile."""
-        rows: list[MessageBannerRow] = []
+        notices: list[Notice] = []
         for chain in self.__chains:
             if chain.path != self.__model.path:
                 continue
             if chain.deadline is None:
-                host = urlsplit(chain.url).hostname or chain.url
-                rows.append(MessageBannerRow(MessageBannerSeverity.INFO, BUSY_MESSAGE.format(host=host)))
+                notices.append(Notice(MessageBannerSeverity.INFO, ScrapeActions.__busy_text(chain)))
                 continue
-            text = REFETCH_COUNTDOWN_MESSAGE.format(
-                message=chain.message,
-                url=chain.url,
-                seconds=max(0, math.ceil(chain.deadline - self.__clock())),
-                attempt=chain.attempt,
-                attempts=MAX_REFETCHES + 1,
+            text = REFETCH_WAITING_MESSAGE.format(
+                message=chain.message, url=chain.url, attempt=chain.attempt, attempts=MAX_REFETCHES + 1
             )
-            rows.append(MessageBannerRow(MessageBannerSeverity.WARNING, text, chain.cancel_action))
-        if not rows and self.__last_failure:
-            rows.append(MessageBannerRow(MessageBannerSeverity.WARNING, self.__last_failure))
-        return rows
+            live = REFETCH_COUNTDOWN.format(seconds=max(0, math.ceil(chain.deadline - self.__clock())))
+            notices.append(Notice(MessageBannerSeverity.WARNING, text, chain.cancel_action, live))
+        if not notices and self.__last_failure:
+            notices.append(Notice(MessageBannerSeverity.WARNING, self.__last_failure, dismiss=self.dismiss_failure))
+        return notices
+
+    @staticmethod
+    def __busy_text(chain: Chain) -> str:
+        """What the banner says of an attempt in flight: the whole URL, and which attempt once it is not the first.
+
+        :param chain: the drop being scraped.
+        :returns: the sentence, which is also the attempt's record.
+        """
+        if chain.attempt == 1:
+            return BUSY_MESSAGE.format(url=chain.url)
+        return BUSY_ATTEMPT_MESSAGE.format(url=chain.url, attempt=chain.attempt, attempts=MAX_REFETCHES + 1)
+
+    def dismiss_failure(self) -> None:
+        """Forget the last failure at the reader's word: its banner's ``[x]`` (#709). Its record stays in the log,
+        unpinned."""
+        if not self.__last_failure:
+            return
+        self.__last_failure = ""
+        self.changed.emit()
 
     def detach(self) -> None:
         """Stop reacting to this document's own scrapes, for a document that is being closed.
@@ -240,11 +264,8 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
         chain.deadline = None
         self.__update_tick()
         self.changed.emit()
+        # the attempt starting is the busy banner's own record, written by its strip at the `changed` above (#709)
         with LogScope.open(chain.path):
-            if chain.attempt == 1:
-                LOG.info("Scraping %s…", chain.url)
-            else:
-                LOG.info("Scraping %s (attempt %d of %d)…", chain.url, chain.attempt, MAX_REFETCHES + 1)
             self.__executor.submit(job)
 
     # endregion
@@ -295,10 +316,17 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
         """
         chain = self.__chain_of(job)
         if chain is None:
+            # its document detached meanwhile, so no banner will show it: written here, the one record of it
+            LOG.warning("%s", error)
             return
         self.__end(chain)
         if self.__model.path == chain.path:
+            # the banner's record: its strip writes it, in these words, when it shows it (#709)
             self.__last_failure = str(error)
+        else:
+            # no banner will show it, so it is written here, about the record it was dropped on
+            with LogScope.open(chain.path):
+                LOG.warning("%s", error)
         self.changed.emit()
 
     def __on_refetch(self, job: object, request: object) -> None:
@@ -321,8 +349,8 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
                 return
             if chain.attempt > MAX_REFETCHES:
                 self.__end(chain)
+                # the banner's record: its strip writes it, in these words, when it shows it (#709)
                 self.__last_failure = REFETCH_GAVE_UP_MESSAGE.format(message=refetch.message, count=MAX_REFETCHES + 1)
-                LOG.warning(self.__last_failure)
                 self.changed.emit()
                 return
             # the attempt that just asked is the re-fetch count so far plus one, so it names this re-fetch

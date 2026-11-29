@@ -243,12 +243,13 @@ def test_only_the_description_scrolls_and_it_takes_the_height_left_below_the_but
 def test_the_link_opens_through_the_desktop_services_and_a_long_url_is_elided(
     qtbot: QtBot, mocker: MockerFixture, shown: Shown
 ) -> None:
-    """A click hands the whole address to the system; the pane shows only what fits and keeps the rest in a tooltip.
+    """A click hands the whole address to the system; the pane shows only what fits, and never the whole address as a
+    tooltip, which for a long one would cover half the screen (#709).
 
     **Test steps:**
 
     * show a record with a very long URL in a narrow pane
-    * verify the label is elided with the whole address in its tooltip and the pane's minimum width is unchanged
+    * verify the label is elided, with no tooltip holding the address, and the pane's minimum width is unchanged
     * activate the link and verify the system was asked to open the address
     """
     long_url = "https://example.com/" + "segment/" * 40
@@ -263,7 +264,7 @@ def test_the_link_opens_through_the_desktop_services_and_a_long_url_is_elided(
     show_record(qtbot, shown, "url_only.rehu")
 
     label = url_label(shown)
-    assert label.toolTip() == long_url
+    assert long_url not in label.toolTip()
     assert "…" in label.text()  # the anchor keeps the whole address; the text it wraps is elided
     layout = shown.preview.layout()
     assert layout is not None

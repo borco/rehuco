@@ -54,10 +54,12 @@ whose QML drop areas and Scintilla drop override are the shape these follow.
   there is **backed up, never overwritten**: renamed to `<stem>NN.<ext>.orig`, or, when that is taken, to
   `<stem>NN.2.<ext>.orig`, `.3.`, and so on — the counter sits before the extension so every backup still ends in
   `.orig`, and the one Discard of [[acquisition-tooling#convert-mechanics]] covers these and a conversion's alike.
-  The set holds `<stem>00` to `<stem>99`: an image that would need a slot past `99` is refused, logged as a warning
-  in the document's log, and named in a warning row on the document's banner — as is every other acquisition that
-  fails: a download, a page read, a dropped file that will not read, a write refused or failed. Each distinct failure
-  of one drop gets its own row, and the next drop's outcome replaces them. A download runs on the scrape job's own
+  The set holds `<stem>00` to `<stem>99`: an image that would need a slot past `99` is refused and named in a warning
+  banner on the document, which writes it to the document's log as its record
+  ([[appendices.logging#what-is-logged]]) — as is every other acquisition that fails: a download, a page read, a
+  dropped file that will not read, a write refused or failed. Each distinct failure of one drop gets its own banner,
+  which the reader may dismiss, and the next drop's outcome replaces them; a failure no banner will show (its
+  document moved on or closed) is written to the log where it happened. A download runs on the scrape job's own
   pool ([[acquisition-tooling#scrape-job]]), not the app-wide task queue, and its result is written only if the
   document is still open, at the same path, and unlocked. A legacy `.tc` refuses the drop, as it refuses every other
   screenshot edit. The browser's own cache is not reachable from a drop, so an image already on screen is fetched
@@ -439,12 +441,14 @@ serializing behind each other. A scrape is submitted under the document's log sc
 readable in that document's log alongside the app-wide one ([[appendices.logging#scopes]]) — the one piece of the
 task queue's machinery still needed, since a pool thread otherwise inherits no context from whoever submitted the
 work to it. Not a `TaskJob`: with no pause/resume worth the machinery for one fetch-and-parse, a scrape has no
-row on the Tasks dock. Its trace is its log lines, plus one banner row on the document while it runs — the same
-message-only inline strip every other condition already uses — and, if it did not succeed, one more naming why: the
-no-scraper-matched host, worded exactly as `rehuco-agent --scrape URL` prints it
-([[acquisition-tooling#scraper-registry]]), or the scraper's own failure. Its result is applied on the GUI thread,
-and only if the document is still open at the same path; a document closed or renamed while its page was being
-fetched simply discards the result. `markdownify`, `beautifulsoup4`, `requests` and `selenium` are all plain runtime
+row on the Tasks dock. Its trace is its log lines, plus one banner on the document while it runs — the inline strip
+every other condition already uses, saying `Scraping <url>…` and, past the first attempt, which one it is — and, if it
+did not succeed, one more naming why, which the reader may dismiss: the no-scraper-matched host, worded exactly as
+`rehuco-agent --scrape URL` prints it ([[acquisition-tooling#scraper-registry]]), or the scraper's own failure. Each
+banner is written to the document's log as it appears ([[appendices.logging#what-is-logged]]), so the running banner
+is the one record of an attempt starting; a failure no banner will show (the document moved on or closed) is written
+where it happened. Its result is applied on the GUI thread, and only if the document is still open at the same path;
+a document closed or renamed while its page was being fetched simply discards the result. `markdownify`, `beautifulsoup4`, `requests` and `selenium` are all plain runtime
 dependencies of `rehuco-agent` ([[acquisition-tooling#browser-persona]] for why Selenium is not an opt-in extra).
 
 **A re-fetch is the next attempt, never a sleeping worker.** Each `ScrapeJob` is one attempt, ending in a result, a
@@ -454,9 +458,11 @@ delay, each re-fetch after a pause that grows with each one (`refetch_delay`): t
 the scraper's range (`DEFAULT_REFETCH_DELAY` when it names none), so a site still refusing is
 given longer each time rather than the same few seconds again (#369) — and submitted when it fires. The re-fetches
 per drop are capped (`MAX_REFETCHES`); past the cap, the last reason becomes the drop's ordinary failure row,
-counting every attempt the user saw fail — `MAX_REFETCHES + 1` of them (`… — gave up after N failed fetches`). While a re-fetch waits, the drop's banner row is a warning
-counting down to it — `ArtStation answered 503 — trying <url> in 4 s (attempt 2 of N)` — with a **Cancel** action; the waiting re-fetch is also dropped when the
-document closes or its path changes, the same staleness a landing result is already checked for. The
+counting every attempt the user saw fail — `MAX_REFETCHES + 1` of them (`… — gave up after N failed fetches`). While
+a re-fetch waits, the drop's banner is a warning naming it — `ArtStation answered 503 — trying <url> (attempt 2 of
+N)` — with a **Cancel** action and, as its live part on a line of its own, the countdown (`in 4 s`), which is re-said
+each second and never logged; the waiting re-fetch is also dropped when the document closes or its path changes, the
+same staleness a landing result is already checked for. The
 `--scrape` CLI runs the same attempts synchronously, sleeping between them and announcing each wait on stderr.
 
 ### §15.2.7 The LLM fallback, deferred

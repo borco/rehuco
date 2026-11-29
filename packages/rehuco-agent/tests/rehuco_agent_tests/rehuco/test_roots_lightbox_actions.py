@@ -7,7 +7,7 @@ from pathlib import Path
 
 from borco_pyside.widgets import MessageBanner
 from PySide6.QtCore import QModelIndex, Qt, QUrl
-from PySide6.QtWidgets import QLabel
+from PySide6.QtTest import QTest
 from pytest import mark, param
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -65,7 +65,7 @@ def banner_text(dock: CatalogDocks) -> str:
     """
     banner = dock.roots.findChild(MessageBanner)
     assert banner is not None
-    return " ".join(label.text() for label in banner.findChildren(QLabel))
+    return " ".join(row.text for row in banner.rows)
 
 
 @mark.usefixtures("served")
@@ -265,6 +265,33 @@ def test_a_notice_from_the_lightbox_shows_on_the_banner_until_the_selection_move
 
     first: QModelIndex = image.siblingAtRow(0)
     dock.roots.roots_view.setCurrentIndex(first)
+    assert "pack.zip holds no images." not in banner_text(dock)
+
+
+def test_a_notice_from_the_lightbox_is_dismissed_by_its_button(qtbot: QtBot, dock: CatalogDocks, folders: Path) -> None:
+    """The notice is an outcome, so its banner carries an ``[x]`` that takes it down (#709).
+
+    **Test steps:**
+
+    * have the lightbox report a notice
+    * click its banner's dismiss button with the mouse
+    * verify the banner no longer says it
+    """
+    add_pack_files(folders)
+    dock.catalog.open_rehuco(REHUCO_PATH)
+    open_root_folder(qtbot, dock, "my folder", "b.png")
+    dock.roots.lightbox.nothing_to_show.emit("pack.zip holds no images.")
+    banner = dock.roots.findChild(MessageBanner)
+    assert banner is not None
+    button = next(
+        widget.dismiss_button
+        for widget in banner.findChildren(MessageBanner.RowWidget)
+        if widget.row.text == "pack.zip holds no images."
+    )
+    assert button is not None
+
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+
     assert "pack.zip holds no images." not in banner_text(dock)
 
 

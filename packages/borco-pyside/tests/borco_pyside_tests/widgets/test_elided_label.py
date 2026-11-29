@@ -1,9 +1,9 @@
-"""Tests for ElidedLabel: middle-eliding to fit width, optional hyperlink, tooltip-when-elided.
+"""Tests for ElidedLabel: middle-eliding to fit width, optional hyperlink, and never the full text as a tooltip.
 
 The offscreen test platform's font metrics are unreliable (a prior test loading application fonts
 can leave the default font with zero-width metrics), so the tests that exercise *whether* text
 elides mock ``QFontMetrics.elidedText`` -- Qt's measuring is Qt's job; what ElidedLabel adds is using
-that result and surfacing the full text in a tooltip while shortened.
+that result, and keeping the full text out of its tooltip however shortened it is (#709).
 """
 
 from typing import Final
@@ -41,18 +41,18 @@ def test_wide_label_shows_the_full_text(qtbot: QtBot) -> None:
 
 
 def test_empty_text_clears_the_label_and_tooltip(qtbot: QtBot, mocker: MockerFixture) -> None:
-    """An empty value renders nothing and no tooltip, even after a prior elided value.
+    """An empty value renders nothing and no tooltip, even after a prior elided value with a tooltip of its own.
 
     **Test steps:**
 
-    * set a value that elides (leaving a tooltip), then set it empty
+    * set a value that elides, with a tooltip, then set it empty
     * verify both the text and the tooltip are cleared
     """
     label = ElidedLabel()
     qtbot.addWidget(label)
     mocker.patch.object(QFontMetrics, "elidedText", return_value="a…z")
-    label.set_text(LONG_TEXT)
-    assert label.toolTip() == LONG_TEXT
+    label.set_text(LONG_TEXT, tooltip="<b>where</b>")
+    assert label.toolTip() == "<b>where</b>"
 
     label.set_text("")
 
@@ -193,13 +193,13 @@ def test_hint_is_ignored_without_a_href(qtbot: QtBot) -> None:
     assert label.toolTip() == ""
 
 
-def test_hint_is_appended_after_the_full_text_when_elided(qtbot: QtBot, mocker: MockerFixture) -> None:
-    """When the text elides, the hint joins the full text rather than replacing it.
+def test_the_hint_alone_is_the_tooltip_when_elided(qtbot: QtBot, mocker: MockerFixture) -> None:
+    """When the text elides, the tooltip is still the hint alone: the full text never joins it (#709).
 
     **Test steps:**
 
     * mock ``elidedText`` to elide, then set a value with a href and a hint
-    * verify the tooltip carries both the full text and the hint
+    * verify the tooltip is the hint alone
     """
     label = ElidedLabel()
     qtbot.addWidget(label)
@@ -207,7 +207,7 @@ def test_hint_is_appended_after_the_full_text_when_elided(qtbot: QtBot, mocker: 
 
     label.set_text("abcdef", href="https://example.com", hint="Reveal in Finder")
 
-    assert label.toolTip() == "abcdef\nReveal in Finder"
+    assert label.toolTip() == "Reveal in Finder"
 
 
 def test_minimum_width_is_zero_so_it_never_forces_its_layout_wider(qtbot: QtBot) -> None:
@@ -229,13 +229,14 @@ def test_minimum_width_is_zero_so_it_never_forces_its_layout_wider(qtbot: QtBot)
 
 
 # region elide/tooltip logic (mocked metrics)
-def test_elided_result_is_shown_and_full_text_goes_to_the_tooltip(qtbot: QtBot, mocker: MockerFixture) -> None:
-    """When Qt elides the text, the elided form is shown and the full text moves into the tooltip.
+def test_elided_result_is_shown_and_the_full_text_is_no_tooltip(qtbot: QtBot, mocker: MockerFixture) -> None:
+    """When Qt elides the text, the elided form is shown, and the full text is never a tooltip: a long value's would
+    cover half the screen (#709).
 
     **Test steps:**
 
     * mock ``elidedText`` to return a shortened form
-    * set a value and verify the label shows the shortened form and tooltips the full value
+    * set a value and verify the label shows the shortened form, with no tooltip
     """
     label = ElidedLabel()
     qtbot.addWidget(label)
@@ -244,7 +245,7 @@ def test_elided_result_is_shown_and_full_text_goes_to_the_tooltip(qtbot: QtBot, 
     label.set_text("abcdef")
 
     assert label.text() == "a…z"
-    assert label.toolTip() == "abcdef"
+    assert label.toolTip() == ""
 
 
 def test_no_tooltip_when_the_text_fits(qtbot: QtBot, mocker: MockerFixture) -> None:

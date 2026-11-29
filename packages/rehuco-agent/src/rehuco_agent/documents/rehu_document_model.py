@@ -721,7 +721,6 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         self.__mirror_locks()
         self.image_scanner = self.__make_image_scanner()
         self.__recompute_upgradable()
-        self.__log_document_state()
 
         # a live edit toggles dirty, and a lock can appear/clear outside revert/convert too (tests
         # assign lock_reasons directly to simulate one) -- both must hide/reveal the upgrade offer
@@ -1199,7 +1198,6 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         if self.path != previous_path:
             self.switched.emit()
         self.__recompute_upgradable()
-        self.__log_document_state()
 
     def note_file_gone(self, *, folder_gone: bool) -> None:
         """Hear that this document's file is not there, its device having answered (#497).
@@ -1604,7 +1602,6 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         if self.path != previous_path:
             self.switched.emit()
         self.__recompute_upgradable()
-        self.__log_document_state()
 
     def __adopt(self, record: LoadedRecord) -> None:
         """Take ``record`` as what this model stands for: its document, and what a save of it is checked against.
@@ -1692,7 +1689,6 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         self.unknown_fields_changed.emit()
         self.reloaded.emit()
         self.__recompute_upgradable()
-        self.__log_document_state()
 
     def note_file_signature(self, mtime_ns: int, size: int) -> None:
         """Hear that the file on disk has this modification time and size, and follow it if it is not what this model
@@ -2553,30 +2549,6 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
             (file_pending or self.__document.active_block_upgrade_pending) and not self.dirty and not self.locked
         )
 
-    def __log_document_state(self) -> None:
-        """Write a record for everything the inline notice banner would show about this document (#200).
-
-        **Banner parity.** ``DocumentSubDocks.__banner_rows`` builds its rows from exactly three sources:
-        :attr:`lock_reasons`, :attr:`upgradable`, and :attr:`rename_error`. The first two are written
-        here, in the same words the banner uses, so a reader who dismissed a banner -- or never had one
-        on screen, because the dock was closed -- can still find out why a document is locked. The third
-        needs nothing: :meth:`__rename_failed` already logs it where it happens, which is also the only
-        place it becomes true.
-
-        Called from the three seams that recompute this document's state -- construction, revert and
-        convert -- and deliberately **not** from :attr:`lock_reasons`'s getter, which is read on every
-        repaint: a record per transition is a log, a record per paint is a flood.
-
-        A lock is a **warning**: the document is intact and inspectable, and the banner names the remedy.
-        The upgrade offer is an **info** for the same reason it is an info in the banner -- nothing is
-        wrong, there is simply something better available.
-        """
-        with LogScope.open(self.path):
-            for reason in self.lock_reasons:
-                LOG.warning("%s", reason.message)
-            if self.upgradable:
-                LOG.info("An older format: saving this document upgrades it")
-
     @contextmanager
     def __seeding_guard(self) -> Generator[None]:
         """Hold :attr:`__seeding` for the duration of the block, so a document-driven reseed is never
@@ -2776,18 +2748,23 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
             return move_rehu_resource(path, into, new_name)
         return coordinator.rename(path, new_name, into=into)
 
+    def dismiss_rename_error(self) -> None:
+        """Forget the last rename's failure at the reader's word: its banner's ``[x]`` (#709). Its record stays in the
+        log, unpinned."""
+        self.__clear_rename_failure()
+
     def __clear_rename_failure(self) -> None:
         """Forget the last rename's failure: its banner row, and the record it offered to find the holders of."""
         self.rename_error = ""
         self.rename_held = None
 
     def __rename_failed(self, message: str) -> bool:
-        """Record a failed rename attempt: log it, and hand ``message`` to the banner channel.
+        """Record a failed rename attempt: hand ``message`` to the banner channel, whose strip writes it to the log
+        as the banner's own record (#709).
 
         :param message: the user-facing explanation, a complete sentence.
         :returns: always ``False``, so a caller can ``return`` this directly as its own result.
         """
-        LOG.error("%s", message)
         self.rename_error = message
         return False
 

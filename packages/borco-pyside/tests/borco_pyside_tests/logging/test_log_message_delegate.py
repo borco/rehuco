@@ -16,7 +16,7 @@ from borco_pyside.logging.log_message_delegate import LogMessageDelegate
 from borco_pyside.logging.log_metrics import TEXT_HPADDING, TEXT_VPADDING
 from borco_pyside.logging.log_model import MESSAGE_COLUMN, LogModel
 from borco_pyside.widgets import StringItemListModel
-from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPalette, QTextLayout
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 from pytest import fixture
@@ -94,19 +94,19 @@ def model(qtbot: QtBot) -> LogModel:
 def test_draws_the_formatted_message(
     delegate: LogMessageDelegate, option: QStyleOptionViewItem, model: LogModel, mocker: MockerFixture
 ) -> None:
-    """The cell shows the message the bridge formatted, not the record's raw template.
+    """The cell lays out the message the bridge formatted, not the record's raw template.
 
     **Test steps:**
 
-    * Record what text is drawn for the short row.
+    * Record what text is laid out for the short row.
     * Assert it is the formatted message.
     """
-    drawn = mocker.patch.object(QPainter, "drawText")
+    laid_out = mocker.patch("borco_pyside.logging.log_message_delegate.QTextLayout", wraps=QTextLayout)
     image = QImage(CELL.size(), QImage.Format.Format_ARGB32)
     painter = QPainter(image)
     delegate.paint(painter, option, model.index(0, MESSAGE_COLUMN))
     painter.end()
-    assert SHORT_MESSAGE in [call.args[-1] for call in drawn.call_args_list]
+    assert SHORT_MESSAGE in [call.args[0] for call in laid_out.call_args_list]
 
 
 def test_draws_into_the_padded_rect(
@@ -119,15 +119,16 @@ def test_draws_into_the_padded_rect(
 
     **Test steps:**
 
-    * Record the rect the text is drawn into.
-    * Assert it is the cell inset by the shared padding.
+    * Record where the laid-out text is drawn.
+    * Assert it is the corner of the cell inset by the shared padding.
     """
-    drawn = mocker.patch.object(QPainter, "drawText")
+    drawn = mocker.patch.object(QTextLayout, "draw")
     image = QImage(CELL.size(), QImage.Format.Format_ARGB32)
     painter = QPainter(image)
     delegate.paint(painter, option, model.index(0, MESSAGE_COLUMN))
     painter.end()
-    assert drawn.call_args.args[0] == CELL.adjusted(TEXT_HPADDING, TEXT_VPADDING, -TEXT_HPADDING, -TEXT_VPADDING)
+    inset = CELL.adjusted(TEXT_HPADDING, TEXT_VPADDING, -TEXT_HPADDING, -TEXT_VPADDING)
+    assert drawn.call_args.args[1] == QPointF(inset.topLeft())
 
 
 def test_a_selected_row_is_drawn_in_the_highlight_colors(
@@ -311,21 +312,51 @@ def linked_cell(delegate: LogMessageDelegate, entry: LogEntry, width: int = 400)
     return item, model
 
 
-def test_a_row_without_links_is_measured_as_it_was(delegate: LogMessageDelegate, option: QStyleOptionViewItem) -> None:
-    """The plain path is unchanged: a record with no links is still sized by the word-wrapped text.
+def test_a_row_without_links_is_measured_as_the_same_row_with_links(
+    delegate: LogMessageDelegate, option: QStyleOptionViewItem
+) -> None:
+    """Every message is laid out by the one layout, so a link changes how a row is drawn, never its size.
 
     **Test steps:**
 
-    * Measure a long message through the delegate.
-    * Assert it is the font metrics' own wrapped height plus the padding.
+    * Measure a long message through the delegate, with no links and with one.
+    * Assert both sizes are the same.
     """
+    plain = LogModel()
+    plain.handle_log_records([make_entry(LONG_MESSAGE)])
+    record = logging.LogRecord("test", logging.INFO, __file__, 1, LONG_MESSAGE, None, None)
+    linked = LogModel()
+    linked.handle_log_records([LogEntry(record, LONG_MESSAGE, (), 0, (LogLinkSpan(0, 8, "target"),))])
+
+    size = delegate.sizeHint(option, plain.index(0, MESSAGE_COLUMN))
+
+    assert size == delegate.sizeHint(option, linked.index(0, MESSAGE_COLUMN))
+
+
+def test_a_message_with_no_break_in_it_wraps_anywhere(
+    delegate: LogMessageDelegate, option: QStyleOptionViewItem
+) -> None:
+    """A path or an address has no space to break at, and is wrapped anywhere rather than cut at the cell's edge
+    (#709: a 20,000-character record must read whole).
+
+    **Test steps:**
+
+    * Measure a 2,000-digit message with no space in it, in a cell a twentieth of the message's own width.
+    * Assert it is no wider than the cell and many lines tall.
+    """
+    message = "".join(f"{index:05d}" for index in range(400))
+    # sized from the message's own measure: a loaded icon font changes what plain text measures for the rest of the
+    # process (theming/conftest.py), and a letter can measure nothing at all
+    advance = option.fontMetrics.horizontalAdvance(message)
+    assert advance > 0
+    option.rect = QRect(0, 0, advance // 20 + 2 * TEXT_HPADDING, 20)
     model = LogModel()
-    model.handle_log_records([make_entry(LONG_MESSAGE)])
+    model.handle_log_records([make_entry(message)])
 
     size = delegate.sizeHint(option, model.index(0, MESSAGE_COLUMN))
 
-    wrapped = option.fontMetrics.boundingRect(delegate.text_rect(option), Qt.TextFlag.TextWordWrap, LONG_MESSAGE)
-    assert size.height() == wrapped.height() + 2 * TEXT_VPADDING
+    assert size.width() <= option.rect.width()
+    assert size.height() > option.fontMetrics.height() * 10
 
 
 def test_a_linked_row_wraps_and_grows_when_narrow(delegate: LogMessageDelegate) -> None:

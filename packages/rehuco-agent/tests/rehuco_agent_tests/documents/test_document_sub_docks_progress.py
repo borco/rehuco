@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Final
 
 from borco_pyside.widgets import MessageBanner
-from PySide6.QtWidgets import QLabel
 from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -27,7 +26,7 @@ def banner_rows(widget: DocumentWidget) -> list[str]:
     """
     banner = widget.findChild(MessageBanner)
     assert isinstance(banner, MessageBanner)
-    return [label.text() for label in banner.findChildren(QLabel)]
+    return [row.text for row in banner.rows]
 
 
 def test_the_banner_says_progress_is_not_being_saved_for_as_long_as_the_model_does(

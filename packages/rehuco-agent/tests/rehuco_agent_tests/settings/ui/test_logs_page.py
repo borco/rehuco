@@ -14,11 +14,15 @@ from pytestqt.qtbot import QtBot
 from rehuco_agent.settings import logs_settings
 from rehuco_agent.settings.logs_settings import (
     APP_LIMIT_KEY,
+    BANNER_LINES_KEY,
+    DEFAULT_BANNER_LINES,
     DEFAULT_FILE_BACKUPS,
     DEFAULT_FILE_SIZE_MB,
     FILE_BACKUPS_KEY,
     FILE_SIZE_MB_KEY,
     GROUP,
+    MAXIMUM_BANNER_LINES,
+    MINIMUM_BANNER_LINES,
     RESOURCE_LIMIT_KEY,
     shared_logs_settings,
 )
@@ -475,6 +479,65 @@ def test_seed_defaults_stages_the_factory_log_file_values(page: LogsPage) -> Non
     assert ui(page).log_file_size_spin_box.value() == DEFAULT_FILE_SIZE_MB
     assert ui(page).log_file_backups_spin_box.value() == DEFAULT_FILE_BACKUPS
     assert page.is_dirty()
+
+
+# endregion
+
+
+# region banner lines (#709)
+
+
+def test_the_banner_lines_spin_box_offers_the_settings_range_and_shows_the_saved_number(page: LogsPage) -> None:
+    """The banner lines spin box starts at the saved number, within the range the setting accepts.
+
+    **Test steps:**
+
+    * Read the spin box's value and range.
+    * Assert they are the saved number and the setting's own bounds.
+    """
+    box = ui(page).banner_lines_spin_box
+
+    assert box.value() == shared_logs_settings().banner_lines
+    assert (box.minimum(), box.maximum()) == (MINIMUM_BANNER_LINES, MAXIMUM_BANNER_LINES)
+
+
+def test_a_changed_banner_lines_number_is_dirty_and_saves_through(
+    page: LogsPage, fake_persistent_settings: FakeSettings
+) -> None:
+    """Typing another number makes the page dirty; Save lands it on the shared settings, which every strip follows,
+    and in storage.
+
+    **Test steps:**
+
+    * Type another number and assert the page is dirty.
+    * Save.
+    * Assert the shared settings and storage hold it, and the page is clean.
+    """
+    ui(page).banner_lines_spin_box.setValue(5)
+    assert page.is_dirty()
+
+    page.save_changes()
+
+    assert shared_logs_settings().banner_lines == 5
+    fake_persistent_settings.beginGroup(GROUP)
+    assert fake_persistent_settings.value(BANNER_LINES_KEY) == 5
+    assert not page.is_dirty()
+
+
+def test_seed_defaults_stages_the_factory_banner_lines(page: LogsPage) -> None:
+    """``seed_defaults`` covers the banner lines too (#342).
+
+    **Test steps:**
+
+    * Save another number and drop into it, then seed the defaults.
+    * Assert the spin box shows the factory number.
+    """
+    shared_logs_settings().banner_lines = 7
+    page.drop_changes()
+
+    page.seed_defaults()
+
+    assert ui(page).banner_lines_spin_box.value() == DEFAULT_BANNER_LINES
 
 
 # endregion

@@ -32,7 +32,7 @@ from borco_core.logging import LOG_SCOPE_ATTRIBUTE, LogScope
 from borco_pyside.logging import LogEntry, LogWidget
 from borco_pyside.logging.log_model import MESSAGE_COLUMN
 from borco_pyside.theming import themed_svg_icon
-from borco_pyside.widgets import FlowLayout, MessageBanner, MessageBannerRow, MessageBannerSeverity, ToolBarStretch
+from borco_pyside.widgets import FlowLayout, MessageBanner, MessageBannerSeverity, ToolBarStretch
 from PySide6.QtCore import QByteArray, QMimeData, QPointF, Qt, QUrl
 from PySide6.QtGui import QDragEnterEvent, QDropEvent, QImage, QKeySequence
 from PySide6.QtWidgets import (
@@ -117,6 +117,7 @@ from rehuco_agent.fields.widgets.image_lightbox import STRIP_TOGGLE_BUTTON_NAME
 from rehuco_agent.fields.widgets.image_selector import AFTER_CONVERSION_COLUMN, CHECK_COLUMN, PREVIEW_PANE
 from rehuco_agent.fields.widgets.image_strip import ThumbnailLabel
 from rehuco_agent.fields.widgets.overlay_surface import viewer_mode_for
+from rehuco_agent.logged_banner import Notice
 from rehuco_agent.scraping.url_drop import UrlDrop
 from rehuco_agent.settings.default_layout_settings import shared_default_layout_settings
 from rehuco_agent.settings.deletion_settings import DeletionKind, shared_deletion_settings
@@ -869,7 +870,13 @@ def test_the_main_editor_edits_the_sources_as_cards_and_the_viewer_keeps_its_row
 
 
 def test_a_locked_documents_sources_editor_is_disabled(legacy_widget: DocumentWidget) -> None:
-    """The sources editor sits in the Main Editor, which a locked document disables as a whole (#391)."""
+    """The sources editor sits in the Main Editor, which a locked document disables as a whole (#391).
+
+    **Test steps:**
+
+    * find the sources editor on a locked document's editor surfaces
+    * verify there is exactly one, and it is disabled
+    """
     sources = find_on_surfaces(legacy_widget, SourcesEditor)
 
     assert len(sources) == 1
@@ -2095,7 +2102,7 @@ def test_a_clean_document_shows_no_banner_rows(widget: DocumentWidget) -> None:
     * build a widget over the clean sample model
     * verify the banner shows no message labels
     """
-    assert banner(widget).findChildren(QLabel) == []
+    assert not banner(widget).rows
 
 
 def test_a_newer_format_reason_shows_its_message(widget: DocumentWidget, model: RehuDocumentModel) -> None:
@@ -2109,7 +2116,7 @@ def test_a_newer_format_reason_shows_its_message(widget: DocumentWidget, model: 
     """
     model.lock_reasons = [LockReason(LockReasonKind.NEWER_FORMAT, "from a newer build")]
 
-    texts = {label.text() for label in banner(widget).findChildren(QLabel)}
+    texts = {row.text for row in banner(widget).rows}
     assert "from a newer build" in texts
 
 
@@ -2124,7 +2131,7 @@ def test_an_invalid_field_reason_shows_its_message(widget: DocumentWidget, model
     """
     model.lock_reasons = [LockReason(LockReasonKind.INVALID_FIELD, "invalid authors")]
 
-    texts = {label.text() for label in banner(widget).findChildren(QLabel)}
+    texts = {row.text for row in banner(widget).rows}
     assert "invalid authors" in texts
 
 
@@ -2137,7 +2144,7 @@ def test_a_legacy_tc_reason_shows_its_message(legacy_widget: DocumentWidget) -> 
     * build a widget over a legacy ``.tc``-backed model
     * verify the banner shows its message
     """
-    texts = {label.text() for label in banner(legacy_widget).findChildren(QLabel)}
+    texts = {row.text for row in banner(legacy_widget).rows}
     assert any("legacy .tc" in text for text in texts)
 
 
@@ -2150,11 +2157,11 @@ def test_the_banner_rebuilds_as_lock_reasons_change(widget: DocumentWidget, mode
     * clear the reasons and verify the banner shows nothing again
     """
     model.lock_reasons = [LockReason(LockReasonKind.MISSING, "file not found: /fake/info.rehu")]
-    assert "file not found: /fake/info.rehu" in {label.text() for label in banner(widget).findChildren(QLabel)}
+    assert "file not found: /fake/info.rehu" in {row.text for row in banner(widget).rows}
 
     model.lock_reasons = []
 
-    assert banner(widget).findChildren(QLabel) == []
+    assert not banner(widget).rows
 
 
 def converted_backups() -> ConversionBackups:
@@ -2192,7 +2199,7 @@ def test_retained_conversion_backups_show_a_banner_row_and_the_discard_action(
     built = DocumentWidget(model)
     qtbot.addWidget(built)
 
-    texts = {label.text() for label in banner(built).findChildren(QLabel)}
+    texts = {row.text for row in banner(built).rows}
     assert any("still has backups" in text for text in texts)
     assert built.conversion_backup_actions.discard_action.isVisible()
 
@@ -2206,7 +2213,7 @@ def test_a_resource_without_backups_shows_neither_the_row_nor_the_action(widget:
     * build a widget over the clean sample model
     * verify the strip is empty and the action is not offered
     """
-    assert banner(widget).findChildren(QLabel) == []
+    assert not banner(widget).rows
     assert not widget.conversion_backup_actions.discard_action.isVisible()
 
 
@@ -2228,7 +2235,7 @@ def test_a_successful_convert_clears_the_banner(
     keep_backups.trigger()
 
     assert legacy_model.locked is False
-    assert banner(legacy_widget).findChildren(QLabel) == []
+    assert not banner(legacy_widget).rows
 
 
 def test_a_failed_rename_shows_an_error_banner_row(widget: DocumentWidget, model: RehuDocumentModel) -> None:
@@ -2243,9 +2250,7 @@ def test_a_failed_rename_shows_an_error_banner_row(widget: DocumentWidget, model
     model.rename_error = 'Could not rename "old" to "new": Permission denied.'
 
     strip = banner(widget)
-    assert 'Could not rename "old" to "new": Permission denied.' in {
-        label.text() for label in strip.findChildren(QLabel)
-    }
+    assert 'Could not rename "old" to "new": Permission denied.' in {row.text for row in strip.rows}
     assert "error" in {row.property("severity") for row in strip.findChildren(QWidget)}
 
 
@@ -2260,11 +2265,11 @@ def test_the_banner_drops_the_rename_row_once_the_error_clears(
     * verify the banner is empty again
     """
     model.rename_error = 'Could not rename "old" to "new": Permission denied.'
-    assert banner(widget).findChildren(QLabel) != []
+    assert banner(widget).rows
 
     model.rename_error = ""
 
-    assert banner(widget).findChildren(QLabel) == []
+    assert not banner(widget).rows
 
 
 # endregion
@@ -2284,7 +2289,7 @@ def test_a_clean_older_document_shows_the_upgrade_action_and_its_banner_message(
     * verify the upgrade action reports visible and the banner shows its message
     """
     assert older_widget.upgrade_action.isVisible() is True
-    texts = {label.text() for label in banner(older_widget).findChildren(QLabel)}
+    texts = {row.text for row in banner(older_widget).rows}
     assert any("older format" in text for text in texts)
 
 
@@ -2315,7 +2320,7 @@ def test_a_current_format_document_hides_the_upgrade_action_and_shows_no_banner_
     * verify the upgrade action reports hidden and the banner shows no upgrade message
     """
     assert widget.upgrade_action.isVisible() is False
-    texts = {label.text() for label in banner(widget).findChildren(QLabel)}
+    texts = {row.text for row in banner(widget).rows}
     assert not any("older format" in text for text in texts)
 
 
@@ -2389,7 +2394,7 @@ def test_the_upgrade_offer_clears_once_the_document_is_saved(
     older_widget.upgrade_action.trigger()
 
     assert older_widget.upgrade_action.isVisible() is False
-    texts = {label.text() for label in banner(older_widget).findChildren(QLabel)}
+    texts = {row.text for row in banner(older_widget).rows}
     assert not any("older format" in text for text in texts)
 
 
@@ -2408,7 +2413,7 @@ def test_dirtying_an_upgradable_document_hides_the_upgrade_offer(
     older_model.title = "Edited"
 
     assert older_widget.upgrade_action.isVisible() is False
-    texts = {label.text() for label in banner(older_widget).findChildren(QLabel)}
+    texts = {row.text for row in banner(older_widget).rows}
     assert not any("older format" in text for text in texts)
 
 
@@ -4291,7 +4296,7 @@ def test_a_checksum_finding_lands_in_the_inline_strip(
         with qtbot.waitSignal(actions.finding_changed, timeout=WAIT_TIMEOUT_MS):
             actions.verify_action.trigger()
         strip = banner(widget)
-        texts = {label.text() for label in strip.findChildren(QLabel)}
+        texts = {row.text for row in strip.rows}
         severities = {row.property("severity") for row in strip.findChildren(QWidget)}
     finally:
         widget.detach()
@@ -6300,7 +6305,14 @@ def test_a_url_drop_on_the_main_editor_is_accepted_and_submitted(
 def test_plain_text_that_is_not_a_url_is_refused(
     saved_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
-    """Ordinary text dropped on the Main Editor dock is refused at the enter, never submitted (#272)."""
+    """Ordinary text dropped on the Main Editor dock is refused at the enter, never submitted (#272).
+
+    **Test steps:**
+
+    * mock the widget's `ScrapeActions.submit`
+    * drag plain text that is not a URL onto the dock
+    * verify the enter was refused, so no drop followed, and `submit` was never called
+    """
     scrapes = saved_widget.sub_docks._DocumentSubDocks__scrapes  # type: ignore[attr-defined]  # pylint: disable=protected-access
     submit = mocker.patch.object(scrapes, "submit")
     data = QMimeData()
@@ -6314,7 +6326,14 @@ def test_plain_text_that_is_not_a_url_is_refused(
 def test_a_locked_documents_main_editor_refuses_a_url_drop(
     legacy_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
-    """A URL dropped on a locked document's Main Editor is refused at the enter, never queued (#272)."""
+    """A URL dropped on a locked document's Main Editor is refused at the enter, never queued (#272).
+
+    **Test steps:**
+
+    * mock a locked document widget's `ScrapeActions.submit`
+    * drag a `text/uri-list` URL onto its Main Editor dock
+    * verify the enter was refused, so no drop followed, and `submit` was never called
+    """
     scrapes = legacy_widget.sub_docks._DocumentSubDocks__scrapes  # type: ignore[attr-defined]  # pylint: disable=protected-access
     submit = mocker.patch.object(scrapes, "submit")
     data = _url_mime_data()
@@ -6356,13 +6375,12 @@ def test_a_scrape_notice_lands_in_the_inline_strip(saved_widget: DocumentWidget,
     * verify the banner shows that row
     """
     scrapes = saved_widget.sub_docks._DocumentSubDocks__scrapes  # type: ignore[attr-defined]  # pylint: disable=protected-access
-    rows = [MessageBannerRow(MessageBannerSeverity.INFO, "Scraping example.com…")]
-    mocker.patch.object(type(scrapes), "notice", new_callable=mocker.PropertyMock, return_value=rows)
+    notices = [Notice(MessageBannerSeverity.INFO, "Scraping example.com…")]
+    mocker.patch.object(type(scrapes), "notice", new_callable=mocker.PropertyMock, return_value=notices)
 
     scrapes.changed.emit()
 
-    labels = banner(saved_widget).findChildren(QLabel)
-    assert any(label.text() == "Scraping example.com…" for label in labels)
+    assert "Scraping example.com…" in {row.text for row in banner(saved_widget).rows}
 
 
 # endregion
@@ -6425,7 +6443,14 @@ def taint_mime_data(url: str, origin: str | None) -> QMimeData:
 def test_a_local_file_drop_on_the_images_dock_acquires_it(
     saved_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
-    """A single ``file:`` URL with a recognized image extension is acquired straight from disk (#73)."""
+    """A single ``file:`` URL with a recognized image extension is acquired straight from disk (#73).
+
+    **Test steps:**
+
+    * mock the widget's `ImageDownloads.acquire_local`
+    * drop one local ``.jpg`` on the Images dock
+    * verify both the enter and the drop were accepted, and `acquire_local` got that one path
+    """
     image_downloads = saved_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     acquire_local = mocker.patch.object(image_downloads, "acquire_local")
     data = local_file_mime_data(Path("/fake/dropped.jpg"))
@@ -6439,7 +6464,14 @@ def test_multiple_local_files_in_one_drop_acquires_each(
     saved_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
     """A multi-file drop acquires every recognized file, not only the first -- all of them in one call,
-    so they are one batch (#73)."""
+    so they are one batch (#73).
+
+    **Test steps:**
+
+    * mock the widget's `ImageDownloads.acquire_local`
+    * drop a ``.jpg`` and a ``.png`` together on the Images dock
+    * verify the drop was accepted, and `acquire_local` was called once with both paths, in order
+    """
     image_downloads = saved_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     acquire_local = mocker.patch.object(image_downloads, "acquire_local")
     data = local_file_mime_data(Path("/fake/one.jpg"), Path("/fake/two.png"))
@@ -6453,7 +6485,14 @@ def test_a_local_file_with_an_unrecognized_extension_is_skipped(
     saved_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
     """A local file with no recognized image extension is left out; the recognized one beside it in
-    the same drop still gets acquired (#73)."""
+    the same drop still gets acquired (#73).
+
+    **Test steps:**
+
+    * mock the widget's `ImageDownloads.acquire_local`
+    * drop a ``.txt`` and a ``.jpg`` together on the Images dock
+    * verify the drop was accepted, and `acquire_local` got only the ``.jpg``
+    """
     image_downloads = saved_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     acquire_local = mocker.patch.object(image_downloads, "acquire_local")
     data = local_file_mime_data(Path("/fake/notes.txt"), Path("/fake/dropped.jpg"))
@@ -6466,7 +6505,14 @@ def test_a_local_file_with_an_unrecognized_extension_is_skipped(
 def test_an_image_data_drop_on_the_images_dock_acquires_it(
     saved_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
-    """A drop carrying its own ``image/*`` payload is acquired from those bytes (#73)."""
+    """A drop carrying its own ``image/*`` payload is acquired from those bytes (#73).
+
+    **Test steps:**
+
+    * mock the widget's `ImageDownloads.acquire_local`
+    * drop ``image/png`` data on the Images dock
+    * verify the drop was accepted, and `acquire_local` got one item whose mime type is ``image/png``
+    """
     image_downloads = saved_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     acquire_local = mocker.patch.object(image_downloads, "acquire_local")
     data = image_bytes_mime_data("image/png")
@@ -6481,7 +6527,14 @@ def test_an_image_data_drop_on_the_images_dock_acquires_it(
 def test_a_mixed_url_and_local_file_drop_acquires_only_the_local_file(
     saved_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
-    """A drop carrying both a non-local URL and a local file only acquires the local one (#73)."""
+    """A drop carrying both a non-local URL and a local file only acquires the local one (#73).
+
+    **Test steps:**
+
+    * mock the widget's `ImageDownloads.acquire_local`
+    * drop an ``https:`` image URL and a local ``.jpg`` together on the Images dock
+    * verify the drop was accepted, and `acquire_local` got only the local path
+    """
     image_downloads = saved_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     acquire_local = mocker.patch.object(image_downloads, "acquire_local")
     data = QMimeData()
@@ -6496,7 +6549,14 @@ def test_an_image_url_drop_with_no_taint_hint_at_all_is_submitted_with_no_referr
     saved_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
     """A drop carrying no renderer-taint hint whatsoever (every Firefox drop) submits with no referrer
-    (#73, [[acquisition-tooling#drop-source-url]])."""
+    (#73, [[acquisition-tooling#drop-source-url]]).
+
+    **Test steps:**
+
+    * mock the widget's `ImageDownloads.submit`
+    * drop an image-suffixed URL carrying no taint hint on the Images dock
+    * verify the drop was accepted, and `submit` got the URL with no referrer
+    """
     image_downloads = saved_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     submit = mocker.patch.object(image_downloads, "submit")
     data = _url_mime_data("https://example.com/photo.jpg")
@@ -6510,7 +6570,14 @@ def test_an_image_url_drop_is_submitted_with_the_renderer_taint_origin(
     saved_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
     """An image-suffixed URL is submitted for download, with Chromium's renderer-taint hint as the
-    ``Referer`` (#73, [[acquisition-tooling#drop-source-url]])."""
+    ``Referer`` (#73, [[acquisition-tooling#drop-source-url]]).
+
+    **Test steps:**
+
+    * mock the widget's `ImageDownloads.submit`
+    * drop an image-suffixed URL carrying an ``https:`` renderer-taint origin on the Images dock
+    * verify the drop was accepted, and `submit` got the URL with that origin as the referrer
+    """
     image_downloads = saved_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     submit = mocker.patch.object(image_downloads, "submit")
     data = taint_mime_data("https://example.com/photo.jpg", "https://example.com")
@@ -6523,7 +6590,14 @@ def test_an_image_url_drop_is_submitted_with_the_renderer_taint_origin(
 def test_a_non_http_taint_is_ignored_as_a_referrer(
     saved_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
-    """A taint hint that does not decode to an ``http(s)`` origin is dropped, not passed on (#73)."""
+    """A taint hint that does not decode to an ``http(s)`` origin is dropped, not passed on (#73).
+
+    **Test steps:**
+
+    * mock the widget's `ImageDownloads.submit`
+    * drop an image-suffixed URL whose taint hint is not a URL on the Images dock
+    * verify the drop was accepted, and `submit` got the URL with no referrer
+    """
     image_downloads = saved_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     submit = mocker.patch.object(image_downloads, "submit")
     data = _url_mime_data("https://example.com/photo.jpg")
@@ -6537,7 +6611,14 @@ def test_a_non_http_taint_is_ignored_as_a_referrer(
 def test_a_page_url_drop_is_submitted_as_a_page(
     saved_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
-    """A URL with no recognized image suffix is scraped as a page, not downloaded as an image (#73)."""
+    """A URL with no recognized image suffix is scraped as a page, not downloaded as an image (#73).
+
+    **Test steps:**
+
+    * mock the widget's `ImageDownloads.submit_page`
+    * drop a page URL with no image suffix on the Images dock
+    * verify the drop was accepted, and `submit_page` got the parsed drop with no fragment
+    """
     image_downloads = saved_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     submit_page = mocker.patch.object(image_downloads, "submit_page")
     data = _url_mime_data("https://www.artstation.com/artwork/example")
@@ -6550,7 +6631,14 @@ def test_a_page_url_drop_is_submitted_as_a_page(
 def test_a_locked_documents_images_dock_refuses_a_drop(
     legacy_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
-    """A locked document's Images dock refuses a drop at the enter, nothing acquired (#73)."""
+    """A locked document's Images dock refuses a drop at the enter, nothing acquired (#73).
+
+    **Test steps:**
+
+    * mock a locked document widget's `ImageDownloads.acquire_local`
+    * drag a local ``.jpg`` onto its Images dock
+    * verify the enter was refused, so no drop followed, and `acquire_local` was never called
+    """
     image_downloads = legacy_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     acquire_local = mocker.patch.object(image_downloads, "acquire_local")
     data = local_file_mime_data(Path("/fake/dropped.jpg"))
@@ -6563,7 +6651,14 @@ def test_a_locked_documents_images_dock_refuses_a_drop(
 def test_a_path_less_documents_images_dock_refuses_a_drop(
     widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
 ) -> None:
-    """A document with no path yet refuses a drop at the enter -- there is nowhere to write it (#73)."""
+    """A document with no path yet refuses a drop at the enter -- there is nowhere to write it (#73).
+
+    **Test steps:**
+
+    * mock a path-less document widget's `ImageDownloads.acquire_local`
+    * drag a local ``.jpg`` onto its Images dock
+    * verify the enter was refused, so no drop followed, and `acquire_local` was never called
+    """
     image_downloads = widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     acquire_local = mocker.patch.object(image_downloads, "acquire_local")
     data = local_file_mime_data(Path("/fake/dropped.jpg"))
@@ -6574,7 +6669,13 @@ def test_a_path_less_documents_images_dock_refuses_a_drop(
 
 
 def test_an_unrecognized_drop_on_the_images_dock_is_refused(saved_widget: DocumentWidget, qtbot: QtBot) -> None:
-    """Plain text carrying no URL, no image payload and no local file is refused outright (#73)."""
+    """Plain text carrying no URL, no image payload and no local file is refused outright (#73).
+
+    **Test steps:**
+
+    * drag plain text that is not a URL onto the Images dock
+    * verify the enter was refused, so no drop followed
+    """
     data = QMimeData()
     data.setText("just some words")
 
@@ -6592,13 +6693,12 @@ def test_an_image_download_notice_lands_in_the_inline_strip(
     * verify the banner shows that row
     """
     image_downloads = saved_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
-    rows = [MessageBannerRow(MessageBannerSeverity.INFO, "Downloading an image…")]
-    mocker.patch.object(type(image_downloads), "notice", new_callable=mocker.PropertyMock, return_value=rows)
+    notices = [Notice(MessageBannerSeverity.INFO, "Downloading an image…")]
+    mocker.patch.object(type(image_downloads), "notice", new_callable=mocker.PropertyMock, return_value=notices)
 
     image_downloads.changed.emit()
 
-    labels = banner(saved_widget).findChildren(QLabel)
-    assert any(label.text() == "Downloading an image…" for label in labels)
+    assert "Downloading an image…" in {row.text for row in banner(saved_widget).rows}
 
 
 SELECTION_HTML: Final = '<p>Some <b>selected</b> text <img src="https://example.com/photo.jpg"></p>'
@@ -6748,7 +6848,14 @@ def test_an_acquired_image_refreshes_the_conversion_backup_actions(
     saved_widget: DocumentWidget, mocker: MockerFixture
 ) -> None:
     """`ImageDownloads.acquired` refreshes `.ConversionBackupActions`, since an acquisition writing
-    into an occupied slot can leave a new backup behind that no other seam re-reads for (#73)."""
+    into an occupied slot can leave a new backup behind that no other seam re-reads for (#73).
+
+    **Test steps:**
+
+    * mock the widget's `ConversionBackupActions.refresh`
+    * fire `ImageDownloads.acquired`
+    * verify `refresh` was called once
+    """
     image_downloads = saved_widget.sub_docks._DocumentSubDocks__image_downloads  # type: ignore[attr-defined]  # pylint: disable=protected-access
     conversion_backups = saved_widget.sub_docks._DocumentSubDocks__conversion_backups  # type: ignore[attr-defined]  # pylint: disable=protected-access
     refresh = mocker.patch.object(conversion_backups, "refresh")

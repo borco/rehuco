@@ -10,12 +10,16 @@ from borco_pyside.theming import Glyph
 CALENDAR_ACTION_GLYPH: Final = Glyph("\ue108", "Phosphor-Bold")
 """`DateField`'s popup-calendar trailing action icon."""
 
-COPY_ACTION_GLYPH: Final = Glyph("", "Phosphor-Bold")
+COPY_ACTION_GLYPH: Final = Glyph("\ue1ca", "Phosphor-Bold")
 """Copy an image out of the app, on the Content Images toolbar (#395): Phosphor's ``copy``."""
 
 FIND_HOLDERS_GLYPH: Final = Glyph("\ue30c", "Phosphor-Bold")
 """Find what holds a refused rename's files, on its banner row (`RenameHoldersDialog`, #505): Phosphor's
 ``magnifying-glass``."""
+
+LOG_PIN_GLYPH: Final = Glyph("\ue176", "Phosphor-Bold")
+"""Marks a log record kept by a notice banner on screen, after its level name (#709): Phosphor's speech bubble with
+three dots, U+E176."""
 
 FILTER_PROBLEM_GLYPH: Final = Glyph("\ue4e0", "Phosphor-Bold")
 """A table browser's filter line, while part of it could not be applied (`TableBrowser`, #398): Phosphor's

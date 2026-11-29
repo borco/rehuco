@@ -20,7 +20,7 @@ import PySide6QtAds as QtAds
 from borco_pyside.logging import LogWidget
 from borco_pyside.qtads import QtAdsFocusTracker, QtAdsLayout, QtAdsMaximizeHandler, QtAdsTitleBarActionVisibility
 from borco_pyside.theming import ActionIconThemeHandler, GlyphActionIconThemeHandler
-from borco_pyside.widgets import MessageBanner, MessageBannerRow, MessageBannerSeverity, ToolBarStretch
+from borco_pyside.widgets import MessageBanner, MessageBannerSeverity, ToolBarStretch
 from PySide6.QtCore import QEvent, QMimeData, QObject, Qt, QUrl, Signal, SignalInstance
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QDropEvent, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolBar, QWidget, QWidgetAction
@@ -58,6 +58,7 @@ from ..fields.widgets import (
 from ..fields.widgets.image_export import ORIGINAL_FILE_MIME
 from ..fields.widgets.overlay_surface import OverlayMode
 from ..glyphs import FIND_HOLDERS_GLYPH
+from ..logged_banner import LoggedBanner, Notice
 from ..recycle_bin_deleter import configured_deleter
 from ..resource_events import ResourceEvents
 from ..scraping.image_pipeline import MIME_EXTENSIONS, ImageBytes
@@ -188,19 +189,19 @@ header and summary readable rather than being squeezed to a sliver."""
 
 CHANGED_ON_DISK_MESSAGE: Final = (
     "This file was changed outside the app while you have unsaved edits here. "
-    "<i>Revert</i> loads the file as it is now and discards them; <i>Save</i> keeps both when the other change "
+    "Revert loads the file as it is now and discards them; Save keeps both when the other change "
     "touched only per-user fields, and otherwise lists what differs for you to choose from."
 )
 """The notice for a document whose file changed on disk under unsaved edits (#487, #416)."""
 
 CONFLICT_MESSAGE: Final = (
     "This file's details were changed elsewhere since you opened it, so it was not saved. "
-    "<i>Save</i> again to compare the two and choose; <i>Revert</i> loads the file as it is now."
+    "Save again to compare the two and choose; Revert loads the file as it is now."
 )
 """The notice for a document whose last save was refused as a conflict (#416)."""
 
 UNREADABLE_SIDECAR_REMEDY: Final = (
-    " That user's state is left out here and the file is never written over; fix or remove it, then <i>Revert</i>."
+    " That user's state is left out here and the file is never written over; fix or remove it, then Revert."
 )
 """What follows the reason a per-user sidecar could not be read (#568, [[data-model#single-file]])."""
 
@@ -239,13 +240,13 @@ RESTORING_VIEWER_MESSAGE: Final = "Restoring the image viewer…"
 LEAVE_MAXIMIZED_HINT: Final = "Double-click or press Esc to leave the maximized view."
 """What a view being restored says about getting out of it (#698)."""
 
-GONE_REMEDY: Final = " Nothing is saved until it is back; <i>Revert</i> or closing the document discards the edits."
+GONE_REMEDY: Final = " Nothing is saved until it is back; Revert or closing the document discards the edits."
 """What follows the sentence naming a document's missing file or folder (#497)."""
 
 FIND_HOLDERS_TOOLTIP: Final = "Find what is holding its files"
 """The magnifier on a rename refused over an open handle (#505)."""
 
-UPGRADE_MESSAGE: Final = "This document uses an older format — click the <i>Upgrade</i> button to bring it up to date."
+UPGRADE_MESSAGE: Final = "This document uses an older format — click the Upgrade button to bring it up to date."
 """The upgrade offer's inline banner message (#89, [[data-model#schema-version]]); names the toolbar
 button by the label it actually carries, the same way the banner already names Revert/Convert as *the*
 remedy for every lock reason. The specs' own user-facing word for this is "upgrade" -- "migration" stays
@@ -881,7 +882,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         # the two checksum actions exist only where there is a queue to put their work on (#204): a
         # gigabyte-scale hash never runs inline, so a document built without one -- a test, or any host
         # that has no queue -- offers neither rather than offering something that would block it.
-        # Built before the first __banner_rows call below, which asks them what the last run found.
+        # Built before the first __banner_notices call below, which asks them what the last run found.
         self.__checksums: Final = ChecksumActions(model, task_queue, self) if task_queue is not None else None
         if self.__checksums is not None:
             self.__checksums.finding_changed.connect(self.__on_checksum_finding_changed)
@@ -919,14 +920,14 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
 
         # unlike the checksum pair, these need no queue: both operations are a handful of renames over
         # one directory, run inline the way `RehuDocumentModel.convert` -- their exact mirror -- is
-        # (#193). Built before the first __banner_rows call below, which asks what they found. Parented
+        # (#193). Built before the first __banner_notices call below, which asks what they found. Parented
         # to the host's widget, which its confirmations open over -- so teardown deletes it by hand.
         self.__conversion_backups: Final = ConversionBackupActions(model, host.widget)
         self.__conversion_backups.changed.connect(self.__on_conversion_backups_changed)
 
         # what a scraped image, or an image dropped directly on the images sub-dock, is downloaded and
         # written to disk through (#73). Built before ScrapeActions, which hands every scraped image's
-        # URL over to it, and before the first __banner_rows call below, which asks what it found.
+        # URL over to it, and before the first __banner_notices call below, which asks what it found.
         self.__image_downloads: Final = ImageDownloads(model, self.__image_organizer, parent=self)
         self.__image_downloads.changed.connect(self.__on_image_download_notice_changed)
         # an acquisition writing into an occupied slot backs the file already there up first (#73),
@@ -936,7 +937,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
 
         # a URL (or a selection carrying one) dropped on the Main Editor dock queues a scrape and applies
         # its result as an ordinary dirty edit ([[acquisition-tooling#drag-drop-aids]], #272). Built
-        # before the first __banner_rows call below, which asks what it found.
+        # before the first __banner_notices call below, which asks what it found.
         self.__scrapes: Final = ScrapeActions(model, self.__image_downloads, parent=self)
         self.__scrapes.changed.connect(self.__on_scrape_notice_changed)
         main_editor_dock: QtAds.CDockWidget = self.__editor_docks[EDITOR_MAIN_TAB]
@@ -953,7 +954,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         images_dock.installEventFilter(self.__image_drop_filter)  # pylint: disable=no-member
 
         # the same action on every rebuild of a refused rename's row, as `MessageBannerRow` asks (#505). Built
-        # before the first __banner_rows call below, which offers it
+        # before the first __banner_notices call below, which offers it
         self.__find_holders_action: Final = QAction(FIND_HOLDERS_TOOLTIP, host.widget)
         self.__find_holders_action.setToolTip(FIND_HOLDERS_TOOLTIP)
         GlyphActionIconThemeHandler(self.__find_holders_action, FIND_HOLDERS_GLYPH.codepoint, FIND_HOLDERS_GLYPH.family)
@@ -961,7 +962,12 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
 
         self.__set_editors_locked(self.__editors_locked())
         self.__update_write_action_visibility()
-        self.__banner.set_rows(self.__banner_rows())
+        # the strip's records go to this document's own log, under its path (#709); a child of the host's banner,
+        # which outlives this sub-dock set, so teardown deletes it
+        self.__logged_banner: Final = LoggedBanner(
+            self.__banner, lambda: self.__log_widget, self.__reveal_log_dock, lambda: self.__model.path
+        )
+        self.__show_banner()
         self.__connect(model.lock_reasons_changed, self.__on_lock_reasons_changed)  # type: ignore[attr-defined]
         self.__connect(model.unreadable_sidecars_changed, self.__on_sidecars_changed)  # type: ignore[attr-defined]
         self.__connect(model.user_state_locked_changed, self.__on_sidecars_changed)  # type: ignore[attr-defined]
@@ -1233,7 +1239,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         self.__toolbar.deleteLater()
         self.__default_layout_menu.deleteLater()
         self.__conversion_backups.deleteLater()
-        self.__banner.set_rows([])
+        self.__logged_banner.show([])
+        self.__logged_banner.deleteLater()
         self.deleteLater()
 
     def __release_form(self) -> None:
@@ -1736,12 +1743,12 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
 
         Takes no arguments and re-reads ``self.__model.lock_reasons`` itself, rather than accepting the
         signal's payload -- Qt lets a slot accept fewer arguments than the signal emits, and the banner
-        needs the same live list :meth:`__banner_rows` already reads off the model, not a stale copy
+        needs the same live list :meth:`__banner_notices` already reads off the model, not a stale copy
         the signal happened to carry.
         """
         self.__set_editors_locked(self.__editors_locked())
         self.__update_write_action_visibility()
-        self.__banner.set_rows(self.__banner_rows())
+        self.__show_banner()
 
     def __on_sidecars_changed(self) -> None:
         """Make the user's own state read-only, or editable again, and rebuild the inline notice strip as the sidecars
@@ -1751,7 +1758,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         only the part of the form that holds the user's own state follows it.
         """
         self.__set_editors_locked(self.__editors_locked())
-        self.__banner.set_rows(self.__banner_rows())
+        self.__show_banner()
 
     def __on_reading_changed(self) -> None:
         """Lock the editors, disable Save and Revert, and say so while the document waits for its file to be read --
@@ -1760,9 +1767,18 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         self.__set_editors_locked(self.__editors_locked())
         self.__on_dirty_changed()
         self.__revert_action.setEnabled(self.__revert_enabled())
-        self.__banner.set_rows(self.__banner_rows())
+        self.__show_banner()
 
-    def __storage_wait_rows(self) -> list[MessageBannerRow]:
+    def __show_banner(self) -> None:
+        """Show the document's banners as they stand now, each written to this document's log as it appears."""
+        self.__logged_banner.show(self.__banner_notices())
+
+    def __reveal_log_dock(self) -> None:
+        """Show this document's Log sub-dock and bring it to the front of its tabs, for a double-clicked banner."""
+        self.__log_dock.toggleView(True)
+        self.__log_dock.setAsCurrentTab()
+
+    def __storage_wait_rows(self) -> list[Notice]:
         """The notice for a document waiting for its storage to answer (#698).
 
         :returns: one row saying its storage was asked, or did not answer; none for a document that waits for nothing.
@@ -1771,14 +1787,14 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         if wait is None:
             return []
         severity, message = STORAGE_WAIT_NOTICES[wait]
-        return [MessageBannerRow(severity, message.format(path=self.__model.path))]
+        return [Notice(severity, message.format(path=self.__model.path))]
 
     def __on_storage_wait_changed(self) -> None:
         """Lock the editors, disable Revert and say so while the document waits for its storage to answer, and undo
         all three once it has (#698); what stands in for a maximized view it has follows."""
         self.__set_editors_locked(self.__editors_locked())
         self.__revert_action.setEnabled(self.__revert_enabled())
-        self.__banner.set_rows(self.__banner_rows())
+        self.__show_banner()
         self.__sync_waiting_overlay()
 
     def __revert_enabled(self) -> bool:
@@ -1807,7 +1823,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         :meth:`__on_lock_reasons_changed` does for its own signal.
         """
         self.__update_write_action_visibility()
-        self.__banner.set_rows(self.__banner_rows())
+        self.__show_banner()
 
     def __on_checksum_finding_changed(self) -> None:
         """Rebuild the inline notice strip as a checksum run reports what it established (#204).
@@ -1817,7 +1833,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         this document can do -- the record is a claim about the *files*, and the document is still
         perfectly editable -- so there is nothing to swap, only something to say.
         """
-        self.__banner.set_rows(self.__banner_rows())
+        self.__show_banner()
 
     def __on_conversion_backups_changed(self) -> None:
         """Rebuild the inline notice strip as this resource's retained backups appear or go (#193).
@@ -1826,7 +1842,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         actions hide and show themselves off the same condition, so there is nothing left for this to
         swap -- only something to say.
         """
-        self.__banner.set_rows(self.__banner_rows())
+        self.__show_banner()
 
     def __on_scrape_notice_changed(self) -> None:
         """Rebuild the inline notice strip as a dropped-URL scrape starts, finishes, or fails (#272).
@@ -1835,14 +1851,14 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         outcome changes nothing about what this document can do -- there is no remedy action to swap,
         only something to say.
         """
-        self.__banner.set_rows(self.__banner_rows())
+        self.__show_banner()
 
     def __on_image_download_notice_changed(self) -> None:
         """Rebuild the inline notice strip as an image acquisition starts, finishes, or fails (#73).
 
         The same shape as :meth:`__on_scrape_notice_changed`, and for the same reason: an acquisition's
         outcome changes nothing about what this document can do."""
-        self.__banner.set_rows(self.__banner_rows())
+        self.__show_banner()
 
     def __on_path_changed(self, _path: Path | None) -> None:
         """Let go of what belonged to the record shown before, when another is loaded in its place (#381) --
@@ -1872,7 +1888,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         A player dock that is already shown loads the video watched last of the record just loaded (#317): a record
         opened into a preview, or a deferred load that settles after the layout showed the dock, is no toggle of it.
         """
-        self.__banner.set_rows(self.__banner_rows())
+        self.__show_banner()
         if (
             self.__player_view is not None
             and self.__player_dock is not None
@@ -1893,7 +1909,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         the path it was -- so there is nothing to swap, only something to say. Takes no arguments and
         re-reads the model, same as its siblings.
         """
-        self.__banner.set_rows(self.__banner_rows())
+        self.__show_banner()
 
     def __on_find_holders(self) -> None:
         """Open the dialog listing what holds the files of the record whose rename was refused (#505).
@@ -2178,16 +2194,19 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             dock.setWidget(new)
             old.deleteLater()
 
-    def __banner_rows(self) -> list[MessageBannerRow]:
-        """Build the inline notice strip's current rows: one per active lock reason (#94), the upgrade
+    def __banner_notices(self) -> list[Notice]:
+        """Build the inline notice strip's current banners: one per active lock reason (#94), the upgrade
         offer (#89) when the document has one, and the last rename failure (#162) while one stands.
 
-        Message-only, with no remedy button -- every kind's remedy is already on screen: on this
-        document's own toolbar for the first two (Revert, always visible except during ``legacy_tc``; the
-        convert actions, visible exactly during it; :attr:`upgrade_action`, visible exactly while
-        :attr:`~RehuDocumentModel.upgradable`), and in the editor's own path field for a failed rename,
-        whose remedy is picking a different name from the suggestions that produced the last one. A
-        button here would only duplicate a control already sitting a few pixels away.
+        A banner that is an **outcome** carries its owner's dismiss (#709): the rename failure, the checksum finding,
+        the conversion-backup notice, a scrape's last failure and an image acquisition's. A **condition** does not:
+        it goes when its cause goes, and dismissing a lock would hide why the document is locked.
+
+        A remedy button only where none is already on screen -- the magnifier on a rename refused over an open handle,
+        a waiting re-fetch's Cancel: the lock's is on this document's own toolbar (Revert, always visible except
+        during ``legacy_tc``; the convert actions, visible exactly during it; :attr:`upgrade_action`, visible exactly
+        while :attr:`~RehuDocumentModel.upgradable`), and a failed rename's in the editor's own path field, whose
+        remedy is picking a different name from the suggestions that produced the last one.
 
         The rename row is an **error**, not a warning: warnings here describe a state that makes acting
         unsafe, while this describes an action that already went wrong
@@ -2212,45 +2231,56 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             (#272), then whatever `.ImageDownloads.notice` says about an image acquisition in flight or
             its last failure (#73).
         """
-        rows = [MessageBannerRow(MessageBannerSeverity.WARNING, reason.message) for reason in self.__model.lock_reasons]
-        rows.extend(
-            MessageBannerRow(MessageBannerSeverity.WARNING, reason + UNREADABLE_SIDECAR_REMEDY)
-            for reason in self.__model.unreadable_sidecars
+        model = self.__model
+        notices = [Notice(MessageBannerSeverity.WARNING, reason.message) for reason in model.lock_reasons]
+        notices.extend(
+            Notice(MessageBannerSeverity.WARNING, reason + UNREADABLE_SIDECAR_REMEDY)
+            for reason in model.unreadable_sidecars
         )
-        if self.__model.user_state_locked:
-            rows.append(MessageBannerRow(MessageBannerSeverity.WARNING, OWN_SIDECAR_MESSAGE))
-        rows.extend(self.__storage_wait_rows())
-        if self.__model.reading is not None:
-            rows.append(MessageBannerRow(MessageBannerSeverity.INFO, READING_MESSAGE.format(path=self.__model.reading)))
-        if self.__model.gone:
-            rows.append(MessageBannerRow(MessageBannerSeverity.ERROR, self.__model.gone + GONE_REMEDY))
-        if self.__model.conflict is not None:
-            rows.append(MessageBannerRow(MessageBannerSeverity.WARNING, CONFLICT_MESSAGE))
-        elif self.__model.changed_on_disk:
-            rows.append(MessageBannerRow(MessageBannerSeverity.WARNING, CHANGED_ON_DISK_MESSAGE))
+        if model.user_state_locked:
+            notices.append(Notice(MessageBannerSeverity.WARNING, OWN_SIDECAR_MESSAGE))
+        notices.extend(self.__storage_wait_rows())
+        if model.reading is not None:
+            notices.append(Notice(MessageBannerSeverity.INFO, READING_MESSAGE.format(path=model.reading)))
+        if model.gone:
+            notices.append(Notice(MessageBannerSeverity.ERROR, model.gone + GONE_REMEDY))
+        if model.conflict is not None:
+            notices.append(Notice(MessageBannerSeverity.WARNING, CONFLICT_MESSAGE))
+        elif model.changed_on_disk:
+            notices.append(Notice(MessageBannerSeverity.WARNING, CHANGED_ON_DISK_MESSAGE))
         # what the row says comes first: a save out there is *pending* or *waiting* until it is writing, which is the
         # one moment its row says nothing and *Saving…* is the honest word
-        if self.__model.pending_save and self.__model.conflict is None:
-            rows.append(MessageBannerRow(MessageBannerSeverity.WARNING, self.__model.pending_save))
-        elif self.__model.saving:
-            rows.append(MessageBannerRow(MessageBannerSeverity.INFO, SAVING_MESSAGE))
-        if self.__model.upgradable:
-            rows.append(MessageBannerRow(MessageBannerSeverity.INFO, UPGRADE_MESSAGE))
-        if self.__model.progress_unsaved:
-            rows.append(MessageBannerRow(MessageBannerSeverity.WARNING, self.__model.progress_unsaved))
-        if self.__model.rename_error:
-            find_holders = self.__find_holders_action if self.__model.rename_held is not None else None
-            rows.append(MessageBannerRow(MessageBannerSeverity.ERROR, self.__model.rename_error, find_holders))
+        if model.pending_save and model.conflict is None:
+            notices.append(Notice(MessageBannerSeverity.WARNING, model.pending_save))
+        elif model.saving:
+            notices.append(Notice(MessageBannerSeverity.INFO, SAVING_MESSAGE))
+        if model.upgradable:
+            notices.append(Notice(MessageBannerSeverity.INFO, UPGRADE_MESSAGE))
+        if model.progress_unsaved:
+            notices.append(Notice(MessageBannerSeverity.WARNING, model.progress_unsaved))
+        if model.rename_error:
+            find_holders = self.__find_holders_action if model.rename_held is not None else None
+            notices.append(
+                Notice(
+                    MessageBannerSeverity.ERROR, model.rename_error, find_holders, dismiss=model.dismiss_rename_error
+                )
+            )
         if self.__checksums is not None and self.__checksums.finding:
             severity = MessageBannerSeverity.INFO if self.__checksums.finding_clean else MessageBannerSeverity.WARNING
-            rows.append(MessageBannerRow(severity, self.__checksums.finding))
+            notices.append(Notice(severity, self.__checksums.finding, dismiss=self.__checksums.dismiss_finding))
         if self.__conversion_backups.notice:
             # information, not a warning: retained backups are the resource's own original .tc and
             # screenshots, worth knowing about but nothing here is at risk (#193, #290)
-            rows.append(MessageBannerRow(MessageBannerSeverity.INFO, self.__conversion_backups.notice))
-        rows.extend(self.__scrapes.notice)
-        rows.extend(self.__image_downloads.notice)
-        return rows
+            notices.append(
+                Notice(
+                    MessageBannerSeverity.INFO,
+                    self.__conversion_backups.notice,
+                    dismiss=self.__conversion_backups.dismiss_notice,
+                )
+            )
+        notices.extend(self.__scrapes.notice)
+        notices.extend(self.__image_downloads.notice)
+        return notices
 
     def __set_editors_locked(self, locked: bool) -> None:
         """Apply the document's lock to the editor docks -- a lock reason stands
@@ -3374,6 +3404,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             # not this one's, and attaching replays its own
             if self.__model.loading:
                 self.__log_widget.clear()
+                # the banners' records went with it: each banner the new record shows is written again, as its own
+                self.__logged_banner.forget()
         self.__log_scope = path
         if path is not None:
             self.__log_widget.attach_to(bridge, path)

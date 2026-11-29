@@ -179,7 +179,7 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
         self.__engine: Final = PlayerEngine(self, self.__ui.video_widget, self.__ui.vlc_surface, self.__sink)
         self.__levels: Final = PlayerLevels(self.__ui, self.__engine, self)
         self.__subtitles: Final = PlayerSubtitles(self.__ui, self.__engine, self)
-        self.__notices: Final = PlayerNotices(self.__ui.notice_banner, self)
+        self.__notices: Final = PlayerNotices(self.__ui.notice_banner, self, lambda: self.__model.path)
         self.__notices.tools_requested.connect(self.tools_requested)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.__format_notes: Final = PlayerFormatNotes(
@@ -439,7 +439,7 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
         intent, self.__intent = self.__intent, None
         path = self.__model.path
         if isinstance(result, Exception):
-            self.__notices.add(f"{LIST_ERROR_NOTICE} {result}")
+            self.__notices.add(f"{LIST_ERROR_NOTICE} {result}", dismissible=True)
             return
         keys = cast(list[str], result)
         self.__videos = [(key, content_path(path, key)) for key in keys] if path is not None else []
@@ -465,7 +465,7 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
             last = self.__model.last_video()
             key = last if last in keys else keys[0]
         elif key not in keys:
-            self.__notices.add(MISSING_NOTICE)
+            self.__notices.add(MISSING_NOTICE, dismissible=True)
             return
         self.__select(PlayerPlaylist(videos, key), play, position)
 
@@ -885,7 +885,7 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
         :param _error: the kind of error.
         :param message: Qt's description of it.
         """
-        self.__notices.add(f"{ERROR_NOTICE} {message}".rstrip())
+        self.__notices.add(f"{ERROR_NOTICE} {message}".rstrip(), dismissible=True)
         # no frame of where it is will come: the still, and nothing handed on when the wait runs out
         self.__stage.hold()
 

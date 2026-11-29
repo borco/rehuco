@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Final
 
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QLabel, QToolButton
+from PySide6.QtWidgets import QToolButton
 from pytest_mock import MockerFixture
 from rehuco_agent.documents.document_widget import DocumentWidget
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
@@ -30,12 +30,15 @@ def find_holders_action(widget: DocumentWidget) -> QAction:
 
 
 def banner_actions(widget: DocumentWidget) -> list[QAction]:
-    """The actions the banner's rows show as buttons.
+    """The remedies the banner's rows show as buttons.
 
     :param widget: the document widget.
-    :returns: one per button.
+    :returns: one per remedy button; a dismiss button has no action and is left out.
     """
-    return [button.defaultAction() for button in banner(widget).findChildren(QToolButton)]
+    # remedies only: a dismissible row's ``[x]`` is a button with no action (#709)
+    return [
+        action for button in banner(widget).findChildren(QToolButton) if (action := button.defaultAction()) is not None
+    ]
 
 
 def banner_texts(widget: DocumentWidget) -> set[str]:
@@ -44,7 +47,7 @@ def banner_texts(widget: DocumentWidget) -> set[str]:
     :param widget: the document widget.
     :returns: each row's text.
     """
-    return {label.text() for label in banner(widget).findChildren(QLabel)}
+    return {row.text for row in banner(widget).rows}
 
 
 def test_a_rename_refused_over_an_open_handle_offers_the_magnifier(

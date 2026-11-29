@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-from PySide6.QtWidgets import QLabel
 from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -24,7 +23,7 @@ from .test_document_widget import (  # noqa: F401  # pylint: disable=unused-impo
 
 def banner_text(widget: DocumentWidget) -> str:
     """Everything the document's banner says."""
-    return " ".join(label.text() for label in banner(widget).findChildren(QLabel))
+    return " ".join(row.text for row in banner(widget).rows)
 
 
 def test_a_file_changed_under_unsaved_edits_is_said_on_the_banner(

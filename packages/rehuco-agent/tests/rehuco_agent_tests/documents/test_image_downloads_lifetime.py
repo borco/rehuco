@@ -4,8 +4,9 @@ from PySide6.QtCore import QObject
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.fields.image_organizer import ImageOrganizer
+from rehuco_agent.scraping.image_download_job import DOWNLOAD_FAILURE
 
-from rehuco_agent_tests.documents.test_image_downloads import URL, WAIT_TIMEOUT_MS, downloads, model, warning
+from rehuco_agent_tests.documents.test_image_downloads import URL, WAIT_TIMEOUT_MS, downloads, model, shown, warning
 
 
 def test_finished_downloads_leave_no_qt_object_behind(qtbot: QtBot, mocker: MockerFixture) -> None:
@@ -23,7 +24,8 @@ def test_finished_downloads_leave_no_qt_object_behind(qtbot: QtBot, mocker: Mock
 
     def finish_one() -> None:
         image_downloads.submit(URL, None)
-        qtbot.waitUntil(lambda: image_downloads.notice == [warning("network down")], timeout=WAIT_TIMEOUT_MS)
+        failure = warning(DOWNLOAD_FAILURE.format(url=URL, error="network down"))
+        qtbot.waitUntil(lambda: shown(image_downloads) == [failure], timeout=WAIT_TIMEOUT_MS)
 
     finish_one()
     baseline = len(image_downloads.findChildren(QObject))

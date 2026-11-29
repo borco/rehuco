@@ -7,17 +7,22 @@ the same rationale) rather than a real one or ``tmp_path``.
 from typing import Any
 
 from borco_pyside.logging import DEFAULT_LOG_LIMIT
+from borco_pyside.widgets import DEFAULT_MAX_LINES
 from pytest import fixture
 from rehuco_agent.settings.logs_settings import (
     APP_LIMIT_KEY,
+    BANNER_LINES_KEY,
+    DEFAULT_BANNER_LINES,
     DEFAULT_FILE_BACKUPS,
     DEFAULT_FILE_SIZE_MB,
     FILE_BACKUPS_KEY,
     FILE_SIZE_MB_KEY,
     GROUP,
+    MAXIMUM_BANNER_LINES,
     MAXIMUM_FILE_BACKUPS,
     MAXIMUM_FILE_SIZE_MB,
     MINIMUM_APP_LIMIT,
+    MINIMUM_BANNER_LINES,
     MINIMUM_FILE_BACKUPS,
     MINIMUM_FILE_SIZE_MB,
     MINIMUM_RESOURCE_LIMIT,
@@ -388,6 +393,84 @@ def test_reports_a_changed_run_log_backup_count() -> None:
     logs.file_backups = 5
 
     assert seen == [5]
+
+
+# endregion
+
+
+# region banner lines (#709)
+
+
+def test_banner_lines_default_to_the_banners_own(settings: FakeSettings) -> None:
+    """With nothing stored, a banner shows the strip's own default number of lines.
+
+    **Test steps:**
+
+    * Load from empty storage.
+    * Assert the banner lines are the strip's default.
+    """
+    logs = LogsSettings()
+    logs.load(settings)  # type: ignore[arg-type]  # the stand-in mirrors the QSettings API used
+
+    assert logs.banner_lines == DEFAULT_BANNER_LINES == DEFAULT_MAX_LINES
+
+
+def test_saves_and_reloads_the_banner_lines(settings: FakeSettings) -> None:
+    """The number of banner lines survives a save and a load, under the logs group.
+
+    **Test steps:**
+
+    * Set a number and save.
+    * Load into a fresh object.
+    * Assert the number came back, stored under its key.
+    """
+    logs = LogsSettings()
+    logs.banner_lines = 4
+    logs.save(settings)  # type: ignore[arg-type]  # the stand-in mirrors the QSettings API used
+
+    reloaded = LogsSettings()
+    reloaded.load(settings)  # type: ignore[arg-type]  # the stand-in mirrors the QSettings API used
+
+    assert reloaded.banner_lines == 4
+    settings.beginGroup(GROUP)
+    assert settings.value(BANNER_LINES_KEY) == 4
+    settings.endGroup()
+
+
+def test_a_stored_banner_lines_value_is_clamped_at_both_ends(settings: FakeSettings) -> None:
+    """A hand-edited value is held to the range the page offers: a banner always shows a line, and never takes the
+    window.
+
+    **Test steps:**
+
+    * Store zero, load, and assert the minimum came back.
+    * Store a huge number, load, and assert the maximum came back.
+    """
+    for stored, expected in ((0, MINIMUM_BANNER_LINES), (1_000, MAXIMUM_BANNER_LINES)):
+        settings.beginGroup(GROUP)
+        settings.setValue(BANNER_LINES_KEY, stored)
+        settings.endGroup()
+        logs = LogsSettings()
+        logs.load(settings)  # type: ignore[arg-type]  # the stand-in mirrors the QSettings API used
+
+        assert logs.banner_lines == expected
+
+
+def test_reports_changed_banner_lines() -> None:
+    """A changed number of banner lines is announced, which every strip follows.
+
+    **Test steps:**
+
+    * Watch the notify signal and change the number.
+    * Assert it fired with the new value.
+    """
+    logs = LogsSettings()
+    seen: list[int] = []
+    logs.banner_lines_changed.connect(seen.append)  # type: ignore[attr-defined]  # synthesized by SimpleProperty
+
+    logs.banner_lines = 3
+
+    assert seen == [3]
 
 
 # endregion

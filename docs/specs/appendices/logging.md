@@ -136,6 +136,14 @@ Limits are settable while running and trim immediately, so a change made in a se
 an open, scrolled-back view rather than waiting for a restart. That runs both ways: a buffer given a cap
 takes it there and then, however it was filled before.
 
+**A pinned record is kept** (#709). A record logged with a pin id (`LogPin`, carried on the record the way
+links are) is kept by a surface told to pin that id (`LogModel.pin`): the reader's Clear leaves it, the rollover
+passes over it, and the limit does not count it — a surface capped at 500 holds 500 unpinned records and, beside
+them, the pinned ones. Unpinned, it is an ordinary record again: the next Clear takes it, and the rollover drops it
+once it is among the oldest. `LogModel.clear()` still empties everything; `clear(skip_pinned=True)` is the reader's.
+The library knows nothing of what a pin is for: the agent pins the record of every notice banner on screen
+([[appendices.logging#what-is-logged]]).
+
 **A sink may be asked to keep everything** (`LogModel.limit` is `None`), and one kind is —
 [[appendices.logging#configured-limits]] says which, and why that one. What makes an unbounded buffer
 offered at all is **lifetime**, not size: a buffer that lives as long as the one thing it is about, and
@@ -212,7 +220,10 @@ The tint is a **wash over whatever the theme already painted**, not an opaque fi
 one set of colors read in both light and dark instead of two tables kept in step by hand. Debugs are
 left plain — there is nothing to draw attention to, and a fourth tint would make the three that mean
 something harder to pick out. The message is **wrapped, not elided**: the end of a log line is usually
-where the answer is.
+where the answer is. It wraps at a word boundary or anywhere, so a path with no space in it reads whole, and the
+table scrolls by the pixel, so a record taller than the view is read to its end (#709: a 20,000-character one). A
+pinned record ([[appendices.logging#buffers]]) carries a pin mark in its level cell, so a Clear that leaves it is not
+read as a defect.
 
 **Links are data on the record, never markup in the message** (#700). A call names which parts of its message are
 links with `extra={LOG_LINKS_ATTRIBUTE: (LogLink(text, target), ...)}`: the `text` is a part of the formatted message,
@@ -243,11 +254,26 @@ whether the tail is followed — never the entries, which come from the replay.
 
 [[[appendices.logging#what-is-logged]]]
 
-**Every condition that puts a row in a resource's inline notice banner also writes a record.** A banner
-is transient and only exists while its dock is open; the log is what happened. So each lock reason is a
-**warning** in the banner's own words, the upgrade offer is an **info**, and a failed rename is an
-**error** — written at the transitions that produce them (a document being read, reverted, converted),
-never from a property a repaint reads.
+**Every notice banner is a record** (#709). A banner is transient; the log is what happened, and where a banner is
+read whole. So the strip showing a banner writes it to the log **when the banner appears** — its text word for word,
+at its severity's level (a lock reason a **warning**, the upgrade offer an **info**, a failed rename an **error**),
+under its owner's scope, with a pin — and the same banner standing through later refreshes writes nothing more. A
+banner whose text changed is a new banner and a new record. Its **live part** — the seconds a retry still waits — is
+never written, so a countdown is one record per attempt, not one per second. An owner never writes a record in a
+banner's words itself, so the log never says a thing twice; one that a banner will not show (the document moved on)
+it writes where it happened.
+
+**A banner's record is pinned while the banner stands**, in the log of what it is about: a document's banner in that
+document's own log, the player's, the Roots panel's and the window's in the window's. **A double-click on a banner**
+shows that log, lifts every filter, stops following the tail and selects the record. A player's record is still about
+its document — written under that document's path, so the document's own log shows it too, unpinned. A banner is at
+most a few lines (a setting, *Banner lines shown before "… and N more"*, two by default), then says how many more it
+has — the log is where the rest is read.
+
+**A banner that is an outcome can be dismissed**: a failed rename or move, a checksum finding, the backups notice, a
+scrape's or an image acquisition's failure, and the player's failures. Its `[x]` asks its owner to clear what it was
+built from; the record stays, unpinned. A **condition** — locked, conflict, changed on disk, gone, reading, saving —
+has no `[x]`: it goes when its cause goes, and dismissing a lock would hide why the document is locked.
 
 **Reading a resource is logged, not only writing one.** The one funnel both loaders and both failure
 kinds pass through says either *"read, as this type"* or *"could not be read, because"* — with the

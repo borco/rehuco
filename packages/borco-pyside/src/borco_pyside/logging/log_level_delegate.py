@@ -1,12 +1,13 @@
-"""Draws a log row's level cell -- tinted by band, annotated with the record's serial."""
+"""Draws a log row's level cell -- tinted by band, annotated with the record's serial, and marked when pinned."""
 
 from collections.abc import Mapping
 from typing import Final, override
 
-from PySide6.QtCore import QModelIndex, QObject, QPersistentModelIndex, QSize, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QModelIndex, QObject, QPersistentModelIndex, QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
+from ..theming import Glyph
 from .log_entry import LogEntry
 from .log_level_band import LogLevelBand
 from .log_metrics import SERIAL_HPADDING, SERIAL_POINT_SIZE_REDUCTION, SERIAL_VPADDING, TEXT_HPADDING, TEXT_VPADDING
@@ -24,6 +25,13 @@ from the caller, the lightness from the theme, so the same coral reads as a pale
 dim glow on near-black. An opaque fill cannot -- it would have to be two color tables, one per
 theme, kept in step by hand, and a caller passing one brand color would get white-on-white or
 black-on-black in whichever theme it was not chosen for."""
+
+PIN_FALLBACK_GLYPH: Final = Glyph("*")
+"""The pin mark drawn when the host handed over no glyph of its own (:attr:`LogLevelDelegate.pin_glyph`): a character
+every font has, since this package ships no icon font -- a host with one passes its own mark."""
+
+PIN_GAP: Final = 4
+"""How far after the level name the pin mark is drawn, in pixels."""
 
 LEVEL_COLUMN_WIDTH_HINT: Final = 100
 """Width this delegate asks for the level column, in pixels -- wide enough for the longest level name
@@ -51,6 +59,10 @@ class LogLevelDelegate(QStyledItemDelegate):
     same record would read as a different number depending on when it was looked at, and two surfaces
     showing it would disagree.
 
+    **A pinned row is marked** (:attr:`~.log_model.LogModel.Roles.PINNED`) just after its level name, at the
+    text's own height, with :attr:`pin_glyph`: a record kept by a notice on screen, so a Clear that leaves it is not
+    read as a defect.
+
     A row whose :attr:`~.log_model.LogModel.Roles.ENTRY` is not a :class:`~.log_entry.LogEntry` is
     handed to the base delegate untouched -- the same deference
     :meth:`~.log_filter_model.LogFilterModel.filterAcceptsRow` shows, so neither breaks when this is
@@ -65,6 +77,22 @@ class LogLevelDelegate(QStyledItemDelegate):
     ) -> None:
         super().__init__(parent)
         self.__band_colors: dict[LogLevelBand, QColor] = dict(band_colors or {})
+        self.__pin_glyph: Glyph | None = None
+
+    @property
+    def pin_glyph(self) -> Glyph | None:
+        """The glyph a pinned row is marked with (:attr:`~.log_model.LogModel.Roles.PINNED`), drawn as text in the
+        row's own pen -- so it takes the selected row's highlighted-text color as the level name does; ``None`` draws
+        :data:`PIN_FALLBACK_GLYPH`, so a host that hands over none still shows which rows are pinned."""
+        return self.__pin_glyph
+
+    @pin_glyph.setter
+    def pin_glyph(self, glyph: Glyph | None) -> None:
+        """Replace the pin mark. A host must repaint its view; this class has none to repaint.
+
+        :param glyph: the new mark, or ``None`` for the fallback.
+        """
+        self.__pin_glyph = glyph
 
     @property
     def band_colors(self) -> dict[LogLevelBand, QColor]:
@@ -111,11 +139,10 @@ class LogLevelDelegate(QStyledItemDelegate):
         try:
             self.__paint_background(painter, option, entry)
             self.__paint_serial(painter, option, entry)
-            painter.drawText(
-                option.rect.adjusted(TEXT_HPADDING, TEXT_VPADDING, -TEXT_HPADDING, -TEXT_VPADDING),
-                Qt.AlignmentFlag.AlignVCenter,
-                entry.record.levelname,
-            )
+            text_rect = option.rect.adjusted(TEXT_HPADDING, TEXT_VPADDING, -TEXT_HPADDING, -TEXT_VPADDING)
+            painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter, entry.record.levelname)
+            if index.data(LogModel.Roles.PINNED):
+                self.__paint_pin(painter, text_rect, entry.record.levelname)
         finally:
             painter.restore()
 
@@ -163,6 +190,31 @@ class LogLevelDelegate(QStyledItemDelegate):
                 Qt.AlignmentFlag.AlignRight,
                 str(entry.serial),
             )
+        finally:
+            painter.restore()
+
+    def __paint_pin(self, painter: QPainter, text_rect: QRect, level_name: str) -> None:
+        """Draw the pin mark just after the level name, as tall as its text and centered on it, in the pen the name
+        was drawn with -- the selected row's highlighted-text color included.
+
+        Saved and restored around the glyph's own font, so nothing this cell paints after it is drawn in that font.
+
+        :param painter: the painter the level name was drawn with.
+        :param text_rect: the rect the level name was drawn in.
+        :param level_name: the level name drawn.
+        """
+        metrics = painter.fontMetrics()
+        size = metrics.height()
+        rect = QRect(text_rect.left() + metrics.horizontalAdvance(level_name) + PIN_GAP, 0, size, size)
+        rect.moveCenter(QPoint(rect.center().x(), text_rect.center().y()))
+        glyph = self.__pin_glyph or PIN_FALLBACK_GLYPH
+        painter.save()
+        try:
+            if glyph.family:
+                font = QFont(glyph.family)
+                font.setPixelSize(metrics.ascent())
+                painter.setFont(font)
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, glyph.codepoint)
         finally:
             painter.restore()
 

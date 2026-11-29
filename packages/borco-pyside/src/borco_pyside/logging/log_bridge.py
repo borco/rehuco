@@ -6,7 +6,7 @@ from logging import Handler, LogRecord
 from typing import Final, override
 from weakref import WeakMethod
 
-from borco_core.logging import LogLink, LogScope
+from borco_core.logging import LogLink, LogPin, LogScope
 from PySide6.QtCore import QObject, Qt, Signal
 
 from .log_entry import LogEntry
@@ -266,6 +266,7 @@ class LogBridge(Handler):
                 LogScope.of(record),
                 self.__next_serial,
                 LogLinkSpan.placed(message, LogLink.of(record)),
+                LogPin.of(record),
             )
         except Exception:  # pylint: disable=broad-exception-caught  # noqa: BLE001
             # logging's own contract: a handler reports its failure through handleError and never

@@ -5,8 +5,10 @@ What the overlaps say is ``test_root_overlaps``' subject: here what they say is 
 told it changed.
 """
 
+from borco_pyside.logging import LogModel
 from borco_pyside.widgets import MessageBanner, MessageBannerSeverity
-from PySide6.QtWidgets import QLabel
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
 from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -26,12 +28,7 @@ def banner_rows(banner: MessageBanner) -> list[tuple[str, str]]:
     :param banner: the banner.
     :returns: ``(severity, text)`` per row, in order.
     """
-    rows: list[tuple[str, str]] = []
-    for label in banner.findChildren(QLabel):
-        row = label.parentWidget()
-        if label.wordWrap() and row is not None:
-            rows.append((str(row.property("severity")), label.text()))
-    return rows
+    return [(row.severity.value, row.text) for row in banner.rows]
 
 
 def test_the_banner_says_the_open_catalogs_overlaps_and_hides_once_clean(mocker: MockerFixture, qtbot: QtBot) -> None:
@@ -64,3 +61,37 @@ def test_the_banner_says_the_open_catalogs_overlaps_and_hides_once_clean(mocker:
     overlaps.changed.emit()
     assert not banner_rows(banner)
     assert banner.isHidden()
+
+
+def test_a_double_click_on_the_windows_banner_opens_the_windows_log_at_its_record(
+    mocker: MockerFixture, qtbot: QtBot
+) -> None:
+    """The window's banner keeps its records in the window's own Log dock, hidden until a double-click shows it with
+    that banner's record selected (#709).
+
+    **Test steps:**
+
+    * build and show a window; make the overlaps say one line and say they changed
+    * double-click the banner's text with the mouse
+    * verify the Log dock is shown, and the overlap's record is the one selected
+    """
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.show()
+    qtbot.waitExposed(window)
+    banner = window.findChild(MessageBanner, "banner")
+    assert banner is not None
+    log_dock = window._MainWindow__log_dock  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    assert log_dock.isClosed()
+    messages = mocker.patch.object(RootOverlaps, "messages", new_callable=mocker.PropertyMock)
+    messages.return_value = ["Roots overlap: one."]
+    catalog_of(window).overlaps.changed.emit()
+    qtbot.wait(10)
+    row = banner.findChildren(MessageBanner.RowWidget)[0]
+
+    QTest.mouseDClick(row.text_label, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(4, 4))
+
+    assert not log_dock.isClosed()
+    view = window.log_widget._LogWidget__ui.log_view  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    selected = view.selectionModel().selectedRows()
+    assert [index.data(LogModel.Roles.ENTRY).message for index in selected] == ["Roots overlap: one."]

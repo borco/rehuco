@@ -1,17 +1,21 @@
-"""Tests for MessageBanner: a strip of state notices, one row per still-active condition.
+"""Tests for MessageBanner: a strip of banners, one per condition or outcome.
 
-Rows carry no dismiss affordance (state, not a one-shot notification) and rebuild wholesale on a
-``set_rows`` call that changes the strip's shape, so what these tests exercise is: a row renders its
-severity's marker and its message, a severity's style is overridable (icon or fallback glyph, accent
-color) both class-wide and per-instance, an empty row list shows nothing, multiple rows stack, long text
-wraps rather than widening the strip, a row's action shows as a button, and a call that only rewords the
-shown rows updates them in place.
+A banner renders its severity's marker and its message; a severity's style is overridable (icon or fallback glyph,
+accent color) both class-wide and per-instance; an empty row list shows nothing; several rows stack; a row's action
+shows as a button; a call that changes only the rows' live parts updates them in place. The capped lines, the dismiss
+button, the double-click and the live line are in ``test_message_banner_input.py``.
 """
 
 from collections.abc import Iterator
 from typing import override
 
-from borco_pyside.widgets import MessageBanner, MessageBannerRow, MessageBannerSeverity, MessageBannerSeverityStyle
+from borco_pyside.widgets import (
+    LineCappedLabel,
+    MessageBanner,
+    MessageBannerRow,
+    MessageBannerSeverity,
+    MessageBannerSeverityStyle,
+)
 from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QAction, QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QLabel, QToolButton, QWidget
@@ -48,6 +52,15 @@ def row(text: str = "Something needs attention") -> MessageBannerRow:
     return MessageBannerRow(MessageBannerSeverity.WARNING, text)
 
 
+def shown_texts(banner: MessageBanner) -> set[str]:
+    """The messages a banner's rows show.
+
+    :param banner: the banner.
+    :returns: each row's message.
+    """
+    return {label.text for label in banner.findChildren(LineCappedLabel)}
+
+
 # region rendering a row
 def test_a_row_renders_its_message(qtbot: QtBot) -> None:
     """A row shows its message text.
@@ -62,8 +75,7 @@ def test_a_row_renders_its_message(qtbot: QtBot) -> None:
 
     banner.set_rows([row(text="Invalid field: title")])
 
-    texts = {label.text() for label in banner.findChildren(QLabel)}
-    assert "Invalid field: title" in texts
+    assert "Invalid field: title" in shown_texts(banner)
 
 
 def test_an_unconfigured_severity_shows_the_default_style(qtbot: QtBot) -> None:
@@ -105,10 +117,9 @@ def test_a_severitys_configured_icon_is_used_as_the_marker(qtbot: QtBot) -> None
 
     banner.set_rows([row()])
 
-    message_label = next(label for label in banner.findChildren(QLabel) if label.text() == "Something needs attention")
-    marker_label = next(label for label in banner.findChildren(QLabel) if label is not message_label)
-    assert marker_label.text() == ""
-    assert not marker_label.pixmap().isNull()
+    markers = [label for label in banner.findChildren(QLabel) if not label.pixmap().isNull()]
+    assert len(markers) == 1
+    assert markers[0].text() == ""
 
 
 # endregion
@@ -199,8 +210,7 @@ def test_multiple_rows_stack(qtbot: QtBot) -> None:
 
     banner.set_rows([row(text="First notice"), row(text="Second notice")])
 
-    texts = {label.text() for label in banner.findChildren(QLabel)}
-    assert {"First notice", "Second notice"} <= texts
+    assert {"First notice", "Second notice"} <= shown_texts(banner)
 
 
 def test_set_rows_replaces_the_previous_rows(qtbot: QtBot) -> None:
@@ -218,9 +228,7 @@ def test_set_rows_replaces_the_previous_rows(qtbot: QtBot) -> None:
 
     banner.set_rows([row(text="Fresh notice")])
 
-    texts = {label.text() for label in banner.findChildren(QLabel)}
-    assert "Stale notice" not in texts
-    assert "Fresh notice" in texts
+    assert shown_texts(banner) == {"Fresh notice"}
 
 
 class ShowRecorder(QObject):
@@ -303,28 +311,6 @@ def test_an_empty_row_list_shows_nothing(qtbot: QtBot) -> None:
 # endregion
 
 
-# region word-wrapping
-def test_a_rows_message_word_wraps(qtbot: QtBot) -> None:
-    """The message label word-wraps rather than forcing the strip wider.
-
-    **Test steps:**
-
-    * build a banner with one row
-    * find its message label (the one showing the row's text) and verify word wrap is enabled
-    """
-    banner = MessageBanner()
-    qtbot.addWidget(banner)
-
-    banner.set_rows([row(text="A rather long notice that should wrap instead of widening the window")])
-
-    labels = [label for label in banner.findChildren(QLabel) if label.text().startswith("A rather long")]
-    assert len(labels) == 1
-    assert labels[0].wordWrap() is True
-
-
-# endregion
-
-
 # region actions and rewording
 def test_a_rows_action_shows_as_a_button_that_triggers_it(qtbot: QtBot) -> None:
     """A row carrying an action shows it as a button after the message; clicking it triggers the action.
@@ -351,7 +337,13 @@ def test_a_rows_action_shows_as_a_button_that_triggers_it(qtbot: QtBot) -> None:
 
 
 def test_a_row_without_an_action_shows_no_button(qtbot: QtBot) -> None:
-    """A message-only row shows no button at all."""
+    """A message-only row shows no button at all.
+
+    **Test steps:**
+
+    * build a banner with one row carrying no action and no dismiss
+    * verify it holds no tool button
+    """
     banner = MessageBanner()
     qtbot.addWidget(banner)
 
@@ -360,32 +352,60 @@ def test_a_row_without_an_action_shows_no_button(qtbot: QtBot) -> None:
     assert banner.findChildren(QToolButton) == []
 
 
-def test_rewording_the_shown_rows_updates_them_in_place(qtbot: QtBot) -> None:
-    """Rows differing only in their texts reword the shown widgets rather than rebuild them -- so a
+def test_a_live_only_change_updates_the_shown_row_in_place(qtbot: QtBot) -> None:
+    """Rows differing only in their live parts update the shown widgets rather than rebuild them -- so a
     countdown re-said every second never replaces the button under a press.
 
     **Test steps:**
 
-    * show a row carrying an action
-    * set the same row again with a new text
-    * verify the button is the very same widget, and the label shows the new text
+    * show a row carrying an action and a live part
+    * set the same row again with a new live part
+    * verify the button is the very same widget, and the live line shows the new part
     """
     banner = MessageBanner()
     qtbot.addWidget(banner)
     action = QAction("Cancel", banner)
-    banner.set_rows([MessageBannerRow(MessageBannerSeverity.WARNING, "in 5 s", action)])
+    banner.set_rows([MessageBannerRow(MessageBannerSeverity.WARNING, "Fetching again", action, live="in 5 s")])
     button = banner.findChildren(QToolButton)[0]
 
-    banner.set_rows([MessageBannerRow(MessageBannerSeverity.WARNING, "in 4 s", action)])
+    banner.set_rows([MessageBannerRow(MessageBannerSeverity.WARNING, "Fetching again", action, live="in 4 s")])
 
     assert banner.findChildren(QToolButton) == [button]
     texts = {label.text() for label in banner.findChildren(QLabel)}
     assert "in 4 s" in texts
     assert "in 5 s" not in texts
+    assert banner.rows[0].live == "in 4 s"  # pylint: disable=no-member  # astroid reads a banner row's fields as a signal's
+
+
+def test_a_changed_text_rebuilds_the_row(qtbot: QtBot) -> None:
+    """A row whose text changed is a new banner, with a new record: it is rebuilt.
+
+    **Test steps:**
+
+    * show a row carrying an action
+    * set it again with a new text
+    * verify the row shows the new text, on a new button
+    """
+    banner = MessageBanner()
+    qtbot.addWidget(banner)
+    action = QAction("Cancel", banner)
+    banner.set_rows([MessageBannerRow(MessageBannerSeverity.WARNING, "attempt 1 of 4", action)])
+    button = banner.findChildren(QToolButton)[0]
+
+    banner.set_rows([MessageBannerRow(MessageBannerSeverity.WARNING, "attempt 2 of 4", action)])
+
+    assert shown_texts(banner) == {"attempt 2 of 4"}
+    assert banner.findChildren(QToolButton) != [button]
 
 
 def test_a_different_action_rebuilds_the_row(qtbot: QtBot) -> None:
-    """A row whose action is not the very same one is rebuilt, so its button is bound to the new action."""
+    """A row whose action is not the very same one is rebuilt, so its button is bound to the new action.
+
+    **Test steps:**
+
+    * show a row with one action, then the same row with another action
+    * verify there is one button, bound to the second action
+    """
     banner = MessageBanner()
     qtbot.addWidget(banner)
     first = QAction("Cancel", banner)

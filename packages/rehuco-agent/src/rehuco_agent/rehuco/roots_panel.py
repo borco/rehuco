@@ -10,7 +10,7 @@ from uuid import UUID
 
 from borco_pyside.file_browser import reveal_in_file_browser
 from borco_pyside.theming import ActionIconThemeHandler
-from borco_pyside.widgets import MessageBanner, MessageBannerRow, MessageBannerSeverity
+from borco_pyside.widgets import MessageBanner, MessageBannerSeverity
 from PySide6.QtCore import QItemSelectionModel, QModelIndex, QPersistentModelIndex, QPoint, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import QDialog, QFileDialog, QLabel, QLineEdit, QMenu, QMessageBox, QWidget
@@ -30,6 +30,7 @@ from rehuco_core import (
 )
 from rehuco_core.access import KeyRelocation, Records, ResourceKey
 
+from ..logged_banner import LoggedBanner, Notice
 from ..resource_events import ResourceEvents
 from ..settings.catalog_state_store import CatalogStateStore
 from .add_roots_dialog import AddRootsDialog
@@ -190,6 +191,8 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         self.__roots_ui.roots_view.customContextMenuRequested.connect(self.__on_roots_context_menu)
         self.__banner: Final = MessageBanner(self)
         self.__roots_ui.main_layout.insertWidget(0, self.__banner)
+        # its records go to the window's own log, opened there by a double-click (#709)
+        self.__logged_banner: Final = LoggedBanner.for_window(self.__banner)
         # F5 works from any column, since they are all this panel's children
         self.addAction(self.__roots_ui.refresh_roots_action)
         # F2 as well, the details pane's editors included
@@ -424,13 +427,18 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         self.__roots_model.rowsRemoved.connect(self.__preview.forget_if_gone)
 
     def __show_banner(self) -> None:
-        """Show on the banner why the open file is read-only, if it is, and the notice of the last action."""
+        """Show on the banner why the open file is read-only, if it is, and the notice of the last action, which the
+        reader may dismiss (#709)."""
         file = self.__catalog.file
         lock_reason = None if file is None else file.lock_reason
-        rows = [] if lock_reason is None else [MessageBannerRow(MessageBannerSeverity.WARNING, lock_reason.message)]
+        notices = [] if lock_reason is None else [Notice(MessageBannerSeverity.WARNING, lock_reason.message)]
         if self.__notice:
-            rows.append(MessageBannerRow(MessageBannerSeverity.WARNING, self.__notice))
-        self.__banner.set_rows(rows)
+            notices.append(Notice(MessageBannerSeverity.WARNING, self.__notice, dismiss=self.__dismiss_notice))
+        self.__logged_banner.show(notices)
+
+    def __dismiss_notice(self) -> None:
+        """Take the last action's notice down at the reader's word: its banner's ``[x]`` (#709)."""
+        self.__show_notice("")
 
     def __show_notice(self, notice: str) -> None:
         """Say something about what was just asked of a row, until the selection moves.

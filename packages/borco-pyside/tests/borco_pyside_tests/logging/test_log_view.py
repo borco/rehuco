@@ -16,6 +16,7 @@ from borco_pyside.widgets import StringItemListModel
 from PySide6.QtCore import QCoreApplication, QEvent, QItemSelectionModel, QPoint, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QAbstractItemView
 from pytest import fixture
 from pytestqt.qtbot import QtBot
 
@@ -24,6 +25,20 @@ VIEWPORT_HEIGHT = 60
 to be at the bottom of."""
 
 ROW_COUNT = 60
+
+
+def select_row(view: QAbstractItemView, row: int) -> None:
+    """Select one whole row, as a plain click would.
+
+    Through the selection model rather than ``selectRow``, which reads the keyboard modifiers of the last input event:
+    an earlier test's Ctrl- or Shift-click leaves them behind in the process, and ``selectRow`` then toggles or extends
+    instead of selecting.
+
+    :param view: the view.
+    :param row: the row to select.
+    """
+    flags = QItemSelectionModel.SelectionFlag
+    view.selectionModel().setCurrentIndex(view.model().index(row, 0), flags.ClearAndSelect | flags.Rows)
 
 
 # region helpers
@@ -343,6 +358,25 @@ def test_resizing_re_measures_the_rows(view: LogView, model: LogModel, qtbot: Qt
     assert view.rowHeight(0) > wide
 
 
+def test_a_record_taller_than_the_viewport_is_scrolled_through(view: LogView, model: LogModel, qtbot: QtBot) -> None:
+    """One record of 20,000 characters is far taller than the viewport, and every line of it can be scrolled to: the
+    view scrolls by the pixel, where scrolling by the row has nowhere to go inside a single row (#709).
+
+    **Test steps:**
+
+    * Put one 20,000-character message in the model.
+    * Assert its row is taller than the viewport, and the scrollbar's range covers what does not fit.
+    """
+    long_message = "x" * 20_000
+    record = logging.LogRecord("test", logging.INFO, __file__, 1, long_message, None, None)
+    model.handle_log_records([LogEntry(record, long_message, (), 0)])
+    qtbot.wait(10)
+
+    viewport_height = view.viewport().height()
+    assert view.rowHeight(0) > viewport_height
+    assert view.verticalScrollBar().maximum() == view.rowHeight(0) - viewport_height
+
+
 def test_resizing_while_not_following_leaves_the_position_alone(view: LogView, model: LogModel, qtbot: QtBot) -> None:
     """A reader who scrolled back keeps their place when the window is resized.
 
@@ -386,7 +420,7 @@ def test_copies_the_selected_rows(view: LogView, model: LogModel) -> None:
     * Assert the clipboard holds both rows, level then message.
     """
     fill(model, 3)
-    view.selectRow(0)
+    select_row(view, 0)
     flags = QItemSelectionModel.SelectionFlag
     view.selectionModel().select(model.index(2, 0), flags.Select | flags.Rows)
     view.copy_selected()
@@ -421,7 +455,7 @@ def test_the_copy_shortcut_copies_the_selection(view: LogView, model: LogModel, 
     """
     fill(model, 3)
     QGuiApplication.clipboard().clear()
-    view.selectRow(1)
+    select_row(view, 1)
     qtbot.keyClick(view, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
     assert QGuiApplication.clipboard().text() == f"INFO{COPY_COLUMN_SEPARATOR}record 1"
 
@@ -458,7 +492,7 @@ def test_the_context_menu_offers_copy(view: LogView, model: LogModel) -> None:
     * Assert triggering that action copies the selection.
     """
     fill(model, 3)
-    view.selectRow(1)
+    select_row(view, 1)
     QGuiApplication.clipboard().clear()
 
     assert view.contextMenuPolicy() == Qt.ContextMenuPolicy.ActionsContextMenu
@@ -476,7 +510,7 @@ def test_another_key_is_left_to_the_base_view(view: LogView, model: LogModel, qt
     * Assert the selection moved.
     """
     fill(model, 3)
-    view.selectRow(0)
+    select_row(view, 0)
     qtbot.keyClick(view, Qt.Key.Key_Down)
     assert view.currentIndex().row() == 1
 
@@ -491,11 +525,19 @@ TITLE_SPAN = LogLinkSpan(0, 4, "record")
 URL_SPAN = LogLinkSpan(7, 33, "page")
 
 
-def add_linked_row(model: LogModel) -> None:
-    """Put one record with a title link and an address link in ``model``.
+LINKED_VIEW_WIDTH = 600
+"""Wide enough for :data:`LINKED_MESSAGE` on one line beside the vertical scroll bar, so :func:`message_point`'s first
+line holds every character it is asked for."""
 
+
+def add_linked_row(view: LogView, model: LogModel) -> None:
+    """Widen ``view`` to :data:`LINKED_VIEW_WIDTH` and put one record with a title link and an address link in
+    ``model``.
+
+    :param view: the view showing ``model``.
     :param model: the model.
     """
+    view.resize(LINKED_VIEW_WIDTH, VIEWPORT_HEIGHT)
     record = logging.LogRecord("test", logging.INFO, __file__, 1, LINKED_MESSAGE, None, None)
     model.handle_log_records([LogEntry(record, LINKED_MESSAGE, (), 0, (TITLE_SPAN, URL_SPAN))])
 
@@ -521,7 +563,7 @@ def test_a_click_on_a_link_reports_its_target(view: LogView, model: LogModel) ->
     * Click the title, then the address, with real mouse input.
     * Assert the targets reported, in order.
     """
-    add_linked_row(model)
+    add_linked_row(view, model)
     reported: list[object] = []
     view.link_activated.connect(reported.append)
 
@@ -539,7 +581,7 @@ def test_a_click_off_a_link_reports_nothing_and_still_selects(view: LogView, mod
     * Click the dash between the links, the level cell, and the space far right of the text.
     * Assert nothing was reported and the row is selected.
     """
-    add_linked_row(model)
+    add_linked_row(view, model)
     reported: list[object] = []
     view.link_activated.connect(reported.append)
     level_rect = view.visualRect(model.index(0, LEVEL_COLUMN))
@@ -564,7 +606,7 @@ def test_a_click_on_a_link_selects_its_row(view: LogView, model: LogModel) -> No
     * Click the title link.
     * Assert its row is selected.
     """
-    add_linked_row(model)
+    add_linked_row(view, model)
 
     QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, message_point(view, 0))
 
@@ -581,8 +623,8 @@ def test_a_click_with_ctrl_or_shift_held_selects_and_reports_nothing(view: LogVi
     * Ctrl+click the second row's title, then Shift+click the first's.
     * Assert only the plain click was reported, and both rows are selected.
     """
-    add_linked_row(model)
-    add_linked_row(model)
+    add_linked_row(view, model)
+    add_linked_row(view, model)
     reported: list[object] = []
     view.link_activated.connect(reported.append)
     second = message_point(view, 0) + QPoint(0, view.rowHeight(0))
@@ -606,8 +648,8 @@ def test_a_press_dragged_off_its_link_and_back_reports_nothing(view: LogView, mo
     * Assert nothing was reported.
     * Press, move within the same title and release, and assert that one is reported: a hand is never still.
     """
-    add_linked_row(model)
-    add_linked_row(model)
+    add_linked_row(view, model)
+    add_linked_row(view, model)
     reported: list[object] = []
     view.link_activated.connect(reported.append)
     viewport = view.viewport()
@@ -635,7 +677,7 @@ def test_a_press_on_one_link_released_on_another_reports_nothing(view: LogView, 
     * Press on the title, move to the address and release.
     * Assert nothing was reported; likewise for a press on a link released on plain text.
     """
-    add_linked_row(model)
+    add_linked_row(view, model)
     reported: list[object] = []
     view.link_activated.connect(reported.append)
     viewport = view.viewport()
@@ -655,7 +697,7 @@ def test_only_the_left_button_activates_a_link(view: LogView, model: LogModel) -
     * Right-click the title link, then middle-click it.
     * Assert nothing was reported.
     """
-    add_linked_row(model)
+    add_linked_row(view, model)
     reported: list[object] = []
     view.link_activated.connect(reported.append)
 
@@ -673,7 +715,7 @@ def test_the_pointer_is_a_hand_over_a_link_only(view: LogView, model: LogModel) 
     * Move the pointer over the title, then over the dash, then over the address.
     * Assert the viewport's cursor shape after each; then leave the view and assert it is the arrow.
     """
-    add_linked_row(model)
+    add_linked_row(view, model)
     viewport = view.viewport()
 
     def shape_at(characters: int) -> Qt.CursorShape:
@@ -696,8 +738,8 @@ def test_copying_a_linked_row_copies_plain_text(view: LogView, model: LogModel) 
     * Select a linked row and copy it.
     * Assert the clipboard holds the level, a tab and the message, with nothing else.
     """
-    add_linked_row(model)
-    view.selectRow(0)
+    add_linked_row(view, model)
+    select_row(view, 0)
 
     view.copy_selected()
 
