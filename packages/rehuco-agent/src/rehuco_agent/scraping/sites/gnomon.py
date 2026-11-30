@@ -13,12 +13,19 @@ The DOM supplies the rest, by its readable ``tutorials-page-*`` class names (non
 duration, the description, the lessons, the software and the tags. The ``ld+json`` description is one run-on text with
 its paragraphs joined, so the DOM's is used. The only image is the cover: the lessons' preview images are left alone.
 
-The description is the opening paragraphs, then the page's headed sections (#728): each ``h4.tutorials-page-heading``
-is followed by its ``.tutorials-page-section`` (*Who's this Workshop for?*, *Learning Outcomes*, *Project Files*),
-written as a ``###`` heading and its text. The two sections whose items are read as tags (*Primary tools*, *Skills
-Covered*) are left out, found by the item lists they hold rather than by their headings' words. The site writes
-its own links relative (``/subscription``, ``/tutorials/<slug>``): each is made absolute, since a record's
-description has no page to resolve it against.
+The description is laid out as an article, not copied (#728). The workshop's own text comes first: the subtitle
+in italics, the opening paragraphs, then the lessons under the page's own ``## 18 Lessons`` heading, each lesson
+a ``###`` led by the page's number (``### 01. The Brief & Moodboard``) with its text. Every headed section follows
+as a ``##``, in page order (*Primary tools*, *Project Files*, *Skills Covered*, *Who's this Workshop for?*,
+*Learning Outcomes*): each ``h4.tutorials-page-heading`` is followed by its ``.tutorials-page-section``. The tools
+and the skills become lists (they are also read as tags), the tools' note an italic line rather than the literal
+``* `` Markdown would make a list item of. The project files' download box is kept as a line, the archive's name
+and its size, ``AMO01_ProjectFiles.zip (0.44 MB)``, one line per box when there are several (56 workshops read on
+2026-11-30 had none or one), and none for a box naming no archive; its *Subscribe for Project Files* button goes:
+a sales prompt, not the workshop's text. Where the site writes a list as text, ``- ``, ``• `` or a literal ``* ``
+at the start of a line, each such line becomes a list item, and an empty layout table left in the text is
+dropped rather than converted to rows of bare pipes. The site writes its own links relative
+(``/tutorials/<slug>``): each is made absolute, since a record's description has no page to resolve it against.
 """
 
 import json
@@ -55,9 +62,31 @@ LEVELS: Final = frozenset({"beginner", "intermediate", "advanced"})
 HEADED_SECTION: Final = ".tutorials-page-content > h4.tutorials-page-heading"
 """A headed section's heading; its body is the ``.tutorials-page-section`` right after it."""
 
-TAG_LISTS: Final = ".tutorials-page-tools, .tutorials-page-tags"
-"""What a section read as tags holds (*Primary tools*, *Skills Covered*): such a section is not written into the
-description."""
+LESSONS_HEADING: Final = ".tutorials-page-lessons-header .tutorials-page-heading"
+"""The lessons' own heading, ``18 Lessons``."""
+
+DEFAULT_LESSONS_HEADING: Final = "Lessons"
+"""The lessons' heading when the page states none."""
+
+PROJECT_FILE_BOX: Final = ".tutorials-page-project-file"
+"""The project files' download box: an icon, the archive's name and size, and a *Subscribe for Project Files*
+button; the name and size are kept, the box taken out."""
+
+GENERIC_PROJECT_FILE_NAME: Final = "Project Files"
+"""What the download box names when it names no archive: left out, since the section's heading says it."""
+
+HARD_BREAK: Final = "  \n"
+"""Markdown's line break inside a paragraph: the archives, one per line, not a list."""
+
+TEXT_BULLET: Final = re.compile(r"^[ \t]*(?:[-\u2022]|\\\*)[ \t]+(.*?)[ \t]*$")
+"""A line of converted Markdown that a list written as text left: ``- item``, ``\u2022 item``, or
+``\\* item``, the literal ``* `` the converter escapes, indented or not."""
+
+LIST_ITEM: Final = re.compile(r"^\* ")
+"""A Markdown list item as `~.html_markdown.HtmlMarkdown` writes it."""
+
+NOTE_MARK: Final = "*"
+"""What the tools' note starts with on the page (``* Note that these programs ...``)."""
 
 LESSON_DURATION_LINE: Final = re.compile(r"Duration:\s*\d")
 """The line a lesson's text ends with, ``Duration: 20m 47s``: the lesson's own length, not its description."""
@@ -123,6 +152,11 @@ class Gnomon:
 
     @staticmethod
     def __find_video(soup: BeautifulSoup) -> dict[str, object] | None:
+        """The page's ``schema.org`` ``VideoObject``, from its ``application/ld+json`` scripts.
+
+        :param soup: the parsed page.
+        :returns: the object, or `None` when no script holds one.
+        """
         for script in soup.find_all("script", type="application/ld+json"):
             try:
                 data = json.loads(script.string or "")
@@ -136,6 +170,12 @@ class Gnomon:
 
     @staticmethod
     def __scrape_title(soup: BeautifulSoup, video: dict[str, object] | None) -> str | None:
+        """The workshop's title: the video object's name, else the header's.
+
+        :param soup: the parsed page.
+        :param video: the page's video object, if it has one.
+        :returns: the title, or `None` when the page states none.
+        """
         name = video.get("name") if video is not None else None
         if isinstance(name, str) and name:
             return name
@@ -144,6 +184,13 @@ class Gnomon:
 
     @staticmethod
     def __scrape_authors(soup: BeautifulSoup, video: dict[str, object] | None, referrer: str) -> list[object]:
+        """The instructors, each with a profile URL where the page gives one: the video object's, else the header's.
+
+        :param soup: the parsed page.
+        :param video: the page's video object, if it has one.
+        :param referrer: the page's URL, which a relative profile link is resolved against.
+        :returns: the instructors in page order, a ``{name, url}`` record or a plain name each.
+        """
         raw = video.get("author") if video is not None else None
         authors: list[object] = []
         for author in raw if isinstance(raw, list) else [raw]:
@@ -162,12 +209,22 @@ class Gnomon:
 
     @staticmethod
     def __scrape_level(soup: BeautifulSoup) -> str | None:
+        """The level the header names, when it is one the scrape-result schema accepts.
+
+        :param soup: the parsed page.
+        :returns: the level, or `None`.
+        """
         item = soup.select_one(".tutorials-page-header-basic-item:has(.icon-new-levels)")
         text = item.get_text(strip=True).lower() if isinstance(item, Tag) else ""
         return text if text in LEVELS else None
 
     @staticmethod
     def __scrape_duration(soup: BeautifulSoup) -> int | None:
+        """The workshop's length, from the header's ``5h 25m``.
+
+        :param soup: the parsed page.
+        :returns: the length in seconds, or `None` when the header states none.
+        """
         item = soup.select_one(".tutorials-page-header-basic-item:has(.icon-new-time)")
         if not isinstance(item, Tag):
             return None
@@ -179,6 +236,11 @@ class Gnomon:
 
     @staticmethod
     def __scrape_tags(soup: BeautifulSoup) -> list[str]:
+        """The tools' and the skills' names as tags, lowercased, in page order, each once.
+
+        :param soup: the parsed page.
+        :returns: the tags.
+        """
         labels = soup.select(".tutorials-page-tools-item-label, .tutorials-page-tags-item")
         tags: list[str] = []
         for label in labels:
@@ -188,49 +250,176 @@ class Gnomon:
         return tags
 
     @staticmethod
-    def __markdown(block: Tag, referrer: str) -> str:
-        # the block's text as Markdown, its site-relative links made absolute first
+    def __text(node: Tag) -> str:
+        """A node's text with its runs of spaces, non-breaking ones included, folded to one.
+
+        :param node: the node to read.
+        :returns: its text.
+        """
+        return " ".join(node.get_text(" ").split())
+
+    @staticmethod
+    def __tidy_lists(markdown: str) -> str:
+        """Make a Markdown list of one the site wrote as text (:data:`TEXT_BULLET`), kept tight.
+
+        :param markdown: a block's converted Markdown.
+        :returns: the Markdown with each such line a list item.
+        """
+        lines: list[str] = []
+        for line in markdown.split("\n"):
+            match = TEXT_BULLET.match(line)
+            if match is None or not match[1]:
+                lines.append(line)
+                continue
+            if len(lines) > 1 and not lines[-1] and LIST_ITEM.match(lines[-2]) is not None:
+                lines.pop()  # one item per paragraph: the list kept tight
+            if lines:
+                lines[-1] = lines[-1].rstrip()
+                if lines[-1] and LIST_ITEM.match(lines[-1]) is None:
+                    lines.append("")
+            lines.append(f"* {match[1]}")
+        return "\n".join(lines)
+
+    @classmethod
+    def __markdown(cls, block: Tag, referrer: str) -> str:
+        """A block's text as Markdown: empty tables dropped, site-relative links made absolute, text lists made lists.
+
+        :param block: the block to convert; its links are rewritten in place.
+        :param referrer: the page's URL, which a relative link is resolved against.
+        :returns: the block's Markdown.
+        """
+        for table in block.select("table"):
+            if not cls.__text(table):
+                table.decompose()  # an empty layout table would convert to rows of bare pipes
         for link in block.select("a[href]"):
             link["href"] = urljoin(referrer, str(link["href"]))
-        return HtmlMarkdown.convert(block.decode_contents())
+        return cls.__tidy_lists(HtmlMarkdown.convert(block.decode_contents()))
 
     @classmethod
     def __scrape_description(cls, soup: BeautifulSoup, referrer: str) -> str | None:
+        """The description, laid out: the subtitle, the opening text, the lessons, then every headed section.
+
+        :param soup: the parsed page.
+        :param referrer: the page's URL, which a relative link is resolved against.
+        :returns: the Markdown, or `None` when the page has none of it.
+        """
         parts: list[str] = []
         subtitle = soup.select_one(".tutorials-page-header-subtitle")
-        if isinstance(subtitle, Tag) and subtitle.get_text(strip=True):
-            parts.append(f"*{subtitle.get_text(strip=True)}*")
+        if isinstance(subtitle, Tag) and cls.__text(subtitle):
+            parts.append(f"*{cls.__text(subtitle)}*")
         description = soup.select_one(".tutorials-page-description")
         if isinstance(description, Tag):
             parts.append(cls.__markdown(description, referrer))
+        parts.append(cls.__lessons(soup, referrer))
         for heading in soup.select(HEADED_SECTION):
             section = heading.find_next_sibling()
-            title = heading.get_text(strip=True)
-            if not isinstance(section, Tag) or "tutorials-page-section" not in (section.get("class") or []):
+            title = cls.__text(heading)
+            if (
+                not title
+                or not isinstance(section, Tag)
+                or "tutorials-page-section" not in (section.get("class") or [])
+            ):
                 continue
-            if not title or section.select_one(TAG_LISTS) is not None:
-                continue
-            text = cls.__markdown(section, referrer)
-            if text:
-                parts.append(f"### {title}\n\n{text}")
+            body = cls.__section(section, referrer)
+            if body:
+                parts.append(f"## {title}\n\n{body}")
+        return "\n\n".join(part for part in parts if part) or None
+
+    @classmethod
+    def __lessons(cls, soup: BeautifulSoup, referrer: str) -> str:
+        """The lessons under the page's own heading, each a numbered ``###`` with its text, less its length line.
+
+        :param soup: the parsed page.
+        :param referrer: the page's URL, which a relative link is resolved against.
+        :returns: the Markdown, empty when the page lists no named lesson.
+        """
         lessons: list[str] = []
         for item in soup.select(".tutorials-page-lessons-accordion-item"):
             name = item.select_one(".lesson-name")
-            if not isinstance(name, Tag) or not name.get_text(strip=True):
+            if not isinstance(name, Tag) or not cls.__text(name):
                 continue
-            text = " ".join(
-                paragraph.get_text(strip=True)
+            texts = [
+                cls.__markdown(paragraph, referrer)
                 for paragraph in item.select(".tutorials-page-lessons-accordion-item-description")
-                if not LESSON_DURATION_LINE.match(paragraph.get_text(strip=True))
-            )
-            line = f"{len(lessons) + 1}. **{name.get_text(strip=True)}**"
-            lessons.append(f"{line}: {text}" if text else line)
-        if lessons:
-            parts.append("\n".join(lessons))
-        return "\n\n".join(part for part in parts if part) or None
+                if not LESSON_DURATION_LINE.match(cls.__text(paragraph))
+            ]
+            count = item.select_one(".lesson-count")
+            number = cls.__text(count) if isinstance(count, Tag) else ""
+            title = f"{number}. {cls.__text(name)}" if number else cls.__text(name)
+            lessons.append("\n\n".join([f"### {title}", *(text for text in texts if text)]))
+        if not lessons:
+            return ""
+        heading = soup.select_one(LESSONS_HEADING)
+        title = cls.__text(heading) if isinstance(heading, Tag) else ""
+        return "\n\n".join([f"## {title or DEFAULT_LESSONS_HEADING}", *lessons])
+
+    @classmethod
+    def __section(cls, section: Tag, referrer: str) -> str:
+        """One headed section's body: the tools or the skills as a list, any other as its text and its archives.
+
+        :param section: the section after a heading.
+        :param referrer: the page's URL, which a relative link is resolved against.
+        :returns: the body's Markdown, empty for an empty section.
+        """
+        tools = section.select_one(".tutorials-page-tools")
+        if isinstance(tools, Tag):
+            return cls.__tools(section, tools)
+        tags = section.select_one(".tutorials-page-tags")
+        if isinstance(tags, Tag):
+            return cls.__list([cls.__text(tag) for tag in tags.select(".tutorials-page-tags-item")])
+        files = cls.__project_files(section)
+        return "\n\n".join(part for part in (cls.__markdown(section, referrer), files) if part)
+
+    @classmethod
+    def __tools(cls, section: Tag, tools: Tag) -> str:
+        """The tools section: its opening line, the tools' names as a list without their icons, its note in italics.
+
+        :param section: the tools' section.
+        :param tools: the tools' item list inside it.
+        :returns: the body's Markdown.
+        """
+        texts = [cls.__text(paragraph) for paragraph in section.select("p.tutorials-page-common-text")]
+        intro = [text for text in texts if text and not text.startswith(NOTE_MARK)]
+        notes = [f"*{text.removeprefix(NOTE_MARK).strip()}*" for text in texts if text.startswith(NOTE_MARK)]
+        names = cls.__list([cls.__text(label) for label in tools.select(".tutorials-page-tools-item-label")])
+        return "\n\n".join(part for part in (*intro, names, *notes) if part)
+
+    @staticmethod
+    def __list(items: list[str]) -> str:
+        """A Markdown list of the items that are not empty.
+
+        :param items: the items' texts.
+        :returns: the list, one ``* `` line each.
+        """
+        return "\n".join(f"* {item}" for item in items if item)
+
+    @classmethod
+    def __project_files(cls, section: Tag) -> str:
+        """Each download box's archive as ``name (size)``, one line apiece; the boxes are taken out of the section.
+
+        :param section: a section, read and stripped of its boxes.
+        :returns: the lines, empty when no box names an archive.
+        """
+        lines: list[str] = []
+        for box in section.select(PROJECT_FILE_BOX):
+            name = box.select_one(".tutorials-page-project-file-name")
+            size = box.select_one(".tutorials-page-project-file-size")
+            name_text = cls.__text(name) if isinstance(name, Tag) else ""
+            size_text = cls.__text(size) if isinstance(size, Tag) else ""
+            box.decompose()
+            if name_text and name_text != GENERIC_PROJECT_FILE_NAME:
+                lines.append(f"{name_text} ({size_text})" if size_text else name_text)
+        return HARD_BREAK.join(lines)
 
     @staticmethod
     def __scrape_cover(soup: BeautifulSoup, video: dict[str, object] | None, referrer: str) -> tuple[ScrapedImage, ...]:
+        """The cover: the video object's thumbnail, else the page's ``og:image``.
+
+        :param soup: the parsed page.
+        :param video: the page's video object, if it has one.
+        :param referrer: the page's URL, which a relative image address is resolved against.
+        :returns: the cover at slot 0, or nothing.
+        """
         cover = video.get("thumbnailUrl") if video is not None else None
         if not isinstance(cover, str):
             meta = soup.select_one('meta[property="og:image"]')
