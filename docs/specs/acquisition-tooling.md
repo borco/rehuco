@@ -218,7 +218,7 @@ two advertised counts; never `acquired`, which only the library scan knows from 
 placeholder in encounter order (the `<stem>` of `<stem>NN` is a per-document fact no scraper knows). **`images`**
 are the `(slot, url, referrer)` triples the image pipeline of
 [[acquisition-tooling#drag-drop-aids]] downloads, substituting the real stem in. A scraper decides for itself whether
-any of `images` are also referenced in `description` — ArtStation and Udemy download images without ever mentioning
+any of `images` are also referenced in `description` — ArtStation, Udemy and Gnomon download images without ever mentioning
 them in the description text, while a scraper that embeds several of what it downloads directly into the description
 is equally supported. **`license_terms`** (#703), optional, is the text of each license the result's `licenses` name, by
 license id: `title`, `url` or `null`, and `text` as Markdown. A result without it stays valid, since user scripts
@@ -354,7 +354,9 @@ A user's own script needs no import from this package at all: `SiteScraper` is a
 no registration step beyond being a `.py` file in the folder. Scripts in that folder are **trusted local code**, run
 with the app's own privileges; the page says so and the app does nothing to sandbox them. Built-in scrapers ship for
 **ArtStation** and **Udemy** first, the two the predecessors kept alive longest, then **Fab** (#701,
-[[acquisition-tooling#fab-scraper]]). A script author gets the schema
+[[acquisition-tooling#fab-scraper]]) and **The Gnomon Workshop** (#726): its pages are behind an AWS WAF
+challenge, so it always runs in the persona browser, and a challenge page it is handed is a re-fetch. It fills the
+cover only, not the lessons' preview images. A script author gets the schema
 every result is validated against ([[acquisition-tooling#scraper-protocols]]) by running `rehuco-agent --scrape-schema PATH`,
 which writes it to a file. It writes a file rather than printing because the packaged Windows build prints nothing
 to a console ([[appendices.release-runbook#windows-console]]), and it is the same schema the installed app uses.
