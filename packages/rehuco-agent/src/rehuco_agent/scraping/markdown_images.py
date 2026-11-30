@@ -2,7 +2,7 @@
 ([[acquisition-tooling#scraper-protocols]]), the tc4 `extract_scaled_images_from_markdown` idea ported
 fresh and renamed -- nothing here scales anything.
 
-A scraper that embeds images in its description (a future Domestika one) calls
+A scraper that embeds images in its description (Gumroad, #727) calls
 :func:`rewrite_markdown_images` on its own text; one that only downloads images without mentioning them
 (ArtStation, Udemy, Fab, Gnomon) never does. Substituting the real `<stem>` back in
 (:func:`substitute_image_stem`) is applied downstream, not by anything in this package.
