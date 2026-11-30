@@ -107,6 +107,11 @@ class Gumroad:
 
     @staticmethod
     def __find_props_product(soup: BeautifulSoup) -> dict[str, object] | None:
+        """The product in the Inertia props of ``#app``'s ``data-page``, when the page is a product page.
+
+        :param soup: the parsed page.
+        :returns: ``props.product``, or `None` when the props are absent, unreadable or another page's.
+        """
         app = soup.select_one("#app[data-page]")
         if not isinstance(app, Tag):
             return None
@@ -122,6 +127,11 @@ class Gumroad:
 
     @staticmethod
     def __find_ld_product(soup: BeautifulSoup) -> dict[str, object] | None:
+        """The page's ``schema.org`` ``Product``, from its ``application/ld+json`` scripts.
+
+        :param soup: the parsed page.
+        :returns: the object, or `None` when no script holds one.
+        """
         for script in soup.find_all("script", type="application/ld+json"):
             try:
                 data = json.loads(script.string or "")
@@ -135,18 +145,33 @@ class Gumroad:
 
     @staticmethod
     def __text(value: object) -> str:
-        # a name as typed by its seller: a trailing or doubled space, a non-breaking one
+        """A name as typed by its seller, its trailing, doubled and non-breaking spaces folded.
+
+        :param value: what the page gives for the name.
+        :returns: the name, empty when it is not a string.
+        """
         return " ".join(value.split()) if isinstance(value, str) else ""
 
     @staticmethod
     def __page_url(stated: object, final_url: str) -> str:
-        # the product's own address when the page states one, else where the fetch landed, without its query
+        """The product's own address when the page states one, else where the fetch landed, without its query.
+
+        :param stated: the address the page states, if any.
+        :param final_url: where the fetch landed.
+        :returns: the address to record.
+        """
         if isinstance(stated, str) and stated.strip():
             return urljoin(final_url, stated.strip())
         return urlparse(final_url)._replace(query="", fragment="").geturl()
 
     @classmethod
     def __scrape_props(cls, product: dict[str, object], final_url: str) -> ScrapeResult:
+        """The result read from the props: the fields, the description, the covers and the description's own images.
+
+        :param product: the props' product.
+        :param final_url: where the fetch landed.
+        :returns: the result.
+        """
         fields: dict[str, object] = {"url": cls.__page_url(product.get("long_url"), final_url)}
         title = cls.__text(product.get("name"))
         if title:
@@ -174,7 +199,11 @@ class Gumroad:
 
     @staticmethod
     def __largest_poster(url: str) -> str:
-        # a YouTube poster's larger sibling, the first YouTube has; any other poster, or none larger, as stated
+        """A YouTube poster's largest sibling that YouTube has; any other poster, or none larger, as stated.
+
+        :param url: the poster a cover states.
+        :returns: the address to download.
+        """
         match = YOUTUBE_POSTER.match(url)
         if match is None:
             return url
@@ -192,6 +221,12 @@ class Gumroad:
 
     @classmethod
     def __scrape_covers(cls, product: dict[str, object], final_url: str) -> tuple[ScrapedImage, ...]:
+        """The covers, the main one first, each once: an image as uploaded, a video or an embed by its poster.
+
+        :param product: the props' product.
+        :param final_url: where the fetch landed, which a relative address is resolved against.
+        :returns: the images, from slot 0.
+        """
         covers = product.get("covers")
         if not isinstance(covers, list):
             return ()
@@ -215,6 +250,12 @@ class Gumroad:
 
     @classmethod
     def __scrape_ld(cls, product: dict[str, object], final_url: str) -> ScrapeResult:
+        """The result read from the ``Product`` object, the fallback: what it states and nothing guessed.
+
+        :param product: the page's ``Product``.
+        :param final_url: where the fetch landed.
+        :returns: the result.
+        """
         fields: dict[str, object] = {"url": cls.__page_url(product.get("url"), final_url)}
         title = cls.__text(product.get("name"))
         if title:

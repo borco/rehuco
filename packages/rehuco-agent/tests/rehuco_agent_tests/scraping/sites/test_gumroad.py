@@ -91,12 +91,24 @@ def page(html: str, final_url: str = PRODUCT_URL) -> Page:
     ],
 )
 def test_matches(url: str, expected: bool) -> None:
-    """Only a ``/l/<permalink>`` page on Gumroad or a creator's subdomain, or a short link, is matched."""
+    """Only a ``/l/<permalink>`` page on Gumroad or a creator's subdomain, or a short link, is matched.
+
+    **Test steps:**
+
+    * ask whether the scraper claims each URL
+    * verify only a product page or a short link is
+    """
     assert Gumroad().matches(url) is expected
 
 
 def test_needs_no_browser_and_is_built_in() -> None:
-    """A plain fetch is served the page, and the registry ships the scraper."""
+    """A plain fetch is served the page, and the registry ships the scraper.
+
+    **Test steps:**
+
+    * build the scraper and look for it among the built-in ones
+    * verify it asks for no browser and is there
+    """
     assert Gumroad().needs_browser is False
     assert Gumroad in BUILTIN_SCRAPERS
 
@@ -107,7 +119,13 @@ def test_needs_no_browser_and_is_built_in() -> None:
 # region scrape_page
 @mark.parametrize("component", ["Products/Show", "Products/Profile/Show"])
 def test_scrape_page_reads_the_props(component: str) -> None:
-    """The address, the title and seller with their stray spaces folded, and the permalink come from the props."""
+    """The address, the title and seller with their stray spaces folded, and the permalink come from the props.
+
+    **Test steps:**
+
+    * scrape a page carrying the props under each product component
+    * verify the fields, the names' stray spaces folded
+    """
     result = Gumroad().scrape_page(page(props_html(PRODUCT, component)))
     assert result.fields == {
         "url": PRODUCT_URL,
@@ -118,7 +136,13 @@ def test_scrape_page_reads_the_props(component: str) -> None:
 
 
 def test_scrape_page_converts_the_description_and_names_its_image_by_slot() -> None:
-    """The description's HTML becomes Markdown, its embedded image a placeholder for the slot after the covers."""
+    """The description's HTML becomes Markdown, its embedded image a placeholder for the slot after the covers.
+
+    **Test steps:**
+
+    * scrape the props, whose description embeds one image
+    * verify the Markdown, and that the image's link is the placeholder of the slot after the covers
+    """
     description = Gumroad().scrape_page(page(props_html(PRODUCT))).description
     assert description is not None
     assert description.startswith("### What you learn")
@@ -130,6 +154,11 @@ def test_scrape_page_converts_the_description_and_names_its_image_by_slot() -> N
 def test_scrape_page_takes_the_covers_as_uploaded_then_the_embedded_images() -> None:
     """The main cover leads, as uploaded; an image without an upload gives its rendition, an embed its poster, a
     video without one nothing; a repeat is dropped; the description's image follows.
+
+    **Test steps:**
+
+    * scrape the props: five covers, one of them main, one repeated, an embed and a video without a poster
+    * verify the images' slots, addresses and referrers
     """
     result = Gumroad().scrape_page(page(props_html(PRODUCT)))
     assert [(image.slot, image.url, image.referrer) for image in result.images] == [
@@ -154,6 +183,12 @@ def test_scrape_page_asks_youtube_for_a_larger_poster(
 ) -> None:
     """A YouTube embed's poster is the largest YouTube has, asked largest first; the stated one when it has none
     larger or cannot be asked, and then it is not asked again.
+
+    **Test steps:**
+
+    * patch the request YouTube is asked with, answering per case
+    * scrape a product whose one cover is a YouTube embed
+    * verify the poster chosen, and which posters were asked for, in order
     """
     head = mocker.patch(
         "rehuco_agent.scraping.sites.gumroad.requests.head",
@@ -168,7 +203,13 @@ def test_scrape_page_asks_youtube_for_a_larger_poster(
 
 
 def test_scrape_page_keeps_the_links_of_more_images_than_the_slots_hold() -> None:
-    """Covers and embedded images past slot 99: the covers are fetched, the description keeps its own links."""
+    """Covers and embedded images past slot 99: the covers are fetched, the description keeps its own links.
+
+    **Test steps:**
+
+    * scrape a product with a hundred covers and an image in its description
+    * verify the hundred slots, and the description's link left as it was
+    """
     covers = [{"id": str(n), "type": "image", "original_url": f"https://cdn.example.test/{n}.jpg"} for n in range(100)]
     product = {"covers": covers, "description_html": '<img src="https://cdn.example.test/inline.png">'}
     result = Gumroad().scrape_page(page(props_html(product)))
@@ -179,6 +220,11 @@ def test_scrape_page_keeps_the_links_of_more_images_than_the_slots_hold() -> Non
 def test_scrape_page_leaves_out_what_the_props_lack() -> None:
     """A product with only a name has no authors, id, description or covers; its address is where the fetch landed,
     without the query.
+
+    **Test steps:**
+
+    * scrape a product with only a name, fetched from an address with a query and a fragment
+    * verify the address without them, the title, and nothing else
     """
     html = props_html({"name": "Made-Up Course", "seller": {"name": ""}})
     result = Gumroad().scrape_page(page(html, PRODUCT_URL + "?layout=profile#top"))
@@ -187,14 +233,26 @@ def test_scrape_page_leaves_out_what_the_props_lack() -> None:
 
 
 def test_scrape_page_keeps_a_seller_without_a_profile_as_a_name() -> None:
-    """A seller with no profile address is a plain name."""
+    """A seller with no profile address is a plain name.
+
+    **Test steps:**
+
+    * scrape a product whose seller has no profile address and whose covers are not a list
+    * verify the seller is a plain name and there are no images
+    """
     result = Gumroad().scrape_page(page(props_html({"seller": {"name": "Ann Author"}, "covers": "none"})))
     assert result.fields == {"url": PRODUCT_URL, "authors": ["Ann Author"]}
     assert not result.images
 
 
 def test_scrape_page_falls_back_to_the_product_object() -> None:
-    """With no props, the ``schema.org`` ``Product`` gives the address, title, brand, sku, summary and cover."""
+    """With no props, the ``schema.org`` ``Product`` gives the address, title, brand, sku, summary and cover.
+
+    **Test steps:**
+
+    * scrape a page with only the ``Product`` object
+    * verify its fields, summary and cover
+    """
     result = Gumroad().scrape_page(page(ld_html()))
     assert result.fields == {
         "url": PRODUCT_URL,
@@ -207,7 +265,13 @@ def test_scrape_page_falls_back_to_the_product_object() -> None:
 
 
 def test_scrape_page_fallback_leaves_out_what_the_product_object_lacks() -> None:
-    """A ``Product`` with only a sku: the address is where the fetch landed, and nothing else is guessed."""
+    """A ``Product`` with only a sku: the address is where the fetch landed, and nothing else is guessed.
+
+    **Test steps:**
+
+    * scrape a page whose ``Product`` has only a sku
+    * verify the landed address, the site id, and nothing else
+    """
     html = '<script type="application/ld+json">{"@type": "Product", "sku": "xyzab"}</script>'
     result = Gumroad().scrape_page(page(html))
     assert result.fields == {"url": PRODUCT_URL, "site_id": "xyzab"}
@@ -215,7 +279,13 @@ def test_scrape_page_fallback_leaves_out_what_the_product_object_lacks() -> None
 
 
 def test_scrape_page_falls_back_when_the_props_are_not_a_product_page() -> None:
-    """Another component, broken JSON, props without a product or a non-object are passed over for the ``Product``."""
+    """Another component, broken JSON, props without a product or a non-object are passed over for the ``Product``.
+
+    **Test steps:**
+
+    * scrape a ``Product`` page whose props are another component's, broken, without a product, and not an object
+    * verify each reads the ``Product`` object
+    """
     other = props_html(PRODUCT, component="Discover/Index")
     broken = '<div id="app" data-page="{broken"></div>'
     no_product = '<div id="app" data-page="{&quot;component&quot;: &quot;Products/Show&quot;, &quot;props&quot;: []}">'
@@ -225,7 +295,13 @@ def test_scrape_page_falls_back_when_the_props_are_not_a_product_page() -> None:
 
 
 def test_scrape_page_skips_what_is_not_the_product_object() -> None:
-    """A broken ``ld+json``, a list and a graph's other nodes are passed over to find the product."""
+    """A broken ``ld+json``, a list and a graph's other nodes are passed over to find the product.
+
+    **Test steps:**
+
+    * scrape a page with a broken script, a list, and a graph holding the product among other nodes
+    * verify the title comes from the product
+    """
     graph = {"@graph": [{"@type": "BreadcrumbList"}, "text", {"@type": "Product", "name": "In Graph"}]}
     html = (
         '<script type="application/ld+json">{broken</script>'
@@ -236,13 +312,25 @@ def test_scrape_page_skips_what_is_not_the_product_object() -> None:
 
 
 def test_scrape_page_of_an_unrelated_page_is_empty() -> None:
-    """A page with none of it yields an empty result, not an exception."""
+    """A page with none of it yields an empty result, not an exception.
+
+    **Test steps:**
+
+    * scrape a page with neither props nor a ``Product``
+    * verify no fields, no description and no images
+    """
     result = Gumroad().scrape_page(page("<p>nothing</p>"))
     assert (result.fields, result.description, result.images) == ({}, None, ())
 
 
 def test_scrape_page_result_passes_the_schema() -> None:
-    """The result is accepted by the scrape-result schema."""
+    """The result is accepted by the scrape-result schema.
+
+    **Test steps:**
+
+    * scrape the props page and the ``Product`` page
+    * verify both results coerce against the scrape-result schema
+    """
     assert ScrapeResult.coerce(Gumroad().scrape_page(page(props_html(PRODUCT))))
     assert ScrapeResult.coerce(Gumroad().scrape_page(page(ld_html())))
 
