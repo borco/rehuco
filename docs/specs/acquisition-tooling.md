@@ -356,7 +356,10 @@ with the app's own privileges; the page says so and the app does nothing to sand
 **ArtStation** and **Udemy** first, the two the predecessors kept alive longest, then **Fab** (#701,
 [[acquisition-tooling#fab-scraper]]) and **The Gnomon Workshop** (#726): its pages are behind an AWS WAF
 challenge, so it always runs in the persona browser, and a challenge page it is handed is a re-fetch. It fills the
-cover only, not the lessons' preview images. **Gumroad** (#727) needs no browser: it reads
+cover only, not the lessons' preview images. Its description is the opening text, then each of the page's headed
+sections as a `###` heading (who the workshop is for, its learning outcomes, its project files, #728), then the
+lessons; the tools and skills sections are read as tags instead, and the site's relative links are made absolute.
+**Gumroad** (#727) needs no browser: it reads
 the `Products/Show` props in the `data-page` attribute of `#app` (the `schema.org` `Product` is its fallback) and
 fills the title, the seller, the product's own address as `url`, the permalink as `site_id`, the description, and
 the covers as uploaded, followed by the images the description embeds. A `gum.co` short link is matched too. A YouTube

@@ -12,6 +12,13 @@ read first, as Udemy's ``Course`` is: the title, the instructor with a profile U
 The DOM supplies the rest, by its readable ``tutorials-page-*`` class names (none hashed): the subtitle, level and
 duration, the description, the lessons, the software and the tags. The ``ld+json`` description is one run-on text with
 its paragraphs joined, so the DOM's is used. The only image is the cover: the lessons' preview images are left alone.
+
+The description is the opening paragraphs, then the page's headed sections (#728): each ``h4.tutorials-page-heading``
+is followed by its ``.tutorials-page-section`` (*Who's this Workshop for?*, *Learning Outcomes*, *Project Files*),
+written as a ``###`` heading and its text. The two sections whose items are read as tags (*Primary tools*, *Skills
+Covered*) are left out, found by the item lists they hold rather than by their headings' words. The site writes
+its own links relative (``/subscription``, ``/tutorials/<slug>``): each is made absolute, since a record's
+description has no page to resolve it against.
 """
 
 import json
@@ -44,6 +51,13 @@ DURATION_TOKEN: Final = re.compile(r"(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?", re.IGNORE
 
 LEVELS: Final = frozenset({"beginner", "intermediate", "advanced"})
 """The levels the page names that the scrape-result schema accepts; any other word is left out, not guessed."""
+
+HEADED_SECTION: Final = ".tutorials-page-content > h4.tutorials-page-heading"
+"""A headed section's heading; its body is the ``.tutorials-page-section`` right after it."""
+
+TAG_LISTS: Final = ".tutorials-page-tools, .tutorials-page-tags"
+"""What a section read as tags holds (*Primary tools*, *Skills Covered*): such a section is not written into the
+description."""
 
 LESSON_DURATION_LINE: Final = re.compile(r"Duration:\s*\d")
 """The line a lesson's text ends with, ``Duration: 20m 47s``: the lesson's own length, not its description."""
@@ -103,7 +117,7 @@ class Gnomon:
 
         return ScrapeResult(
             fields=fields,
-            description=self.__scrape_description(soup),
+            description=self.__scrape_description(soup, page.final_url),
             images=self.__scrape_cover(soup, video, page.final_url),
         )
 
@@ -174,14 +188,31 @@ class Gnomon:
         return tags
 
     @staticmethod
-    def __scrape_description(soup: BeautifulSoup) -> str | None:
+    def __markdown(block: Tag, referrer: str) -> str:
+        # the block's text as Markdown, its site-relative links made absolute first
+        for link in block.select("a[href]"):
+            link["href"] = urljoin(referrer, str(link["href"]))
+        return HtmlMarkdown.convert(block.decode_contents())
+
+    @classmethod
+    def __scrape_description(cls, soup: BeautifulSoup, referrer: str) -> str | None:
         parts: list[str] = []
         subtitle = soup.select_one(".tutorials-page-header-subtitle")
         if isinstance(subtitle, Tag) and subtitle.get_text(strip=True):
             parts.append(f"*{subtitle.get_text(strip=True)}*")
         description = soup.select_one(".tutorials-page-description")
         if isinstance(description, Tag):
-            parts.append(HtmlMarkdown.convert(description.decode_contents()))
+            parts.append(cls.__markdown(description, referrer))
+        for heading in soup.select(HEADED_SECTION):
+            section = heading.find_next_sibling()
+            title = heading.get_text(strip=True)
+            if not isinstance(section, Tag) or "tutorials-page-section" not in (section.get("class") or []):
+                continue
+            if not title or section.select_one(TAG_LISTS) is not None:
+                continue
+            text = cls.__markdown(section, referrer)
+            if text:
+                parts.append(f"### {title}\n\n{text}")
         lessons: list[str] = []
         for item in soup.select(".tutorials-page-lessons-accordion-item"):
             name = item.select_one(".lesson-name")

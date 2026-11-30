@@ -36,16 +36,38 @@ WORKSHOP_HTML: Final = f"""
     <div class="tutorials-page-header-basic-item"><i class="icon-new-layers"></i>2 Lessons</div>
   </div>
 </header>
-<div class="tutorials-page-description"><p>First paragraph.</p><p>Second paragraph.</p></div>
-<div class="tutorials-page-tags">
-  <a class="tutorials-page-tags-item" href="/tags/sculpting">Sculpting</a>
-  <a class="tutorials-page-tags-item" href="/tags/maya">maya</a>
+<div class="tutorials-page-content">
+<div class="tutorials-page-description tutorials-page-section">
+  <p>First paragraph, after <a href="/tutorials/made-up-volume-1">volume 1</a>.</p>
+  <p>Second paragraph.</p>
 </div>
-<div class="tutorials-page-tools">
-  <a class="tutorials-page-tools-item" href="/tags/maya"><span class="tutorials-page-tools-item-label">Maya</span></a>
-  <a class="tutorials-page-tools-item" href="/tags/blender">
-    <span class="tutorials-page-tools-item-label">Blender</span>
-  </a>
+<h4 class="tutorials-page-heading">Primary tools</h4>
+<div class="tutorials-page-section">
+  <p>For this workshop you'll need:</p>
+  <div class="tutorials-page-tools">
+    <a class="tutorials-page-tools-item" href="/tags/maya"><span class="tutorials-page-tools-item-label">Maya</span></a>
+    <a class="tutorials-page-tools-item" href="/tags/blender">
+      <span class="tutorials-page-tools-item-label">Blender</span>
+    </a>
+  </div>
+</div>
+<h4 class="tutorials-page-heading">Project Files</h4>
+<div class="tutorials-page-section"><p>A made-up scene file, with a <a href="/subscription">subscription</a> or from <a href="https://files.example.test/scene">elsewhere</a>.</p></div>
+<h4 class="tutorials-page-heading">Skills Covered</h4>
+<div class="tutorials-page-section">
+  <div class="tutorials-page-tags">
+    <a class="tutorials-page-tags-item" href="/tags/sculpting">Sculpting</a>
+    <a class="tutorials-page-tags-item" href="/tags/maya">maya</a>
+  </div>
+</div>
+<h4 class="tutorials-page-heading">Who’s this Workshop for?</h4>
+<div class="tutorials-page-section"><p>Made-up intermediate artists.</p></div>
+<h4 class="tutorials-page-heading">Empty</h4>
+<div class="tutorials-page-section"> </div>
+<h4 class="tutorials-page-heading">Not followed by a section</h4>
+<p>Stray text.</p>
+<h4 class="tutorials-page-heading">Learning Outcomes</h4>
+<div class="tutorials-page-section"><ul><li>Sculpt a made-up mesh</li><li>Light it</li></ul></div>
 </div>
 <div class="tutorials-page-lessons-accordion">
   <div class="tutorials-page-lessons-accordion-item">
@@ -107,7 +129,7 @@ def test_scrape_page_reads_the_fields() -> None:
         "released": "2026-05-06",
         "level": ["intermediate"],
         "advertised_duration": 5 * 3600 + 25 * 60,
-        "advertised_tags": ["sculpting", "maya", "blender"],
+        "advertised_tags": ["maya", "blender", "sculpting"],
     }
 
 
@@ -116,9 +138,28 @@ def test_scrape_page_description_has_subtitle_text_and_lessons() -> None:
     description = Gnomon().scrape_page(page(WORKSHOP_HTML)).description
     assert description is not None
     assert description.startswith("*A made-up subtitle with Ann Author*\n\n")
-    assert "First paragraph." in description
+    assert (
+        "First paragraph, after [volume 1](https://www.thegnomonworkshop.com/tutorials/made-up-volume-1)."
+        in description
+    )
     assert "Second paragraph." in description
     assert description.endswith("1. **Setup**: Set things up.\n2. **Finish**: Wrap up.")
+
+
+def test_scrape_page_description_keeps_the_headed_sections() -> None:
+    """Each headed section follows the opening paragraphs, in page order, before the lessons; the two read as tags,
+    an empty one and a heading with no section after it are left out; a site-relative link is made absolute.
+    """
+    description = Gnomon().scrape_page(page(WORKSHOP_HTML)).description
+    assert description is not None
+    sections = description.split("Second paragraph.\n\n", 1)[1].split("\n\n1. **Setup**", 1)[0]
+    assert sections == (
+        "### Project Files\n\nA made-up scene file, with a"
+        " [subscription](https://www.thegnomonworkshop.com/subscription)"
+        " or from [elsewhere](https://files.example.test/scene).\n\n"
+        "### Who’s this Workshop for?\n\nMade-up intermediate artists.\n\n"
+        "### Learning Outcomes\n\n* Sculpt a made-up mesh\n* Light it"
+    )
 
 
 def test_scrape_page_takes_only_the_cover() -> None:
