@@ -1,6 +1,6 @@
 # tools
 
-Scripts that serve the repository: the docs build, the release build, a checksum check, a few probes and one-off
+Scripts that serve the repository: the docs build, the release build, a few probes and one-off
 helpers. Plain files, not an installed package: run them from the repository root through `uv`, so they see the
 workspace's packages and dev tools.
 
@@ -10,32 +10,6 @@ uv run python tools/<script>.py [arguments]
 
 Each script's module docstring is the full account of what it does and why; `--help` lists its options. Tests are in
 [tests/](tests/) and run with the rest (`make tests`).
-
-## For using rehuco's data
-
-### verify_checksums.py
-
-Verifies `.checksum` records without the app and without writing anything: no verification date, no adopted file, no
-pruned entry, no lock. A share the app is using sees nothing of the run, and a read-only disk can be checked.
-
-```text
-uv run python tools/verify_checksums.py PATH [PATH ...]
-```
-
-Each `PATH` is a `.checksum` file or a folder; a folder stands for every `.checksum` under it, at any depth.
-
-| Option | Meaning |
-| --- | --- |
-| `--no-recursive` | only the `.checksum` files directly in a folder |
-| `--show-without-checksum` | also list the content files a record does not list |
-| `--no-checksum` | hash nothing: only check that each listed file exists |
-| `--exclude GLOB` | leave `GLOB` out for this run, besides the app's excluded files |
-| `--settings-dir DIR` | read the app's settings from `DIR`, as `rehuco-agent --settings-dir` does |
-| `--quiet` / `--verbose` | only records with a finding, or every file named |
-
-The excluded files are the app's current list, read from its settings; the first line printed names the settings
-folder and the patterns in use. Exit status: 0 nothing found; 1 a file mismatched, is missing or could not be read (or
-`--show-without-checksum` listed one); 2 a path or a record could not be read at all; 130 stopped with Ctrl+C.
 
 ## Build and release
 

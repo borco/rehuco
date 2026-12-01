@@ -1,38 +1,17 @@
-"""Tests for verifying ``.checksum`` records from a terminal, reading only (#715)."""
+"""Tests for verifying ``.checksum`` records from a terminal, reading only (#715, #732)."""
 
 import io
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from PySide6.QtCore import QSettings
 from pytest import CaptureFixture, MonkeyPatch, fixture, mark
 from pytest_mock import MockerFixture
-from rehuco_agent.settings.excluded_files_settings import ExcludedFilesSettings, shared_excluded_files_settings
-from rehuco_agent.settings.persistent_settings import set_settings_dir
-from rehuco_core import RehuDocument, generate_checksums
-
-from tools import verify_checksums
-from tools.verify_checksums import human_bytes, main
+from rehuco_core import EXCLUDED_FILE_PATTERNS, RehuDocument, generate_checksums
+from rehuco_node.verify_checksums import human_bytes, main
 
 # region Fixtures / helpers
-
-
-@fixture(autouse=True)
-def fixture_app_settings(tmp_path: Path, monkeypatch) -> Iterator[Path]:  # type: ignore[no-untyped-def]
-    """Point every run at an empty settings folder, so none reads the machine's own settings.
-
-    :param tmp_path: pytest fixture.
-    :param monkeypatch: pytest fixture.
-    :returns: the folder.
-    """
-    monkeypatch.delenv("REHUCO_AGENT_SETTINGS_DIR", raising=False)
-    folder = tmp_path / "default-settings"
-    folder.mkdir()
-    set_settings_dir(folder)
-    shared_excluded_files_settings.cache_clear()
-    yield folder
-    set_settings_dir(None)
-    shared_excluded_files_settings.cache_clear()
 
 
 def make_record(folder: Path, files: dict[str, bytes]) -> Path:
@@ -105,20 +84,19 @@ def test_a_record_that_matches_exits_zero(capsys: CaptureFixture[str], record: P
     assert f"{record}: 2 matched" in output
 
 
-def test_the_first_line_names_the_settings_and_the_patterns(capsys: CaptureFixture[str], record: Path) -> None:
+def test_the_first_line_names_the_patterns_and_no_settings_folder(capsys: CaptureFixture[str], record: Path) -> None:
     """A wrong list of excluded files is seen at once.
 
     **Test steps:**
 
-    * run the command with ``--exclude`` and the settings folder the fixture set
-    * check the first line names the folder, the app's patterns and the added one
+    * run the command with ``--exclude``
+    * check the first line names core's default patterns and the added one, and no settings folder
     """
     _, output = run(capsys, record, "--exclude", "*.mine")
 
     first = output.splitlines()[0]
-    assert "default-settings" in first
-    assert ".DS_Store" in first
-    assert "*.mine" in first
+    assert first == f"excluded: {', '.join((*EXCLUDED_FILE_PATTERNS, '*.mine'))}"
+    assert "settings" not in first
 
 
 def test_a_changed_file_is_named_and_exits_one(capsys: CaptureFixture[str], record: Path) -> None:
@@ -202,51 +180,74 @@ def test_no_checksum_hashes_nothing_and_names_a_missing_file(
     assert "1 present, 1 missing" in output
 
 
-def test_a_pattern_in_the_settings_folder_takes_a_file_out_of_the_list(
-    capsys: CaptureFixture[str], tmp_path: Path, record: Path
-) -> None:
-    """``--settings-dir`` reads the app's settings, the pattern list among them.
+def test_exclude_takes_a_file_out_of_the_list(capsys: CaptureFixture[str], record: Path) -> None:
+    """Core's defaults alone list an unlisted file; ``--exclude`` takes it out for the run.
 
     **Test steps:**
 
-    * store a pattern for ``*.skip`` in a settings folder and add an unlisted ``x.skip`` beside the record
-    * run with ``--show-without-checksum`` and that folder: the file is not named
-    * run again with an empty settings folder: it is
+    * add an unlisted ``x.skip`` beside the record
+    * run with ``--show-without-checksum``: the file is named
+    * run again with ``--exclude *.skip``: it is not
     """
-    stored = tmp_path / "stored-settings"
-    stored.mkdir()
-    settings = QSettings(str(stored / "rehuco-agent.ini"), QSettings.Format.IniFormat)
-    ExcludedFilesSettings(patterns=("*.skip",)).save(settings)
-    settings.sync()
     (record.parent / "x.skip").write_bytes(b"x")
-    empty = tmp_path / "empty-settings"
-    empty.mkdir()
 
-    _, excluded = run(capsys, record, "--show-without-checksum", "--settings-dir", stored)
-    shared_excluded_files_settings.cache_clear()
-    _, listed = run(capsys, record, "--show-without-checksum", "--settings-dir", empty)
+    _, listed = run(capsys, record, "--show-without-checksum")
+    _, excluded = run(capsys, record, "--show-without-checksum", "--exclude", "*.skip")
 
-    assert "no checksum: x.skip" not in excluded
     assert "no checksum: x.skip" in listed
+    assert "no checksum: x.skip" not in excluded
 
 
-def test_a_settings_path_that_is_not_a_folder_is_refused(tmp_path: Path, record: Path) -> None:
-    """The app's own refusal.
+def test_a_default_pattern_is_not_repeated_by_exclude(capsys: CaptureFixture[str], record: Path) -> None:
+    """A glob core already excludes is named once.
 
     **Test steps:**
 
-    * run the command with a file for ``--settings-dir``
-    * check the parser exits with its usage error
+    * run the command with ``--exclude`` naming a default pattern
+    * check the first line holds it once
     """
-    not_a_folder = tmp_path / "file.txt"
-    not_a_folder.write_text("x", encoding="utf-8")
+    default = EXCLUDED_FILE_PATTERNS[0]
 
+    _, output = run(capsys, record, "--exclude", default)
+
+    assert output.splitlines()[0] == f"excluded: {', '.join(EXCLUDED_FILE_PATTERNS)}"
+
+
+def test_settings_dir_is_an_unknown_option(capsys: CaptureFixture[str], tmp_path: Path, record: Path) -> None:
+    """The agent's settings are not read, so the option that picked them is gone.
+
+    **Test steps:**
+
+    * run the command with ``--settings-dir``
+    * check the parser exits with its usage error naming the option
+    """
     try:
-        main([str(record), "--settings-dir", str(not_a_folder)])
+        main([str(record), "--settings-dir", str(tmp_path)])
     except SystemExit as stop:
         assert stop.code == 2
     else:
-        raise AssertionError("the path was accepted")
+        raise AssertionError("the option was accepted")
+
+    assert "--settings-dir" in capsys.readouterr().err
+
+
+def test_the_module_imports_neither_the_agent_nor_qt() -> None:
+    """The command runs on a box that holds the data only, where no Qt is installed.
+
+    **Test steps:**
+
+    * import the module in a fresh interpreter
+    * check neither ``rehuco_agent`` nor ``PySide6`` is among the modules it loaded
+    """
+    program = (
+        "import sys, rehuco_node.verify_checksums;"
+        "bad = sorted(name for name in sys.modules if name.split('.')[0] in ('rehuco_agent', 'PySide6'));"
+        "print(bad)"
+    )
+
+    result = subprocess.run([sys.executable, "-I", "-c", program], capture_output=True, text=True, check=True)
+
+    assert result.stdout.strip() == "[]"
 
 
 def test_a_folder_stands_for_every_record_under_it(capsys: CaptureFixture[str], tmp_path: Path) -> None:
@@ -366,8 +367,8 @@ def test_the_progress_line_is_drawn_on_a_terminal_only(
     * run it with the output reporting a terminal: the output holds one
     """
     _, piped = run(capsys, record)
-    mocker.patch.object(verify_checksums.sys.stdout, "isatty", return_value=True, create=True)
-    mocker.patch("tools.verify_checksums.shutil.get_terminal_size", return_value=mocker.Mock(columns=60))
+    mocker.patch.object(sys.stdout, "isatty", return_value=True, create=True)
+    mocker.patch("rehuco_node.verify_checksums.shutil.get_terminal_size", return_value=mocker.Mock(columns=60))
     _, terminal = run(capsys, record)
 
     assert "\r" not in piped
@@ -447,7 +448,7 @@ def test_a_folder_that_will_not_list_is_unreadable(
         onerror(OSError(13, "Permission denied", str(tmp_path / "root")))
         return iter(())
 
-    mocker.patch("tools.verify_checksums.os.walk", side_effect=walk)
+    mocker.patch("rehuco_node.verify_checksums.os.walk", side_effect=walk)
 
     status, output = run(capsys, tmp_path / "root")
 
@@ -466,7 +467,7 @@ def test_ctrl_c_prints_what_was_verified_so_far(
     * run the command
     * check the exit status is 130 and the output says it was interrupted
     """
-    mocker.patch("tools.verify_checksums.inspect_checksums", side_effect=KeyboardInterrupt)
+    mocker.patch("rehuco_node.verify_checksums.inspect_checksums", side_effect=KeyboardInterrupt)
 
     status, output = run(capsys, record)
 
@@ -485,8 +486,8 @@ def test_no_checksum_draws_no_progress_line_on_a_terminal(
     * run the command with ``--no-checksum``
     * check the output holds no carriage return
     """
-    mocker.patch.object(verify_checksums.sys.stdout, "isatty", return_value=True, create=True)
-    mocker.patch("tools.verify_checksums.shutil.get_terminal_size", return_value=mocker.Mock(columns=60))
+    mocker.patch.object(sys.stdout, "isatty", return_value=True, create=True)
+    mocker.patch("rehuco_node.verify_checksums.shutil.get_terminal_size", return_value=mocker.Mock(columns=60))
 
     _, output = run(capsys, record, "--no-checksum")
 
@@ -506,10 +507,10 @@ def test_a_piped_run_names_a_file_the_code_page_cannot_spell(monkeypatch: Monkey
     record = make_record(tmp_path / "asset", {name: b"alpha"})
     (record.parent / name).write_bytes(b"changed")
     piped = io.BytesIO()
-    monkeypatch.setattr(verify_checksums.sys, "stdout", io.TextIOWrapper(piped, encoding="cp1252"))
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(piped, encoding="cp1252"))
 
     status = main([str(record)])
-    verify_checksums.sys.stdout.flush()
+    sys.stdout.flush()
 
     assert status == 1
     assert f"mismatched: {name}" in piped.getvalue().decode("utf-8")

@@ -2,7 +2,7 @@
 platform-conditional test skipping.
 
 CI runs each platform's test set on that platform's runner before building the matching
-Briefcase package (§16.8), so a marker/platform mismatch here means "not applicable on this
+Briefcase package (§16.7), so a marker/platform mismatch here means "not applicable on this
 runner," not a failure.
 """
 

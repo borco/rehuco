@@ -83,8 +83,8 @@ Root `pyproject.toml` is a **virtual workspace** — no `[project]` table, only 
 ## Hardware
 
 The QNAP TS-230 is a **NAS** (SMB share), not a compute host ([[packaging-deployment#ts230-as-nas]]): the node
-runs on capable hardware and mounts the share, so the TS-230 imposes no dependency/glibc constraint (canary
-findings kept in [[packaging-deployment#glibc-canary]]). Nodes must tolerate the mount being offline
+runs on capable hardware and mounts the share, so the TS-230 imposes no dependency/glibc constraint (a tool
+that must run on it runs in a container there). Nodes must tolerate the mount being offline
 ([[mounts-and-storage#offline-mounts]]).
 
 ## Tooling

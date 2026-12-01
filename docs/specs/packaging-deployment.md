@@ -91,10 +91,11 @@ package and of the old standalone PySide utility library. The first piece to lan
 
 The QNAP TS-230 is used as a **NAS**, not as a compute host. It serves its storage over the existing Samba (SMB) share,
 and that share is the system of record ([[architecture-design#why-distributed]]): every machine's agent and node reach
-the content through their own mount, treating it as a local path. Nothing of rehuco's runs on the TS-230, and the glibc
-constraint ([[packaging-deployment#glibc-canary]]) plays no role in deployment. Because agents keep running while the
-TS-230 is powered off for long stretches, every mount is treated as possibly offline — see
-[[mounts-and-storage#offline-mounts]].
+the content through their own mount, treating it as a local path. Nothing of rehuco's runs on the TS-230's own
+userland: a tool that has to run on the NAS, beside the disks, runs in a container there (a Debian one, with none of
+QNAP's library limits), never on QNAP's glibc 2.23. `rehuco-verify-checksums` is that tool today
+([[data-model#checksums]]). Because agents keep running while the TS-230 is powered off for long stretches, every
+mount is treated as possibly offline — see [[mounts-and-storage#offline-mounts]].
 
 **What Samba gives the design, measured on the TS-230 (#502, #503):** SMB2 `CHANGE_NOTIFY` backed by inotify on the
 server (`kernel change notify = yes`, the default), which is how every machine learns of another's writes
@@ -110,95 +111,7 @@ write-temp-then-rename pattern is correct and cheap over SMB.
 installs individual published packages: `uv tool install rehuco-node` on any capable box, `uv tool install rehuco-agent`
 on GUI machines.
 
-## §16.5 TS-230 glibc canary — historical findings
-
-[[[packaging-deployment#glibc-canary]]]
-
-Since the node does not run on the TS-230 ([[packaging-deployment#ts230-as-nas]]), the glibc canary is **not an active
-requirement**. The findings below are kept as a reference in case direct QNAP deployment is ever reconsidered.
-
-The initial canary confirmed that all planned node dependencies install and import successfully on glibc 2.23 / aarch64
-— so the QNAP-as-node option remains technically viable. The automated CI canary ([[packaging-deployment#auto-canary]])
-has been **suspended** as it guards a deployment model that is no longer in use.
-
-> [!NOTE]
-> **rehuco-node dependencies**
->
-> | Package | TS-230 version | Canary version |
-> | --- | --- | --- |
-> | annotated-doc | 0.0.4 | 0.0.4 |
-> | annotated-types | 0.7.0 | 0.7.0 |
-> | anyio | 4.14.1 | 4.14.1 |
-> | cffi | 2.0.0 | 2.0.0 |
-> | click | 8.4.2 | 8.4.2 |
-> | cryptography | 49.0.0 | 49.0.0 |
-> | fastapi | 0.138.2 | 0.138.2 |
-> | h11 | 0.16.0 | 0.16.0 |
-> | httptools | — | 0.8.0 |
-> | idna | 3.18 | 3.18 |
-> | ifaddr | 0.2.0 | 0.2.0 |
-> | pycparser | 3.0 | 3.0 |
-> | pydantic | 2.13.4 | 2.13.4 |
-> | pydantic-core | 2.46.4 | 2.46.4 |
-> | python-dotenv | — | 1.2.2 |
-> | pyyaml | — | 6.0.3 |
-> | starlette | 1.3.1 | 1.3.1 |
-> | typing-extensions | 4.15.0 | 4.15.0 |
-> | typing-inspection | 0.4.2 | 0.4.2 |
-> | uvicorn | 0.49.0 | 0.49.0 |
-> | uvloop | — | 0.22.1 |
-> | watchfiles | — | 1.2.0 |
-> | websockets | — | 16.0 |
-> | zeroconf | 0.150.0 | 0.150.0 |
->
-> *Recorded on: 2026-06-30*
-
-### §16.5.1 Initial canary result (2026-06-30)
-
-[[[packaging-deployment#initial-canary]]]
-
-- [#5: spike: QNAP/glibc dependency canary](https://github.com/borco/rehuco/issues/5)
-
-Tested on the physical TS-230: glibc 2.23, aarch64, Python 3.14.6 (uv-managed).
-All target packages installed from PyPI wheels (`manylinux2014_aarch64`) and imported successfully.
-
-> [!WARNING]
-> **Always export `TMPDIR` before running the uv installer on the TS-230.** `/tmp` is a 64 MB RAM disk shared
-> with system processes; exhausting it causes system errors and stops the RAM disk — a reboot is required to
-> recover. Set up a persistent tmp first:
->
-> ```bash
-> mkdir -p ~/tmp
-> export TMPDIR=~/tmp
-> curl -LsSf https://astral.sh/uv/install.sh | sh
-> ```
->
-> Normal `uv` operation (venv creation, package install) does not need `TMPDIR`.
-
-**Conclusion:** no glibc constraint on any of the node's planned dependencies at current versions.
-Cold-import time on TS-230 ARM hardware is ~3.3 s — expected, not a compatibility issue.
-
-### §16.5.2 Automated canary: three-tier verification
-
-[[[packaging-deployment#auto-canary]]]
-
-- [#9: feat: container canary + CI workflow for node glibc compatibility](https://github.com/borco/rehuco/issues/9)
-
-The canary runs at three tiers, ordered fastest → most authoritative:
-
-1. **Local / Mac mini** — native aarch64, no QEMU overhead. Run `ci/node-canary.sh` inside the container
-   locally (`--platform linux/arm64` is a no-op on M-series hardware). Fast feedback when bumping dependencies.
-2. **GitHub Actions** — QEMU emulation of aarch64 on an x86_64 runner (`.github/workflows/node-canary.yml`).
-   Triggers on push to canary-related files and on a weekly schedule. Keeps the compatibility promise
-   continuously verified without manual effort.
-3. **Physical TS-230 (`ssh nas`)** — ground-truth on real glibc 2.23 hardware. On-demand only; see [[packaging-deployment#initial-canary]]
-   for initial run notes and the `TMPDIR` warning.
-
-`ci/node-canary.sh` installs rehuco-node's direct PyPI dependencies inside
-`quay.io/pypa/manylinux2014_aarch64` (glibc 2.17 floor, more conservative than the TS-230's 2.23) and
-smoke-imports each one. A missing `manylinux2014_aarch64` wheel or a glibc-version mismatch exits non-zero.
-
-## §16.6 Migrating existing repos
+## §16.5 Migrating existing repos
 
 [[[packaging-deployment#migrating-repos]]]
 
@@ -208,7 +121,7 @@ is comfortable starting clean — "what's another repo"). The old rehuco-predece
 PySide utilities that used to live in a standalone package are likewise reintroduced fresh as the `borco-*` packages
 ([[packaging-deployment#three-packages]]) rather than grafted in — no old clone or remote needs to survive.
 
-## §16.7 Dependency licensing policy
+## §16.6 Dependency licensing policy
 
 [[[packaging-deployment#licensing-policy]]]
 
@@ -254,7 +167,7 @@ when #577 moved it into `rehuco-core`; `anyascii` (ISC) replaced it. An audit of
 found no other GPL among the runtime ones. Transitive dependencies (`smbprotocol`'s `pyspnego` and `cryptography`,
 `selenium`'s, `requests`'s) were not part of it.
 
-### §16.7.1 QML-in-`pyqtads` regression check (spike #4)
+### §16.6.1 QML-in-`pyqtads` regression check (spike #4)
 
 [[[packaging-deployment#qml-regression]]]
 
@@ -280,7 +193,7 @@ form. The three-line wiring snippet and the closed-dock-size workaround stayed i
 `spikes/pyqtads-qml/` as a working reference until that slice consumed them; the spike was then
 deleted (#20).
 
-## §16.8 Desktop distribution, file association, and app identity
+## §16.7 Desktop distribution, file association, and app identity
 
 [[[packaging-deployment#app-identity]]]
 
@@ -337,7 +250,7 @@ since the spike. One thing that decision did not anticipate: the MSI's generated
 `Rehuco.Document` are **two registrations of the same extension**, and only one can be Explorer's default — the
 overlap and what it costs are in [[appendices.briefcase-packaging#windows]].
 
-### §16.8.1 Two Linux channels: `uv tool install` and an AppImage, both self-registering
+### §16.7.1 Two Linux channels: `uv tool install` and an AppImage, both self-registering
 
 [[[packaging-deployment#linux-format]]]
 
@@ -457,7 +370,7 @@ before promising "download and run".
 Signing is untouched by this. On Linux it only arises if a `.deb`/`.rpm` is ever *hosted* in a repository rather than
 downloaded directly, and the Windows/macOS signing gap stays open ([[appendices.open-questions#still-open]]).
 
-### §16.8.2 How end users get it: the channels
+### §16.7.2 How end users get it: the channels
 
 [[[packaging-deployment#channels]]]
 
@@ -527,7 +440,7 @@ cautionary entry: it is the smallest and the only one needing no binary at all, 
 for MPEG-TS and VOB — two containers on tc4's own extension list — which is exactly the silent-zero failure the probe
 contract refuses.
 
-### §16.8.3 External tools
+### §16.7.3 External tools
 
 [[[packaging-deployment#external-tools]]]
 
@@ -592,7 +505,7 @@ external backend, [[field-schema#duration-size]]); **VLC** (the `vlc` executable
 - **Paths are machine-local, never remotely settable** ([[discovery-trust-access#remote-admin]]). A node locates its own
   tools through the same `ToolLocator`, configured from its own config, and never sees the agent's paths.
 
-### §16.8.4 Qt Multimedia in the bundle
+### §16.7.4 Qt Multimedia in the bundle
 
 [[[packaging-deployment#qt-multimedia]]]
 
@@ -657,7 +570,7 @@ step, so it carries the whole Addons wheel, and cutting it is a step that image 
 
 A development environment installs the whole wheel too, 437 MB of it in 6.11.1; only a bundle is pruned.
 
-## §16.9 Auto-update
+## §16.8 Auto-update
 
 [[[packaging-deployment#auto-update]]]
 
@@ -675,7 +588,7 @@ Code-signing / notarization is an unpriced prerequisite ([[appendices.open-quest
 end-user polish on the same track as [[packaging-deployment#app-identity]], deferred past the personal critical path
 (plan: deferred).
 
-## §16.10 Design resources
+## §16.9 Design resources
 
 [[[packaging-deployment#design-resources]]]
 
@@ -736,7 +649,7 @@ consumer can reach `design/icons/`, and copy only where it cannot**:
 - **Masters stay out of `src/` and `docs_dir`**, so neither the wheel nor the built site bundles
   the editable `.afdesign`.
 
-## §16.11 App folders
+## §16.10 App folders
 
 [[[packaging-deployment#app-folders]]]
 

@@ -2,7 +2,11 @@
 
 ::
 
-    uv run python tools/verify_checksums.py PATH [PATH ...]
+    uvx --from rehuco-node rehuco-verify-checksums PATH [PATH ...]
+    uv run rehuco-verify-checksums PATH [PATH ...]
+
+The first line runs the published package on any box with Python 3.14, the second the working tree's code from a
+checkout of the repository; ``rvc`` is a shorthand for the command in both.
 
 Each ``PATH`` is a ``.checksum`` file or a folder; a folder stands for every ``.checksum`` under it, at any depth
 unless ``--no-recursive``. The records and the files they list are only read: no verification date, no adopted file,
@@ -10,8 +14,9 @@ no pruned entry, no lock -- a share the app is using sees nothing of the run, an
 The check is :func:`rehuco_core.inspect_checksums`, which hashes the way a verify does and answers in a verify's own
 report, so the words are the app's.
 
-The excluded files are the app's current list (``--settings-dir`` picks which settings, as it does for the app);
-``--exclude`` adds a glob for the run.
+The excluded files are core's defaults (:data:`rehuco_core.EXCLUDED_FILE_PATTERNS`); ``--exclude`` adds a glob for
+the run, which is how a box whose agent has an edited list names the difference. Nothing here imports the agent or Qt,
+so the command runs wherever the node does.
 
 Exit status: 0 nothing found, 1 a file mismatched, is missing or could not be read (or ``--show-without-checksum``
 listed one), 2 a path or a record could not be read at all, 130 stopped by Ctrl+C.
@@ -27,11 +32,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
-from rehuco_agent.__main__ import SETTINGS_DIR_ENVIRONMENT_VARIABLE, resolve_settings_dir
-from rehuco_agent.settings.excluded_files_settings import shared_excluded_files_settings
-from rehuco_agent.settings.persistent_settings import folders, set_settings_dir
 from rehuco_core import (
     CHECKSUM_RECORD_SUFFIX,
+    EXCLUDED_FILE_PATTERNS,
     REHU_SUFFIX,
     ChecksumInspection,
     ChecksumRecordError,
@@ -266,8 +269,8 @@ def build_parser() -> argparse.ArgumentParser:
     :returns: the parser.
     """
     parser = argparse.ArgumentParser(
-        prog="verify_checksums",
-        description="Verify .checksum records without the app, reading only.",
+        prog="rehuco-verify-checksums",
+        description="Verify .checksum records, reading only.",
     )
     parser.add_argument("paths", nargs="+", type=Path, help=".checksum files or folders holding them")
     parser.add_argument("--no-recursive", action="store_true", help="only the .checksum files directly in a folder")
@@ -281,34 +284,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="hash nothing: only check that each listed file exists",
     )
-    parser.add_argument("--exclude", action="append", default=[], metavar="GLOB", help="also exclude GLOB for this run")
     parser.add_argument(
-        "--settings-dir",
-        metavar="DIR",
-        type=Path,
-        help=f"read the app's settings from DIR, as rehuco-agent's own option (default: "
-        f"${SETTINGS_DIR_ENVIRONMENT_VARIABLE}, else the platform's locations)",
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="also exclude GLOB, besides the default excluded files",
     )
     volume = parser.add_mutually_exclusive_group()
     volume.add_argument("--quiet", action="store_true", help="only the records with a finding, and the total")
     volume.add_argument("--verbose", action="store_true", help="name every file")
     return parser
-
-
-def set_settings_folder(parser: argparse.ArgumentParser, flag: Path | None) -> None:
-    """Make the folder whose settings this run reads the app's settings location, before any is read.
-
-    The app's own resolution (:func:`rehuco_agent.__main__.resolve_settings_dir`): the flag, else the environment's,
-    else ``None`` for the platform's locations. Nothing is created, unlike the app's, which starts a folder.
-
-    :param parser: reports a path that is not a folder, and exits.
-    :param flag: ``--settings-dir``, or ``None``.
-    """
-    folder = resolve_settings_dir(flag, os.environ.get(SETTINGS_DIR_ENVIRONMENT_VARIABLE))
-    if folder is not None:
-        if folder.exists() and not folder.is_dir():
-            parser.error(f"--settings-dir: {folder} is not a folder")
-        set_settings_dir(folder)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -319,15 +305,13 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
-    set_settings_folder(parser, args.settings_dir)
-    app_patterns = shared_excluded_files_settings().excluded_file_patterns
-    patterns = (*app_patterns, *(extra for extra in args.exclude if extra not in app_patterns))
+    patterns = (*EXCLUDED_FILE_PATTERNS, *(extra for extra in args.exclude if extra not in EXCLUDED_FILE_PATTERNS))
     for stream in (sys.stdout, sys.stderr):
         # a piped stream on Windows is the ANSI code page's, which refuses most of the names a library holds
         if isinstance(stream, io.TextIOWrapper) and not stream.isatty():
             stream.reconfigure(encoding="utf-8")
     console = Console(sys.stdout.isatty())
-    console.say(f"settings: {folders().settings}; excluded: {', '.join(patterns)}")
+    console.say(f"excluded: {', '.join(patterns)}")
     failures: list[str] = []
     totals = Totals()
     found = False

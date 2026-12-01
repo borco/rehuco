@@ -22,6 +22,18 @@ The agent starts the node a few seconds after its window is up and stops it when
 Integration* has the switch and shows whether the node runs. `rehuco-agent --node` runs the same program, so the
 packaged app needs no second executable.
 
+`rehuco-verify-checksums PATH [PATH ...]` checks `.checksum` records and only reads: no verification date, no lock, no
+file written, so it can run beside the disks that hold the data, on a read-only one, or while the app uses the share.
+Each `PATH` is a `.checksum` file or a folder holding them at any depth (`--no-recursive` for the folder alone).
+It needs no Qt and no other rehuco package but rehuco-core, so
+`uvx --from rehuco-node rehuco-verify-checksums /data` runs it on any box with Python 3.14. It leaves out core's
+default excluded files (`Thumbs.db`, `.DS_Store`, ...); `--exclude GLOB` adds a pattern for the run. The exit status is
+0 when nothing is found, 1 when a file mismatched, is missing or could not be read, 2 when a path or a record could not
+be read at all. `--help` lists the rest. `rvc` is a shorthand for the same command.
+
+From a checkout of the repository, `uv run rehuco-verify-checksums PATH [PATH ...]` (or `uv run rvc`) runs the
+working tree's own code, with no install.
+
 ## What it is meant to become
 
 The place where the web pages for a tablet, the long jobs such as checksum runs, and the store for borrowed copies
