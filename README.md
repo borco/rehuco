@@ -102,7 +102,9 @@ rehuco/                       # uv virtual-workspace root (no [project] table)
 `rehuco-agent` is the desktop GUI; `rehuco-core` is the library it reads and writes files with.
 `rehuco-node` is the local node: a process the agent starts a few seconds after its window is up, as
 the same user, and stops when it quits — today it keeps a heartbeat file and a log in the folder the two
-share, and the agent's System Integration settings page turns it on or off and shows whether it runs.
+share, and the agent's System Integration settings page turns it on or off and shows whether it runs. It also
+ships `rehuco-verify-checksums` (`rvc`), a command that checks `.checksum` records without the app and writes nothing,
+so it can run on the box that holds the disks.
 
 | Package | Version | Downloads | Python | Changelog |
 | --- | --- | --- | --- | --- |

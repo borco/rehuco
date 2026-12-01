@@ -22,7 +22,9 @@ and the SMB server's job ([[architecture-design#why-distributed]]); the node add
 **What it is today** (#506): a process the agent starts a few seconds after its window is up and stops when it quits,
 running as the agent's user, that writes a heartbeat file and a log under the folder the two share
 ([[packaging-deployment#app-folders]]). *Settings* > *System Integration* turns it on and off and shows whether it runs;
-the status bar's right end says *Local Node: Running* or *Stopped*. Everything above lands on that lifecycle.
+the status bar's right end says *Local Node: Running* or *Stopped*. Everything above lands on that lifecycle. The
+package also ships `rehuco-verify-checksums` (`rvc`), a separate command that checks `.checksum` records and writes
+nothing (#732, [[data-model#checksums]]).
 
 **One HTTPS API for the web pages, when they come**: FastAPI, JSON bodies, plain HTTP Range for media, a self-signed
 certificate; the pages are server-rendered with HTMX and Pico ([[nodes#web-pages]]). Both the stack (#418) and playback

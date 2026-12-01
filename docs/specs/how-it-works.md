@@ -202,7 +202,9 @@ a run skip a file checked recently instead of re-hashing a terabyte to learn not
 generates and verifies its own resource; `Tools` > `Sweep checksums…` points a run at a folder, finds every
 resource under it, and checks only what has gone stale. Because each record is written as its resource
 finishes, a sweep interrupted halfway carries on from where it was the next time it runs, with nothing
-kept in memory to lose. How long a check stays good for, and which hash is used, are settings.
+kept in memory to lose. How long a check stays good for, and which hash is used, are settings. Away from the
+app, `rehuco-verify-checksums` (shipped with `rehuco-node`, `rvc` for short) checks records from a terminal and writes
+nothing — no date, no lock — so it runs on a read-only disk, or on the NAS beside its disks.
 
 Details can also be **scraped** instead of typed: drop a page's URL on the editor and a scraper — built in
 for ArtStation, Udemy, Fab, Gumroad and The Gnomon Workshop, or a script of your own — fills the fields and fetches the screenshots, as an
@@ -216,7 +218,7 @@ template) on the Scrapers settings page.
 packages/
 ├── rehuco-core/     the .rehu document, the .rehuco file and .rehudb cache, migrations, .tc conversion, checksums, the task queue — no GUI
 ├── rehuco-agent/    the desktop app: the field toolkit, the panels, the settings
-├── rehuco-node/     the local node: a heartbeat process the agent runs beside itself — no GUI
+├── rehuco-node/     the local node: a heartbeat process the agent runs beside itself, and the read-only checksum command — no GUI
 ├── borco-core/      generic non-GUI utilities, on their way out of this repo
 └── borco-pyside/    generic Qt widgets, likewise
 ```
@@ -246,8 +248,8 @@ as they go and remember nothing about what they found.
 seconds after its window is up, as the same user, keeps it running for as long as it runs itself — in the tray
 included — and stops it when it quits; the node writes a heartbeat file and a log in the folder the two share,
 *Settings* > *System Integration* turns it on or off, and the status bar's right end says whether it runs. That is
-all it does: no REST
-API, no discovery, no sync between machines, no accounts or access rules, no web or tablet interface.
+all the process does (the checksum command it ships beside it is a separate program): no REST API, no discovery,
+no sync between machines, no accounts or access rules, no web or tablet interface.
 
 **One player, two engines.** A tutorial's videos play in the app's own player dock: with Qt Multimedia, or, chosen on
 the Videos › Player page, with the user's own VLC loaded into that same dock through its library. VLC's own window is
