@@ -7,13 +7,16 @@ comes back through a queued signal. Until it does, the folder's column shows one
 ``QFileSystemModel``, for the files sub-dock's reasons: its watcher holds handles open on Windows, and browsing must
 never block a rename ([[mounts-and-storage#out-of-band]]).
 
-**In place, never a reset.** A listing is diffed against what the node already shows, so a selection, a scroll
-position and an open column's subtree survive it; a relocation renames the node it moved
+**In place, never a reset.** A listing is diffed against what the node already shows, by name, so a selection, a scroll
+position and an open column's subtree survive it, and the rows end up the listing's whatever they held before (#729);
+a relocation renames the node it moved
 (:meth:`RootsFolderModel.relocate`); a changed ``.rehuco`` inserts, removes, moves and updates root rows
 (:meth:`RootsFolderModel.set_roots`).
 
-**A node stores a name.** Its path, and the ``(root id, relative path)`` key the one listing function is asked by,
-derive from its ancestors, so renaming a folder renames a whole loaded subtree by changing one node.
+**A node stores a name, and a folder shows a name once** (#729). Its path, and the ``(root id, relative path)`` key the
+one listing function is asked by, derive from its ancestors, so renaming a folder renames a whole loaded subtree by
+changing one node. As on disk, a row is never added under a name its folder shows already, and a rename onto one
+removes the renamed row: the name is shown, and the old one is gone.
 
 **An unreachable folder says so** (#245): its column holds one row naming what is wrong, never an empty list.
 
@@ -418,7 +421,8 @@ class RootsFolderModel(QAbstractItemModel):
         self.__changed(node)
 
     def __show_entries(self, node: RootsNode, listing: DirectoryListing) -> None:
-        """Make ``node``'s rows the listing's, keeping every row it already shows that is still there.
+        """Make ``node``'s rows the listing's, keeping every row it already shows that is still there, moved to where
+        it sorts.
 
         :param node: the listed root or folder.
         :param listing: what it holds, reachable.
@@ -434,12 +438,15 @@ class RootsFolderModel(QAbstractItemModel):
         position = 0
         fresh: list[RootsNode] = []
         for entry in entries:
-            if position < len(node.children) and node.children[position].name == entry.name:  # pylint: disable=no-member
+            shown = node.named.get(entry.name)
+            if shown is not None:
+                if shown.row < position:  # a name the listing repeats, already in place
+                    continue
                 if fresh:
-                    self.__insert(node, position, fresh)
-                    position += len(fresh)
+                    position += self.__insert(node, position, fresh)
                     fresh = []
-                self.__update_row(node.children[position], entry, listing, stale_after, now)
+                self.__move(node, shown.row, position)
+                self.__update_row(shown, entry, listing, stale_after, now)
                 position += 1
             else:
                 kind = RootsNodeKind.FOLDER if entry.is_directory else RootsNodeKind.FILE
@@ -491,9 +498,9 @@ class RootsFolderModel(QAbstractItemModel):
         """Follow a rename the app carried out, reading nothing.
 
         A shown row renamed within its folder is renamed in place and moved to where its new name sorts, its loaded
-        subtree following; one moved to another folder is removed, and the folder it arrived in is listed again if
-        it is loaded. A rename of a root's own folder is not followed: the ``.rehuco`` still points at the old path,
-        and the root says so by listing as unreachable.
+        subtree following; one renamed onto a name its folder shows, or moved to another folder, is removed, and the
+        folder it arrived in is listed again if it is loaded. A rename of a root's own folder is not followed: the
+        ``.rehuco`` still points at the old path, and the root says so by listing as unreachable.
 
         :param relocation: the rename's executed plan.
         """
@@ -503,21 +510,34 @@ class RootsFolderModel(QAbstractItemModel):
                 self.relist_folder(destination.parent)
                 continue
             if Relocation.path_parts(source.parent) == Relocation.path_parts(destination.parent):
-                node.name = destination.name
-                self.__changed(node)
-                self.__resort(node)
+                self.__rename(node.parent, node, destination.name)
             else:
                 self.__remove(node.parent, node.row)
                 self.relist_folder(destination.parent)
 
-    def __resort(self, node: RootsNode) -> None:
+    def __rename(self, parent: RootsNode, node: RootsNode, name: str) -> None:
+        """Rename a folder or file and move it to where its new name sorts -- or, when another row shows that name
+        already (a rename over a file), remove it and list the folder again, for the row left to show what it is now.
+
+        :param parent: the row it is under.
+        :param node: the renamed folder or file.
+        :param name: its new name.
+        """
+        taken = parent.named.get(name)
+        if taken is not None and taken is not node:
+            self.__remove(parent, node.row)
+            self.relist(self.__index_for(parent))
+            return
+        parent.rename(node, name)
+        self.__changed(node)
+        self.__resort(parent, node)
+
+    def __resort(self, parent: RootsNode, node: RootsNode) -> None:
         """Move a renamed row to where its new name sorts among its siblings.
 
+        :param parent: the row it is under.
         :param node: the renamed folder or file.
         """
-        parent = node.parent
-        if parent is None:  # pragma: no cover  (a renamed row is never a root)
-            return
         siblings = [child for child in parent.children if child is not node and child.kind not in PLACEHOLDER_KINDS]
         keys = [RootsFolderModel.__sort_key(child) for child in siblings]
         target = bisect_left(keys, RootsFolderModel.__sort_key(node))
@@ -618,7 +638,7 @@ class RootsFolderModel(QAbstractItemModel):
         if node is None:
             return QModelIndex()
         for name in relative:
-            child = next((c for c in node.children if c.kind not in PLACEHOLDER_KINDS and c.name == name), None)
+            child = node.named.get(name)
             if child is None:
                 break
             node = child
@@ -889,17 +909,20 @@ class RootsFolderModel(QAbstractItemModel):
 
     # region changing rows
 
-    def __insert(self, parent: RootsNode, row: int, nodes: list[RootsNode]) -> None:
-        """Insert rows.
+    def __insert(self, parent: RootsNode, row: int, nodes: list[RootsNode]) -> int:
+        """Insert rows, but a folder or file whose name the row shows already (:meth:`RootsNode.fitting`).
 
         :param parent: the row to insert under.
         :param row: where the first goes.
         :param nodes: the rows, in order.
+        :returns: how many were inserted.
         """
-        self.beginInsertRows(self.__index_for(parent), row, row + len(nodes) - 1)
-        parent.children[row:row] = nodes  # pylint: disable=unsupported-assignment-operation
-        RootsFolderModel.__renumber(parent, row)
-        self.endInsertRows()
+        fit = parent.fitting(nodes)
+        if fit:  # pragma: no branch  (a listing's new rows are names not shown, so one of them always fits)
+            self.beginInsertRows(self.__index_for(parent), row, row + len(fit) - 1)
+            parent.insert(row, fit)
+            self.endInsertRows()
+        return len(fit)
 
     def __remove(self, parent: RootsNode, row: int) -> None:
         """Remove one row, and with it everything under it.
@@ -908,8 +931,7 @@ class RootsFolderModel(QAbstractItemModel):
         :param row: its row.
         """
         self.beginRemoveRows(self.__index_for(parent), row, row)
-        gone = parent.children.pop(row)
-        RootsFolderModel.__renumber(parent, row)
+        gone = parent.pop(row)
         self.__forget(gone)
         self.__retire(gone)
         self.endRemoveRows()
@@ -922,8 +944,7 @@ class RootsFolderModel(QAbstractItemModel):
         if not parent.children:
             return
         self.beginRemoveRows(self.__index_for(parent), 0, len(parent.children) - 1)
-        gone, parent.children = parent.children, []
-        for node in gone:
+        for node in parent.clear():
             self.__forget(node)
             self.__retire(node)
         self.endRemoveRows()
@@ -941,8 +962,7 @@ class RootsFolderModel(QAbstractItemModel):
         # Qt names the row the move goes *before*, in the list as it is now
         if not self.beginMoveRows(index, row, row, index, target + 1 if target > row else target):
             return  # pragma: no cover  (only for a move that is not one)
-        parent.children.insert(target, parent.children.pop(row))
-        RootsFolderModel.__renumber(parent, min(row, target))
+        parent.move(row, target)
         self.endMoveRows()
 
     def __changed(self, node: RootsNode) -> None:
@@ -952,16 +972,6 @@ class RootsFolderModel(QAbstractItemModel):
         """
         index = self.__index_for(node)
         self.dataChanged.emit(index, index)
-
-    @staticmethod
-    def __renumber(parent: RootsNode, start: int) -> None:
-        """Set the row of every child from ``start`` on.
-
-        :param parent: the row whose children changed.
-        :param start: the first child whose row may have changed.
-        """
-        for row in range(start, len(parent.children)):
-            parent.children[row].row = row
 
     def __forget(self, node: RootsNode) -> None:
         """Drop the requests still out for a removed row and everything under it, so their answers are ignored.
