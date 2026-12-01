@@ -2,8 +2,12 @@
 
 A node stores a name only; where it is derives from its ancestors, which is the model's business
 (:class:`~rehuco_agent.rehuco.roots_folder_model.RootsFolderModel`).
+
+**One row per name** (#729): like a folder on disk, a row never holds two folders or files of one name. A row's
+children change only through its own methods, which keep that, and the model announces what they did.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final
@@ -70,6 +74,9 @@ PLACEHOLDER_KINDS: Final = (RootsNodeKind.LOADING, RootsNodeKind.UNREACHABLE)
 
 LISTABLE_KINDS: Final = (RootsNodeKind.ROOT, RootsNodeKind.FOLDER)
 
+ENTRY_KINDS: Final = (RootsNodeKind.FOLDER, RootsNodeKind.FILE)
+"""The rows a listing shows, which one name names once: a root is kept by its id, and a placeholder is text."""
+
 
 @dataclass(eq=False)
 class RootsNode:  # pylint: disable=too-many-instance-attributes
@@ -90,6 +97,7 @@ class RootsNode:  # pylint: disable=too-many-instance-attributes
         has.
     :param listing_was_reachable: whether the listing that last landed could read the folder -- so its rows are what
         the folder held, for the next listing to compare with (#645).
+    :param named: the folders and files under this row, by name (#729).
     """
 
     name: str
@@ -107,6 +115,82 @@ class RootsNode:  # pylint: disable=too-many-instance-attributes
     request: int = 0
     listed_at: float | None = None
     listing_was_reachable: bool = False
+    named: dict[str, RootsNode] = field(default_factory=dict)
+
+    def fitting(self, nodes: Sequence[RootsNode]) -> list[RootsNode]:
+        """Which of ``nodes`` this row can take: all but a folder or file whose name it, or an earlier one of
+        ``nodes``, already holds.
+
+        :param nodes: the rows to add.
+        :returns: those that fit, in order.
+        """
+        names: set[str] = set()
+        fit: list[RootsNode] = []
+        for node in nodes:
+            if node.kind in ENTRY_KINDS:
+                if node.name in self.named or node.name in names:
+                    continue
+                names.add(node.name)
+            fit.append(node)
+        return fit
+
+    def insert(self, row: int, nodes: Sequence[RootsNode]) -> None:
+        """Add rows that fit (:meth:`fitting`).
+
+        :param row: where the first goes.
+        :param nodes: the rows, in order.
+        """
+        self.children[row:row] = nodes
+        self.named.update((node.name, node) for node in nodes if node.kind in ENTRY_KINDS)
+        self.__renumber(row)
+
+    def pop(self, row: int) -> RootsNode:
+        """Take one row out.
+
+        :param row: its row.
+        :returns: the row.
+        """
+        gone = self.children.pop(row)
+        if self.named.get(gone.name) is gone:
+            del self.named[gone.name]
+        self.__renumber(row)
+        return gone
+
+    def clear(self) -> list[RootsNode]:
+        """Take every row out.
+
+        :returns: the rows.
+        """
+        gone, self.children = self.children, []
+        self.named = {}
+        return gone
+
+    def move(self, row: int, target: int) -> None:
+        """Move one row.
+
+        :param row: where it is.
+        :param target: the row it ends up at.
+        """
+        self.children.insert(target, self.children.pop(row))
+        self.__renumber(min(row, target))
+
+    def rename(self, node: RootsNode, name: str) -> None:
+        """Give a folder or file under this row a name no other row here holds.
+
+        :param node: the row.
+        :param name: its new name.
+        """
+        del self.named[node.name]
+        node.name = name
+        self.named[name] = node
+
+    def __renumber(self, start: int) -> None:
+        """Set the row of every child from ``start`` on.
+
+        :param start: the first child whose row may have changed.
+        """
+        for row in range(start, len(self.children)):
+            self.children[row].row = row
 
     @property
     def label(self) -> str:
