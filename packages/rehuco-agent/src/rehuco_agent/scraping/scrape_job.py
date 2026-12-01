@@ -8,9 +8,10 @@ from contextlib import contextmanager
 from typing import Final
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QObject, Qt, Signal, SignalInstance
+from PySide6.QtCore import QObject, Signal, SignalInstance
 from requests import RequestException
 
+from ..pool_relay import PoolRelay
 from ..settings.scrapers_settings import ScrapersSettings, shared_scrapers_settings
 from .browser_fetcher import BrowserPageFetcher
 from .http_fetcher import HttpPageFetcher
@@ -146,6 +147,8 @@ class ScrapeJob:  # pylint: disable=too-many-instance-attributes
         self.__forced_fetcher: Final = fetcher
         self.__settings: Final = settings if settings is not None else shared_scrapers_settings()
         self.__relay: Final = relay
+        # taken here, on the GUI thread, where every caller that has a relay builds its jobs
+        self.__pool_relay: Final = PoolRelay.instance() if relay is not None else None
         self.__publisher: str | None = None
         self.__page_url: str | None = None
         self.__browser_fetcher: BrowserPageFetcher | None = None
@@ -158,26 +161,13 @@ class ScrapeJob:  # pylint: disable=too-many-instance-attributes
         in an app that runs for days -- or be deleted once it had relayed, which corrupts the heap under
         PySide 6.11. A plain Python job owning no `QObject` is freed wherever its last reference goes.
 
-        Three pairs of signals rather than three: :attr:`scraped`/:attr:`failure`/:attr:`refetch` fire on
-        whichever thread the scrape ran on and are each connected, with an explicit
-        `Qt.ConnectionType.QueuedConnection`, to a method of this object that re-emits
-        :attr:`result_ready`/:attr:`failed`/:attr:`refetch_requested` -- so those always fire on the GUI
-        thread, whatever kind of object connects to them (a plain callable included, which
-        `AutoConnection` would run on the worker thread instead). Every signal carries the job first, so a
-        caller with several in flight tells their outcomes apart.
+        Its signals fire on the GUI thread, whatever kind of object connects to them: the job posts its outcome
+        through :class:`~rehuco_agent.pool_relay.PoolRelay`, which emits it there only while this relay still stands
+        -- the job never emits on it from the worker thread, where its document may be deleting it meanwhile (#733).
+        Every signal carries the job first, so a caller with several in flight tells their outcomes apart.
 
         :param parent: the caller.
         """
-
-        scraped = Signal(object, object)
-        """Fires with the job and its `ScrapeResult`, on the worker thread. Not for callers outside `ScrapeJob`."""
-
-        failure = Signal(object, object)
-        """Fires with the job and its `ScrapeError`, on the worker thread. Not for callers outside `ScrapeJob`."""
-
-        refetch = Signal(object, object)
-        """Fires with the job and its normalized `~.protocols.RefetchRequestedError`, on the worker thread. Not
-        for callers outside `ScrapeJob`."""
 
         result_ready = Signal(object, object)
         """Fires on the GUI thread with the job and its scraped `ScrapeResult`, exactly once per job, only on
@@ -202,36 +192,6 @@ class ScrapeJob:  # pylint: disable=too-many-instance-attributes
         filled in. Scheduling the next attempt, and capping how many there are (:data:`MAX_REFETCHES`), is
         the caller's job: a job is one attempt and never waits."""
 
-        def __init__(self, parent: QObject | None = None) -> None:
-            super().__init__(parent)
-            self.scraped.connect(self.__relay_result, Qt.ConnectionType.QueuedConnection)
-            self.failure.connect(self.__relay_failure, Qt.ConnectionType.QueuedConnection)
-            self.refetch.connect(self.__relay_refetch, Qt.ConnectionType.QueuedConnection)
-
-        def __relay_result(self, job: object, result: object) -> None:
-            """Re-emit :attr:`result_ready`, on the GUI thread by construction of the connection above.
-
-            :param job: the job that scraped.
-            :param result: the `ScrapeResult` :attr:`scraped` carried.
-            """
-            self.result_ready.emit(job, result)
-
-        def __relay_failure(self, job: object, error: object) -> None:
-            """Re-emit :attr:`failed`, on the GUI thread by construction of the connection above.
-
-            :param job: the job that failed.
-            :param error: the `ScrapeError` :attr:`failure` carried.
-            """
-            self.failed.emit(job, error)
-
-        def __relay_refetch(self, job: object, request: object) -> None:
-            """Re-emit :attr:`refetch_requested`, on the GUI thread by construction of the connection above.
-
-            :param job: the job that asked.
-            :param request: the `~.protocols.RefetchRequestedError` :attr:`refetch` carried.
-            """
-            self.refetch_requested.emit(job, request)
-
     @property
     def publisher(self) -> str | None:
         """The publisher of the scraper that produced the result, after any redirect -- `None` until
@@ -250,7 +210,7 @@ class ScrapeJob:  # pylint: disable=too-many-instance-attributes
         """Do the work: resolve, fetch, parse, validate, emit.
 
         Runs on whatever thread `ScraperExecutor` hands it to. Touches no widget directly -- the outcome
-        crosses back to the GUI thread through the relay's queued connections.
+        crosses back to the GUI thread through :class:`~rehuco_agent.pool_relay.PoolRelay`.
 
         The blanket catch is the point rather than a shortcut, the same one `BackgroundMeasurement`
         makes: `matches` and `scrape_page` are user-written code, an exception escaping a pool thread
@@ -262,36 +222,50 @@ class ScrapeJob:  # pylint: disable=too-many-instance-attributes
         neither: it is logged as information and reaches its ``refetch_requested``.
         """
         try:
-            self.__deliver(lambda relay: relay.scraped, self.scrape())
+            self.__deliver(lambda relay: relay.result_ready, self.scrape())
         except RefetchRequestedError as request:
             LOG.info("%s; a re-fetch of %s was requested.", request.message, request.url)
-            self.__deliver(lambda relay: relay.refetch, request)
+            self.__deliver(lambda relay: relay.refetch_requested, request)
         except ScrapeError as error:
             # no record here: the failure is the document's banner, whose strip writes it in the same words, and
-            # `ScrapeActions` writes it itself when no banner will show it (#709)
-            if not self.__deliver(lambda relay: relay.failure, error):
-                # nobody will show it -- its document closed meanwhile -- so it is written here, about that document
-                LOG.warning("%s", error)
+            # `ScrapeActions` writes it itself when no banner will show it (#709); nobody will show it when its
+            # document closed meanwhile, so it is written then, about that document
+            message = str(error)
+            self.__deliver(lambda relay: relay.failed, error, orphaned=lambda: LOG.warning("%s", message))
         except Exception as error:  # pylint: disable=broad-exception-caught
             LOG.exception("Scraping %s failed.", self.__url)
-            self.__deliver(lambda relay: relay.failure, ScrapeError(f"Scraping {self.__url} failed: {error}"))
+            self.__deliver(lambda relay: relay.failed, ScrapeError(f"Scraping {self.__url} failed: {error}"))
 
-    def __deliver(self, pick: Callable[[ScrapeJob.Relay], SignalInstance], payload: object) -> bool:
-        """Send ``payload`` to the GUI thread through one of the relay's worker-side signals, with this job --
-        nothing for a job given no relay, and nothing for one whose relay went with its document while the job ran:
-        a document closed mid-scrape lets the attempt finish (`ScrapeActions.detach`), and its outcome is nobody's.
+    def __deliver(
+        self,
+        pick: Callable[[ScrapeJob.Relay], SignalInstance],
+        payload: object,
+        orphaned: Callable[[], None] | None = None,
+    ) -> None:
+        """Post ``payload`` to the GUI thread, for one of the relay's signals with this job -- nothing for a job whose
+        relay went with its document while the job ran (a document closed mid-scrape lets the attempt finish,
+        `ScrapeActions.detach`), and nothing for a job given no relay: their outcome is nobody's.
 
         :param pick: which of the relay's signals to emit.
         :param payload: what the signal carries after the job.
-        :returns: whether it was sent.
+        :param orphaned: what to do instead when nobody is there, if anything.
         """
-        if self.__relay is None:
-            return False
-        try:
-            pick(self.__relay).emit(self, payload)
-        except RuntimeError:  # the relay was deleted with its document while the scrape ran
-            return False
-        return True
+        if self.__relay is None or self.__pool_relay is None:
+            if orphaned is not None:
+                orphaned()
+            return
+        self.__pool_relay.post(self.__relay, self.__emit, self.__relay, pick, payload, orphaned=orphaned)
+
+    def __emit(
+        self, relay: ScrapeJob.Relay, pick: Callable[[ScrapeJob.Relay], SignalInstance], payload: object
+    ) -> None:
+        """Emit one of the relay's signals with this job and ``payload`` (GUI thread, the relay still there).
+
+        :param relay: the relay.
+        :param pick: which of its signals.
+        :param payload: what it carries after the job.
+        """
+        pick(relay).emit(self, payload)
 
     def scrape(self) -> ScrapeResult:
         """Resolve, refuse or fetch, re-resolve a redirect, parse, validate -- the synchronous half of

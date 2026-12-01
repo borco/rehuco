@@ -5,10 +5,13 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
-from unittest.mock import call
+from unittest.mock import Mock, call
 
-from pytest import LogCaptureFixture, fixture
+from PySide6.QtCore import QCoreApplication
+from pytest import LogCaptureFixture, fixture, mark
+from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.pool_relay import PoolRelay
 from rehuco_agent.settings.tool_discovery import ToolDiscovery, shared_tool_discovery
 from rehuco_agent.settings.tools_settings import ToolDetection, ToolsSettings
 from rehuco_core import EXTERNAL_TOOLS, FFMPEG_TOOL, ToolCandidate, ToolStatus
@@ -34,6 +37,14 @@ def fixture_discovery(tools: ToolsSettings, fake_tool_locator: Any) -> Iterator[
     discovery = ToolDiscovery(tools, fake_tool_locator)
     yield discovery
     discovery.stop()
+
+
+def join_discovery() -> None:
+    """Wait for every discovery thread still out to end."""
+    for thread in threading.enumerate():
+        if thread.name == "tool-discovery":
+            thread.join(5)
+            assert not thread.is_alive()
 
 
 def run(qtbot: QtBot, discovery: ToolDiscovery, force: tuple[str, ...] = ()) -> None:
@@ -164,15 +175,17 @@ def test_nothing_is_written_to_disk_by_a_search(
     save.assert_not_called()
 
 
+@mark.usefixtures("qapp")
 def test_what_a_stopped_run_still_reports_is_ignored(
-    qtbot: QtBot, tools: ToolsSettings, discovery: ToolDiscovery, fake_tool_locator: Any
+    mocker: MockerFixture, tools: ToolsSettings, discovery: ToolDiscovery, fake_tool_locator: Any
 ) -> None:
     """Closing the app stops the run; a result already on its way must not be recorded after.
 
     **Test steps:**
 
-    * make the search wait, start a run and stop it, then let the search finish
-    * verify the late report arrived and recorded nothing
+    * make the search wait, start a run and stop it, then let the search finish and its thread end
+    * let the GUI thread receive what it posted
+    * verify the late report was posted and recorded nothing
     """
     release = threading.Event()
 
@@ -181,14 +194,17 @@ def test_what_a_stopped_run_still_reports_is_ignored(
         return [INSTALL]
 
     fake_tool_locator.detect.side_effect = wait_then_find
+    posted = mocker.spy(PoolRelay, "post")
     done: list[str] = []
     discovery.tool_done.connect(done.append)
 
     discovery.start()
     discovery.stop()
-    with qtbot.waitSignal(discovery.reported, timeout=5000):
-        release.set()
+    release.set()
+    join_discovery()
+    QCoreApplication.sendPostedEvents()
 
+    assert posted.call_count == 1
     assert tools.detection(FFMPEG_TOOL.ID) == ToolDetection(False, ())
     assert not done
 
@@ -201,34 +217,47 @@ def test_a_run_already_stopped_visits_no_tool(
     **Test steps:**
 
     * run the thread's work directly with its stop event already set
-    * verify nothing was searched for or verified, and nothing was recorded
+    * verify nothing was searched for, verified, posted or recorded
     """
     stop = threading.Event()
     stop.set()
     plan = [(FFMPEG_TOOL, ToolDetection(), False)]
+    relay = Mock(spec=PoolRelay)
 
-    discovery._ToolDiscovery__run(1, stop, plan)  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    discovery._ToolDiscovery__run(relay, 1, stop, plan)  # type: ignore[attr-defined]  # pylint: disable=protected-access
 
     fake_tool_locator.detect.assert_not_called()
+    relay.post.assert_not_called()
     assert tools.detection(FFMPEG_TOOL.ID) == ToolDetection()
 
 
-def test_a_report_to_a_discovery_that_was_deleted_is_dropped(tools: ToolsSettings, fake_tool_locator: Any) -> None:
-    """The window may be gone while the thread is still searching; its answer has nowhere to go and is not an error.
+@mark.usefixtures("qapp")
+def test_a_report_to_a_discovery_that_was_deleted_is_dropped(
+    mocker: MockerFixture, tools: ToolsSettings, fake_tool_locator: Any
+) -> None:
+    """The window may be gone while the thread is still searching: its report still goes into the relay, which finds
+    the discovery gone and delivers nothing -- never an emit on the deleted discovery (#733).
 
     **Test steps:**
 
-    * delete the discovery, then run the thread's work directly
-    * verify the search ran and reporting it raised nothing
+    * delete the discovery, then run the thread's work directly and let the GUI thread receive what it posted
+    * verify the search ran, its report was posted, and nothing was delivered or recorded
     """
     fake_tool_locator.detect.return_value = [INSTALL]
+    deliver = mocker.patch.object(ToolDiscovery, "_ToolDiscovery__deliver", autospec=True)
+    relay = PoolRelay.instance()
+    posted = mocker.spy(relay, "post")
     deleted = ToolDiscovery(tools, fake_tool_locator)
     plan = [(FFMPEG_TOOL, ToolDetection(), False)]
     delete(deleted)
 
-    deleted._ToolDiscovery__run(1, threading.Event(), plan)  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    deleted._ToolDiscovery__run(relay, 1, threading.Event(), plan)  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    QCoreApplication.sendPostedEvents()
 
     fake_tool_locator.detect.assert_called_once_with(FFMPEG_TOOL)
+    assert posted.call_count == 1
+    deliver.assert_not_called()
+    assert tools.detection(FFMPEG_TOOL.ID) == ToolDetection()
 
 
 def test_the_shared_discovery_is_one_object_over_the_shared_settings() -> None:

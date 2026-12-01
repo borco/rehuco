@@ -547,7 +547,7 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
         :param session: why it is opened.
         """
         player = self.__ensure_player()
-        assert self.__playlist is not None  # nosec B101  (a video is selected before it is opened)
+        assert self.__playlist is not None  # nosec B101  # a video is selected before it is opened
         self.__session = session
         self.__ready = False
         self.__listen()

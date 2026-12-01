@@ -6,9 +6,10 @@ from collections.abc import Iterable
 from functools import lru_cache
 from typing import Final
 
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, Signal
 from rehuco_core import EXTERNAL_TOOLS, ToolCandidate, ToolDescriptor, ToolLocator, shared_tool_locator
 
+from ..pool_relay import PoolRelay
 from .tools_settings import ToolDetection, ToolsSettings, shared_tools_settings
 
 logger = logging.getLogger(__name__)
@@ -31,7 +32,8 @@ class ToolDiscovery(QObject):
 
     **A daemon thread**, with an event to stop it ([[appendices.code-conventions#worker-threads]]): a search can block
     on a disk or a share the app does not control, and quitting must not wait for it. The thread touches no Qt object
-    and writes nothing: it only emits a signal, which Qt queues to the GUI thread, where the result is recorded.
+    and writes nothing: it posts each report through :class:`~rehuco_agent.pool_relay.PoolRelay` to the GUI thread,
+    where the result is recorded -- never emitting on this object, which the GUI thread may be deleting (#733).
 
     :param settings: where the results are recorded and the stored ones read.
     :param locator: searches and verifies; the process-wide one when omitted.
@@ -40,10 +42,6 @@ class ToolDiscovery(QObject):
 
     tool_done = Signal(str)
     """A tool's search or verification has been recorded, on the GUI thread; the argument is the tool's id."""
-
-    reported = Signal(int, str, bool, object)
-    """The thread's report, ``(generation, tool id, searched, installs)``: emitted on the thread, delivered to
-    :meth:`__deliver` on this object's own. Internal; connect to :attr:`tool_done`."""
 
     def __init__(
         self,
@@ -56,7 +54,6 @@ class ToolDiscovery(QObject):
         self.__locator: Final = locator if locator is not None else shared_tool_locator()
         self.__generation = 0
         self.__stop = threading.Event()
-        self.reported.connect(self.__deliver)
 
     def start(self, force: Iterable[str] = ()) -> None:
         """Go over every tool: search for those never searched for or in ``force``, verify the rest.
@@ -71,7 +68,10 @@ class ToolDiscovery(QObject):
         forced = set(force)
         plan = [(tool, self.__settings.detection(tool.ID), tool.ID in forced) for tool in EXTERNAL_TOOLS.values()]
         threading.Thread(
-            target=self.__run, args=(self.__generation, self.__stop, plan), name="tool-discovery", daemon=True
+            target=self.__run,
+            args=(PoolRelay.instance(), self.__generation, self.__stop, plan),
+            name="tool-discovery",
+            daemon=True,
         ).start()
 
     def stop(self) -> None:
@@ -80,10 +80,15 @@ class ToolDiscovery(QObject):
         self.__generation += 1
 
     def __run(
-        self, generation: int, stop: threading.Event, plan: list[tuple[ToolDescriptor, ToolDetection, bool]]
+        self,
+        relay: PoolRelay,
+        generation: int,
+        stop: threading.Event,
+        plan: list[tuple[ToolDescriptor, ToolDetection, bool]],
     ) -> None:
         """Visit each tool on the thread, reporting each as it is done.
 
+        :param relay: what carries each report to the GUI thread.
         :param generation: this run's number, for :meth:`__deliver` to judge.
         :param stop: set when this run is outdated or the app is closing.
         :param plan: each tool, what is stored for it, and whether to search for it whatever is.
@@ -92,10 +97,7 @@ class ToolDiscovery(QObject):
             if stop.is_set():
                 return
             searched, installs = self.__visit(tool, stored, forced)
-            try:
-                self.reported.emit(generation, tool.ID, searched, installs)
-            except RuntimeError:  # this object was deleted while the thread ran
-                return
+            relay.post(self, self.__deliver, generation, tool.ID, searched, installs)
 
     def __visit(
         self, tool: ToolDescriptor, stored: ToolDetection, forced: bool
@@ -135,8 +137,7 @@ class ToolDiscovery(QObject):
                 )
         return tuple(kept)
 
-    @Slot(int, str, bool, object)
-    def __deliver(self, generation: int, tool_id: str, searched: bool, installs: object) -> None:
+    def __deliver(self, generation: int, tool_id: str, searched: bool, installs: tuple[ToolCandidate, ...]) -> None:
         """Record a tool's result unless a later run or :meth:`stop` outdated it.
 
         :param generation: the run's number.
@@ -146,7 +147,7 @@ class ToolDiscovery(QObject):
         """
         if generation != self.__generation:
             return
-        self.__settings.set_detection(tool_id, ToolDetection(searched, tuple(installs)))  # type: ignore[arg-type]
+        self.__settings.set_detection(tool_id, ToolDetection(searched, installs))
         self.tool_done.emit(tool_id)
 
 

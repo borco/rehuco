@@ -13,11 +13,14 @@ from queue import Queue
 from typing import Final
 from unittest.mock import MagicMock
 
-from pytest import LogCaptureFixture, fixture
+from PySide6.QtCore import QCoreApplication
+from pytest import LogCaptureFixture, fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.pool_relay import PoolRelay
 from rehuco_agent.rehuco.root_overlap_check import RootOverlapCheck
 from rehuco_core import RootOverlap
+from shiboken6 import delete
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 from rehuco_agent_tests.mapped_roots import mapped_root
@@ -244,28 +247,31 @@ def test_an_answer_already_on_its_way_when_stopped_is_dropped(
     answered.assert_not_called()
 
 
-def test_an_owner_gone_between_the_test_and_the_answer_is_not_an_error(
-    mocker: MockerFixture, qtbot: QtBot, check: RootOverlapCheck, gate: Gate
-) -> None:
-    """The check's object deleted just as its thread answers makes the emit raise; the thread swallows it.
+@mark.usefixtures("qapp")
+def test_an_answer_for_a_check_deleted_meanwhile_goes_nowhere(mocker: MockerFixture, gate: Gate) -> None:
+    """The check deleted -- its dialog or catalog closed -- while its thread compares: the thread still answers, into
+    the relay, which finds the check gone and delivers nothing. Nothing is emitted on the deleted check, which crashed
+    the process when the GUI thread deleted it during the emit (#733).
 
     **Test steps:**
 
-    * start a check held by the gate, and make its relay raise as a deleted object's does
-    * let it answer and wait for its thread to end
-    * verify the relay was tried, the thread ended, and nothing was answered
+    * start a check held by the gate, then delete the check
+    * let it answer, wait for its thread to end, and let the GUI thread receive what it posted
+    * verify the answer was posted, nothing was delivered, and the thread raised nothing
     """
-    answered = MagicMock()
-    check.answered.connect(answered)
+    posted = mocker.spy(PoolRelay, "post")
+    deliver = mocker.patch.object(RootOverlapCheck, "_RootOverlapCheck__deliver", autospec=True)
+    escaped = mocker.patch("threading.excepthook")
+    check = RootOverlapCheck()
     check.find(FOLDER / "refs", ROOTS, ())
     thread = gate.entered()
-    relayed = mocker.patch.object(check, "_RootOverlapCheck__relayed")
-    relayed.emit.side_effect = RuntimeError("Internal C++ object already deleted.")
 
+    delete(check)
     gate.release.set()
     thread.join(GATE_TIMEOUT)
-    qtbot.wait(50)
+    QCoreApplication.sendPostedEvents()
 
     assert not thread.is_alive()
-    relayed.emit.assert_called_once()
-    answered.assert_not_called()
+    assert posted.call_count == 1
+    deliver.assert_not_called()
+    escaped.assert_not_called()

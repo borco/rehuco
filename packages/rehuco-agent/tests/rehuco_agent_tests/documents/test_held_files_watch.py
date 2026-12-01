@@ -13,14 +13,16 @@ from typing import Final
 from unittest.mock import MagicMock
 
 from borco_core import Presence
-from PySide6.QtCore import Qt, QThread
+from PySide6.QtCore import QCoreApplication, QThread
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.held_files_watch import HeldFilesWatch
+from rehuco_agent.pool_relay import PoolRelay
 from rehuco_core import DEFAULT_RENAME_COORDINATOR, RehuDocument, RenameCoordinator
 from rehuco_core.access import ChangeFeed, Records, ResourceKey
 from rehuco_core.notify import WatchedFolder
+from shiboken6 import delete
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
@@ -61,22 +63,23 @@ def written(path: Path) -> tuple[int, int]:
 
 
 def join_readers() -> None:
-    """Wait for every reading thread still out to end."""
+    """Wait for every reading thread still out to end, then let the GUI thread receive what they posted -- so what was
+    delivered is known once they are joined."""
     for thread in threading.enumerate():
         if thread.name == READER:
             thread.join(SETTLE_S)
             assert not thread.is_alive()
+    QCoreApplication.sendPostedEvents()
 
 
-def delivered_directly(watch: HeldFilesWatch) -> list[object]:
-    """Hear :attr:`~HeldFilesWatch.statted` on the reading thread itself, so what was delivered is known the moment
-    the reader is joined.
+def delivered(watch: HeldFilesWatch) -> list[object]:
+    """Hear :attr:`~HeldFilesWatch.statted`.
 
     :param watch: the watch.
-    :returns: the list each delivery is appended to.
+    :returns: the list each delivery is appended to, by the time :func:`join_readers` returns.
     """
     heard: list[object] = []
-    watch.statted.connect(heard.append, type=Qt.ConnectionType.DirectConnection)
+    watch.statted.connect(heard.append)
     return heard
 
 
@@ -191,7 +194,7 @@ def test_a_read_finding_nothing_delivers_nothing(
     """
     del qtbot
     watch = delete_at_teardown(HeldFilesWatch(ChangeFeed(), Records(), None, None))
-    heard = delivered_directly(watch)
+    heard = delivered(watch)
 
     watch.read([key(tmp_path / "info.rehu")])
     join_readers()
@@ -246,8 +249,8 @@ def test_a_missing_file_on_a_share_that_does_not_answer_is_in_neither_delivery(
     del qtbot
     mocker.patch("rehuco_agent.documents.held_files_watch.presence_of", return_value=Presence.OFFLINE)
     watch = delete_at_teardown(HeldFilesWatch(ChangeFeed(), Records(), None, None))
-    heard = delivered_directly(watch)
-    watch.missing.connect(heard.append, type=Qt.ConnectionType.DirectConnection)
+    heard = delivered(watch)
+    watch.missing.connect(heard.append)
 
     watch.read([key(tmp_path / "info.rehu")])
     join_readers()
@@ -288,7 +291,7 @@ def test_nothing_is_delivered_after_stop(
     records = Records()
     entered = held_reads(mocker, records, gate)
     watch = delete_at_teardown(HeldFilesWatch(ChangeFeed(), records, None, None))
-    heard = delivered_directly(watch)
+    heard = delivered(watch)
     watch.read([key(LOOSE / "info.rehu")])
     assert entered.wait(SETTLE_S)
 
@@ -302,31 +305,63 @@ def test_nothing_is_delivered_after_stop(
     started.assert_not_called()
 
 
-def test_a_watch_destroyed_while_a_read_is_out_drops_the_delivery(
-    mocker: MockerFixture, qtbot: QtBot, gate: threading.Event, delete_at_teardown: DeleteAtTeardown
+def test_a_read_already_on_its_way_when_stopped_is_dropped(
+    mocker: MockerFixture, qtbot: QtBot, delete_at_teardown: DeleteAtTeardown
 ) -> None:
-    """The reader outlives a watch destroyed with its window; its delivery then fails quietly, on the reader's thread.
+    """A read posted to the GUI thread just before the watch stops goes no further.
 
     **Test steps:**
 
-    * hold a read part-way, and make the watch's delivery fail as on a destroyed object
-    * let the read finish
-    * verify the delivery was tried and no exception escaped the reading thread
+    * read a file and wait for the reading thread to end, its answer posted but not yet received
+    * stop, then let the GUI thread receive it
+    * verify the read was posted, and nothing was delivered
+    """
+    del qtbot
+    records = Records()
+    mocker.patch.object(records, "signature", return_value=(1, 2))
+    posted = mocker.spy(PoolRelay, "post")
+    watch = delete_at_teardown(HeldFilesWatch(ChangeFeed(), records, None, None))
+    heard = delivered(watch)
+    watch.read([key(LOOSE / "info.rehu")])
+    for thread in threading.enumerate():
+        if thread.name == READER:
+            thread.join(SETTLE_S)
+    assert posted.call_count == 1
+
+    watch.stop()
+    join_readers()
+
+    assert not heard
+
+
+def test_a_read_for_a_watch_deleted_meanwhile_goes_nowhere(
+    mocker: MockerFixture, qtbot: QtBot, gate: threading.Event
+) -> None:
+    """The reader outlives a watch deleted with its window: it still answers, into the relay, which finds the watch gone
+    and delivers nothing -- never an emit on the deleted watch (#733).
+
+    **Test steps:**
+
+    * hold a read part-way, then delete the watch
+    * let the read finish, and let the GUI thread receive what it posted
+    * verify the read was posted, nothing was delivered, and no exception escaped the reading thread
     """
     del qtbot
     records = Records()
     entered = held_reads(mocker, records, gate)
-    watch = delete_at_teardown(HeldFilesWatch(ChangeFeed(), records, None, None))
-    statted = mocker.patch.object(watch, "statted")
-    statted.emit.side_effect = RuntimeError("Internal C++ object (HeldFilesWatch) already deleted.")
+    posted = mocker.spy(PoolRelay, "post")
+    deliver = mocker.patch.object(HeldFilesWatch, "_HeldFilesWatch__deliver", autospec=True)
     escaped = mocker.patch("threading.excepthook")
+    watch = HeldFilesWatch(ChangeFeed(), records, None, None)
     watch.read([key(LOOSE / "info.rehu")])
     assert entered.wait(SETTLE_S)
 
+    delete(watch)
     gate.set()
     join_readers()
 
-    statted.emit.assert_called_once_with({LOOSE / "info.rehu": (1, 2)})
+    assert posted.call_count == 1
+    deliver.assert_not_called()
     escaped.assert_not_called()
 
 

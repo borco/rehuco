@@ -13,6 +13,7 @@ from typing import Final, override
 
 from borco_core.logging import LogScope
 from borco_pyside.widgets import MessageBannerSeverity
+from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.image_downloads import READ_FAILURE
@@ -82,6 +83,7 @@ def scoped_records(logger: str) -> Iterator[list[ScopedRecord]]:
 # region notice ordering
 
 
+@mark.usefixtures("qapp")
 def test_notice_shows_the_page_row_before_the_download_row(organizer: ImageOrganizer) -> None:
     """Both a busy page scrape and a busy download can stand at once; the page row leads (#73).
 

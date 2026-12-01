@@ -9,8 +9,9 @@ from collections.abc import Iterator, Sequence
 from dataclasses import replace
 from typing import Final
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QObject, Signal
 
+from ..pool_relay import PoolRelay
 from .copied_paths import CopiedPath, PathsWriter
 
 LOG: Final = logging.getLogger(__name__)
@@ -22,7 +23,9 @@ class LicenseLookup(QObject):
 
     **It runs on a daemon thread** ([[appendices.code-conventions#worker-threads]]): the question goes to the assets'
     disks, and a share that went away blocks it for as long as a call takes, once per asset. Nothing may hold up
-    quitting for that, so the thread is left behind; nothing arrives after :meth:`stop`.
+    quitting for that, so the thread is left behind; nothing arrives after :meth:`stop`. The text goes to the GUI thread
+    through :class:`~rehuco_agent.pool_relay.PoolRelay`, never emitted on the lookup, which may be deleted meanwhile
+    (#733).
 
     :param parent: optional Qt parent.
     """
@@ -30,18 +33,11 @@ class LicenseLookup(QObject):
     written: Signal = Signal(str)
     """Emitted on the GUI thread with the text of the last selection asked for."""
 
-    __answered: Signal = Signal(int, str)
-    """``(serial, text)``, emitted from a lookup's thread; its slot runs on the GUI thread, the connection queued."""
-
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self.__answered.connect(self.__on_answered, Qt.ConnectionType.QueuedConnection)
         self.__serials: Final = itertools.count(1)
         self.__asked = 0
         self.__stopped: Final = threading.Event()
-        # a parent torn down without stop() must not be emitted into from a lookup's thread after its C++ object is
-        # gone: ``set`` is a plain Python bound method, safe to run from here
-        self.destroyed.connect(self.__stopped.set)
 
     def start(self, copied: Sequence[CopiedPath], write: PathsWriter) -> None:
         """Look for each resource's license text, then write the selection, outdating every lookup started before.
@@ -51,7 +47,10 @@ class LicenseLookup(QObject):
         """
         serial = self.__asked = next(self.__serials)
         threading.Thread(
-            target=self.__run, args=(serial, tuple(copied), write), name=f"license-lookup-{serial}", daemon=True
+            target=self.__run,
+            args=(PoolRelay.instance(), serial, tuple(copied), write),
+            name=f"license-lookup-{serial}",
+            daemon=True,
         ).start()
 
     def discard(self) -> None:
@@ -62,9 +61,10 @@ class LicenseLookup(QObject):
         """Deliver no more answers. A lookup still blocked on a share is not waited for."""
         self.__stopped.set()
 
-    def __run(self, serial: int, copied: tuple[CopiedPath, ...], write: PathsWriter) -> None:
+    def __run(self, relay: PoolRelay, serial: int, copied: tuple[CopiedPath, ...], write: PathsWriter) -> None:
         """Look and write, and deliver the text unless stopped (a daemon thread).
 
+        :param relay: what carries the text to the GUI thread.
         :param serial: the lookup.
         :param copied: the resources.
         :param write: the format.
@@ -74,12 +74,8 @@ class LicenseLookup(QObject):
         except Exception:  # pylint: disable=broad-exception-caught  # a thread's exception would only be printed
             LOG.exception("The paths could not be copied.")
             return
-        if self.__stopped.is_set():
-            return
-        try:
-            self.__answered.emit(serial, text)
-        except RuntimeError:  # the lookup outlived its owner between the test and the emit
-            pass
+        if not self.__stopped.is_set():
+            relay.post(self, self.__deliver, serial, text)
 
     def __found(self, copied: tuple[CopiedPath, ...]) -> Iterator[CopiedPath]:
         """The resources, each with its license text only where there is one; the rest unasked once stopped.
@@ -91,8 +87,7 @@ class LicenseLookup(QObject):
             there = item.license is not None and not self.__stopped.is_set() and os.path.isfile(item.license)
             yield item if there else replace(item, license=None)
 
-    @Slot(int, str)
-    def __on_answered(self, serial: int, text: str) -> None:
+    def __deliver(self, serial: int, text: str) -> None:
         """Pass a lookup's text on, unless a later copy outdated it or the lookups were stopped (GUI thread).
 
         :param serial: the lookup.

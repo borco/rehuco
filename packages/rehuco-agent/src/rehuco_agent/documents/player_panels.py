@@ -167,7 +167,7 @@ class PlayerPanels(QObject):
 
     def __leave_editor(self) -> None:
         """End the editing, writing what was typed, and put the keyboard on the player: F2 again, or Esc."""
-        assert self.__notes is not None  # nosec B101  (only its editing, or an editor of it, asks for this)
+        assert self.__notes is not None  # nosec B101  # only its editing, or an editor of it, asks for this
         self.__notes.set_editing(False)
         self.__focus_player()
 

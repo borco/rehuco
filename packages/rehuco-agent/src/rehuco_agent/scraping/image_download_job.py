@@ -8,10 +8,12 @@ without blocking the GUI thread or waiting behind whatever the queue is doing.
 """
 
 import logging
+from collections.abc import Callable
 from typing import Final
 
-from PySide6.QtCore import QObject, Qt, Signal, SignalInstance
+from PySide6.QtCore import QObject, Signal, SignalInstance
 
+from ..pool_relay import PoolRelay
 from .image_pipeline import acquire
 
 LOG: Final = logging.getLogger(__name__)
@@ -41,23 +43,18 @@ class ImageDownloadJob:
         self.__referrer: Final = referrer
         self.__slot: Final = slot
         self.__relay: Final = relay
+        # taken here, on the GUI thread, where every caller builds its jobs
+        self.__pool_relay: Final = PoolRelay.instance()
 
     class Relay(QObject):
         """Carries finished downloads' outcomes across the thread boundary, for every job one caller runs (#529).
 
-        One per caller, for the caller's lifetime, for the reason `~.scrape_job.ScrapeJob.Relay` is, and the
-        same two-pairs-of-signals shape: :attr:`downloaded`/:attr:`failure` fire on the worker thread and
-        are relayed to :attr:`result_ready`/:attr:`failed`, always on the GUI thread, over an explicit
-        `Qt.ConnectionType.QueuedConnection` to a method of this object. Every signal carries the job first.
+        One per caller, for the caller's lifetime, for the reason `~.scrape_job.ScrapeJob.Relay` is, and built the
+        same way: its signals fire on the GUI thread, posted there through :class:`~rehuco_agent.pool_relay.PoolRelay`
+        only while this relay still stands (#733). Every signal carries the job first.
 
         :param parent: the caller.
         """
-
-        downloaded = Signal(object, object)
-        """Fires with the job and its `~.image_pipeline.AcquiredImage`, on the worker thread."""
-
-        failure = Signal(object, object)
-        """Fires with the job and its exception, on the worker thread."""
 
         result_ready = Signal(object, object)
         """Fires on the GUI thread with the job and its `~.image_pipeline.AcquiredImage`, exactly once per job,
@@ -66,27 +63,6 @@ class ImageDownloadJob:
         failed = Signal(object, object)
         """Fires on the GUI thread with the job and its exception, exactly once per job, whenever
         :attr:`result_ready` does not."""
-
-        def __init__(self, parent: QObject | None = None) -> None:
-            super().__init__(parent)
-            self.downloaded.connect(self.__relay_result, Qt.ConnectionType.QueuedConnection)
-            self.failure.connect(self.__relay_failure, Qt.ConnectionType.QueuedConnection)
-
-        def __relay_result(self, job: object, result: object) -> None:
-            """Re-emit :attr:`result_ready`, on the GUI thread by construction of the connection above.
-
-            :param job: the job that downloaded.
-            :param result: the `~.image_pipeline.AcquiredImage` :attr:`downloaded` carried.
-            """
-            self.result_ready.emit(job, result)
-
-        def __relay_failure(self, job: object, error: object) -> None:
-            """Re-emit :attr:`failed`, on the GUI thread by construction of the connection above.
-
-            :param job: the job that failed.
-            :param error: the exception :attr:`failure` carried.
-            """
-            self.failed.emit(job, error)
 
     @property
     def url(self) -> str:
@@ -110,22 +86,22 @@ class ImageDownloadJob:
         try:
             result = acquire(self.__url, self.__referrer)
         except Exception as error:  # pylint: disable=broad-exception-caught
-            if not self.__deliver(self.__relay.failure, error):
-                # nobody will show it -- its document closed meanwhile -- so it is written here, about that document
-                LOG.warning("%s", DOWNLOAD_FAILURE.format(url=self.__url, error=error))
+            message = DOWNLOAD_FAILURE.format(url=self.__url, error=error)
+            # nobody will show it when its document closed meanwhile, so it is written then, about that document
+            self.__pool_relay.post(
+                self.__relay,
+                self.__emit,
+                lambda relay: relay.failed,
+                error,
+                orphaned=lambda: LOG.warning("%s", message),
+            )
             return
-        self.__deliver(self.__relay.downloaded, result)
+        self.__pool_relay.post(self.__relay, self.__emit, lambda relay: relay.result_ready, result)
 
-    def __deliver(self, signal: SignalInstance, payload: object) -> bool:
-        """Send ``payload`` to the GUI thread through one of the relay's worker-side signals, with this job --
-        nothing for a job whose relay went with its document while the download ran, whose outcome is nobody's.
+    def __emit(self, pick: Callable[[ImageDownloadJob.Relay], SignalInstance], payload: object) -> None:
+        """Emit one of the relay's signals with this job and ``payload`` (GUI thread, the relay still there).
 
-        :param signal: which of the relay's signals to emit.
-        :param payload: what the signal carries after the job.
-        :returns: whether it was sent.
+        :param pick: which of the relay's signals.
+        :param payload: what it carries after the job.
         """
-        try:
-            signal.emit(self, payload)
-        except RuntimeError:  # the relay was deleted with its document while the download ran
-            return False
-        return True
+        pick(self.__relay).emit(self, payload)

@@ -10,11 +10,14 @@ from pathlib import Path
 from queue import Queue
 from typing import Final
 
-from pytest import LogCaptureFixture, fixture
+from PySide6.QtCore import QCoreApplication
+from pytest import LogCaptureFixture, fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.pool_relay import PoolRelay
 from rehuco_agent.rehuco.copied_paths import CopiedPath
 from rehuco_agent.rehuco.license_lookup import LicenseLookup
+from shiboken6 import delete
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
@@ -178,21 +181,32 @@ def test_an_answer_on_its_way_as_the_lookups_stop_is_not_passed_on(qtbot: QtBot,
     assert not answers
 
 
-def test_a_lookup_whose_owner_is_gone_ends_quietly(
-    lookup: LicenseLookup, mocker: MockerFixture, caplog: LogCaptureFixture
-) -> None:
-    """**Test steps:**
+@mark.usefixtures("qapp")
+def test_a_text_for_a_lookup_deleted_meanwhile_goes_nowhere(mocker: MockerFixture, caplog: LogCaptureFixture) -> None:
+    """The lookup deleted while its thread writes: the thread still answers, into the relay, which finds the lookup gone
+    and delivers nothing -- never an emit on the deleted lookup (#733).
 
-    * make the answer's emit fail as on a deleted object, and look up
-    * verify the thread ended and nothing was logged
+    **Test steps:**
+
+    * start a lookup held by its format, then delete the lookup
+    * let it write, wait for its thread to end, and let the GUI thread receive what it posted
+    * verify the text was posted, nothing was delivered, the thread raised nothing and nothing was logged
     """
-    emitted = mocker.patch.object(lookup, "_LicenseLookup__answered")
-    emitted.emit.side_effect = RuntimeError("deleted")
+    posted = mocker.spy(PoolRelay, "post")
+    deliver = mocker.patch.object(LicenseLookup, "_LicenseLookup__deliver", autospec=True)
+    escaped = mocker.patch("threading.excepthook")
     held = Held()
-    held.release.set()
-
+    lookup = LicenseLookup()
     lookup.start([CopiedPath(Path("a"))], held.write)
-    held.thread().join(GATE_TIMEOUT)
+    thread = held.thread()
 
-    emitted.emit.assert_called_once()
+    delete(lookup)
+    held.release.set()
+    thread.join(GATE_TIMEOUT)
+    QCoreApplication.sendPostedEvents()
+
+    assert not thread.is_alive()
+    assert posted.call_count == 1
+    deliver.assert_not_called()
+    escaped.assert_not_called()
     assert not caplog.records

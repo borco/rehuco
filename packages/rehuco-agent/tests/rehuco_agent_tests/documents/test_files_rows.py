@@ -1090,6 +1090,7 @@ def test_a_superseded_read_is_dropped_rather_than_drawn(
     assert reported == [DIRECTORY / "sub"]
 
 
+@mark.usefixtures("qapp")
 def test_a_listing_that_answers_after_its_dock_is_gone_reports_into_nothing(
     mocker: MockerFixture, delete_at_teardown: DeleteAtTeardown
 ) -> None:
