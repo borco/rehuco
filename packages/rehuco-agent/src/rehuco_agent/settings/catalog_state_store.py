@@ -8,7 +8,7 @@ those moved out of the ``.ini`` too (#404).
 
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
@@ -134,6 +134,10 @@ class CatalogState:
     """The Root Catalog's current row: its root and the names down from it, walked again as the listings arrive
     ([[plugins#session-restore]], #576)."""
 
+    rehuco_path: Path | None = None
+    """The ``.rehuco`` this id was last opened from (#730): a later open of another file with this id, the remembered
+    one still there and still holding it, is a copy. ``None`` until the id is first opened."""
+
 
 class CatalogStateStore:
     """Reads and writes :class:`CatalogState` files, one per catalog.
@@ -158,10 +162,12 @@ class CatalogStateStore:
             UNREAD.add(path)
             return CatalogState()
         layout, maximized_dock = values.get("layout"), values.get("maximized_dock")
+        rehuco_path = values.get("rehuco_path")
         return CatalogState(
             layout if isinstance(layout, dict) else None,
             maximized_dock if isinstance(maximized_dock, str) else "",
             self.__read_roots_current(values.get("roots_current")),
+            Path(rehuco_path) if isinstance(rehuco_path, str) and rehuco_path else None,
         )
 
     def save_browsers(self, rehuco_id: UUID, layout: dict[str, Any] | None, maximized_dock: str) -> None:
@@ -184,6 +190,26 @@ class CatalogStateStore:
         state = self.load(rehuco_id)
         state.roots_current = current
         self.save(rehuco_id, state)
+
+    def remember_path(self, rehuco_id: UUID, path: Path) -> None:
+        """Write the ``.rehuco`` ``rehuco_id`` was opened from, keeping the rest of its state (#730).
+
+        :param rehuco_id: the catalog's id.
+        :param path: the file it was opened from.
+        """
+        state = self.load(rehuco_id)
+        state.rehuco_path = path
+        self.save(rehuco_id, state)
+
+    def copy_state(self, source: UUID, target: UUID) -> None:
+        """Give ``target`` what was remembered of ``source`` -- the browsers, their layout and the Roots row -- as a
+        copy of a catalog starts out (#730). The path ``target`` was opened from is its own, left for
+        :meth:`remember_path`.
+
+        :param source: the original's id.
+        :param target: the copy's new id.
+        """
+        self.save(target, replace(self.load(source), rehuco_path=None))
 
     @staticmethod
     def __read_roots_current(entry: object) -> tuple[UUID, tuple[str, ...]] | None:
@@ -215,6 +241,7 @@ class CatalogStateStore:
             "layout": state.layout,
             "maximized_dock": state.maximized_dock,
             "roots_current": None if current is None else {"root": str(current[0]), "path": list(current[1])},
+            "rehuco_path": None if state.rehuco_path is None else str(state.rehuco_path),
         }
         try:
             # the folder does not exist until something is first written to it

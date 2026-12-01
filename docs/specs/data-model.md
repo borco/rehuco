@@ -834,6 +834,15 @@ browse together — with **one open at a time** in the agent's Browsers dock ([[
 path — so moving or renaming a `.rehuco` keeps its cache, and the cache is never on a network share, where SQLite's
 locking is unsafe (#372).
 
+**A copied `.rehuco` is given an id of its own** (#730), or two catalogs would share one cache and one set of remembered
+browsers, and drop and rescan each other's roots on every switch. Each open remembers, in the agent's per-catalog state
+([[appendices.settings-pages#catalog-state]]), the path the id was opened from. A file whose id is remembered at another
+path that is still there and still holds it is a copy, and the agent asks, before the cache is opened, whether to give
+it an id of its own. Yes saves the new id into the copy as any save of a `.rehuco` goes (under its lock, refusing
+another machine's change; if that fails the file is not opened), copies the original's remembered browsers to the new
+id, and starts an empty cache, so its roots are scanned once. No opens it as before, and asks again at the next open.
+A remembered path that is gone, or holds another id now, is a move or a rename and is followed without a question.
+
 **Retention has a store of its own, beside `.rehudb` and never inside it** (#405). The retained metadata of a cached
 root is the only copy there is while a removable medium is absent, so it cannot share a file that a rebuild deletes.
 Its container and layout are left to its first implementation; what is fixed is that it is durable, lives in the app's

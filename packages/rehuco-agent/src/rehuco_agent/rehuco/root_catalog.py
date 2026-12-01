@@ -4,7 +4,7 @@
 
 import logging
 import threading
-from collections.abc import Collection, Hashable, Iterable, Sequence
+from collections.abc import Callable, Collection, Hashable, Iterable, Sequence
 from pathlib import Path
 from typing import Final, cast
 from uuid import UUID
@@ -20,6 +20,7 @@ from rehuco_core import (
     JobStatus,
     MappedRoot,
     RebalanceBucketsJob,
+    RecordLockedError,
     RehucoChangedError,
     RehucoFile,
     RehucoFileError,
@@ -47,8 +48,10 @@ from rehuco_core.access import (
 from rehuco_core.notify import RootNotifiers
 
 from ..resource_events import ResourceEvents
+from ..settings.catalog_state_store import CatalogStateStore
 from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.persistent_settings import cache_folder, config_folder
+from .catalog_copies import CatalogCopies
 from .record_verify import RecordVerify
 from .root_overlaps import RootOverlaps
 from .roots_listing import ListedFolder
@@ -101,6 +104,9 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         goes through there. The window's own, when given; a new one otherwise.
     :param notifiers: the open file's roots' file notifiers, kept in step with its roots; ``None`` watches nothing,
         for a catalog with no window around it.
+    :param ask_split_copy: asked, with the file being opened and the one it was copied from, before the cache is
+        touched, whether to give the copy an id of its own (#730): without one the copy would share its original's
+        cache. ``None`` never asks, and a copy opens sharing it.
     """
 
     rehuco_path_changed: Signal = Signal(object)
@@ -141,8 +147,11 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         resource_events: ResourceEvents | None = None,
         catalog: Catalog | None = None,
         notifiers: RootNotifiers | None = None,
+        ask_split_copy: Callable[[Path, Path], bool] | None = None,
     ) -> None:
         super().__init__(parent)
+        self.__copies: Final = CatalogCopies(CatalogStateStore())
+        self.__ask_split_copy: Final = ask_split_copy
         self.__queue: Final = queue
         self.__catalog: Final = catalog if catalog is not None else Catalog(rename_coordinator)
         self.__rename_coordinator: Final = rename_coordinator
@@ -236,19 +245,26 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
             file.save(path)
         except (OSError, ValueError) as error:
             return self.__fail(f"Could not create {path}: {error}")
+        self.__copies.remember(file)
         return self.__adopt(file, session, mappings)
 
     def open_rehuco(self, path: Path) -> bool:
         """Open the ``.rehuco`` at ``path``, replacing the open one, and bring its cache in line with it.
 
+        **A copy of another ``.rehuco`` is offered an id of its own first** (#730), since it would share its original's
+        cache: its new id is saved into it, its view state copied from the original's, and its cache starts empty. A
+        file moved or renamed is followed without a question. A copy left as it is is asked about at its next open.
+
         :param path: the file to open.
         :returns: whether it was opened; ``False`` leaves the open file as it was, with :attr:`load_error`
-            saying why.
+            saying why -- also when a copy's new id could not be saved.
         """
         try:
             file = RehucoFile.load(path)
         except (OSError, RehucoFileError) as error:
             return self.__fail(f"Could not open {path}: {error}")
+        if not self.__split_if_copy(file):
+            return False
         mappings = self.__load_mappings()
         if mappings is None:
             return False
@@ -290,6 +306,24 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         LOG.error(message)
         self.__load_error = message
         return False
+
+    def __split_if_copy(self, file: RehucoFile) -> bool:
+        """Offer ``file`` an id of its own if it is a copy of another ``.rehuco``, and give it one if that is accepted.
+
+        :param file: the file just read.
+        :returns: ``False`` with :attr:`load_error` saying why when the new id could not be saved; ``True`` otherwise,
+            also when the offer was declined or none was made.
+        """
+        original = self.__copies.original_of(file)
+        if original is None or self.__ask_split_copy is None or file.path is None:
+            return True
+        if not self.__ask_split_copy(file.path, original):
+            return True
+        try:
+            self.__copies.split_copy(file)
+        except (RehucoChangedError, RehurootChangedError, RecordLockedError, OSError, ValueError) as error:
+            return self.__fail(f"Could not give {file.path} an id of its own: {error}")
+        return True
 
     def __load_mappings(self) -> RootMappings | None:
         """Read this machine's mappings of every catalog's roots.

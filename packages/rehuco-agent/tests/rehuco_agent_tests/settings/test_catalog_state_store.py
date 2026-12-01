@@ -118,7 +118,13 @@ def test_a_save_writes_the_ids_path_and_creates_its_folder() -> None:
     CatalogStateStore().save(REHUCO_ID, STATE)
 
     written = json.loads(catalog_state_path(REHUCO_ID).read_text(encoding="utf-8"))
-    assert written == {"version": CATALOG_STATE_VERSION, "layout": LAYOUT, "maximized_dock": "", "roots_current": None}
+    assert written == {
+        "version": CATALOG_STATE_VERSION,
+        "layout": LAYOUT,
+        "maximized_dock": "",
+        "roots_current": None,
+        "rehuco_path": None,
+    }
 
 
 @mark.usefixtures("config")
@@ -350,6 +356,69 @@ def test_the_two_docks_each_save_their_half_and_keep_the_others(config: Path) ->
     store.save_roots_current(REHUCO_ID, None)
 
     assert store.load(REHUCO_ID) == CatalogState(LAYOUT, "a-browser", None)
+
+
+@mark.usefixtures("config")
+def test_the_path_an_id_was_opened_from_is_remembered_beside_the_rest(tmp_path: Path) -> None:
+    """Remembering the file an id was opened from keeps what the dock saved, and is kept by the saves after it (#730).
+
+    **Test steps:**
+
+    * save a layout, then remember a path
+    * verify the state holds both
+    * save the browsers again
+    * verify the path is still there
+    """
+    store = CatalogStateStore()
+    where = tmp_path / "tutorials.rehuco"
+    store.save_browsers(REHUCO_ID, LAYOUT, "")
+
+    store.remember_path(REHUCO_ID, where)
+
+    assert store.load(REHUCO_ID) == CatalogState(LAYOUT, "", None, where)
+    store.save_browsers(REHUCO_ID, LAYOUT, "a-browser")
+    assert store.load(REHUCO_ID).rehuco_path == where
+
+
+@mark.parametrize("entry", [5, ["a"], ""])
+def test_a_malformed_remembered_path_costs_only_itself(config: Path, entry: object) -> None:
+    """A path that is no text is read as none, and the layout beside it stays (#730).
+
+    **Test steps:**
+
+    * write a file whose layout is fine and whose remembered path is not text
+    * verify the layout is read and the path is not
+    """
+    del config
+    path = catalog_state_path(REHUCO_ID)
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps({"version": CATALOG_STATE_VERSION, "layout": LAYOUT, "rehuco_path": entry}), encoding="utf-8"
+    )
+
+    assert CatalogStateStore().load(REHUCO_ID) == CatalogState(LAYOUT)
+
+
+@mark.usefixtures("config")
+def test_a_copys_state_is_its_originals_without_the_originals_path(tmp_path: Path) -> None:
+    """A copy starts out with its original's browsers and Roots row and none of its path; the original keeps all (#730).
+
+    **Test steps:**
+
+    * save a layout, a current row and a path under one id
+    * copy its state to another id
+    * verify the other id holds the layout and row and no path, and the first is as it was
+    """
+    store = CatalogStateStore()
+    current = (uuid4(), ("folder",))
+    other = uuid4()
+    original = CatalogState(LAYOUT, "a-browser", current, tmp_path / "tutorials.rehuco")
+    store.save(REHUCO_ID, original)
+
+    store.copy_state(REHUCO_ID, other)
+
+    assert store.load(other) == CatalogState(LAYOUT, "a-browser", current)
+    assert store.load(REHUCO_ID) == original
 
 
 @mark.parametrize(
