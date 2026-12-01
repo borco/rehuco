@@ -177,7 +177,7 @@ class RehucoFile:  # pylint: disable=too-many-public-methods
             raise self.__error(str(error)) from error
         self.__data: Final = data
         self.__format_version: Final[int] = data[FORMAT_VERSION_KEY]
-        self.__rehuco_id: Final = self.__read_uuid(data.get(REHUCO_ID_KEY), "the rehuco id")
+        self.__rehuco_id = self.__read_uuid(data.get(REHUCO_ID_KEY), "the rehuco id")
         raws = data.get(REHUCO_ROOTS_KEY, [])
         if not isinstance(raws, list):
             raise self.__error(f"'{REHUCO_ROOTS_KEY}' is not a list")
@@ -222,6 +222,22 @@ class RehucoFile:  # pylint: disable=too-many-public-methods
     @property
     def rehuco_id(self) -> UUID:
         """The rehuco id -- what names this file's ``.rehudb`` cache."""
+        return self.__rehuco_id
+
+    def split_copy(self) -> UUID:
+        """Give this file an id of its own, as a copy of another ``.rehuco`` needs (#730): it was made by copying a
+        file and so carries that file's id, and with it that file's cache.
+
+        Only the id changes, in memory: the next :meth:`save` writes it, under the lock and with the check that the
+        file is unchanged on disk, as any save does.
+
+        :returns: the new id.
+        :raises ValueError: the file is read-only (:attr:`lock_reason`).
+        """
+        reason = self.lock_reason
+        if reason is not None:
+            raise ValueError(f"Refusing to change the id of a read-only .rehuco: {reason.message}")
+        self.__rehuco_id = uuid4()
         return self.__rehuco_id
 
     @property

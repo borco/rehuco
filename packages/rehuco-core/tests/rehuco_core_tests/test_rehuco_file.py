@@ -319,6 +319,67 @@ def test_newer_file_loads_read_only_and_refuses_to_save(tmp_path: Path) -> None:
     assert path.read_text(encoding="utf-8") == before
 
 
+def test_a_split_copy_has_an_id_of_its_own_once_saved(tmp_path: Path, home: RehucoFile) -> None:
+    """A copy told to split from its original takes a new id, which the next save writes and a load reads back, its
+    roots as they were (#730).
+
+    **Test steps:**
+
+    * split the loaded ``HOME``
+    * verify the id differs from ``REHUCO_ID``, and that the file on disk still has the old one
+    * save and load again
+    * verify the new id on disk, and the roots unchanged
+    """
+    path = tmp_path / "home.rehuco"
+    roots = labels(home)
+
+    new_id = home.split_copy()
+
+    assert new_id != UUID(REHUCO_ID)
+    assert home.rehuco_id == new_id
+    assert read_json(path)["id"] == REHUCO_ID
+    home.save()
+    reloaded = RehucoFile.load(path)
+    assert reloaded.rehuco_id == new_id
+    assert labels(reloaded) == roots
+
+
+def test_a_split_copy_changed_on_disk_meanwhile_is_not_overwritten(tmp_path: Path, home: RehucoFile) -> None:
+    """A copy another machine edited since it was read keeps that edit, and its id: the save is refused (#730).
+
+    **Test steps:**
+
+    * change the loaded file on disk as another machine would
+    * split it and save
+    * verify ``RehucoChangedError`` and that the file on disk is the other machine's
+    """
+    path = tmp_path / "home.rehuco"
+    other = path.read_text(encoding="utf-8").replace("some_future_key", "another_key")
+    path.write_text(other, encoding="utf-8")
+
+    home.split_copy()
+    with pytest.raises(RehucoChangedError, match="changed on disk"):
+        home.save()
+
+    assert path.read_text(encoding="utf-8") == other
+
+
+def test_a_read_only_file_cannot_be_split_from_its_original(tmp_path: Path) -> None:
+    """A file newer than this build keeps its id: writing it would misstate what the newer build put there (#730).
+
+    **Test steps:**
+
+    * load ``HOME`` stamped one version past this build's
+    * verify that splitting it raises, and that its id is the one it had
+    """
+    rehuco = RehucoFile.load(write_home(tmp_path, {**HOME, "format_version": CURRENT_REHUCO_VERSION + 1}))
+
+    with pytest.raises(ValueError, match="read-only"):
+        rehuco.split_copy()
+
+    assert rehuco.rehuco_id == UUID(REHUCO_ID)
+
+
 def test_write_failure_propagates(mocker: MockerFixture, home: RehucoFile) -> None:
     """A write that fails raises to the caller.
 

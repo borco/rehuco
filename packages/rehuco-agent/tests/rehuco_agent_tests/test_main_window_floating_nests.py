@@ -114,12 +114,14 @@ def test_changing_catalogs_keeps_a_floating_window_holding_the_browsers_dock(
 
     **Test steps:**
 
-    * float the Root Catalog dock over the Browsers and Log docks
+    * float the Root Catalog dock over the Browsers and Log docks, and decline the id offered to a copy (#730), since
+      both catalogs here are served under one id
     * open a catalog, open another, then create a new one through ``Root Catalog`` > ``New...``
     * verify after each that the three docks live, open, in one floating window, their toggles on the action bar
     """
     docks = float_over(window, REHUCO_DOCK_OBJECT_NAME, BROWSERS_DOCK_OBJECT_NAME, LOG_DOCK_OBJECT_NAME)
     mocker.patch("rehuco_agent.main_window.QFileDialog.getSaveFileName", return_value=(str(NEW_PATH), ""))
+    mocker.patch.object(window, "ask_split_catalog_copy", return_value=False)
 
     assert window.open_rehuco_path(REHUCO_PATH)
     settle()

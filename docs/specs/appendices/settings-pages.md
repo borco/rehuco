@@ -837,9 +837,12 @@ A type with no entry has no default: layouts are never inherited across types.
 
 ### `catalogs/<rehuco id>.json`
 
+[[[appendices.settings-pages#catalog-state]]]
+
 The per-catalog, per-machine file the Browsers dock keeps ([[plugins#browsers]]): each browser's name, filter,
 header state and saved search, and where the browsers' sub-docks sit. [[plugins#session-restore]] (#576) adds each
 browser's `selection`, its rows' keys; `maximized_dock`, the browser's sub-dock filling the dock; and `roots_current`,
 the Root Catalog's current row as its `root` and the `path` of names down from it — re-selected once the rows and
 listings load, and written back unchanged until they have. The Browsers dock and the Root Catalog each write their own
-half of the file.
+half of the file. `rehuco_path` (#730) is the `.rehuco` the id was last opened from, which tells a copy of the file
+from a move ([[data-model#local-file-trio]]).

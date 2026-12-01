@@ -458,6 +458,10 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             resource_events=self.__resource_events,
             catalog=self.__catalog,
             notifiers=RootNotifiers(changes, self.__rename_coordinator),
+            # looked up when asked, so a test replaces the question on the instance
+            ask_split_copy=lambda copy, original: self.ask_split_catalog_copy(  # pylint: disable=unnecessary-lambda
+                copy, original
+            ),
         )
 
         # one view-model per open document whoever shows it (#375): every holder acquires through this,
@@ -1108,6 +1112,27 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         if dialog.exec() != MapRootsDialog.DialogCode.Accepted:
             return None
         return dialog.mapped, dialog.skipped
+
+    def ask_split_catalog_copy(self, copy: Path, original: Path) -> bool:
+        """Ask whether a ``.rehuco`` that is a copy of another is to get an id of its own (#730), before its cache is
+        opened: the two would share one, and rescan each other's roots on every switch.
+
+        A public method rather than an inline dialog, so a test replaces the question on the instance.
+
+        :param copy: the file being opened.
+        :param original: the file it was copied from, which still holds the same id.
+        :returns: whether to give the copy an id of its own.
+        """
+        answer = QMessageBox.question(
+            self,
+            "Open Root Catalog",
+            f"{copy.name} has the same id as {original}, so the two share one cache and rescan each other's roots.\n\n"
+            f"Give {copy.name} an id of its own? Its browsers are copied, and its roots are scanned once into a new "
+            "cache.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
+        )
+        return answer == QMessageBox.StandardButton.Yes
 
     def __ask_unmapped_roots(self) -> None:
         """Ask about the open catalog's unmapped roots, if it has any, and apply the answer (#514).
