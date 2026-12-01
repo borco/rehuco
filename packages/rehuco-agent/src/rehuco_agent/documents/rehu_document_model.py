@@ -18,7 +18,7 @@ from typing import Any, Final, cast
 
 from borco_core.logging import LogScope
 from borco_pyside.core import ConnectionList, SimpleProperty
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Signal
 from rehuco_core import (
     CURRENT_FORMAT_VERSION,
     DEFAULT_CURRENT_USERNAME,
@@ -73,6 +73,7 @@ from rehuco_core.lock_reasons import SAVE_BLOCKING_LOCK_KINDS
 
 from ..fields.field import Field, FieldBinding
 from ..fields.unknown_field import UnknownField
+from ..pool_relay import PoolRelay
 from ..recycle_bin_deleter import configured_deleter
 from ..scraping.scrape_application import ScrapeApplication, ScrapeTarget
 from ..settings.excluded_files_settings import shared_excluded_files_settings
@@ -310,10 +311,6 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
     rename_search_finished = Signal()
     """Fires once a search for renamed videos' data (:meth:`reattach_renamed_progress`) has answered, whether or not it
     moved anything (#573): what showed a video's notes while the search was out may use them now."""
-
-    __videos_measured = Signal(object, object)
-    """A Measure's lengths on their way to the GUI thread, with the record they were measured of
-    (:meth:`post_measured_videos`)."""
 
     active_block_changed = Signal()
     """Fires when the whole field composition must be re-resolved from scratch: the outgoing block's
@@ -673,7 +670,6 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         self.__records: Final = records if records is not None else Records()
         self.__reader: Final = reader if reader is not None else RecordReader(self.__records, rename_coordinator, self)
         self.__writer: Final = ProgressWriter(rename_coordinator, self)
-        self.__videos_measured.connect(self.__on_videos_measured, Qt.ConnectionType.QueuedConnection)
         self.__overlay: Final[dict[str, ProgressEntry]] = {}
         """The progress entries recorded in this session that no landed write has taken in yet -- shown at once, and
         the only home of those the record cannot hold (#316)."""
@@ -1914,17 +1910,19 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
 
         self.__submit_progress(("videos",), report=None, work=write)
 
-    def post_measured_videos(self, key: ResourceKey | None, measured: Mapping[str, VideoFacts]) -> None:
+    def post_measured_videos(
+        self, relay: PoolRelay, key: ResourceKey | None, measured: Mapping[str, VideoFacts]
+    ) -> None:
         """Hand a Measure's lengths over from the worker thread that measured them: they are written into the record on
-        the GUI thread, and only while this model still shows the record they were measured of.
+        the GUI thread, and only while this model is still there and still shows the record they were measured of.
+        Posted through the relay, never emitted on this model, which a closing document may be deleting meanwhile
+        (#733).
 
+        :param relay: the application's relay, taken on the GUI thread before the measurement started.
         :param key: the record the lengths are of.
         :param measured: the facts of each measured video, by content key.
         """
-        try:
-            self.__videos_measured.emit(key, measured)
-        except RuntimeError:  # this model was deleted while the measurement ran
-            pass
+        relay.post(self, self.__on_videos_measured, key, measured)
 
     def __on_videos_measured(self, key: ResourceKey | None, measured: Mapping[str, VideoFacts]) -> None:
         """Write a Measure's lengths into the record (GUI thread), unless the model moved to another record meanwhile.

@@ -8,10 +8,11 @@ from itertools import count
 from typing import Final
 
 from borco_core.logging import LogScope
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject
 from rehuco_core import DEFAULT_RENAME_COORDINATOR, RehuDocument, RenameCoordinator
 from rehuco_core.access import LoadedRecord, Records, ResourceKey
 
+from ..pool_relay import PoolRelay
 from ..settings.identity_settings import shared_identity_settings
 
 LOG: Final = logging.getLogger(__name__)
@@ -23,7 +24,8 @@ class RecordReader(QObject):
     **A read runs on a daemon thread** ([[appendices.code-conventions#worker-threads]]): a share can block a read for
     its whole timeout, and nothing may hold up quitting for it. The read is held under the rename barrier, as every
     off-GUI read of a record is, so a rename never moves the file under it. What it read arrives at the requester's
-    callback on the GUI thread; nothing arrives after :meth:`stop`.
+    callback on the GUI thread, through :class:`~rehuco_agent.pool_relay.PoolRelay` -- never emitted on the reader,
+    which may be deleted meanwhile (#733); nothing arrives after :meth:`stop`.
 
     **Whether an answer still matters is the requester's to judge**: a document that moved on to another read, or was
     let go, drops what arrives for a read it no longer waits for.
@@ -32,10 +34,6 @@ class RecordReader(QObject):
     :param coordinator: the rename barrier the reads hold; the app's default when ``None``.
     :param parent: optional Qt parent.
     """
-
-    __answered: Signal = Signal(int, object)
-    """Emitted from a read's thread with its ticket and the record; its slot runs on the GUI thread (the connection is
-    queued because the sender's thread is not the receiver's)."""
 
     def __init__(
         self, records: Records, coordinator: RenameCoordinator | None = None, parent: QObject | None = None
@@ -47,7 +45,6 @@ class RecordReader(QObject):
         self.__waiting: Final[dict[int, Callable[[LoadedRecord], None]]] = {}
         """Each read still out, by ticket: who hears its answer."""
         self.__stopped: Final = threading.Event()
-        self.__answered.connect(self.__on_answered, Qt.ConnectionType.QueuedConnection)
 
     def read(self, key: ResourceKey, answer: Callable[[LoadedRecord], None]) -> None:
         """Read ``key`` on a daemon thread and hand the record to ``answer`` on the GUI thread -- or an empty locked
@@ -65,7 +62,10 @@ class RecordReader(QObject):
         ticket = next(self.__tickets)
         self.__waiting[ticket] = answer  # pylint: disable=unsupported-assignment-operation
         threading.Thread(
-            target=self.__run, args=(ticket, key, *RecordReader.identity()), name="record-read", daemon=True
+            target=self.__run,
+            args=(PoolRelay.instance(), ticket, key, *RecordReader.identity()),
+            name="record-read",
+            daemon=True,
         ).start()
 
     def stop(self) -> None:
@@ -101,9 +101,10 @@ class RecordReader(QObject):
                 LOG.info("Read %s as %s", key, record.document.type or "an untyped resource")
             return record
 
-    def __run(self, ticket: int, key: ResourceKey, username: str, unknown_username: str) -> None:
+    def __run(self, relay: PoolRelay, ticket: int, key: ResourceKey, username: str, unknown_username: str) -> None:
         """Read the record under the rename hold and deliver it unless stopped (a daemon thread).
 
+        :param relay: what carries the record to the GUI thread.
         :param ticket: the read.
         :param key: the record.
         :param username: the identity a ``.rehu`` is opened as.
@@ -120,12 +121,8 @@ class RecordReader(QObject):
             LOG.exception("Could not read %s", key.path)
             document = RehuDocument.locked_stub_for_error(key.path, error, username=username)
             record = LoadedRecord(document, None, tuple(document.lock_reasons), None)
-        if self.__stopped.is_set():
-            return
-        try:
-            self.__answered.emit(ticket, record)
-        except RuntimeError:  # the reader was destroyed while the read was out
-            pass
+        if not self.__stopped.is_set():
+            relay.post(self, self.__on_answered, ticket, record)
 
     def __on_answered(self, ticket: int, record: LoadedRecord) -> None:
         """Hand a read's record to whoever asked for it (GUI thread) -- unless the reader stopped after the record was

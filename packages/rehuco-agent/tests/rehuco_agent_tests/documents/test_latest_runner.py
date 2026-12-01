@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Final
 
 from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool
-from pytest import CaptureFixture
+from pytest import CaptureFixture, mark
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.latest_runner import LatestRunner
 
@@ -76,6 +76,7 @@ def test_work_that_raises_is_answered_with_its_error(qtbot: QtBot, delete_at_tea
     assert answer.args == ["list", error]
 
 
+@mark.usefixtures("qapp")
 def test_only_the_last_run_started_is_answered(delete_at_teardown: DeleteAtTeardown) -> None:
     """A slow run already left behind must never decide what happens next -- whichever finishes first, the answer is
     judged on the GUI thread against the last one started.
@@ -96,6 +97,7 @@ def test_only_the_last_run_started_is_answered(delete_at_teardown: DeleteAtTeard
     assert answers == [("second", 2)]
 
 
+@mark.usefixtures("qapp")
 def test_a_discarded_run_is_never_answered(delete_at_teardown: DeleteAtTeardown) -> None:
     """What the player does as it stops: what it was reading is no longer in front of anyone.
 
@@ -115,6 +117,7 @@ def test_a_discarded_run_is_never_answered(delete_at_teardown: DeleteAtTeardown)
     assert not answers
 
 
+@mark.usefixtures("qapp")
 def test_a_run_outliving_its_runner_reports_into_nothing(capfd: CaptureFixture[str]) -> None:
     """A runner deleted while its work runs -- the player gone with its document -- leaves the worker an answer for
     nobody; it reaches the GUI thread through the relay, never touching the runner on the pool thread, and the emit

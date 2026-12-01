@@ -16,6 +16,7 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.progress_writer import ProgressWriter
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
+from rehuco_agent.pool_relay import PoolRelay
 from rehuco_core import (
     ProgressEntry,
     RehuDocument,
@@ -505,7 +506,7 @@ def post_from_a_thread(model: RehuDocumentModel, key: ResourceKey | None, measur
     :param key: the record the lengths are of.
     :param measured: the facts by content key.
     """
-    thread = threading.Thread(target=model.post_measured_videos, args=(key, measured))
+    thread = threading.Thread(target=model.post_measured_videos, args=(PoolRelay.instance(), key, measured))
     thread.start()
     thread.join()
 
@@ -553,20 +554,29 @@ def test_lengths_measured_of_another_record_are_dropped(tmp_path: Path, open_mod
     assert stored(path) == before
 
 
-def test_lengths_posted_after_the_model_is_gone_end_quietly(tmp_path: Path, open_model: OpenModel) -> None:
-    """A document closed while its Compute ran has nobody left to take the lengths, and nothing fails.
+def test_lengths_posted_after_the_model_is_gone_go_nowhere(
+    tmp_path: Path, open_model: OpenModel, mocker: MockerFixture, qapp: Any
+) -> None:
+    """A document closed while its Compute ran has nobody left to take the lengths: they go into the relay, which finds
+    the model gone and writes nothing -- never an emit on the deleted model (#733).
 
     **Test steps:**
 
-    * open a tutorial, delete its model, and post lengths
-    * verify nothing was raised
+    * open a tutorial, delete its model, post lengths, and let the GUI thread receive them
+    * verify nothing was raised, and nothing was written
     """
     path = write_tutorial(tmp_path / "t")
     model = open_model(path)
     key = model.key
+    before = stored(path)
+    written = mocker.patch.object(RehuDocumentModel, "record_videos", autospec=True)
     shiboken6.delete(model)
 
-    model.post_measured_videos(key, {"a.mp4": VideoFacts(1.0)})
+    model.post_measured_videos(PoolRelay.instance(), key, {"a.mp4": VideoFacts(1.0)})
+    qapp.sendPostedEvents()
+
+    written.assert_not_called()
+    assert stored(path) == before
 
 
 # endregion

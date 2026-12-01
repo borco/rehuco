@@ -7,6 +7,7 @@ from typing import Final
 from unittest.mock import MagicMock
 
 import PySide6QtAds as QtAds
+from borco_core import absolute_path
 from PySide6.QtGui import QFileOpenEvent, QGuiApplication
 from pytest import LogCaptureFixture, fixture, raises
 from pytest_mock import MockerFixture
@@ -97,7 +98,7 @@ def test_run_leaves_the_launch_directory(chdir: MagicMock, mocker: MockerFixture
     mocker.patch("rehuco_agent.app.Application")
     singleton_cls = mocker.patch("rehuco_agent.app.ApplicationSingleton")
     singleton_cls.return_value.setup.return_value = True
-    resolved = str(Path("sub/a.rehu").resolve())
+    resolved = str(absolute_path("sub/a.rehu"))
 
     run(["rehuco-agent", "sub/a.rehu"])
 
@@ -245,7 +246,7 @@ def test_run_forwards_when_not_primary(mocker: MockerFixture) -> None:
 
     assert result == 0
     app_cls.return_value.exec.assert_not_called()
-    singleton.setup.assert_called_once_with(APP_ID, [str(Path("a.rehu").resolve())])
+    singleton.setup.assert_called_once_with(APP_ID, [str(absolute_path("a.rehu"))])
 
 
 def test_run_starts_the_run_log_before_building_the_application(mocker: MockerFixture, run_log: MagicMock) -> None:
@@ -402,7 +403,7 @@ def test_run_resolves_a_relative_path_against_this_processs_cwd(mocker: MockerFi
 
     run(["rehuco-agent", "sub/a.rehu"])
 
-    resolved = str(Path("sub/a.rehu").resolve())
+    resolved = str(absolute_path("sub/a.rehu"))
     singleton.setup.assert_called_once_with(APP_ID, [resolved])
     app_instance.open_path.assert_any_call(resolved)
 
@@ -426,8 +427,8 @@ def test_run_opens_initial_paths_and_execs(mocker: MockerFixture) -> None:
     result = run(["rehuco-agent", "a.rehu", "b.rehu"])
 
     app_instance.show_main_window.assert_called_once_with()
-    app_instance.open_path.assert_any_call(str(Path("a.rehu").resolve()))
-    app_instance.open_path.assert_any_call(str(Path("b.rehu").resolve()))
+    app_instance.open_path.assert_any_call(str(absolute_path("a.rehu")))
+    app_instance.open_path.assert_any_call(str(absolute_path("b.rehu")))
     assert result == 42
 
 

@@ -7,6 +7,7 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from pytest import LogCaptureFixture, mark, param, raises
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.pool_relay import PoolRelay
 from rehuco_agent.scraping.protocols import (
     FetchError,
     LoginRequiredError,
@@ -159,14 +160,15 @@ def test_no_matching_scraper_fails_with_no_fetch_and_no_record(
     assert not caplog.records
 
 
+@mark.usefixtures("qapp")
 def test_a_failure_whose_relay_went_with_its_document_is_written_by_the_job(caplog: LogCaptureFixture) -> None:
     """A failure nobody will show -- the relay went with its document while the job ran -- is written by the job
-    itself, so it is never left unrecorded (#709).
+    itself, so it is never left unrecorded (#709): on the GUI thread, where the relay is seen gone (#733).
 
     **Test steps:**
 
     * build a job whose registry matches nothing, over a relay then deleted
-    * run the job
+    * run the job, and let the GUI thread receive what it posted
     * verify it wrote the failure as one warning
     """
     relay = ScrapeJob.Relay()
@@ -176,6 +178,7 @@ def test_a_failure_whose_relay_went_with_its_document_is_written_by_the_job(capl
 
     with caplog.at_level("WARNING"):
         job.run()
+        QCoreApplication.sendPostedEvents()
 
     assert [(record.levelname, record.getMessage()) for record in caplog.records] == [
         ("WARNING", f"No scraper matches example.com ({URL}).")
@@ -475,6 +478,7 @@ def test_an_invalid_result_fails_only_that_scrape(
     assert not caplog.records
 
 
+@mark.usefixtures("qapp")
 def test_scrape_raises_for_no_matching_scraper(delete_at_teardown: DeleteAtTeardown) -> None:
     """`scrape()` raises `ScrapeError` (the synchronous half `run()`/the CLI use) rather than returning
     `None`.
@@ -491,6 +495,7 @@ def test_scrape_raises_for_no_matching_scraper(delete_at_teardown: DeleteAtTeard
         job.scrape()
 
 
+@mark.usefixtures("qapp")
 def test_a_login_required_error_from_scrape_page_becomes_a_login_message(delete_at_teardown: DeleteAtTeardown) -> None:
     """A scraper's own parsing detecting a login wall becomes `LoginRequiredScrapeError`, naming the
     scraper and the host (#278).
@@ -516,6 +521,7 @@ def test_a_login_required_error_from_scrape_page_becomes_a_login_message(delete_
         job.scrape()
 
 
+@mark.usefixtures("qapp")
 def test_a_login_required_error_from_the_fetcher_becomes_a_login_message(delete_at_teardown: DeleteAtTeardown) -> None:
     """A fetcher detecting a login wall (`HttpPageFetcher`'s 401/403 case) becomes the same
     `LoginRequiredScrapeError` a scraper's own parsing would raise (#278).
@@ -534,6 +540,7 @@ def test_a_login_required_error_from_the_fetcher_becomes_a_login_message(delete_
         job.scrape()
 
 
+@mark.usefixtures("qapp")
 def test_scrape_raises_when_the_fetcher_raises_fetcherror(delete_at_teardown: DeleteAtTeardown) -> None:
     """`scrape()` wraps a `FetchError` (the browser fetcher's own failure mode) as a `ScrapeError`, the
     same as a `requests.RequestException` (#278).
@@ -569,12 +576,13 @@ def test_scrape_raises_when_the_fetch_fails() -> None:
 
 def test_a_job_whose_relay_went_with_its_document_reports_into_nothing(qtbot: QtBot) -> None:
     """A document closed while a scrape runs takes the relay with it; the job then finishes into nothing, raising
-    nothing on the pool thread (#529) -- in the failure path too, where the emit sits inside an ``except``.
+    nothing on the pool thread (#529) or on the GUI thread its outcome is posted to (#733) -- in the failure path too,
+    where the post sits inside an ``except``.
 
     **Test steps:**
 
     * build a job no scraper matches, over a relay, then delete the relay as a closing document would
-    * run the job
+    * run the job, and let the GUI thread receive what it posted
     * verify nothing was raised
     """
     del qtbot  # an application, so the deferred delete below destroys the relay
@@ -584,6 +592,7 @@ def test_a_job_whose_relay_went_with_its_document_reports_into_nothing(qtbot: Qt
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
 
     job.run()
+    QCoreApplication.sendPostedEvents()
 
 
 def test_a_job_given_no_relay_runs_and_reports_nothing() -> None:
@@ -598,6 +607,25 @@ def test_a_job_given_no_relay_runs_and_reports_nothing() -> None:
     job = ScrapeJob(URL, FakeRegistry({}), fetcher=FakeFetcher())  # type: ignore[arg-type]
 
     job.run()
+
+
+def test_a_job_given_no_relay_that_scrapes_posts_nothing(mocker: MockerFixture, caplog: LogCaptureFixture) -> None:
+    """A job given no relay that scrapes fine has nobody to hand its result to: nothing is posted, nothing logged.
+
+    **Test steps:**
+
+    * run a job over a page a scraper matches, with no relay
+    * verify nothing was posted to the GUI thread, and nothing was logged
+    """
+    posted = mocker.spy(PoolRelay, "post")
+    page = Page(url=URL, final_url=URL, html="<html></html>")
+    job = ScrapeJob(URL, FakeRegistry({URL: FakeScraper()}), page=page)  # type: ignore[arg-type]
+
+    with caplog.at_level("WARNING"):
+        job.run()
+
+    posted.assert_not_called()
+    assert not caplog.records
 
 
 def test_no_matching_scraper_emits_failed_with_the_host(qtbot: QtBot, delete_at_teardown: DeleteAtTeardown) -> None:
@@ -797,6 +825,7 @@ def test_a_refetch_request_emits_refetch_requested_with_its_url_range_and_messag
     assert not others
 
 
+@mark.usefixtures("qapp")
 def test_a_bare_refetch_request_is_filled_with_the_same_url_and_the_default_delay(
     delete_at_teardown: DeleteAtTeardown,
 ) -> None:
@@ -819,6 +848,7 @@ def test_a_bare_refetch_request_is_filled_with_the_same_url_and_the_default_dela
     assert (caught.value.url, caught.value.delay, caught.value.message) == (URL, DEFAULT_REFETCH_DELAY, "busy")
 
 
+@mark.usefixtures("qapp")
 def test_a_scraper_ignoring_an_error_status_fails_as_the_fetch_used_to(delete_at_teardown: DeleteAtTeardown) -> None:
     """A scraper that parses a 503 page instead of asking again fails with the same "Could not fetch"
     the fetcher itself used to raise, so a scraper unaware of statuses behaves exactly as before (#368).
@@ -837,6 +867,7 @@ def test_a_scraper_ignoring_an_error_status_fails_as_the_fetch_used_to(delete_at
         job.scrape()
 
 
+@mark.usefixtures("qapp")
 def test_a_page_after_a_503_is_scraped_normally(delete_at_teardown: DeleteAtTeardown) -> None:
     """The next attempt's fetch is independent of the last: a sequence of pages from one fetcher reaches
     the scraper in order, the 200 one producing a result (#368).

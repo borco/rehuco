@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Final, cast
 
 from borco_pyside.widgets import MessageBannerSeverity
-from pytest import LogCaptureFixture, fixture
+from pytest import LogCaptureFixture, fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.image_downloads import (
@@ -464,6 +464,7 @@ def test_the_next_drop_replaces_the_last_drops_failures(mocker: MockerFixture, o
 # region submit / __on_result
 
 
+@mark.usefixtures("qapp")
 def test_submit_shows_a_busy_row_immediately(organizer: ImageOrganizer) -> None:
     """A submitted download shows an INFO row before the (synchronous, here) executor even runs it.
 
@@ -678,6 +679,7 @@ def test_on_failed_sets_the_warning_row(qtbot: QtBot, mocker: MockerFixture, org
     assert shown(image_downloads) == [warning(DOWNLOAD_FAILURE.format(url=URL, error="network down"))]
 
 
+@mark.usefixtures("qapp")
 def test_detach_discards_a_failure_that_arrives_afterward(organizer: ImageOrganizer) -> None:
     """A detached document's in-flight download never records its failure once it lands, either (#73).
 
@@ -709,6 +711,7 @@ def test_detach_discards_a_failure_that_arrives_afterward(organizer: ImageOrgani
 # region submit_page / __on_page_result
 
 
+@mark.usefixtures("qapp")
 def test_submit_page_shows_a_busy_row_immediately(organizer: ImageOrganizer) -> None:
     """A submitted page scrape shows an INFO row before the (synchronous, here) executor runs it (#73).
 
@@ -903,6 +906,7 @@ def test_detach_discards_a_page_result_that_arrives_afterward(
     acquire.assert_not_called()
 
 
+@mark.usefixtures("qapp")
 def test_detach_discards_a_page_failure_that_arrives_afterward(organizer: ImageOrganizer) -> None:
     """A detached document's in-flight page scrape never records its failure once it lands, either
     (#73).

@@ -48,6 +48,7 @@ from rehuco_agent.fields.widgets.content_count_edit import APPLY_TOOLTIP, COMPUT
 from rehuco_agent.fields.widgets.duration_measurement_edit import COMPUTE_TOOLTIP as DURATION_COMPUTE_TOOLTIP
 from rehuco_agent.fields.widgets.location_line import LocationLine
 from rehuco_agent.fields.widgets.size_measurement_edit import COMPUTE_TOOLTIP as SIZE_COMPUTE_TOOLTIP
+from rehuco_agent.pool_relay import PoolRelay
 from rehuco_agent.settings.excluded_files_settings import shared_excluded_files_settings
 from rehuco_agent.settings.record_url_settings import shared_record_url_settings
 from rehuco_agent.settings.reference_images_settings import shared_reference_images_settings
@@ -911,7 +912,7 @@ def test_duration_compute_sums_the_resources_videos_with_the_configured_exclusio
     assert editor.computed == 8100
     assert model.original_duration is None
     assert model.current_duration is None
-    posted.assert_called_once_with(model.key, measured)
+    posted.assert_called_once_with(PoolRelay.instance(), model.key, measured)
 
 
 def test_duration_compute_measures_nothing_for_a_document_with_no_path(qtbot: QtBot, mocker: MockerFixture) -> None:

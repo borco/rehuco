@@ -7,7 +7,7 @@ from typing import Final, cast
 from unittest.mock import call
 
 from borco_pyside.widgets import MessageBannerSeverity
-from pytest import fixture
+from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.image_downloads import ImageDownloads
@@ -861,6 +861,7 @@ def test_the_next_drop_replaces_the_previous_failures_row(qtbot: QtBot, image_do
     assert len(doc_actions.notice) == 1
 
 
+@mark.usefixtures("qapp")
 def test_the_busy_row_appears_while_a_scrape_is_in_flight(image_downloads: ImageDownloads) -> None:
     """A submitted scrape shows an INFO row immediately, before the (synchronous, here) executor runs it.
 

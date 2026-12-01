@@ -42,6 +42,7 @@ from ..fields import (
 )
 from ..fields.widgets import DestinationRow
 from ..fields.widgets.place_marker import NO_MARKERS
+from ..pool_relay import PoolRelay
 from ..settings.description_editor_settings import shared_description_editor_settings
 from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.identity_settings import shared_identity_settings
@@ -533,6 +534,9 @@ def build_document_form(
         ),
     )
 
+    # taken here, on the GUI thread, for the duration scan's worker to hand its lengths over through
+    relay = PoolRelay.instance()
+
     def measure_content_images() -> int | None:
         """Count this resource's content images afresh, archived and loose ([[data-model#resource-scoping]],
         #392).
@@ -619,7 +623,7 @@ def build_document_form(
             )
         except DurationProbeError, ContentUnreachableError:
             return None
-        model.post_measured_videos(model.key, measured)
+        model.post_measured_videos(relay, model.key, measured)
         return total_duration(measured)
 
     description_field = DescriptionField(

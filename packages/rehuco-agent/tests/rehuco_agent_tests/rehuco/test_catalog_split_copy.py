@@ -73,6 +73,7 @@ def opened_caches(catalog: Mock) -> list[str]:
     return [call.args[0].name for call in catalog.prepare.call_args_list]
 
 
+@mark.usefixtures("qapp")
 def test_a_copy_gets_an_id_of_its_own_and_its_originals_browsers(
     root_catalog: RootCatalog,
     catalog: Mock,
@@ -108,6 +109,7 @@ def test_a_copy_gets_an_id_of_its_own_and_its_originals_browsers(
 
 
 @mark.parametrize("change", ["gone", "other-id"])
+@mark.usefixtures("qapp")
 def test_a_moved_catalog_is_followed_without_a_question(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     root_catalog: RootCatalog,
     catalog: Mock,
@@ -140,6 +142,7 @@ def test_a_moved_catalog_is_followed_without_a_question(  # pylint: disable=too-
     assert catalog_store.states[UUID(REHUCO_ID)] == CatalogState(LAYOUT, "", None, REHUCO_PATH)
 
 
+@mark.usefixtures("qapp")
 def test_a_declined_copy_opens_as_it_was_and_is_asked_again(
     root_catalog: RootCatalog,
     catalog: Mock,
@@ -170,6 +173,7 @@ def test_a_declined_copy_opens_as_it_was_and_is_asked_again(
     assert ask.call_count == 2
 
 
+@mark.usefixtures("qapp")
 def test_a_copy_whose_new_id_cannot_be_saved_is_not_opened(
     mocker: MockerFixture, root_catalog: RootCatalog, catalog: Mock, catalog_store: MemoryCatalogStateStore
 ) -> None:
@@ -195,6 +199,7 @@ def test_a_copy_whose_new_id_cannot_be_saved_is_not_opened(
     assert list(catalog_store.states) == [UUID(REHUCO_ID)]
 
 
+@mark.usefixtures("qapp")
 def test_the_same_catalog_opened_again_is_not_asked_about(root_catalog: RootCatalog, ask: Mock) -> None:
     """Reopening the open file, from the recents say, is no copy of itself.
 
@@ -209,6 +214,7 @@ def test_the_same_catalog_opened_again_is_not_asked_about(root_catalog: RootCata
     ask.assert_not_called()
 
 
+@mark.usefixtures("qapp")
 def test_a_catalog_with_no_one_to_ask_opens_a_copy_sharing_the_cache(
     queue: TaskQueue, catalog: Mock, on_disk: dict[Path, str]
 ) -> None:

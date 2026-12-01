@@ -7,9 +7,11 @@ from itertools import count
 from typing import Final
 
 from borco_core.logging import LogScope
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject
 from rehuco_core import DEFAULT_RENAME_COORDINATOR, RenameCoordinator
 from rehuco_core.access import LoadedRecord
+
+from ..pool_relay import PoolRelay
 
 type Work = Callable[[], LoadedRecord | None]
 """One write, run on the writer's thread: it answers the record as read after it, or ``None`` when it wrote nothing."""
@@ -32,15 +34,12 @@ class ProgressWriter(QObject):
     file, and a share can hold it for its whole timeout; nothing may hold up quitting for that. The thread lives while
     there is something to write and ends when the queue is empty, so a document closed with its last write still out
     finishes that write -- the answer simply has nobody left to hear it: a child of its document, it goes with it, and
-    Qt drops what was posted to it.
+    :class:`~rehuco_agent.pool_relay.PoolRelay`, which carries each answer to the GUI thread, drops what was posted to
+    it. The thread never emits on the writer, which the GUI thread may be deleting meanwhile (#733).
 
     :param coordinator: the rename barrier the writes hold; the app's default when ``None``.
     :param parent: optional Qt parent.
     """
-
-    __answered: Signal = Signal(int, object)
-    """Emitted from the writer's thread with a write's ticket and outcome; its slot runs on the GUI thread (the
-    connection is queued because the sender's thread is not the receiver's)."""
 
     def __init__(self, coordinator: RenameCoordinator | None = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -56,7 +55,6 @@ class ProgressWriter(QObject):
         self.__running = False
         """Whether the thread is alive: set and cleared under the lock, so a write submitted as it ends starts a new
         one."""
-        self.__answered.connect(self.__on_answered, Qt.ConnectionType.QueuedConnection)
 
     @property
     def busy(self) -> bool:
@@ -95,10 +93,15 @@ class ProgressWriter(QObject):
             self.__queue[key] = (ticket, work, scope)  # pylint: disable=unsupported-assignment-operation
             if not self.__running:
                 self.__running = True
-                threading.Thread(target=self.__run, name="progress-write", daemon=True).start()
+                threading.Thread(
+                    target=self.__run, args=(PoolRelay.instance(),), name="progress-write", daemon=True
+                ).start()
 
-    def __run(self) -> None:
-        """Take the oldest waiting write, run it and post its outcome, until none is left (the daemon thread)."""
+    def __run(self, relay: PoolRelay) -> None:
+        """Take the oldest waiting write, run it and post its outcome, until none is left (the daemon thread).
+
+        :param relay: what carries each outcome to the GUI thread.
+        """
         while True:
             with self.__lock:
                 if not self.__queue:
@@ -107,11 +110,7 @@ class ProgressWriter(QObject):
                     return
                 key = next(iter(self.__queue))
                 ticket, work, scope = self.__queue.pop(key)
-            outcome = self.__execute(work, scope)
-            try:
-                self.__answered.emit(ticket, outcome)
-            except RuntimeError:  # the writer was destroyed while the write was out
-                continue
+            relay.post(self, self.__on_answered, ticket, self.__execute(work, scope))
 
     def __execute(self, work: Work, scope: Hashable | None) -> LoadedRecord | Exception | None:
         """Run one write under the rename hold, an error answered rather than raised.

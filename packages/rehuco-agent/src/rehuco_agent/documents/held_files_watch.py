@@ -19,14 +19,17 @@ from rehuco_core import (
 from rehuco_core.access import ChangeFeed, Records, ResourceKey
 from rehuco_core.notify import FileNotifier, WatchedFolder
 
+from ..pool_relay import PoolRelay
+
 
 class HeldFilesWatch(QObject):
     """The disk side of :class:`~.document_registry.DocumentRegistry`: reads the held documents' files when asked, and
     watches the folders of those under no root.
 
     **A read runs on a daemon thread** ([[appendices.code-conventions#worker-threads]]): a share can block a ``stat``
-    for its whole timeout, and nothing may hold up quitting for it. What it read arrives as :attr:`statted`, queued to
-    this object's thread; nothing arrives after :meth:`stop`.
+    for its whole timeout, and nothing may hold up quitting for it. What it read arrives as :attr:`statted` on the GUI
+    thread, through :class:`~rehuco_agent.pool_relay.PoolRelay` -- never emitted on the watch, which may be deleted
+    meanwhile (#733); nothing arrives after :meth:`stop`.
 
     **A held document under no root has its folder watched** -- one :class:`~rehuco_core.notify.FileNotifier` per
     folder, publishing on the app's change feed: everything beneath a directory-scoped record's folder, a file-scoped
@@ -78,7 +81,9 @@ class HeldFilesWatch(QObject):
         """
         wanted = list(keys)
         if wanted and not self.__stopped.is_set():
-            threading.Thread(target=self.__stat, args=(wanted,), name="held-files-read", daemon=True).start()
+            threading.Thread(
+                target=self.__stat, args=(PoolRelay.instance(), wanted), name="held-files-read", daemon=True
+            ).start()
 
     def follow(self, held: Collection[ResourceKey]) -> None:
         """Watch exactly the folders of the held documents under no root.
@@ -144,9 +149,10 @@ class HeldFilesWatch(QObject):
 
         return read
 
-    def __stat(self, keys: list[ResourceKey]) -> None:
+    def __stat(self, relay: PoolRelay, keys: list[ResourceKey]) -> None:
         """Read the files, each under the rename hold, and deliver them unless stopped (a daemon thread).
 
+        :param relay: what carries them to the GUI thread.
         :param keys: the files.
         """
         signatures: dict[Path, tuple[int, int]] = {}
@@ -160,12 +166,18 @@ class HeldFilesWatch(QObject):
             presence = presence_of(key.path.parent)
             if presence is not Presence.OFFLINE:
                 missing[key.path] = presence is Presence.GONE
+        if not self.__stopped.is_set() and (signatures or missing):
+            relay.post(self, self.__deliver, signatures, missing)
+
+    def __deliver(self, signatures: dict[Path, tuple[int, int]], missing: dict[Path, bool]) -> None:
+        """Emit what a read found, unless stopped since (GUI thread).
+
+        :param signatures: each file that is there, and its modification time and size.
+        :param missing: each file that is not, and whether its folder is gone too.
+        """
         if self.__stopped.is_set():
             return
-        try:
-            if signatures:
-                self.statted.emit(signatures)
-            if missing:
-                self.missing.emit(missing)
-        except RuntimeError:  # the watch was destroyed while the read was out
-            pass
+        if signatures:
+            self.statted.emit(signatures)
+        if missing:
+            self.missing.emit(missing)

@@ -10,13 +10,16 @@ import logging
 import threading
 from typing import Final
 
+from PySide6.QtCore import QCoreApplication
 from pytest import LogCaptureFixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.license_text_reader import LicenseTextReader
+from rehuco_agent.pool_relay import PoolRelay
 from rehuco_agent.scraping.library_site import StoreOfflineError
 from rehuco_agent.scraping.protocols import FetchError
 from rehuco_core import LicenseTerms
+from shiboken6 import delete
 
 URL: Final = "https://www.fab.com/eula"
 TERMS: Final = LicenseTerms("Standard License", URL, datetime.date(2026, 11, 26), "Terms.")
@@ -63,47 +66,43 @@ def test_a_text_that_cannot_be_read_is_logged_and_nothing_arrives(
         reader.read("fab-standard", URL)
         qtbot.waitUntil(lambda: any("fab-standard" in record.getMessage() for record in caplog.records))
 
-    assert URL in caplog.records[-1].getMessage()
+    assert URL in caplog.messages[-1]
 
 
-def test_a_text_read_after_the_reader_is_gone_is_dropped(qtbot: QtBot, mocker: MockerFixture) -> None:
-    """A document closed while its license's text is read must not be handed the text: the read's thread ends quietly.
+@mark.usefixtures("qapp")
+def test_a_text_read_after_the_reader_is_gone_is_dropped(mocker: MockerFixture) -> None:
+    """A document closed while its license's text is read must not be handed the text: the read still answers, into the
+    relay, which finds the reader gone and delivers nothing -- never an emit on the deleted reader (#733).
 
     **Test steps:**
 
-    * hold a read until the reader is destroyed, then let it answer a text
-    * verify the read's thread ended with no exception left to it
-    * destroy a reader between the check and the emit -- its signal raising as a dead object's does -- and verify that
-      read ends quietly too
+    * hold a read, delete the reader, then let the read answer a text
+    * wait for the read's thread to end, and let the GUI thread receive what it posted
+    * verify the text was posted, nothing was delivered, and the thread raised nothing
     """
     release = threading.Event()
-    ended: list[BaseException | None] = []
-    mocker.patch("threading.excepthook", lambda args: ended.append(args.exc_value))
+    escaped = mocker.patch("threading.excepthook")
 
     def read(_self: object, _url: str) -> LicenseTerms:
         release.wait(5)
         return TERMS
 
     mocker.patch(READ_URL, read)
+    posted = mocker.spy(PoolRelay, "post")
+    deliver = mocker.patch.object(LicenseTextReader, "_LicenseTextReader__deliver", autospec=True)
     reader = LicenseTextReader()
     reader.read("fab-standard", URL)
-    with qtbot.waitSignal(reader.destroyed):
-        reader.deleteLater()
-    release.set()
     reading = next(thread for thread in threading.enumerate() if thread.name == "license-text-reader")
+
+    delete(reader)
+    release.set()
     reading.join(5)
+    QCoreApplication.sendPostedEvents()
 
-    # the signal is bound when a reader is made, so it is replaced first
-    emit = mocker.Mock(side_effect=RuntimeError)
-    mocker.patch.object(LicenseTextReader, "text_read", mocker.Mock(emit=emit))
-    late = LicenseTextReader()
-    late.read("fab-standard", URL)
-    for thread in threading.enumerate():
-        if thread.name == "license-text-reader":
-            thread.join(5)
-
-    emit.assert_called_once_with("fab-standard", URL, TERMS)
-    assert not ended
+    assert not reading.is_alive()
+    assert posted.call_count == 1
+    deliver.assert_not_called()
+    escaped.assert_not_called()
 
 
 def test_an_address_no_reader_knows_brings_no_text(

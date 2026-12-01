@@ -74,6 +74,7 @@ def test_a_scraper_that_downloads_for_itself_is_handed_the_fetcher_and_no_page(
     assert (job.publisher, job.page_url) == ("Fake Co", URL)
 
 
+@mark.usefixtures("qapp")
 def test_a_scraper_that_downloads_for_itself_ignores_a_dropped_fragment(delete_at_teardown: DeleteAtTeardown) -> None:
     """A dropped fragment is not used by a scraper that fetches what it needs, and nothing is fetched for it first
     (#701).
@@ -105,6 +106,7 @@ def test_a_scraper_that_downloads_for_itself_ignores_a_dropped_fragment(delete_a
         param(False, True, True, id="needs-browser"),
     ],
 )
+@mark.usefixtures("qapp")
 def test_the_fetcher_handed_over_follows_the_browser_choice(
     mocker: MockerFixture, delete_at_teardown: DeleteAtTeardown, ticked: bool, needs_browser: bool, browser: bool
 ) -> None:
@@ -135,6 +137,7 @@ def test_the_fetcher_handed_over_follows_the_browser_choice(
 @mark.parametrize(
     "error", [param(None, id="scraped"), param(FetchError("boom"), id="failed"), param(ValueError("bug"), id="raised")]
 )
+@mark.usefixtures("qapp")
 def test_a_scrape_closes_its_browser_however_it_ends(
     mocker: MockerFixture, delete_at_teardown: DeleteAtTeardown, error: Exception | None
 ) -> None:
@@ -166,6 +169,7 @@ def test_a_scrape_closes_its_browser_however_it_ends(
     browser_fetcher.close.assert_called_once_with()
 
 
+@mark.usefixtures("qapp")
 def test_an_item_no_longer_public_fails_with_the_scraper_s_sentence(delete_at_teardown: DeleteAtTeardown) -> None:
     """A scraper that raises `PageGoneError`, from either method, fails the scrape with the sentence it gave (#701).
 
@@ -198,6 +202,7 @@ def test_an_item_no_longer_public_fails_with_the_scraper_s_sentence(delete_at_te
         param(FetchError("could not start the browser"), id="browser"),
     ],
 )
+@mark.usefixtures("qapp")
 def test_a_fetch_the_scraper_made_that_fails_is_reported_as_a_failed_fetch(
     delete_at_teardown: DeleteAtTeardown, error: Exception
 ) -> None:
@@ -216,6 +221,7 @@ def test_a_fetch_the_scraper_made_that_fails_is_reported_as_a_failed_fetch(
         job.scrape()
 
 
+@mark.usefixtures("qapp")
 def test_a_login_wall_or_a_retry_the_scraper_met_is_reported_as_for_a_page(
     delete_at_teardown: DeleteAtTeardown,
 ) -> None:
@@ -244,6 +250,7 @@ def test_a_login_wall_or_a_retry_the_scraper_met_is_reported_as_for_a_page(
     assert (caught.value.url, caught.value.delay, caught.value.message) == (URL, DEFAULT_REFETCH_DELAY, "busy")
 
 
+@mark.usefixtures("qapp")
 def test_an_invalid_result_from_a_scraper_that_downloads_for_itself_fails_that_scrape(
     delete_at_teardown: DeleteAtTeardown,
 ) -> None:

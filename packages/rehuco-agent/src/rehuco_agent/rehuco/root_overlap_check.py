@@ -7,7 +7,8 @@ timeout when the share is switched off (#464); :meth:`RootPlanner.plan <rehuco_c
 reads the picked root files besides. So each runs on a daemon :class:`threading.Thread`, as
 :class:`borco_core.PresenceScan` does and for the reason [[appendices.code-conventions#worker-threads]] gives: a pool
 worker stuck in that call would hold up quitting, and a daemon thread is simply left behind. The thread holds no Qt
-object; its answer is emitted on a private signal queued to the GUI thread, judged there by serial.
+object; its answer goes through :class:`~rehuco_agent.pool_relay.PoolRelay` to the GUI thread, judged there by serial
+-- never emitted on the check, which the GUI thread may be deleting meanwhile (#733).
 """
 
 import itertools
@@ -18,8 +19,10 @@ from pathlib import Path
 from typing import Final
 from uuid import UUID
 
-from PySide6.QtCore import QObject, Qt, Signal, SignalInstance, Slot
+from PySide6.QtCore import QObject, Signal, SignalInstance
 from rehuco_core import MappedRoot, RehucoFile, RootOverlap, RootPick, RootPlanner
+
+from ..pool_relay import PoolRelay
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -39,18 +42,10 @@ class RootOverlapCheck(QObject):
     """``(serial, candidates)`` on the GUI thread: the ``tuple`` of :class:`~rehuco_core.RootCandidate` a plan made,
     or ``None`` when it failed, which the log says why. The caller judges a stale answer by its serial."""
 
-    __relayed: Signal = Signal(int, object, object)
-    """``(serial, answer, signal)``, emitted from a check's thread; its slot runs on the GUI thread, the connection
-    queued, and passes the answer on by the signal it names."""
-
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self.__relayed.connect(self.__on_relayed, Qt.ConnectionType.QueuedConnection)
         self.__serials: Final = itertools.count(1)
         self.__stopped: Final = threading.Event()
-        # a parent torn down without stop() must not be emitted into from a check's thread after its C++ object is
-        # gone: ``set`` is a plain Python bound method, safe to run from here
-        self.destroyed.connect(self.__stopped.set)
 
     def find(self, candidate: Path | str, roots: Sequence[MappedRoot], skip: Collection[UUID]) -> int:
         """Start comparing a candidate root with the roots, through links.
@@ -117,6 +112,7 @@ class RootOverlapCheck(QObject):
         :returns: its serial.
         """
         serial = next(self.__serials)
+        relay = PoolRelay.instance()
 
         def run() -> None:
             try:
@@ -124,18 +120,18 @@ class RootOverlapCheck(QObject):
             except Exception:  # pylint: disable=broad-exception-caught  # a thread's exception would only be printed
                 LOG.exception(message)
                 answer = failed
-            if self.__stopped.is_set():
-                return
-            try:
-                self.__relayed.emit(serial, answer, signal)
-            except RuntimeError:  # the check outlived its owner between the test and the emit
-                pass
+            if not self.__stopped.is_set():
+                relay.post(self, self.__deliver, serial, answer, signal)
 
         threading.Thread(target=run, name=f"root-overlap-check-{serial}", daemon=True).start()
         return serial
 
-    @Slot(int, object, object)
-    def __on_relayed(self, serial: int, answer: object, signal: SignalInstance) -> None:
-        """On the GUI thread: pass the answer on, by the signal it is for, unless the check was stopped meanwhile."""
+    def __deliver(self, serial: int, answer: object, signal: SignalInstance) -> None:
+        """Pass a check's answer on, by the signal it is for, unless the check was stopped meanwhile (GUI thread).
+
+        :param serial: the check.
+        :param answer: what it found.
+        :param signal: :attr:`answered` or :attr:`planned`.
+        """
         if not self.__stopped.is_set():
             signal.emit(serial, answer)
