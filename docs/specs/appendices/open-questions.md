@@ -95,8 +95,7 @@ design was dropped on 2026-10-16 (#509, [[appendices.post-mortem#architecture]])
 - **Code organization, packaging & deployment** — resolved ([[packaging-deployment#overview]]): monorepo with uv
   workspaces (single `.venv` fixes the venv-confusion and makes cross-package refactors atomic); three published
   packages (`rehuco-core`, `rehuco-node`, `rehuco-agent`); the TS-230 serves as a NAS over SMB and is the system of
-  record ([[packaging-deployment#ts230-as-nas]]), so the glibc constraint is moot (canary findings kept in
-  [[packaging-deployment#glibc-canary]] for reference).
+  record ([[packaging-deployment#ts230-as-nas]]), so the glibc constraint is moot.
 - **Offline revocation limitation** — acknowledged as a deliberate accepted boundary
   ([[discovery-trust-access#serve-after-resync]]): a borrowed copy in hand cannot be revoked; an admin returns it for
   everyone the next time its machine is reachable.
@@ -183,9 +182,7 @@ design was dropped on 2026-10-16 (#509, [[appendices.post-mortem#architecture]])
   SQLAlchemy for the cache, FastAPI + HTMX + Pico CSS for the web UI (spiked, #418, [[nodes#web-pages]]), zeroconf for
   discovery, `uv` for environment management — strong candidates; no node-to-node protocol exists to choose for. The
   QNAP's old glibc (2.23) is no longer a deployment constraint — the TS-230 serves
-  as a NAS over SMB and the node runs on capable hardware ([[packaging-deployment#ts230-as-nas]]); the 2026-06-30 canary
-  confirmed all planned node dependencies (pydantic-core, cryptography, etc.) install and import on glibc 2.23 anyway
-  ([[packaging-deployment#glibc-canary]]), keeping direct QNAP deployment viable if ever reconsidered. Stack not yet
+  as a NAS over SMB and the node runs on capable hardware ([[packaging-deployment#ts230-as-nas]]). Stack not yet
   finalized.
 - **File-size human-readable format** — not finalized. Implemented as GNU `ls -sh` style (base-1024, single-letter
   suffix, no space, e.g. `1.4G`) via `humanize.naturalsize(value, gnu=True)`, kept until decided otherwise — unlike

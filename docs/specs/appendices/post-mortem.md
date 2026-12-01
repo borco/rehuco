@@ -33,8 +33,7 @@ doc is the detailed home and the entry here is a one-line pointer.
   [[packaging-deployment#licensing-policy]].
 - **Running the node directly on the QNAP TS-230.** The TS-230 was considered as a compute host for
   `rehuco-node`; abandoned — it is treated purely as NAS storage (an SMB share), and the node runs on capable
-  hardware that mounts it. Detail: [[packaging-deployment#ts230-as-nas]]. The glibc-compatibility canary run for
-  that abandoned path is kept as reference in [[packaging-deployment#glibc-canary]].
+  hardware that mounts it. Detail: [[packaging-deployment#ts230-as-nas]].
 - **Per-site HTML scrapers (geckodriver + BeautifulSoup).** The predecessor projects' acquisition approach:
   brittle, per-site, and repeatedly broken by site changes. Abandoned as *shipped code the release owns*, and revived
   as user-overridable scraper Protocols loaded from a scripts folder ([[acquisition-tooling#scraper-registry]]) — the

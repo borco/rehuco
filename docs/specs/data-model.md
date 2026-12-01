@@ -436,8 +436,9 @@ shows an image its checksum does not cover:
   to a run that edits. **Files without a checksum** are `enumerate_content_files`' answer less the record's hashed
   entries (an entry that cannot be read still covers its file), so the check and the app agree on what is content, and
   **`--no-checksum`** reads nothing: the report's `present` is that answer, never written to a record. The command is
-  `tools/verify_checksums.py`, run through `uv` from a checkout; it takes the excluded files from the app's own
-  settings (`--settings-dir` as the app's option) and never records a result.
+  `rehuco-verify-checksums`, a command of `rehuco-node` (#732: `uvx --from rehuco-node rehuco-verify-checksums`); it
+  takes the excluded files from core's defaults and each `--exclude`, never from the app's settings, and never records
+  a result.
 
 - **A record written before its manifest was absorbed is remediated, not left** (#259). What retirement leaves is a
   clean rule going forward and a catalog that predates it — resources hand-converted into `.rehu` + `.sfv` +

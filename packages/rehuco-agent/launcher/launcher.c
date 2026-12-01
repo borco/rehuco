@@ -5,7 +5,7 @@
  * app identity (icon, AUMID, taskbar pin) while running against the live editable install.
  * Never built, referenced, or shipped by `make publish` or a Briefcase package build --
  * the real distribution launcher is `rehuco-agent.exe` (the PyPI console-script entry point)
- * or, later, Briefcase's own generated launcher (§16.8).
+ * or, later, Briefcase's own generated launcher (§16.7).
  *
  * Compiled once with VS2022 + CMake. Linked as SUBSYSTEM:WINDOWS so no console window
  * flashes on double-click. Has the app icon in PE resources (ID=1) so Windows uses it for

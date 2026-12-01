@@ -1,14 +1,14 @@
 [project]
 name = "rehuco-node"
 dynamic = ["version"]
-description = "rehuco local node: a heartbeat process the rehuco-agent runs beside itself"
+description = "rehuco local node: a heartbeat process the rehuco-agent runs beside itself, and rehuco-verify-checksums, a read-only .checksum check"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
     { name = "Ioan Calin", email = "iborco@gmail.com" },
 ]
-keywords = ["rehuco", "resource-management", "rehu", "node"]
+keywords = ["rehuco", "resource-management", "rehu", "node", "checksum", "verify"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: System Administrators",
@@ -28,6 +28,8 @@ dependencies = [
 
 [project.scripts]
 rehuco-node = "rehuco_node.__main__:main"
+rehuco-verify-checksums = "rehuco_node.verify_checksums:main"
+rvc = "rehuco_node.verify_checksums:main"
 
 [project.urls]
 Homepage = "https://borco.github.io/rehuco/"

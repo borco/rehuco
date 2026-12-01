@@ -139,8 +139,7 @@ tags** (`@v8`, `@v8.0`) specifically to close the supply-chain risk floating tag
 class of attack as the 2025 `tj-actions` compromise, where a floating tag got repointed to
 malicious code. Pinned to `@v8.2.0` (the immutable per-release tag) in both this workflow and
 `publish-docs.yml`, rather than following `actions/checkout`'s convention of a floating `@v7`.
-`actions/checkout@v7` and `docker/setup-qemu-action@v4` (`canary-rehuco-node.yml`) already resolve
-to `node24` as floating tags, so neither needed a change.
+`actions/checkout@v7` already resolves to `node24` as a floating tag, so it needed no change.
 
 ## 7. Two things that needed no extra work
 
