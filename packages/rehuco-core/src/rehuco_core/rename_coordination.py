@@ -153,9 +153,11 @@ class RenameCoordinator:  # pylint: disable=too-many-instance-attributes
         self.__listeners: list[Callable[[Relocation], None]] = []
         self.__yield_listeners: list[Callable[[], None]] = []
         self.__before_listeners: list[Callable[[Path], None]] = []
+        self.__acknowledging: list[Callable[[Relocation], None]] = []
+        """The rename listeners that carry a move elsewhere and say when it arrived (:meth:`heard`)."""
         self.__landing: list[Relocation] = []
-        """What each step moved, from its tracked locations being rewritten until its listeners have heard: what
-        :meth:`track` carries a path across meanwhile."""
+        """What each step moved, from its tracked locations being rewritten until every listener has heard -- an
+        acknowledging one once it says so: what :meth:`track_announced` carries a path across meanwhile."""
 
     def track(self, path: Path) -> ResourceLocation:
         """Start following ``path`` across renames.
@@ -165,12 +167,32 @@ class RenameCoordinator:  # pylint: disable=too-many-instance-attributes
         ever read. The caller's own reference is what keeps a location alive, which is the same thing as
         saying a location matters exactly as long as the job holding it does.
 
-        **A path read before a move that is still being announced is carried across it** (#635): a move's step
-        runs on its job's thread, so whoever picks a path -- a Save pressed that instant -- may still hold the one
-        the step has just left, and a location starting there would never be rewritten.
+        For a path its caller knows to be where the file is **now** -- one it has just listed, or was handed by a
+        tracked location. A path read off something that only *hears* of renames goes through
+        :meth:`track_announced`.
 
         :param path: the file or directory to follow.
-        :returns: a location starting at ``path``, or where a move still being announced took it.
+        :returns: a location starting at ``path``.
+        """
+        location = ResourceLocation(path)
+        with self.__condition:
+            self.__locations.append(ref(location))
+        return location
+
+    def track_announced(self, path: Path) -> ResourceLocation:
+        """Start following a path read off something that follows the announcements -- an open document -- which may
+        not have heard of the last move yet (#635).
+
+        A move's step runs on its job's thread, and what it moved reaches the window a moment later. A Save pressed
+        in between reads the path the record has just left, and a location starting there would never be rewritten:
+        every move happened before it existed. So the path is first carried across each move whose listeners have not
+        all heard (:meth:`heard`), oldest first, under the lock the moves rewrite the tracked locations under.
+
+        **Not for a path read off the disk**: one listed after a move is already right, and carrying it again would
+        take it somewhere else.
+
+        :param path: the file or directory, as its holder last heard.
+        :returns: a location starting where the path is now.
         """
         with self.__condition:
             for relocation in self.__landing:
@@ -179,7 +201,17 @@ class RenameCoordinator:  # pylint: disable=too-many-instance-attributes
             self.__locations.append(ref(location))
         return location
 
-    def add_rename_listener(self, listener: Callable[[Relocation], None]) -> None:
+    def heard(self, relocation: Relocation) -> None:
+        """Say that what an acknowledging listener carried elsewhere has arrived: whoever reads paths there has now
+        applied this move, so :meth:`track_announced` stops carrying paths across it.
+
+        :param relocation: the move, the very object the listener was called with; one not waited for is ignored.
+        """
+        with self.__condition:
+            # by identity: two steps may have moved the same pairs
+            self.__landing = [landing for landing in self.__landing if landing is not relocation]
+
+    def add_rename_listener(self, listener: Callable[[Relocation], None], *, acknowledges: bool = False) -> None:
         """Be told, after the fact, what a rename moved.
 
         A plain callable rather than a
@@ -191,9 +223,15 @@ class RenameCoordinator:  # pylint: disable=too-many-instance-attributes
         :param listener: called with the rename's relocation once it has landed and every tracked location
             has been rewritten -- an empty one for a rename to the name the resource already had. Called on
             whichever thread asked for the rename, with no lock held.
+        :param acknowledges: whether the listener only carries the move elsewhere -- onto the GUI thread -- and
+            calls :meth:`heard` with the same relocation once it has arrived (#635). Until then a path read there is
+            one the move may have left, which :meth:`track_announced` makes up for. A listener that raises is not
+            waited for.
         """
         with self.__condition:
             self.__listeners.append(listener)
+            if acknowledges:
+                self.__acknowledging.append(listener)
 
     def remove_rename_listener(self, listener: Callable[[Relocation], None]) -> None:
         """Stop being told, for a listener that is going away.
@@ -206,8 +244,9 @@ class RenameCoordinator:  # pylint: disable=too-many-instance-attributes
         :param listener: the callable to drop.
         """
         with self.__condition:
-            if listener in self.__listeners:
-                self.__listeners.remove(listener)
+            for listeners in (self.__listeners, self.__acknowledging):
+                if listener in listeners:
+                    listeners.remove(listener)
 
     def add_yield_listener(self, listener: Callable[[], None]) -> None:
         """Be told, before the rename waits, that it wants readers to let go (#347).
@@ -430,12 +469,7 @@ class RenameCoordinator:  # pylint: disable=too-many-instance-attributes
                 self.__relocate_tracked(relocation)
             finally:
                 self.__release_readers()
-        try:
-            self.__announce(relocation)
-        finally:
-            with self.__condition:
-                # by identity: two steps may have moved the same pairs
-                self.__landing = [landing for landing in self.__landing if landing is not relocation]
+        self.__announce(relocation)
 
     def __tell_before(self, records: Sequence[Path]) -> None:
         """Tell each before-listener of each record about to move, the rename's lock held and the condition not.
@@ -523,7 +557,7 @@ class RenameCoordinator:  # pylint: disable=too-many-instance-attributes
 
         Dead references are dropped in the same pass: a location outlives its job by no time at all, and
         this is the one place already walking the list. The relocation is kept as *landing* under the same lock,
-        so a location made from here on is carried across it (:meth:`track`) until the listeners have heard.
+        so a path whose holder has not heard of it yet is carried across it (:meth:`track_announced`).
 
         :param relocation: what the step that has just run moved.
         """
@@ -548,15 +582,24 @@ class RenameCoordinator:  # pylint: disable=too-many-instance-attributes
         :class:`~rehuco_core.TaskQueue` gives its own: the rename has already happened, and raising out
         of the notification would tell the caller an operation failed that in fact succeeded.
 
+        **The move stops landing here** (:meth:`track_announced`) unless an acknowledging listener took it to carry
+        elsewhere, which then says when it arrived (:meth:`heard`).
+
         :param relocation: the rename's executed plan.
         """
         with self.__condition:
             listeners = tuple(self.__listeners)
+            acknowledging = tuple(self.__acknowledging)
+        carried = False
         for listener in listeners:
             try:
                 listener(relocation)
             except Exception:  # pylint: disable=broad-exception-caught
                 LOG.exception("A rename listener failed; detach it or fix it -- it was skipped.")
+            else:
+                carried = carried or listener in acknowledging
+        if not carried:
+            self.heard(relocation)
 
     @staticmethod
     def __call(listeners: tuple[Callable[[], None], ...], failure: str) -> None:

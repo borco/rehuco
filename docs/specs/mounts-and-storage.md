@@ -440,9 +440,11 @@ The system chooses *how* to perform a move/rename rather than assuming:
   from the bytes already on the target, which is what rsync would have bought and the one thing it would have
   ([[appendices.post-mortem#architecture]]), is #632's.
 - **The source stops being a record inside the rename barrier**, on the job's own thread like every other step (#635),
-  so a share that dies there never freezes the window. A video playing from it lets go first (the player is asked on
-  the GUI thread, a wait no longer than a rename's for its readers), and every holder of its paths — the open document,
-  a queued save, the cache's rows — follows the announced move to the copy. Only the quick part runs there, the
+  so a share that dies there no longer freezes the window by itself: only a rename asked in the window at that moment,
+  or a save it makes inline, waits for the step. A video playing from it lets go first (the player is asked on the GUI
+  thread, a wait no longer than a rename's for its readers), and every holder of its paths — the open document, a
+  queued save, the cache's rows — follows the announced move to the copy; a Save pressed before the document heard of
+  it is carried there too. Only the quick part runs there, the
   record's lock held throughout: the source is listed once and must be exactly as the job last compared it (the same
   files, sizes and dates), then its `.rehu` and `.checksum` go. A save made meanwhile waits at the barrier and writes
   at the copy; one from another machine waits on the lock. The slow parts come around it — before, comparing the files

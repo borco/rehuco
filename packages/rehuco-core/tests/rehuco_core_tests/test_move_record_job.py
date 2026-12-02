@@ -10,7 +10,7 @@ from typing import Any, Final
 from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
-from pytest import LogCaptureFixture, fixture, raises
+from pytest import LogCaptureFixture, fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     ChecksumReport,
@@ -446,20 +446,28 @@ def test_removing_the_original_waits_for_a_save(roots: dict[UUID, Path], host: M
     assert record.exists()
 
 
-def test_removing_the_original_waits_for_another_process_lock(
-    roots: dict[UUID, Path], host: MagicMock, control: MagicMock
+@mark.parametrize(
+    "holder",
+    [
+        param(LockHolder("bob", "elsewhere", 4242, "rehuco-agent", datetime.now(UTC)), id="another-machine"),
+        param(LockHolder.current("ann", datetime.now(UTC).timestamp()), id="this-process"),
+    ],
+)
+def test_removing_the_original_waits_for_a_held_lock(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, holder: LockHolder
 ) -> None:
-    """A record another machine holds the lock of is being written: the move waits rather than removing it, and leaves
-    that lock alone -- refused before the rename barrier, so a video playing from it is not paused for nothing.
+    """A record whose lock is held is being written: the move waits rather than removing it, and leaves that lock
+    alone -- refused before the rename barrier, so a video playing from it is not paused for nothing. This process's
+    own lock is refused there too: the step, which takes the lock, would refuse it a moment later (#635).
 
     **Test steps:**
 
-    * write a fresh lock beside the record naming another machine, and move it through a barrier with a before-listener
+    * write a fresh lock beside the record naming its holder, and move it through a barrier with a before-listener
     * check the move waits at its finish phase, the original whole, the lock as written, and the listener never told
     """
     record = make_record(roots[SOURCE_ROOT])
     lock = lock_path_for(record)
-    held = LockHolder("bob", "elsewhere", 4242, "rehuco-agent", datetime.now(UTC)).text()
+    held = holder.text()
     lock.write_text(held, encoding="utf-8")
     coordinator = RenameCoordinator()
     told: list[Path] = []

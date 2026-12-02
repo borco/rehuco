@@ -666,8 +666,8 @@ class MoveRecordJob(TaskJobBase):
             if self.__host.save_pending(path):
                 raise JobWaiting("A save of this record has not landed yet.", SAVE_PENDING_RETRY)
             try:
-                # asked first as well, so a lock held elsewhere makes the move wait without a video being paused for it
-                RecordFileLock(path).refuse_if_held()
+                # asked first as well, ours included, so a lock makes the move wait without a video being paused for it
+                RecordFileLock(path).refuse_if_held(ours_too=True)
                 self.__coordinator.run(path, detach)
             except RecordLockedError as error:
                 raise JobWaiting(str(error), LOCK_HELD_RETRY) from error

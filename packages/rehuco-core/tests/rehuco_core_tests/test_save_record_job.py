@@ -258,11 +258,11 @@ def test_a_failed_write_on_a_share_gone_offline_waits(mocker: MockerFixture, tmp
 
     **Test steps:**
 
-    * write a record on a share on ``nas``, patched present before the write and offline after it
+    * write a record on a share on ``nas``, patched present both times it is asked before the write, offline after
     * make the save raise an ``OSError``
     * verify the write raises waiting for the offline retry, naming ``nas``, with the failure as its cause
     """
-    mocker.patch(f"{MODULE}.presence_of", side_effect=[Presence.PRESENT, Presence.OFFLINE])
+    mocker.patch(f"{MODULE}.presence_of", side_effect=[Presence.PRESENT, Presence.PRESENT, Presence.OFFLINE])
     mocker.patch(f"{MODULE}.device_of", side_effect=network_device)
     path = existing_record(tmp_path)
     records = mock_records()
@@ -317,6 +317,49 @@ def test_a_gone_folder_fails_and_is_never_recreated(mocker: MockerFixture, tmp_p
     assert job.gone == f"The resource's folder is gone: {folder}"
     assert not folder.exists()
     take.assert_not_called()
+
+
+def test_a_share_that_stops_answering_as_the_write_begins_waits(mocker: MockerFixture, tmp_path: Path) -> None:
+    """A share asked once before the rename barrier is held and once inside it: one that answered the first time and
+    not the second makes the save wait, with nothing written.
+
+    **Test steps:**
+
+    * write a record on a share on ``nas``, patched present the first time it is asked and offline the second
+    * verify the write raises waiting for the offline retry, naming ``nas``, and nothing was saved
+    """
+    mocker.patch(f"{MODULE}.presence_of", side_effect=[Presence.PRESENT, Presence.OFFLINE])
+    mocker.patch(f"{MODULE}.device_of", side_effect=network_device)
+    records = mock_records()
+
+    with raises(JobWaiting) as caught:
+        SaveRecordJob(fake_payload(existing_record(tmp_path)), records=records).write()
+
+    assert caught.value.retry_after == OFFLINE_RETRY_SECONDS
+    assert caught.value.reason == "Waiting for the share: nas"
+    records.save.assert_not_called()
+
+
+def test_a_folder_read_as_gone_on_a_share_that_then_stops_answering_waits(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """A share dropping reads first as *nothing there*: a folder found gone on a share that then does not answer is
+    not known to be gone, so the save waits and names nothing as gone.
+
+    **Test steps:**
+
+    * patch a folder's presence as present, then gone, then offline, and write a first save of a record inside it
+    * verify the write raises waiting for the offline retry, and the job names nothing as gone
+    """
+    mocker.patch(f"{MODULE}.presence_of", side_effect=[Presence.PRESENT, Presence.GONE, Presence.OFFLINE])
+    mocker.patch(f"{MODULE}.device_of", side_effect=network_device)
+    job = SaveRecordJob(fake_payload(tmp_path / "gone" / "info.rehu", base=None, base_payload=None, first_save=True))
+
+    with raises(JobWaiting) as caught:
+        job.write()
+
+    assert caught.value.retry_after == OFFLINE_RETRY_SECONDS
+    assert job.gone is None
 
 
 def test_a_read_records_gone_file_fails_and_is_never_recreated(tmp_path: Path) -> None:
@@ -428,7 +471,7 @@ def test_a_first_save_stamps_created_and_takes_the_enclosing_claims(mocker: Mock
     """
     take = mocker.patch(f"{MODULE}.take_enclosing_claims")
     coordinator = Mock(spec=RenameCoordinator)
-    coordinator.track.side_effect = ResourceLocation
+    coordinator.track_announced.side_effect = ResourceLocation
     coordinator.holding.return_value = nullcontext()
     path = tmp_path / "info.rehu"
     payload = SavePayload(path, USERNAME, tutorial_data(), None, None, first_save=True, excluded_patterns=("*.tmp",))

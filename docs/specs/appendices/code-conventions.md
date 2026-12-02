@@ -159,7 +159,10 @@ docstring of `borco_core.path_presence` — read it there, where the code is.
   (`AbandonableTaskJob`, #339). A rename through the barrier runs on whichever thread asks for it, a move's on its
   job's (#635); a before-rename listener that is a widget hands itself to the GUI thread (`GuiThreadBeforeRename`) and
   waits no longer than a rename waits for readers. The barrier tells those listeners with its own lock held, so a
-  rename asked on the GUI thread meanwhile waits out that bound, and the move waits in the queue.
+  rename asked on the GUI thread meanwhile waits out that bound, and the move waits in the queue; once a step runs, such
+  a rename waits for the step itself. A path read off something that only hears of renames — a document — is tracked
+  by `track_announced`, which carries it across a move the GUI thread has not heard yet (`ResourceEvents.carry_renames`
+  says when it has); a path just listed is tracked by `track`.
 
 ### Qt and PySide behavior
 

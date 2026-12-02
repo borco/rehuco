@@ -232,6 +232,8 @@ class SaveRecordJob(TaskJobBase):
     **It follows renames** (#241): the record is tracked through ``coordinator``, so a save of a record renamed in the
     app writes where it went, and the write holds the rename barrier. Where the record is is read once the barrier is
     held, so a save that waited there while a move's last step took the record elsewhere writes where it went (#635).
+    A Save's path is read off its document, which may not have heard of the last move yet, so it is tracked as one
+    that was only announced (:meth:`~rehuco_core.RenameCoordinator.track_announced`).
 
     **Safely interruptible**: the write is atomic, so a stop leaves the record either as it was or saved.
 
@@ -345,7 +347,7 @@ class SaveRecordJob(TaskJobBase):
                 self.__payload = self.__onto_written(payload)
             location = self.__location
             if self.__coordinator is not None and (location is None or location.path != payload.path):
-                self.__location = self.__coordinator.track(payload.path)
+                self.__location = self.__coordinator.track_announced(payload.path)
             return True
 
     def validate(self) -> str | None:
@@ -453,6 +455,9 @@ class SaveRecordJob(TaskJobBase):
         self.__result = None
         self.__conflict = None
         self.__gone = None
+        # asked before the barrier is held, so a save waiting for its share never keeps a rename out
+        if presence_of(payload.path.parent) is Presence.OFFLINE:
+            raise JobWaiting(self.__offline_reason(payload.path), OFFLINE_RETRY_SECONDS)
         try:
             with self.__holding():
                 # a move's last step may have taken the record elsewhere until this held (#635): where it is, and
@@ -484,6 +489,8 @@ class SaveRecordJob(TaskJobBase):
             raise JobWaiting(str(error), LOCKED_RETRY_SECONDS) from error
         except OSError as error:
             if presence_of(payload.path.parent) is Presence.OFFLINE:
+                # the share went between two askings: nothing is known to be gone
+                self.__gone = None
                 raise JobWaiting(self.__offline_reason(payload.path), OFFLINE_RETRY_SECONDS) from error
             raise
         for key in payload.discarded:
@@ -557,7 +564,7 @@ class SaveRecordJob(TaskJobBase):
         device = device_of(payload.path)
         self.chain = SAVE_FAMILY.chain(device.host or str(device.root))
         if self.__coordinator is not None:
-            self.__location = self.__coordinator.track(payload.path)
+            self.__location = self.__coordinator.track_announced(payload.path)
 
     @staticmethod
     def __offline_reason(path: Path) -> str:

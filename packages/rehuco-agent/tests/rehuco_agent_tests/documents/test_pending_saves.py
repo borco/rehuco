@@ -8,7 +8,6 @@ one, so the owner hears each change as it would in the app: a re-snapshot on the
 from dataclasses import replace
 from itertools import count
 from pathlib import Path
-from threading import Thread
 from typing import Any, Final
 
 from PySide6.QtWidgets import QWidget
@@ -28,7 +27,6 @@ from rehuco_core import (
     RecordConflict,
     RecordVersion,
     RehuDocument,
-    Relocation,
     SaveOutcome,
     SavePayload,
     SaveRecordJob,
@@ -352,35 +350,6 @@ def test_a_save_with_no_row_queues_a_new_job(rig: Rig, parent: QWidget) -> None:
     assert job.payload == payload_of()
     rig.model.begin_save.assert_called_once_with()
     assert rig.owner.key_of(rig.serial_of_save()) == KEY
-
-
-def test_a_save_hears_a_move_still_being_announced_before_it_reads_the_document(rig: Rig, parent: QWidget) -> None:
-    """A move's last step runs on its job's thread, so its announcement may wait behind the Save click: the save
-    delivers it first, and the document it then reads has already followed its record (#635).
-
-    **Test steps:**
-
-    * build the owner; announce a move from a worker thread, without dispatching
-    * save the document, noting when the move is heard and when the document is read
-    * verify the move was heard first
-    """
-    rig.start()
-    order: list[str] = []
-    rig.events.moved.connect(lambda _relocation: order.append("moved"))
-
-    def snapshot() -> SavePayload:
-        """Note that the document was read."""
-        order.append("snapshot")
-        return payload_of()
-
-    rig.model.snapshot.side_effect = snapshot
-    worker = Thread(target=rig.events.announce_moved, args=(Relocation(((SOURCE, SOURCE.with_name("moved.rehu")),)),))
-    worker.start()
-    worker.join()
-
-    rig.owner.save(parent, rig.model)
-
-    assert order == ["moved", "snapshot"]
 
 
 def test_a_save_of_a_queued_row_hands_it_the_newer_data(rig: Rig, parent: QWidget) -> None:

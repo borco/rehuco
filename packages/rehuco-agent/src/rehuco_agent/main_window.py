@@ -452,7 +452,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__catalog: Final = Catalog(self.__rename_coordinator)
         self.__resource_events: Final = ResourceEvents(changes, self)
         self.__resource_events.moved.connect(self.__on_resources_moved)
-        self.__rename_coordinator.add_rename_listener(self.__resource_events.announce_moved)
+        self.__resource_events.carry_renames(self.__rename_coordinator)
         # the open .rehuco and its cache, which the Root Catalog dock's roots and the Browsers dock's browsers both
         # read (#461) -- and every open document, for its path row's root place (#579)
         self.__root_catalog: Final = RootCatalog(
@@ -2087,7 +2087,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         """
         # the coordinator is process-wide and outlives this window (#204), so its listener has to be
         # taken back rather than left pointing at a queue that is about to be shut down
-        self.__rename_coordinator.remove_rename_listener(self.__resource_events.announce_moved)
+        self.__resource_events.stop_carrying_renames()
         self.__resource_events.detach()
         self.__task_queue.pause()
         if not self.__task_queue.wait_until_idle():

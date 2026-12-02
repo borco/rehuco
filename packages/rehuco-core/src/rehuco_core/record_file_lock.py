@@ -367,11 +367,13 @@ class RecordFileLock:
             # then it reads as held, which is what it is meant to do
             LOG.info("The lock on %s is still listed after it was removed", self.__record)
 
-    def refuse_if_held(self) -> None:
+    def refuse_if_held(self, *, ours_too: bool = False) -> None:
         """Refuse an operation that moves the record without writing it -- a rename -- while someone else holds its
         lock. A stale lock is broken rather than obeyed -- but one that lingers after the break, or was retaken
         meanwhile, is held; this process's own is no one else's.
 
+        :param ours_too: refuse this process's own lock as well -- asked ahead of an operation that takes the lock
+            itself (:func:`held_for_removal`), which one of ours would refuse just the same, a moment later.
         :raises RecordLockedError: a fresh lock held by another process, or a stale one that would not go.
         """
         sighting = self.__look()
@@ -381,7 +383,7 @@ class RecordFileLock:
             sighting = self.__look() or sighting
         if sighting is None:
             return
-        if sighting.holder is not None and sighting.holder.is_this_process():
+        if not ours_too and sighting.holder is not None and sighting.holder.is_this_process():
             return
         raise RecordLockedError(self.__record, sighting.holder)
 
