@@ -7,8 +7,8 @@ from typing import Final
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QToolButton, QWidget
 
-from .pending_saves_filter import is_pending_save
 from .task_queue_model import TaskQueueModel
+from .task_rows_filter import is_pending_save
 
 
 class PendingSavesIndicator(QToolButton):

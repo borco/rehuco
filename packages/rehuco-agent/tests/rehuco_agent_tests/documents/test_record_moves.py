@@ -370,22 +370,22 @@ def test_a_failed_move_is_told_on_the_banner(qtbot: QtBot, model: Mock, queue: M
 
 
 @mark.parametrize("clean", [True, False])
-def test_a_finished_move_lands_or_says_what_it_left(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+def test_a_finished_move_says_only_what_it_left(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     qtbot: QtBot, model: Mock, queue: Mock, job_class: MagicMock, queued: RecordMoves, clean: bool
 ) -> None:
-    """A move that finished clean lands, as a rename does; one that left part of the original says so on the banner.
+    """A move that left part of the original says so on the banner; one that finished clean says nothing there, its
+    landing being heard app-wide (#633).
 
     **Test steps:**
 
     * give the job an outcome, clean or not, and finish it as done
-    * check the model heard the landing, or the outcome as a failure
+    * check the model heard the outcome as a failure, or nothing
     """
     job_class.return_value.outcome = JobOutcome("Moved; kept x", clean=clean)
 
     finish(qtbot, queued, queue, JobStatus(SERIAL, "Move", JobState.DONE))
 
     if clean:
-        model.move_landed.assert_called_once_with()
         model.move_failed.assert_not_called()
     else:
         model.move_failed.assert_called_once_with("Moved; kept x")
@@ -411,7 +411,6 @@ def test_a_canceled_move_says_nothing_and_an_unfinished_one_waits(
     finish(qtbot, queued, queue, JobStatus(SERIAL, "Move", JobState.CANCELED))
 
     model.move_failed.assert_not_called()
-    model.move_landed.assert_not_called()
 
 
 def test_a_move_already_in_the_queue_is_taken_up(qtbot: QtBot, model: Mock, queue: Mock) -> None:

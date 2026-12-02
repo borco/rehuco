@@ -18,7 +18,7 @@ from borco_pyside.qtads import (
 )
 from borco_pyside.theming import ActionIconThemeHandler
 from PySide6.QtCore import QItemSelectionModel, QPoint, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QActionGroup, QColor
 from PySide6.QtWidgets import QHeaderView, QMainWindow, QMenu, QMessageBox, QWidget
 from rehuco_core import (
     FINISHED_JOB_STATES,
@@ -38,11 +38,11 @@ from ..fields.colors import DONE_COLOR, ERROR_COLOR, INFO_COLOR, QUEUED_COLOR, W
 from ..glyphs import TAB_CLOSE_GLYPH
 from ..settings.logs_settings import shared_logs_settings
 from .partial_copy_question import GiveUp, PartialCopyQuestion
-from .pending_saves_filter import PendingSavesFilter, is_pending_save
 from .task_info_delegate import TaskInfoDelegate
 from .task_queue_model import INFO_COLUMN, LABEL_COLUMN, STARTS_OVER_HINT, STATE_COLUMN, TaskQueueModel
 from .task_queue_widget_ui import Ui_TaskQueueWidget
 from .task_row_delegate import UNCLEAN_DONE, TaskRowKey, status_key
+from .task_rows_filter import RowPredicate, TaskRowsFilter, is_pending_save, needs_a_look
 from .task_state_delegate import STATE_COLUMN_WIDTH, TaskStateDelegate
 from .task_text_delegate import TaskTextDelegate
 
@@ -95,6 +95,9 @@ TRY_NOW_TOOLTIP: Final = "Try the selected waiting jobs again now, rather than w
 
 PENDING_SAVES_STATE_KEY: Final = "pending_saves"
 """The key the queue sub-dock's saved state keeps the Pending Saves toggle under (#497)."""
+
+NEEDS_A_LOOK_STATE_KEY: Final = "needs_a_look"
+"""The key the queue sub-dock's saved state keeps the Needs a Look toggle under (#633)."""
 
 MAXIMIZED_DOCK_STATE_KEY: Final = "maximized_dock"
 """The key the saved layout keeps the name of its maximized sub-dock under, beside the tree (#576)."""
@@ -162,8 +165,9 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
     **A save is acted on by its owner, not here** (#497): Inspect Save and Discard Save only say which rows were
     asked for (:attr:`inspect_save_requested`, :attr:`discard_saves_requested`), because what a save carries --
     a document's edits -- is the document's to show or drop. The Pending Saves toggle narrows the table to the
-    saves that have not landed (:class:`~.pending_saves_filter.PendingSavesFilter`), and every row this widget
-    reads off the view is mapped through it to the model's own.
+    saves that have not landed, the Needs a Look toggle (#633) to the tasks that failed or finished not clean, one at
+    a time (:class:`~.task_rows_filter.TaskRowsFilter`), and every row this widget reads off the view is mapped
+    through it to the model's own.
 
     :param queue: the queue to show and act on.
     :param parent: optional Qt parent.
@@ -196,7 +200,7 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         self.__panel: Final = QWidget(self)
         self.__ui: Final = Ui_TaskQueueWidget()
         self.__ui.setupUi(self.__panel)
-        self.__filter: Final = PendingSavesFilter(self)
+        self.__filter: Final = TaskRowsFilter(self)
         self.__filter.setSourceModel(self.__model)
         self.__ui.task_view.setModel(self.__filter)
         # what Resume reads as while it is not offering Try Now (#497), as the form wrote it
@@ -287,6 +291,12 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         """
         self.__ui.pending_saves_action.setChecked(True)
 
+    def show_needs_a_look(self) -> None:
+        """Narrow the table to the tasks that failed or finished not clean (#633) -- what the status bar's count asks
+        for. Checking the toggle is what filters, so the toolbar and the table cannot disagree.
+        """
+        self.__ui.needs_a_look_action.setChecked(True)
+
     # region toolbar and context menu
 
     def __setup_toolbar(self) -> None:
@@ -313,6 +323,7 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         toolbar.addAction(self.__log_dock.toggleViewAction())
         # beside it for the same reason: it changes what this shell shows, not the queue (#497)
         toolbar.addAction(ui.pending_saves_action)
+        toolbar.addAction(ui.needs_a_look_action)
 
         for action, icon in (
             (ui.pause_all_action, TASK_PAUSE_ICON),
@@ -346,7 +357,23 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         ui.move_to_bottom_action.triggered.connect(lambda: self.__move_to_end(top=False))
         ui.inspect_save_action.triggered.connect(self.__inspect_selection)
         ui.discard_save_action.triggered.connect(self.__discard_selection)
-        ui.pending_saves_action.toggled.connect(self.__filter.set_enabled)
+        # one narrowing at a time: either toggle checked unchecks the other, and both may be off
+        group = QActionGroup(self)
+        group.setExclusionPolicy(QActionGroup.ExclusionPolicy.ExclusiveOptional)
+        group.addAction(ui.pending_saves_action)
+        group.addAction(ui.needs_a_look_action)
+        ui.pending_saves_action.toggled.connect(self.__narrow)
+        ui.needs_a_look_action.toggled.connect(self.__narrow)
+
+    def __narrow(self) -> None:
+        """Show only the rows of the toggle that is checked, every row while neither is -- read off the toggles, so
+        the order the group unchecks one and checks the other in does not matter."""
+        predicate: RowPredicate | None = None
+        if self.__ui.pending_saves_action.isChecked():
+            predicate = is_pending_save
+        elif self.__ui.needs_a_look_action.isChecked():
+            predicate = needs_a_look
+        self.__filter.set_predicate(predicate)
 
     def __setup_context_menu(self) -> None:
         ui = self.__ui
@@ -385,6 +412,7 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         menu.addAction(ui.clear_all_action)
         menu.addSeparator()
         menu.addAction(ui.pending_saves_action)
+        menu.addAction(ui.needs_a_look_action)
         menu.exec(ui.task_view.viewport().mapToGlobal(position))
 
     # endregion
@@ -514,13 +542,22 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         """What a sub-dock's entry in a saved layout carries.
 
         :param dock: the sub-dock being saved.
-        :returns: the log's filters, the queue's Pending Saves toggle while it is on, or ``None`` for a dock with
-            no state -- the queue's while the toggle is off, which reads back as off like a layout older than it.
+        :returns: the log's filters, the queue's toggles while one is on, or ``None`` for a dock with
+            no state -- the queue's while both toggles are off, which reads back as off like a layout older than them.
         """
         if dock is self.__log_dock:
             return self.__log_widget.save_state()
-        if dock is self.__queue_dock and self.__ui.pending_saves_action.isChecked():
-            return cbor2.dumps({PENDING_SAVES_STATE_KEY: True})
+        if dock is self.__queue_dock:
+            on = {
+                key: True
+                for key, action in (
+                    (PENDING_SAVES_STATE_KEY, self.__ui.pending_saves_action),
+                    (NEEDS_A_LOOK_STATE_KEY, self.__ui.needs_a_look_action),
+                )
+                if action.isChecked()
+            }
+            if on:
+                return cbor2.dumps(on)
         return None
 
     def restore_state(self, state: bytes) -> bool:
@@ -547,8 +584,8 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
     def __restore_dock_state(self, dock: QtAds.CDockWidget, saved: bytes) -> None:
         """Hand a sub-dock the state its saved entry carries.
 
-        A queue entry with no state -- the toggle was off, or the layout is older than it -- is never handed
-        here: the toggle stays off, as it was built.
+        A queue entry with no state -- both toggles were off, or the layout is older than them -- is never handed
+        here: they stay off, as they were built.
 
         :param dock: the sub-dock being restored.
         :param saved: what :meth:`__dock_state` wrote for it.
@@ -562,6 +599,7 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
                 return
             if isinstance(values, dict):
                 self.__ui.pending_saves_action.setChecked(values.get(PENDING_SAVES_STATE_KEY) is True)
+                self.__ui.needs_a_look_action.setChecked(values.get(NEEDS_A_LOOK_STATE_KEY) is True)
 
     def __place_unnamed_dock(self, dock: QtAds.CDockWidget) -> None:
         """Show a sub-dock the saved layout does not name as it is built: the table open, the log hidden. Both

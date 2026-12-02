@@ -314,4 +314,26 @@ def test_the_pending_saves_indicator_opens_the_tasks_dock_on_the_pending_saves(
     show_pending_saves.assert_called_once_with()
 
 
+def test_the_needs_a_look_indicator_opens_the_tasks_dock_on_those_tasks(mocker: MockerFixture, qtbot: QtBot) -> None:
+    """Clicking the status bar's needs-a-look count opens the Tasks dock, showing the tasks that failed or finished
+    not clean (#633).
+
+    **Test steps:**
+
+    * build the window with the Tasks dock closed, and patch the dock widget's ``show_needs_a_look``
+    * click the needs-a-look indicator
+    * verify the Tasks dock is open and was asked to show those tasks
+    """
+    window = MainWindow()
+    qtbot.addWidget(window)
+    dock = task_queue_dock(window)
+    dock.toggleView(False)
+    show_needs_a_look = mocker.patch.object(TaskQueueWidget, "show_needs_a_look")
+
+    private(window, "needs_a_look_indicator").click()
+
+    assert not dock.isClosed()
+    show_needs_a_look.assert_called_once_with()
+
+
 # endregion

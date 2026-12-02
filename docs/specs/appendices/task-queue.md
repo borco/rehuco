@@ -722,6 +722,15 @@ landed, only say which rows were asked for: what a save carries is a document's 
 show or drop, so the window acts on them. The status bar's *N pending saves*, hidden at zero, opens the dock with the
 toggle on.
 
+**A failure is told whether or not its document is open** (#633). The status bar's *N tasks need a look*, beside the
+pending saves and hidden at zero, counts the rows that failed or are *Done, needs a look* (#712), a save left out since
+the pending-saves count already holds a failed one. It is counted off the rows, so it goes when they do (Retry, Clear)
+and returns after a restart with them; it never pops up, and it stands beside a document's banner, which says the same
+where the document is open. A click opens the dock with the **Needs a Look** toggle on, which narrows the table to those
+rows as Pending Saves does to its own; the two toggles are exclusive, and a saved layout keeps either. A record's move
+ending is heard app-wide as well: the record is read again where its job says it now is (`MoveLandings`), however the
+move ended, so a stray record that landed joins the catalog with no document open.
+
 **A move's menu leads with its places** (#712), behind their own separator. Over one move row, **Show Rehu** opens the
 record where it is now — the original until the move detaches it, then the copy — and **Show Move Source in Explorer**
 and **Show Move Destination in Explorer** (*Finder* on macOS, *file manager* elsewhere) reveal where it came from and

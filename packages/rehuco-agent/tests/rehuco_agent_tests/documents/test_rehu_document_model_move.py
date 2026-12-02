@@ -263,22 +263,18 @@ def test_a_move_a_task_runs_is_prepared_as_a_move_is(mocker: MockerFixture) -> N
 
 
 def test_a_move_a_task_ran_reports_its_end() -> None:
-    """A failed move is told on the banner; a landed one as a rename's landing.
+    """A failed move is told on the banner.
 
     **Test steps:**
 
-    * report a failure, then a landing, listening to ``renamed``
-    * verify the banner holds the failure, and ``renamed`` fired once
+    * report a failure
+    * verify the banner holds it
     """
     model = RehuDocumentModel(RehuDocument({"type": "Tutorial"}, RECORD))
-    heard: list[bool] = []
-    model.renamed.connect(lambda: heard.append(True))
 
     model.move_failed("Could not move: the copy did not match.")
-    model.move_landed()
 
     assert model.rename_error == "Could not move: the copy did not match."
-    assert heard == [True]
 
 
 def test_a_rename_to_a_name_starting_with_a_dot_is_refused(mocker: MockerFixture) -> None:

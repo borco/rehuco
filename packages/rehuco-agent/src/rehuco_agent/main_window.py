@@ -97,6 +97,7 @@ from .documents.document_registry import DocumentRegistry
 from .documents.document_sub_docks import LOG_DOCK_MIN_HEIGHT
 from .documents.document_widget import DocumentWidget
 from .documents.documents_dock import DocumentsDock
+from .documents.move_landings import MoveLandings
 from .documents.pending_saves import PendingSaves
 from .documents.rehu_document_menu_entry import RehuDocumentMenuEntry
 from .documents.rehu_document_model import RehuDocumentModel, key_label
@@ -169,6 +170,7 @@ from .settings.ui.videos_extensions_page import VideosExtensionsPage
 from .settings.ui.videos_player_page import VideosPlayerPage
 from .settings.ui.videos_probe_page import VideosProbePage
 from .tasks import (
+    NeedsALookIndicator,
     PendingSavesIndicator,
     TaskQueueStatusIndicator,
     TaskQueueStore,
@@ -495,6 +497,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__task_queue_widget.discard_saves_requested.connect(
             lambda serials: self.__pending_saves.discard(self, serials)
         )
+        # a move that landed is read where the record now is, with no document open (#633)
+        self.__move_landings: Final = MoveLandings(self.__task_queue, self.__resource_events, self)
         self.__documents_dock: Final = DocumentsDock(
             self,
             stylesheet_host=self.__dock_manager,
@@ -1220,10 +1224,36 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             if model.dirty and not save_or_prompt_retry(self, model, self.__pending_saves):
                 return
 
+    def __add_task_queue_indicators(
+        self,
+    ) -> tuple[TaskQueueStatusIndicator, NeedsALookIndicator, PendingSavesIndicator]:
+        """Put the queue's own surfaces in the status bar, for while its dock is closed (#239, #497, #633).
+
+        They follow the model the dock's widget already exposes rather than becoming a second listener on the queue
+        itself: what is running, what failed or finished with something to act on, and the saves not yet landed.
+
+        :returns: the three indicators, left to right.
+        """
+        model = self.__task_queue_widget.model
+        running = TaskQueueStatusIndicator(model)
+        running.clicked.connect(lambda: self.__task_queue_dock.toggleView(True))
+        needs_a_look = NeedsALookIndicator(model)
+        needs_a_look.clicked.connect(self.__show_needs_a_look)
+        pending = PendingSavesIndicator(model)
+        pending.clicked.connect(self.__show_pending_saves)
+        for indicator in (running, needs_a_look, pending):
+            self.statusBar().addPermanentWidget(indicator)
+        return running, needs_a_look, pending
+
     def __show_pending_saves(self) -> None:
         """Open the Tasks dock on the saves that have not landed (the status bar's pending-saves count, #497)."""
         self.__task_queue_dock.toggleView(True)
         self.__task_queue_widget.show_pending_saves()
+
+    def __show_needs_a_look(self) -> None:
+        """Open the Tasks dock on the tasks that failed or finished not clean (the status bar's count, #633)."""
+        self.__task_queue_dock.toggleView(True)
+        self.__task_queue_widget.show_needs_a_look()
 
     def __on_inspect_save(self, serial: int) -> None:
         """Open the document of a save that has not landed and look at it there (the Tasks dock's *Inspect*, #497).
@@ -1610,15 +1640,14 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__ui.view_menu.aboutToShow.connect(self.__log_view_icon_handler.resync_companion_checked_state)
         self.__ui.view_menu.aboutToShow.connect(self.__task_view_icon_handler.resync_companion_checked_state)
 
-        # the queue's own surface while its dock is closed (#239): this window's first
-        # addPermanentWidget call, following the model the dock's widget already exposes rather than
-        # becoming a second listener on the queue itself
-        self.__task_queue_status_indicator = TaskQueueStatusIndicator(self.__task_queue_widget.model)
-        self.__task_queue_status_indicator.clicked.connect(lambda: self.__task_queue_dock.toggleView(True))
-        self.statusBar().addPermanentWidget(self.__task_queue_status_indicator)
-        self.__pending_saves_indicator = PendingSavesIndicator(self.__task_queue_widget.model)
-        self.__pending_saves_indicator.clicked.connect(self.__show_pending_saves)
-        self.statusBar().addPermanentWidget(self.__pending_saves_indicator)
+        # kept by name for the tests that reach them, as the node's indicator below is
+        # pylint: disable=unused-private-member
+        (
+            self.__task_queue_status_indicator,
+            self.__needs_a_look_indicator,
+            self.__pending_saves_indicator,
+        ) = self.__add_task_queue_indicators()
+        # pylint: enable=unused-private-member
         # the local node's word, rightmost (#506): "Local Node: Running", or "Local Node: Stopped" grayed out
         self.__node_status_indicator = NodeStatusIndicator(self.__node_host)
         self.statusBar().addPermanentWidget(self.__node_status_indicator)
@@ -2094,6 +2123,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             LOG.warning("The task queue did not settle before quitting; the unfinished job may be lost.")
         self.__task_queue_store.save()
         self.__pending_saves.detach()
+        self.__move_landings.detach()
         self.__task_queue_widget.detach()
         self.__task_queue.shutdown()
         # the host is this window's, and the process-wide hosting outlives it

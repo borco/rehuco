@@ -325,11 +325,12 @@ def test_clear_done_ends_the_toolbar_s_queue_controls(widget: TaskQueueWidget) -
     toolbar = widget.findChildren(QToolBar, options=Qt.FindChildOption.FindDirectChildrenOnly)[0]
     actions = toolbar.actions()
 
-    assert actions[-1] is ui_of(widget).pending_saves_action  # type: ignore[attr-defined]
-    assert actions[-2] is log_dock_of(widget).toggleViewAction()
-    assert actions[-3].isSeparator()
-    assert actions[-4] is ui_of(widget).clear_done_action  # type: ignore[attr-defined]
-    assert actions[-5].isSeparator()
+    assert actions[-1] is ui_of(widget).needs_a_look_action  # type: ignore[attr-defined]
+    assert actions[-2] is ui_of(widget).pending_saves_action  # type: ignore[attr-defined]
+    assert actions[-3] is log_dock_of(widget).toggleViewAction()
+    assert actions[-4].isSeparator()
+    assert actions[-5] is ui_of(widget).clear_done_action  # type: ignore[attr-defined]
+    assert actions[-6].isSeparator()
 
 
 # endregion
@@ -378,6 +379,7 @@ def test_the_context_menu_offers_the_per_selection_actions_then_the_sweeps(
         ui.clear_all_action,  # type: ignore[attr-defined]
         SEPARATOR,
         ui.pending_saves_action,  # type: ignore[attr-defined]
+        ui.needs_a_look_action,  # type: ignore[attr-defined]
     ]
     menu.exec.assert_called_once()
 
