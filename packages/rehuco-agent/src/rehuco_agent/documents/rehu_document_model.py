@@ -1366,11 +1366,6 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         with LogScope.open(self.path):
             self.__rename_failed(message)
 
-    def move_landed(self) -> None:
-        """Say a move a task ran has landed (#339): the document already followed it, through its holder, and the
-        record is now read at its new key, as after a rename (:attr:`renamed`)."""
-        self.renamed.emit()
-
     def move_conflicts(self, into: Path, new_name: str) -> bool:
         """Whether moving into ``into`` as ``new_name`` would land on something already there -- the advisory check
         :meth:`rename_conflicts` is for a rename (:func:`~rehuco_core.rehu_move_conflict`).

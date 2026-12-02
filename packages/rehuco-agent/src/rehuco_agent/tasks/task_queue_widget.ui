@@ -160,6 +160,17 @@
     <string>Show only the saves that have not landed yet.</string>
    </property>
   </action>
+  <action name="needs_a_look_action">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Needs a Look</string>
+   </property>
+   <property name="toolTip">
+    <string>Show only the tasks that failed or finished with something to look at.</string>
+   </property>
+  </action>
   <action name="inspect_save_action">
    <property name="text">
     <string>Inspect Save</string>

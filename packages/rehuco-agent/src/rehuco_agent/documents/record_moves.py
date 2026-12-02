@@ -8,9 +8,11 @@ record, the original removed only once the copy matched. So is a bucketed place 
 buckets are read off the disk, and the folder it crowds split, on the task's thread.
 
 A task's end is told on the document's banner: a failure, or a move that left part of the original behind, as the
-rename failures are; a clean landing as a rename's, so the record is read again where it now is. Its progress is the
-Tasks dock's. **A move this document did not queue is told the same way** -- one the queue restored after a restart,
-or queued from another view of the record: every unfinished move of the record is taken up when the document opens.
+rename failures are. A landing needs no document: the record is read again where it now is by
+:class:`~rehuco_agent.documents.move_landings.MoveLandings` (#633), and a failure is counted in the status bar
+whether this document is open or not. Its progress is the Tasks dock's. **A move this document did not queue is told
+the same way** -- one the queue restored after a restart, or queued from another view of the record: every unfinished
+move of the record is taken up when the document opens.
 """
 
 import logging
@@ -220,7 +222,7 @@ class RecordMoves(QObject):
 
     def __on_queue_changed(self) -> None:
         """Read back each move of ours that finished, on the GUI thread: a failure or a move that left something
-        behind goes on the banner, a clean landing has the record read where it now is."""
+        behind goes on the banner."""
         statuses = {status.serial: status for status in self.__queue.jobs()}
         for serial, job in list(self.__pending.items()):
             status = statuses.get(serial)
@@ -233,5 +235,3 @@ class RecordMoves(QObject):
                 self.__model.move_failed(f"{status.label} failed: {reason}")
             elif status.state is JobState.DONE and job.outcome is not None and not job.outcome.clean:
                 self.__model.move_failed(job.outcome.summary)
-            elif status.state is JobState.DONE:
-                self.__model.move_landed()

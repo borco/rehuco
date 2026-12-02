@@ -1,4 +1,5 @@
-"""Tests for PendingSavesFilter and is_pending_save: the task queue narrowed to the saves that have not landed (#497).
+"""Tests for TaskRowsFilter, is_pending_save and needs_a_look: the task queue narrowed to the saves that have not
+landed (#497), or to the tasks that need a look (#633).
 
 The filter's source is a plain ``QStandardItemModel`` whose rows answer a `JobStatus` on the status role -- the one
 thing the filter reads off :class:`~rehuco_agent.tasks.task_queue_model.TaskQueueModel`, whose own tests prove it
@@ -10,8 +11,8 @@ from typing import Final
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from pytest import mark
 from pytest_mock import MockerFixture
-from rehuco_agent.tasks.pending_saves_filter import PendingSavesFilter, is_pending_save
 from rehuco_agent.tasks.task_queue_model import TaskQueueModel
+from rehuco_agent.tasks.task_rows_filter import TaskRowsFilter, is_pending_save, needs_a_look
 from rehuco_core import SAVE_RECORD_KIND, JobState, JobStatus
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
@@ -47,7 +48,7 @@ def source_of(*rows: object) -> QStandardItemModel:
     return model
 
 
-def shown_labels(proxy: PendingSavesFilter) -> list[str]:
+def shown_labels(proxy: TaskRowsFilter) -> list[str]:
     """The labels of the rows the filter lets through, top to bottom.
 
     :param proxy: the filter to read.
@@ -56,14 +57,14 @@ def shown_labels(proxy: PendingSavesFilter) -> list[str]:
     return [proxy.data(proxy.index(row, 0), STATUS_ROLE).label for row in range(proxy.rowCount())]
 
 
-def filter_over(source: QStandardItemModel, delete_at_teardown: DeleteAtTeardown) -> PendingSavesFilter:
+def filter_over(source: QStandardItemModel, delete_at_teardown: DeleteAtTeardown) -> TaskRowsFilter:
     """A filter over ``source``, the source parented to it so both go at teardown.
 
     :param source: the model to filter.
     :param delete_at_teardown: deletes the filter after the test.
-    :returns: the filter, not yet enabled.
+    :returns: the filter, with no predicate.
     """
-    proxy = delete_at_teardown(PendingSavesFilter())
+    proxy = delete_at_teardown(TaskRowsFilter())
     source.setParent(proxy)
     proxy.setSourceModel(source)
     return proxy
@@ -111,6 +112,84 @@ def test_a_job_that_is_not_a_save_is_never_pending(kind: str | None) -> None:
 # endregion
 
 
+# region needs_a_look
+
+
+@mark.parametrize("state", [JobState.FAILED, JobState.DONE])
+def test_a_failed_or_unclean_job_needs_a_look(state: JobState) -> None:
+    """A failed job, and a done one that left something to act on (#712), need a look.
+
+    **Test steps:**
+
+    * describe a failed job and a done one that is not clean
+    * verify each needs a look
+    """
+    assert needs_a_look(JobStatus(serial=1, label="job", state=state, kind=OTHER_KIND, clean=False))
+
+
+@mark.parametrize("state", [JobState.QUEUED, JobState.RUNNING, JobState.PAUSED, JobState.WAITING, JobState.CANCELED])
+def test_a_job_that_did_not_fail_needs_no_look(state: JobState) -> None:
+    """An unfinished job, or one canceled on purpose, needs none.
+
+    **Test steps:**
+
+    * describe a job in each other state
+    * verify none needs a look
+    """
+    assert not needs_a_look(JobStatus(serial=1, label="job", state=state, kind=OTHER_KIND))
+
+
+def test_a_clean_done_job_needs_no_look() -> None:
+    """A job that finished well is a success, however it is drawn.
+
+    **Test steps:**
+
+    * describe a done job whose outcome is clean
+    * verify it needs no look
+    """
+    assert not needs_a_look(JobStatus(serial=1, label="job", state=JobState.DONE, kind=OTHER_KIND, clean=True))
+
+
+@mark.parametrize("state", [JobState.FAILED, JobState.DONE])
+def test_a_save_never_needs_a_look(state: JobState) -> None:
+    """A failed save is a pending save, which the status bar counts already.
+
+    **Test steps:**
+
+    * describe a failed save and a done one that is not clean
+    * verify neither needs a look
+    """
+    assert not needs_a_look(JobStatus(serial=1, label="save", state=state, kind=SAVE_RECORD_KIND, clean=False))
+
+
+def test_the_filter_keeps_the_rows_that_need_a_look(delete_at_teardown: DeleteAtTeardown) -> None:
+    """Set to the needs-a-look test, the filter keeps the failed and the unclean rows in the queue's order.
+
+    **Test steps:**
+
+    * build a filter over a failed job, a done clean one, a done unclean one, a running one and a failed save
+    * set it to the needs-a-look test
+    * verify only the failed and the unclean rows are shown
+    """
+    proxy = filter_over(
+        source_of(
+            JobStatus(serial=1, label="failed", state=JobState.FAILED, kind=OTHER_KIND),
+            JobStatus(serial=2, label="done", state=JobState.DONE, kind=OTHER_KIND),
+            JobStatus(serial=3, label="unclean", state=JobState.DONE, kind=OTHER_KIND, clean=False),
+            JobStatus(serial=4, label="running", state=JobState.RUNNING, kind=OTHER_KIND),
+            status("failed save", JobState.FAILED),
+        ),
+        delete_at_teardown,
+    )
+
+    proxy.set_predicate(needs_a_look)
+
+    assert shown_labels(proxy) == ["failed", "unclean"]
+
+
+# endregion
+
+
 # region the filter
 
 
@@ -120,7 +199,7 @@ def test_a_new_filter_is_off_and_passes_every_row(delete_at_teardown: DeleteAtTe
     **Test steps:**
 
     * build a filter over a done save, a waiting one and a job that is not a save
-    * verify it reads as off and lets all three through
+    * verify it has no predicate and lets all three through
     """
     proxy = filter_over(
         source_of(
@@ -129,7 +208,7 @@ def test_a_new_filter_is_off_and_passes_every_row(delete_at_teardown: DeleteAtTe
         delete_at_teardown,
     )
 
-    assert proxy.enabled is False
+    assert proxy.predicate is None
     assert shown_labels(proxy) == ["landed", "waiting", "other"]
 
 
@@ -138,8 +217,8 @@ def test_enabled_it_keeps_only_the_pending_saves_in_their_order(delete_at_teardo
 
     **Test steps:**
 
-    * build a filter over a mix of saves, other jobs and a row that is not a job at all, and enable it
-    * verify it reads as on and lets only the failed and waiting saves through, in order
+    * build a filter over a mix of saves, other jobs and a row that is not a job at all, and set it to pending saves
+    * verify it lets only the failed and waiting saves through, in order
     """
     proxy = filter_over(
         source_of(
@@ -153,9 +232,9 @@ def test_enabled_it_keeps_only_the_pending_saves_in_their_order(delete_at_teardo
         delete_at_teardown,
     )
 
-    proxy.set_enabled(True)
+    proxy.set_predicate(is_pending_save)
 
-    assert proxy.enabled is True
+    assert proxy.predicate is is_pending_save
     assert shown_labels(proxy) == ["failed", "waiting"]
 
 
@@ -164,17 +243,17 @@ def test_disabled_again_every_row_comes_back(delete_at_teardown: DeleteAtTeardow
 
     **Test steps:**
 
-    * enable a filter over a done save and a waiting one, then disable it
-    * verify it reads as off and lets both through
+    * set a filter over a done save and a waiting one to pending saves, then clear it
+    * verify it has no predicate and lets both through
     """
     proxy = filter_over(
         source_of(status("landed", JobState.DONE), status("waiting", JobState.WAITING)), delete_at_teardown
     )
-    proxy.set_enabled(True)
+    proxy.set_predicate(is_pending_save)
 
-    proxy.set_enabled(False)
+    proxy.set_predicate(None)
 
-    assert proxy.enabled is False
+    assert proxy.predicate is None
     assert shown_labels(proxy) == ["landed", "waiting"]
 
 
@@ -186,13 +265,13 @@ def test_asking_for_the_state_it_is_in_does_not_refilter(
     **Test steps:**
 
     * patch a fresh filter's ``invalidate``
-    * disable it while it is already off
+    * clear its predicate while it has none
     * verify it never re-filtered
     """
     proxy = filter_over(source_of(status("waiting", JobState.WAITING)), delete_at_teardown)
     invalidate = mocker.patch.object(proxy, "invalidate")
 
-    proxy.set_enabled(False)
+    proxy.set_predicate(None)
 
     invalidate.assert_not_called()
 
