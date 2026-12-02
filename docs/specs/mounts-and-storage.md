@@ -439,13 +439,18 @@ The system chooses *how* to perform a move/rename rather than assuming:
   copied whole. The `.rehu` is written last, so the target is a record only once complete. Resuming *inside* one file
   from the bytes already on the target, which is what rsync would have bought and the one thing it would have
   ([[appendices.post-mortem#architecture]]), is #632's.
-- **The source stops being a record on the GUI thread, inside the rename barrier**, so a video playing from it lets go
-  first, and every holder of its paths — the open document, a queued save, the cache's rows — follows the announced
-  move to the copy. Only the quick part runs there: the source is listed once and must be exactly as the job's own
-  thread last compared it (the same files, sizes and dates), then its `.rehu` and `.checksum` go. The slow parts stay
-  on the job's thread — before it, comparing the files no checksum covers and copying again what changed; after it, a
-  kept *cleanup* phase removing the rest, so a quit in between still removes it. A source found changed is compared
-  again; a reader that does not let go in time, a save not landed, a lock held elsewhere make the move wait, not fail.
+- **The source stops being a record inside the rename barrier**, on the job's own thread like every other step (#635),
+  so a share that dies there no longer freezes the window by itself: only a rename asked in the window at that moment,
+  or a save it makes inline, waits for the step. A video playing from it lets go first (the player is asked on the GUI
+  thread, a wait no longer than a rename's for its readers), and every holder of its paths — the open document, a
+  queued save, the cache's rows — follows the announced move to the copy; a Save pressed before the document heard of
+  it is carried there too. Only the quick part runs there, the
+  record's lock held throughout: the source is listed once and must be exactly as the job last compared it (the same
+  files, sizes and dates), then its `.rehu` and `.checksum` go. A save made meanwhile waits at the barrier and writes
+  at the copy; one from another machine waits on the lock. The slow parts come around it — before, comparing the files
+  no checksum covers and copying again what changed; after, a kept *cleanup* phase removing the rest, so a quit in
+  between still removes it. A source found changed is compared again; a reader that does not let go in time, a save
+  not landed, a lock held elsewhere make the move wait, not fail.
 - **An end that goes away makes the move wait, not fail** (#634). Whatever a phase fails with — an I/O error, or a
   check that could not read what it checked — each end is asked whether it answers, through its root's folder and
   the 0.3 s connection attempt ([[mounts-and-storage#offline-mounts]]), never a `stat`. One that does not makes the

@@ -6,7 +6,6 @@ rules are mocked, and the two that move are where what is asserted is only the j
 real ones on ``tmp_path``.
 """
 
-from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 from unittest.mock import MagicMock
@@ -34,6 +33,7 @@ from rehuco_core import (
     JobWaiting,
     JoinResult,
     RebalanceBucketsJob,
+    RecordBucketMover,
     RecordLockedError,
     RecordMoveHost,
     RehurootFileError,
@@ -65,7 +65,6 @@ def fixture_host(tmp_path: Path) -> MagicMock:
     """
     host = MagicMock(spec=RecordMoveHost)
     host.root_folder.return_value = tmp_path
-    host.run_step.side_effect = lambda step, checkpoint: step()
     host.location_rules.return_value = ()
     host.blocking_move.return_value = None
     return host
@@ -570,7 +569,7 @@ def test_the_limits_are_those_it_was_given(
 
 
 def test_a_pause_leaves_the_rest_for_the_next_run(
-    job: RebalanceBucketsJob, control: MagicMock, host: MagicMock, found: MagicMock, fab: Path
+    job: RebalanceBucketsJob, control: MagicMock, found: MagicMock, fab: Path, mocker: MockerFixture
 ) -> None:
     """A pause between two moves unwinds with every record in one place, and the next run finishes.
 
@@ -585,14 +584,15 @@ def test_a_pause_leaves_the_rest_for_the_next_run(
     for name in names:
         file_record(fab, name)
     steps = iter(range(1000))
+    move_record = RecordBucketMover.move_record
 
-    def run_step(step: Callable[[], object], _checkpoint: Callable[[], None]) -> None:
-        """Run a step, and ask for the pause after the third."""
-        step()
+    def move_then_pause(mover: RecordBucketMover, record: Path, into: Path) -> None:
+        """Move a record, and ask for the pause after the third."""
+        move_record(mover, record, into)
         if next(steps) == 2:
             job.pause()
 
-    host.run_step.side_effect = run_step
+    mocker.patch.object(RecordBucketMover, "move_record", move_then_pause)
 
     with raises(JobPaused):
         job.run(control)

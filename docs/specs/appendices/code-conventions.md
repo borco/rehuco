@@ -156,8 +156,13 @@ docstring of `borco_core.path_presence` — read it there, where the code is.
 - First users: the task queue's worker ([[appendices.task-queue#teardown]], daemon for the same reason) and
   `borco_core.PresenceScan` (#464).
 - **The queue never calls an idle job it cancels or removes**: one that left something behind has `abandon()`
-  (`AbandonableTaskJob`, #339). A rename through the barrier runs on the GUI thread, since the player's listener is a
-  widget: a job hands it over by `RecordMoveHost.run_step`, holding no lock while it waits.
+  (`AbandonableTaskJob`, #339). A rename through the barrier runs on whichever thread asks for it, a move's on its
+  job's (#635); a before-rename listener that is a widget hands itself to the GUI thread (`GuiThreadBeforeRename`) and
+  waits no longer than a rename waits for readers. The barrier tells those listeners with its own lock held, so a
+  rename asked on the GUI thread meanwhile waits out that bound, and the move waits in the queue; once a step runs, such
+  a rename waits for the step itself. A save's path, read off a document that only hears of renames, is tracked by
+  `track_announced`, which carries it across a move the GUI thread has not heard yet (`ResourceEvents.carry_renames`
+  says when it has); a path just listed is tracked by `track`, as every other job's still is.
 
 ### Qt and PySide behavior
 

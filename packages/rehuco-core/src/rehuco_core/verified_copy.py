@@ -13,9 +13,10 @@ own: :class:`~rehuco_core.MoveRecordJob` runs them in order, and checks between 
 - :meth:`VerifiedCopy.verify_target` -- the copy checked against the record, **always**: the hard rule;
 - :meth:`VerifiedCopy.reconcile` -- every file no checksum covers compared with its copy, byte for byte, and copied
   again where it changed: slow work, done off the GUI thread;
-- :meth:`VerifiedCopy.detach_source` -- inside the rename barrier, and so on the GUI thread: the source checked to be
-  as it was reconciled, by one listing, and its ``.rehu`` and ``.checksum`` removed, so it stops being a record;
-- :func:`remove_leftovers` -- the rest of the source removed, off the GUI thread again, what is read-only or sits in
+- :meth:`VerifiedCopy.detach_source` -- inside the rename barrier, its lock held, on the job's thread too (#635): the
+  source checked to be as it was reconciled, by one listing, and its ``.rehu`` and ``.checksum`` removed, so it stops
+  being a record;
+- :func:`remove_leftovers` -- the rest of the source removed, off the GUI thread, what is read-only or sits in
   a read-only folder of the record's among it too (#711);
 - :meth:`VerifiedCopy.remove_copy` -- what a canceled copy wrote, taken away again.
 

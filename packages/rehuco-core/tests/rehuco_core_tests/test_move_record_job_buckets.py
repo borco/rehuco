@@ -24,6 +24,7 @@ from rehuco_core import (
     MovePhase,
     MoveRecordJob,
     RecordLockedError,
+    RenameCoordinator,
     RenameYieldTimeout,
     move_record_job,
     resolve_buckets,
@@ -326,8 +327,14 @@ def test_a_move_into_a_crowded_layout_folder_splits_it(
     assert not list(layout.glob("*.rehu"))
 
 
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments  # each is what the job asks or is asked
 def test_a_retried_rename_reads_its_buckets_again(
-    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, splitter: MagicMock, split_layout: Path
+    roots: dict[UUID, Path],
+    host: MagicMock,
+    control: MagicMock,
+    splitter: MagicMock,
+    split_layout: Path,
+    mocker: MockerFixture,
 ) -> None:
     """A rename that failed after reading its buckets reads them again: a rebalance may have joined them since, and the
     bucket it read is then no bucket (#681).
@@ -337,14 +344,15 @@ def test_a_retried_rename_reads_its_buckets_again(
     * fail a rename once its buckets are read; join the layout's folder; retry it
     * verify it landed in the layout's own folder, and settled the chain it then had
     """
-    job = bucketed_mover(make_record(roots[SOURCE_ROOT]), host)
-    host.run_step.side_effect = PermissionError("in use")
+    coordinator = RenameCoordinator()
+    job = bucketed_mover(make_record(roots[SOURCE_ROOT]), host, coordinator=coordinator)
+    refused = mocker.patch.object(coordinator, "rename", side_effect=PermissionError("in use"))
     with raises(PermissionError):
         job.run(control)
+    mocker.stop(refused)
     assert job.into == LAYOUT / "i"
     (split_layout / BUCKETS_MARKER).unlink()
     (split_layout / "i").rmdir()
-    host.run_step.side_effect = lambda step, checkpoint: step()
 
     job.reset()
     job.run(control)

@@ -13,8 +13,8 @@ is lost by guessing wrong.
 2. *move* -- the files are copied, resumable per file (:class:`~rehuco_core.VerifiedCopy`);
 3. *target* -- the copy is checked against the record, always: the hard rule;
 4. *finish* -- on the job's own thread, every file no checksum covers is compared with its copy and copied again where
-   it changed; then, inside the rename barrier and on the host's thread, the original is checked to be as it was
-   compared -- one listing -- and stops being a record: its ``.rehu`` and ``.checksum`` go, a video playing from it
+   it changed; then, inside the rename barrier with its lock held, the original is checked to be as it was compared
+   -- one listing -- and stops being a record: its ``.rehu`` and ``.checksum`` go, a video playing from it
    lets go first, and everyone holding its paths follows it to the copy;
 5. *cleanup* -- back on the job's thread, the rest of the original is removed.
 
@@ -57,7 +57,6 @@ does.
 
 import logging
 import threading
-from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, cast
 from uuid import UUID
@@ -80,7 +79,7 @@ from .prefix_buckets import (
     unresolve_buckets,
 )
 from .record_bucket_mover import RecordBucketMover
-from .record_file_lock import RecordFileLock, RecordLockedError
+from .record_file_lock import RecordFileLock, RecordLockedError, held_for_removal
 from .record_move_host import BUCKETS_GUARD, DEFAULT_RECORD_MOVE_HOST, RecordMoveHost
 from .rehu_checksums import verify_checksums
 from .rehu_rename import is_cross_device, remove_empty_parents
@@ -165,7 +164,7 @@ it left, and what of the original its cleanup could not remove, are absolute pat
 class MoveRecordJob(TaskJobBase):
     """One record moved to a place under a root, queued rather than run inline (#339).
 
-    Safely interruptible and resumable: until the *finish* phase's step on the host's thread the original is
+    Safely interruptible and resumable: until the *finish* phase's step inside the rename barrier the original is
     untouched, a stop keeps what was copied, and a cancel removes it again -- running or not.
 
     :param rehu_path: the record's ``.rehu`` file, or ``None`` for a job about to be handed a saved state.
@@ -515,10 +514,9 @@ class MoveRecordJob(TaskJobBase):
         path = self.__path()
         left = self.__left_folder(path)
         root = self.__source_root_folder()
+        self.checkpoint()
         try:
-            self.__host.run_step(
-                lambda: self.__coordinator.rename(path, self.new_name, into=destination), self.checkpoint
-            )
+            self.__coordinator.rename(path, self.new_name, into=destination)
         except RenameYieldTimeout as error:
             raise JobWaiting(str(error), READERS_BUSY_RETRY) from error
         except OSError as error:
@@ -574,7 +572,7 @@ class MoveRecordJob(TaskJobBase):
         :raises JobWaiting: a record to move is locked by a write elsewhere, or a reader did not let go in time.
         """
         root = self.__root_folder()
-        mover = RecordBucketMover(self.__coordinator, self.__host, self.checkpoint)
+        mover = RecordBucketMover(self.__coordinator, self.checkpoint)
         splitter = BucketSplitter(self.__host.split_limit(), mover, self.checkpoint)
         while self.chains:
             chain = self.chains[0]
@@ -631,9 +629,10 @@ class MoveRecordJob(TaskJobBase):
         return self.mode is MoveMode.RENAME and self.phase is MovePhase.TARGET and isinstance(error, VerifiedCopyError)
 
     def __finish(self) -> None:
-        """Bring the copy level with the original, here; then, on the host's thread, make the original stop being a
-        record -- once no save of it is on its way and no one else holds its lock, both asked there, where a save is
-        queued, so none can be queued between the asking and the removing.
+        """Bring the copy level with the original; then make the original stop being a record, here too (#635) --
+        once no save of it is on its way, inside the rename barrier, its lock held across the step's listing and its
+        removal. A save made meanwhile in this process waits at the barrier and writes where the record went; one from
+        another machine waits on the lock.
 
         An original that changed between the two is brought level again, as often as it takes.
 
@@ -654,27 +653,26 @@ class MoveRecordJob(TaskJobBase):
             )
 
             def detach(listing: SourceListing = reconciled, after: MoveCleanup = cleanup) -> Relocation:
-                """Make the original stop being a record; from here on a cancel leaves the copy alone."""
-                relocation = copy.detach_source(listing)
+                """Make the original stop being a record, its lock held throughout; from here on a cancel leaves the
+                copy alone."""
+                with held_for_removal(listing.record):
+                    relocation = copy.detach_source(listing)
                 self.__origin = listing.record
                 self.cleanup = after
                 self.phase = MovePhase.CLEANUP
                 return relocation
 
-            def finish(record: Path = path, step: Callable[[], Relocation] = detach) -> None:
-                """Wait for a save, a lock or a reader; else detach the original behind the rename barrier."""
-                if self.__host.save_pending(record):
-                    raise JobWaiting("A save of this record has not landed yet.", SAVE_PENDING_RETRY)
-                try:
-                    RecordFileLock(record).refuse_if_held()
-                    self.__coordinator.run(record, step)
-                except RecordLockedError as error:
-                    raise JobWaiting(str(error), LOCK_HELD_RETRY) from error
-                except RenameYieldTimeout as error:
-                    raise JobWaiting(str(error), READERS_BUSY_RETRY) from error
-
+            self.checkpoint()
+            if self.__host.save_pending(path):
+                raise JobWaiting("A save of this record has not landed yet.", SAVE_PENDING_RETRY)
             try:
-                self.__host.run_step(finish, self.checkpoint)
+                # asked first as well, ours included, so a lock makes the move wait without a video being paused for it
+                RecordFileLock(path).refuse_if_held(ours_too=True)
+                self.__coordinator.run(path, detach)
+            except RecordLockedError as error:
+                raise JobWaiting(str(error), LOCK_HELD_RETRY) from error
+            except RenameYieldTimeout as error:
+                raise JobWaiting(str(error), READERS_BUSY_RETRY) from error
             except SourceChangedError:
                 LOG.info("%s: the original changed while being moved; comparing it again.", self.label)
                 continue

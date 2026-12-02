@@ -11,10 +11,10 @@ nothing. Everything is named by :class:`~rehuco_core.access.ResourceKey`.
 """
 
 from collections.abc import Sequence
-from typing import Final, assert_never
+from typing import Final, assert_never, cast
 
-from PySide6.QtCore import QObject, Signal
-from rehuco_core import Relocation
+from PySide6.QtCore import QObject, QThread, Signal
+from rehuco_core import Relocation, RenameCoordinator
 from rehuco_core.access import (
     Changed,
     ChangeEvent,
@@ -26,6 +26,8 @@ from rehuco_core.access import (
     RootReachable,
     RootStale,
 )
+
+from .pool_relay import PoolRelay
 
 
 class ResourceEvents(QObject):
@@ -82,6 +84,10 @@ class ResourceEvents(QObject):
         super().__init__(parent)
         self.__changes: Final = changes if changes is not None else ChangeFeed()
         self.__marshaler: Final = ResourceEvents.Marshaler(self)
+        self.__carried: tuple[RenameCoordinator, PoolRelay] | None = None
+        """The rename barrier whose moves are carried here, and what says they arrived (:meth:`carry_renames`)."""
+        self.__carrying = False
+        """Whether its moves are still carried: not once :meth:`stop_carrying_renames` took the listener back."""
         self.__marshaler.moved.connect(self.moved)
         self.__marshaler.changed.connect(self.changed)
         self.__marshaler.folder_changed.connect(self.folder_changed)
@@ -100,12 +106,50 @@ class ResourceEvents(QObject):
         self.__changes.remove_listener(self.__on_change)
 
     def announce_moved(self, relocation: Relocation) -> None:
-        """Publish a rename this machine ran -- the :class:`~rehuco_core.RenameCoordinator` listener the window
-        registers.
+        """Publish a rename this machine ran -- what :meth:`carry_renames` announces each of the coordinator's
+        through.
 
         :param relocation: the rename's executed plan.
         """
         self.__changes.publish(Moved(KeyRelocation.from_local(relocation)))
+
+    def carry_renames(self, coordinator: RenameCoordinator) -> None:
+        """Announce every rename this machine runs through ``coordinator``, and tell it once each has arrived on this
+        thread (GUI thread; #635).
+
+        A move's step runs on its job's thread, so :attr:`moved` reaches the documents a moment after the files moved.
+        Until it has, a path read off a document is one the record may have left; the coordinator makes up for that
+        (:meth:`~rehuco_core.RenameCoordinator.track_announced`) for exactly as long as it is told the move is still
+        on its way -- which ends here, right behind the signal.
+
+        :param coordinator: the rename barrier the app renames through.
+        """
+        self.__carried = (coordinator, PoolRelay.instance())
+        self.__carrying = True
+        coordinator.add_rename_listener(self.__carry, acknowledges=True)
+
+    def stop_carrying_renames(self) -> None:
+        """Take the listener back from the coordinator, which outlives this object; a second call does nothing. A
+        rename whose listeners are being told meanwhile is still announced, and said heard at once."""
+        if self.__carrying and self.__carried is not None:
+            self.__carrying = False
+            coordinator, _relay = self.__carried
+            coordinator.remove_rename_listener(self.__carry)
+
+    def __carry(self, relocation: Relocation) -> None:
+        """Announce a rename, and have the coordinator told once this thread has heard it -- at once when the rename
+        ran here or the carrying has stopped, else by a call queued behind the signal's own. Called on the thread
+        that renamed.
+
+        :param relocation: the rename's executed plan.
+        """
+        self.announce_moved(relocation)
+        # set before the listener was added, and kept: only the coordinator calls this
+        coordinator, relay = cast(tuple[RenameCoordinator, PoolRelay], self.__carried)
+        if not self.__carrying or QThread.currentThread() == self.thread():
+            coordinator.heard(relocation)
+        else:
+            relay.post(self, coordinator.heard, relocation, orphaned=lambda: coordinator.heard(relocation))
 
     def announce_accessed(self, keys: Sequence[ResourceKey]) -> None:
         """Announce records the app is opening, for the cache to verify them (#487).

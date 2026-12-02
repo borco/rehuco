@@ -4,12 +4,13 @@ request. What the queue asks of the job, how it is written down and the host the
 
 import errno
 import logging
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
-from pytest import LogCaptureFixture, fixture, raises
+from pytest import LogCaptureFixture, fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     ChecksumReport,
@@ -23,17 +24,21 @@ from rehuco_core import (
     Leftover,
     LeftoversRemoved,
     LinkInRecordError,
+    LockHolder,
     MoveMode,
     MovePhase,
     MoveRecordJob,
-    RecordLockedError,
+    RecordFileLock,
     RecordMoveHost,
+    Relocation,
     RenameCoordinator,
     RenameYieldTimeout,
     SourceChangedError,
+    SourceListing,
     VerifiedCopy,
     VerifiedCopyError,
     generate_checksums,
+    lock_path_for,
     move_record_job,
 )
 
@@ -85,7 +90,6 @@ def fixture_host(roots: dict[UUID, Path]) -> MagicMock:
     host = MagicMock(spec=RecordMoveHost)
     host.root_folder.side_effect = roots.get
     host.save_pending.return_value = False
-    host.run_step.side_effect = lambda step, checkpoint: step()
     return host
 
 
@@ -141,13 +145,13 @@ def test_a_copy_moves_the_record_and_removes_the_original(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock
 ) -> None:
     """A copy runs its four phases: the original checked, copied, the copy checked, the original removed -- and the
-    record is then where the job's source says, on the host's thread.
+    record is then where the job's source says.
 
     **Test steps:**
 
     * move a folder record with its checksums from one root to the other
-    * check the copy holds its files, the original is gone, the source and outcome name the copy, and the removal ran
-      through the host
+    * check the copy holds its files, the original is gone, the source and outcome name the copy, and the host was
+      asked once whether a save of the original had landed
     """
     record = make_record(roots[SOURCE_ROOT])
     job = mover(record, host)
@@ -161,7 +165,7 @@ def test_a_copy_moves_the_record_and_removes_the_original(
     assert job.source == target / "info.rehu"
     assert job.outcome is not None and job.outcome.clean
     assert job.outcome.summary == f"Moved to {target.parent}"
-    host.run_step.assert_called_once()
+    host.save_pending.assert_called_once_with(record)
 
 
 def test_a_record_with_no_checksums_is_not_moved(roots: dict[UUID, Path], host: MagicMock, control: MagicMock) -> None:
@@ -442,26 +446,102 @@ def test_removing_the_original_waits_for_a_save(roots: dict[UUID, Path], host: M
     assert record.exists()
 
 
-def test_removing_the_original_waits_for_another_process_lock(
-    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
+@mark.parametrize(
+    "holder",
+    [
+        param(LockHolder("bob", "elsewhere", 4242, "rehuco-agent", datetime.now(UTC)), id="another-machine"),
+        param(LockHolder.current("ann", datetime.now(UTC).timestamp()), id="this-process"),
+    ],
+)
+def test_removing_the_original_waits_for_a_held_lock(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, holder: LockHolder
 ) -> None:
-    """A record another process holds the lock of is being written: the move waits rather than removing it.
+    """A record whose lock is held is being written: the move waits rather than removing it, and leaves that lock
+    alone -- refused before the rename barrier, so a video playing from it is not paused for nothing. This process's
+    own lock is refused there too: the step, which takes the lock, would refuse it a moment later (#635).
 
     **Test steps:**
 
-    * make the record's lock read as held, and move it
-    * check the move waits at its finish phase
+    * write a fresh lock beside the record naming its holder, and move it through a barrier with a before-listener
+    * check the move waits at its finish phase, the original whole, the lock as written, and the listener never told
     """
     record = make_record(roots[SOURCE_ROOT])
-    mocker.patch(
-        "rehuco_core.move_record_job.RecordFileLock.refuse_if_held", side_effect=RecordLockedError(record, None)
-    )
-    job = mover(record, host)
+    lock = lock_path_for(record)
+    held = holder.text()
+    lock.write_text(held, encoding="utf-8")
+    coordinator = RenameCoordinator()
+    told: list[Path] = []
+    coordinator.add_before_rename_listener(told.append)
+    job = mover(record, host, coordinator=coordinator)
 
     with raises(JobWaiting, match="locked"):
         job.run(control)
 
     assert job.phase is MovePhase.FINISH
+    assert record.is_file()
+    assert lock.read_text(encoding="utf-8") == held
+    assert not told
+
+
+def test_an_original_in_a_folder_that_takes_no_lock_is_still_removed(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
+) -> None:
+    """A folder this process may not create a lock in -- a read-only one on POSIX (#711) -- takes none, and the move
+    finishes all the same: no save can land there either (#635).
+
+    **Test steps:**
+
+    * refuse every lock file under the source root the way such a folder does, and move a record
+    * check the move finished, the copy there and the original gone
+    """
+    record = make_record(roots[SOURCE_ROOT])
+    create = getattr(RecordFileLock, "_RecordFileLock__create")  # noqa: B009  # name-mangled: what the folder refuses
+
+    def refused_at_the_source(lock: RecordFileLock, text: str) -> None:
+        """Refuse a lock file in the source root; create any other."""
+        if lock.path.is_relative_to(roots[SOURCE_ROOT]):
+            raise PermissionError("read-only folder")
+        create(lock, text)
+
+    mocker.patch.object(RecordFileLock, "_RecordFileLock__create", autospec=True, side_effect=refused_at_the_source)
+    job = mover(record, host)
+
+    job.run(control)
+
+    assert job.phase is MovePhase.DONE
+    assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
+    assert not record.parent.exists()
+
+
+def test_the_original_is_removed_with_its_lock_held(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
+) -> None:
+    """The original's lock is held across the step's listing and its removal, so another machine's save cannot come
+    between the two (#635), and is gone once the original is.
+
+    **Test steps:**
+
+    * move a record, noting whether its lock is there when the original is detached, and when the move is announced
+    * check it was there for the one and gone for the other, before the cleanup removed the folder
+    """
+    record = make_record(roots[SOURCE_ROOT])
+    detach = VerifiedCopy.detach_source
+    locked: list[bool] = []
+
+    def detach_noting_the_lock(copy: VerifiedCopy, listing: SourceListing) -> Relocation:
+        """Note whether the lock is held, then detach."""
+        locked.append(lock_path_for(record).is_file())
+        return detach(copy, listing)
+
+    mocker.patch.object(VerifiedCopy, "detach_source", detach_noting_the_lock)
+    coordinator = RenameCoordinator()
+    coordinator.add_rename_listener(lambda _relocation: locked.append(lock_path_for(record).is_file()))
+    job = mover(record, host, coordinator=coordinator)
+
+    job.run(control)
+
+    assert locked == [True, False]
+    assert job.phase is MovePhase.DONE
 
 
 def test_what_the_original_kept_is_said_in_the_outcome(
@@ -760,7 +840,7 @@ def test_a_left_folder_whose_excluded_file_the_deleter_refuses_stays(
 def test_a_verified_rename_checks_before_and_after(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
 ) -> None:
-    """A rename with its setting on verifies the record, renames it on the host's thread, and verifies it again.
+    """A rename with its setting on verifies the record, renames it through the rename barrier, and verifies it again.
 
     **Test steps:**
 

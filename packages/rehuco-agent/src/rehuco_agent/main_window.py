@@ -90,13 +90,13 @@ from .dialogs.conversion_backups_dialog import ConversionBackupsDialog
 from .dialogs.import_legacy_catalog_wizard import ImportLegacyCatalogWizard
 from .dialogs.library_wizard_dialog import LibraryWizardDialog
 from .dock_maximize import attach_maximize_handler
+from .documents.app_move_host import AppMoveHost
 from .documents.confirm_and_save_dirty import confirm_and_save_dirty
 from .documents.document_command_router import DocumentCommandRouter
 from .documents.document_registry import DocumentRegistry
 from .documents.document_sub_docks import LOG_DOCK_MIN_HEIGHT
 from .documents.document_widget import DocumentWidget
 from .documents.documents_dock import DocumentsDock
-from .documents.main_thread_move_host import MainThreadMoveHost
 from .documents.pending_saves import PendingSaves
 from .documents.rehu_document_menu_entry import RehuDocumentMenuEntry
 from .documents.rehu_document_model import RehuDocumentModel, key_label
@@ -427,10 +427,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # Recycle Bin setting exactly as one enqueued from the dialog does -- a job the registry rebuilt
         # has no window to be handed a deleter through, and coming back to a plain unlink is no restore
         DEFAULT_DELETER_PROVIDER.install(configured_deleter)
-        # a record's move finds its roots, its saves and the GUI thread for its renames through this process-wide host
-        # (#339), installed before the queue is restored for the same reason: a move rebuilt from the saved queue has no
-        # window to be handed one
-        self.__move_host: Final = MainThreadMoveHost(parent=self)
+        # a record's move finds its roots and its saves through this process-wide host (#339), installed before the
+        # queue is restored for the same reason: a move rebuilt from the saved queue has no window to be handed one
+        self.__move_host: Final = AppMoveHost(parent=self)
         self.__move_host.follow_queue(self.__task_queue)
         DEFAULT_RECORD_MOVE_HOST.install(self.__move_host)
         self.__restore_task_queue()
@@ -453,7 +452,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__catalog: Final = Catalog(self.__rename_coordinator)
         self.__resource_events: Final = ResourceEvents(changes, self)
         self.__resource_events.moved.connect(self.__on_resources_moved)
-        self.__rename_coordinator.add_rename_listener(self.__resource_events.announce_moved)
+        self.__resource_events.carry_renames(self.__rename_coordinator)
         # the open .rehuco and its cache, which the Root Catalog dock's roots and the Browsers dock's browsers both
         # read (#461) -- and every open document, for its path row's root place (#579)
         self.__root_catalog: Final = RootCatalog(
@@ -491,7 +490,6 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             self.__rename_coordinator,
             self,
         )
-        self.__move_host.follow_pending_saves(self.__pending_saves.pending_payload)
         self.__task_queue_widget.inspect_save_requested.connect(self.__on_inspect_save)
         self.__task_queue_widget.open_record_requested.connect(self.open_path)
         self.__task_queue_widget.discard_saves_requested.connect(
@@ -2089,7 +2087,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         """
         # the coordinator is process-wide and outlives this window (#204), so its listener has to be
         # taken back rather than left pointing at a queue that is about to be shut down
-        self.__rename_coordinator.remove_rename_listener(self.__resource_events.announce_moved)
+        self.__resource_events.stop_carrying_renames()
         self.__resource_events.detach()
         self.__task_queue.pause()
         if not self.__task_queue.wait_until_idle():

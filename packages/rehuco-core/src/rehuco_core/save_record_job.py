@@ -230,7 +230,10 @@ class SaveRecordJob(TaskJobBase):
     first write left (:func:`rebase_payload`).
 
     **It follows renames** (#241): the record is tracked through ``coordinator``, so a save of a record renamed in the
-    app writes where it went, and the write holds the rename barrier.
+    app writes where it went, and the write holds the rename barrier. Where the record is is read once the barrier is
+    held, so a save that waited there while a move's last step took the record elsewhere writes where it went (#635).
+    A Save's path is read off its document, which may not have heard of the last move yet, so it is tracked as one
+    that was only announced (:meth:`~rehuco_core.RenameCoordinator.track_announced`).
 
     **Safely interruptible**: the write is atomic, so a stop leaves the record either as it was or saved.
 
@@ -344,7 +347,7 @@ class SaveRecordJob(TaskJobBase):
                 self.__payload = self.__onto_written(payload)
             location = self.__location
             if self.__coordinator is not None and (location is None or location.path != payload.path):
-                self.__location = self.__coordinator.track(payload.path)
+                self.__location = self.__coordinator.track_announced(payload.path)
             return True
 
     def validate(self) -> str | None:
@@ -452,16 +455,24 @@ class SaveRecordJob(TaskJobBase):
         self.__result = None
         self.__conflict = None
         self.__gone = None
-        self.__check_reachable(payload)
-        document = RehuDocument(
-            copy.deepcopy(payload.payload),
-            payload.path,
-            username=payload.username,
-            # an existing record's version keeps `created` from being stamped as though this were its first write
-            on_disk_format_version=None if payload.first_save else self.__format_version(payload.payload),
-        )
+        # asked before the barrier is held, so a save waiting for its share never keeps a rename out
+        if presence_of(payload.path.parent) is Presence.OFFLINE:
+            raise JobWaiting(self.__offline_reason(payload.path), OFFLINE_RETRY_SECONDS)
         try:
             with self.__holding():
+                # a move's last step may have taken the record elsewhere until this held (#635): where it is, and
+                # whether it is there, are both asked only now
+                with self.__lock:
+                    payload = self.__following(payload)
+                self.__check_reachable(payload)
+                document = RehuDocument(
+                    copy.deepcopy(payload.payload),
+                    payload.path,
+                    username=payload.username,
+                    # an existing record's version keeps `created` from being stamped as though this were its first
+                    # write
+                    on_disk_format_version=None if payload.first_save else self.__format_version(payload.payload),
+                )
                 saved = self.__records.save(
                     ResourceKey(payload.path),
                     document,
@@ -478,6 +489,8 @@ class SaveRecordJob(TaskJobBase):
             raise JobWaiting(str(error), LOCKED_RETRY_SECONDS) from error
         except OSError as error:
             if presence_of(payload.path.parent) is Presence.OFFLINE:
+                # the share went between two askings: nothing is known to be gone
+                self.__gone = None
                 raise JobWaiting(self.__offline_reason(payload.path), OFFLINE_RETRY_SECONDS) from error
             raise
         for key in payload.discarded:
@@ -523,11 +536,13 @@ class SaveRecordJob(TaskJobBase):
             raise FileNotFoundError(self.__gone)
 
     def capture_state(self) -> dict[str, Any]:
-        """Hand over what this job needs to be itself again in a later run.
+        """Hand over what this job needs to be itself again in a later run -- its record named where it is now, so
+        a save that waited across a move is not restored at the place the record left (#635).
 
         :returns: the payload, as JSON primitives.
         """
-        payload = self.payload
+        with self.__lock:
+            payload = None if self.__payload is None else self.__following(self.__payload)
         return {STATE_PAYLOAD_KEY: None if payload is None else payload.to_json()}
 
     def restore_state(self, state: dict[str, Any]) -> None:
@@ -551,7 +566,7 @@ class SaveRecordJob(TaskJobBase):
         device = device_of(payload.path)
         self.chain = SAVE_FAMILY.chain(device.host or str(device.root))
         if self.__coordinator is not None:
-            self.__location = self.__coordinator.track(payload.path)
+            self.__location = self.__coordinator.track_announced(payload.path)
 
     @staticmethod
     def __offline_reason(path: Path) -> str:

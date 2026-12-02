@@ -23,6 +23,7 @@ from rehuco_core import (
 from ..fields.widgets.overlay_surface import OverlayMode
 from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.videos_settings import shared_videos_settings
+from .gui_thread_listener import GuiThreadBeforeRename
 from .latest_runner import LatestRunner
 from .player_bar import PlayerBar, bind_player_actions
 from .player_engine import Engine, PlayerEngine
@@ -164,6 +165,8 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
         self.__position_ms = 0
         """Where the video selected is: where it was left, until it plays, and where it plays from."""
         self.__listening = False
+        # what the rename barrier is handed: this player's listener, run here whichever thread renames (#635)
+        self.__before_rename: Final = GuiThreadBeforeRename(self, self.__on_before_rename)
         self.__scrub_origin: Session | None = None
         """The session a drag of the handle began in, or ``None`` while no drag has moved it."""
 
@@ -593,14 +596,14 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
         """Ask to be told of a rename of this resource, for as long as its file is held."""
         coordinator = self.__model.rename_coordinator
         if coordinator is not None and not self.__listening:
-            coordinator.add_before_rename_listener(self.__on_before_rename)
+            coordinator.add_before_rename_listener(self.__before_rename)
             self.__listening = True
 
     def __stop_listening(self) -> None:
         """Stop asking to be told of renames, now the file is not held."""
         coordinator = self.__model.rename_coordinator
         if coordinator is not None and self.__listening:
-            coordinator.remove_before_rename_listener(self.__on_before_rename)
+            coordinator.remove_before_rename_listener(self.__before_rename)
         self.__listening = False
 
     def __on_before_rename(self, record_path: Path) -> None:
@@ -608,7 +611,8 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
         being held for a frame.
 
         The OS refuses to rename a folder with a video open in it; this is how the rename gets past a video playing.
-        Only this resource's own rename: another's has nothing to do with this player.
+        Only this resource's own rename: another's has nothing to do with this player. Always on the GUI thread: a
+        move's step, renaming on its job's thread, hands it over (:class:`GuiThreadBeforeRename`, #635).
 
         :param record_path: the ``.rehu`` file of the resource about to be renamed.
         """
