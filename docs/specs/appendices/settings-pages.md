@@ -89,46 +89,49 @@ and Tasks docks get.
 
 **Today the tree is a flat list, in alphabetical order, with four groups** (#277, #294, #298, #322, #637, #692):
 "Checksums" (`ChecksumsPage`, #242), "Descriptions" (`DescriptionsPage`), "Files" (`FilesPage`, #226, #291, #298),
-"Identity" (`IdentityPage`, #99), "Images" (a group, below), "Logs" (`LogsPage`, #200),
-"Roots" (a group, below), "Session" (`SessionPage`, #65), "Shortcuts" (`ShortcutsPage`, #344),
-"System Integration", "Tasks" (`TasksPage`, #202), "Tools" (`ToolsPage`, #521) and "Videos" (a group, below).
-"Images" nests three children: "Display" (`ImagesDisplayPage`), "Content Extensions" (`ImagesFilesPage`) and
-"Sidecar Names" (`ScreenshotPatternsPage`, #53, #287). "Locations" nests a page per resource type
-(`LocationTemplatesPage`, #322) and "Root Layout Templates" (`RootLayoutTemplatesPage`, #637), in alphabetical order.
-"Roots" nests "New Root Presets" (`NewRootPresetsPage`, #637) and "Root Catalog" (`RootCatalogPage`, #457); the saved
-path of the last page shown for the second is `Roots/Root Catalog`. "Videos" nests "Duration Probe"
-(`VideosProbePage`, #225), "Extensions" (`VideosExtensionsPage`) and "Player" (`VideosPlayerPage`), split from the one
-page it was by #692 along its frames; they share the one `VideosSettings`, each staging and saving only its own fields, and a last-shown
-page saved as plain `Videos` opens the group.
+"Identity" (`IdentityPage`, #99), "Images" (a group, below), "Logs" (`LogsPage`, #200), "Roots" (a group, below),
+"Session" (`SessionPage`, #65), "Shortcuts" (`ShortcutsPage`, #344), "System Integration", "Tasks" (`TasksPage`, #202),
+"Tools" (`ToolsPage`, #521) and "Videos" (a group, below). "Images" nests three children: "Display"
+(`ImagesDisplayPage`), "Content Extensions" (`ImagesFilesPage`) and "Sidecar Names"
+(`ScreenshotPatternsPage`, #53, #287). "Locations" nests a page per resource type (`LocationTemplatesPage`, #322) and
+"Root Layout Templates" (`RootLayoutTemplatesPage`, #637), in alphabetical order. "Roots" nests "Catalog Caches"
+(`CatalogCachesPage`, #731), "New Root Presets" (`NewRootPresetsPage`, #637) and "Root Catalog"
+(`RootCatalogPage`, #457); the saved path of the last page shown for the last is `Roots/Root Catalog`. "Videos" nests
+"Duration Probe" (`VideosProbePage`, #225), "Extensions" (`VideosExtensionsPage`) and "Player" (`VideosPlayerPage`),
+split from the one page it was by #692 along its frames; they share the one `VideosSettings`, each staging and saving
+only its own fields, and a last-shown page saved as plain `Videos` opens the group.
 
 Four settings the 0.4.0 video and root work adds to existing pages: **Videos › Player** gains a *Playback* block (#318):
 *Qt (bundled FFmpeg)*, the default and the player SHIFT+double-click always opens, *Qt with external FFmpeg libraries*
 (Windows only, #580) and *VLC (your own, in the app)* (#319, applied to the next video selected -- unless another VLC's
 library was already loaded this run, which python-vlc binds once, and the same *next start* note shows -- where the
-FFmpeg libraries always wait for a restart since Qt binds them at import), the last two gated on the Tools page's tool the way
-*FFmpeg (external)* is,
-saved as `player` and read by the Files sub-dock at each double-click, so a change of player reaches open documents.
-The libraries are loaded at start, so choosing them (or leaving them) says *Takes effect at the next start*, and a
-start that could not load a chosen build says why beside the choice. **Videos › Player** also gains a *Maximized player* frame —
-the document, the main window or full screen, the lightbox's three surfaces with the same SHIFT, CTRL and CTRL+SHIFT
-overrides, chosen separately for the player and saved as `maximize_mode` (#574, [[plugins#player-maximized]]); the next
-maximize uses a change, an open one is not moved. A *Subtitles (VLC)* frame (#618) holds *Show subtitles when a
-video starts* (`subtitles_on`), the choice between *show all languages* and *show only selected languages*
-(`subtitles_show_all`), and a reorderable list of languages (`subtitle_languages`), each spelled as libvlc spells it,
-with *Unknown* for the tracks that name none; a name libvlc does not know is dropped on save and an empty list is
-`English` ([[plugins#in-app-player]]). The *Notes* frame #573 added, with its *Adding a note pauses the
-video and opens the notes for editing* box (`add_note_edits`), is gone (owner, #574): the player's `B` only adds its
-bookmark, docked or maximized ([[plugins#video-notes-dock]]), and a stored value is ignored.
-**Roots › New Root Presets** (#578, moved here by #637; it was a frame of Root Catalog)
-is the *New root presets* frame — a list of named entries, each a per-type layout map (one row per template, a type or
-`*` repeating) and a fallback map, edited below the list for the entry selected with the same two tables the Roots view's edit mode
-uses, seeded with *Keep folder names* (`{"*": ["*"]}`) and never saved empty (an emptied list is the seed again). The Add
-Roots dialog offers them in its combo and can add to them from the dialog, which saves at once, so the page is
-rebased as it is by the menu's preview toggle ([[mounts-and-storage#rehuroot]]). Stored in the `.ini` as an
-array under `root_catalog/default_layouts`, each entry's maps as JSON text (a type's templates a list, a plain string
-read as one, #638). **Roots › Root Catalog** keeps the
-*Roots view* frame, the *Automatically preview the current rehu* checkbox. The per-type Locations pages keep their
-single-name templates: those are in-place renames, a root's layout is where a record lives.
+FFmpeg libraries always wait for a restart since Qt binds them at import), the last two gated on the Tools page's tool
+the way *FFmpeg (external)* is, saved as `player` and read by the Files sub-dock at each double-click, so a change of
+player reaches open documents. The libraries are loaded at start, so choosing them (or leaving them) says *Takes effect
+at the next start*, and a start that could not load a chosen build says why beside the choice. **Videos › Player** also
+gains a *Maximized player* frame — the document, the main window or full screen, the lightbox's three surfaces with the
+same SHIFT, CTRL and CTRL+SHIFT overrides, chosen separately for the player and saved as `maximize_mode` (#574,
+[[plugins#player-maximized]]); the next maximize uses a change, an open one is not moved. A *Subtitles (VLC)* frame
+(#618) holds *Show subtitles when a video starts* (`subtitles_on`), the choice between *show all languages* and *show
+only selected languages* (`subtitles_show_all`), and a reorderable list of languages (`subtitle_languages`), each
+spelled as libvlc spells it, with *Unknown* for the tracks that name none; a name libvlc does not know is dropped on
+save and an empty list is `English` ([[plugins#in-app-player]]). The *Notes* frame #573 added, with its *Adding a note
+pauses the video and opens the notes for editing* box (`add_note_edits`), is gone (owner, #574): the player's `B` only
+adds its bookmark, docked or maximized ([[plugins#video-notes-dock]]), and a stored value is ignored. **Roots › New Root
+Presets** (#578, moved here by #637; it was a frame of Root Catalog) is the *New root presets* frame — a list of named
+entries, each a per-type layout map (one row per template, a type or `*` repeating) and a fallback map, edited below the
+list for the entry selected with the same two tables the Roots view's edit mode uses, seeded with *Keep folder names*
+(`{"*": ["*"]}`) and never saved empty (an emptied list is the seed again). The Add Roots dialog offers them in its
+combo and can add to them from the dialog, which saves at once, so the page is rebased as it is by the menu's preview
+toggle ([[mounts-and-storage#rehuroot]]). Stored in the `.ini` as an array under `root_catalog/default_layouts`, each
+entry's maps as JSON text (a type's templates a list, a plain string read as one, #638). **Roots › Root Catalog** keeps
+the *Roots view* frame, the *Automatically preview the current rehu* checkbox. **Roots › Catalog Caches** (#731) holds
+no setting and has nothing to apply: its *Catalog caches* frame is the cache folder as a link, a table of every
+`.rehudb` in it -- the catalog, size, last use, the `.rehuco` it was last opened from and what became of that file --
+and a *Manage Caches…* button, the one `Tools ▸ Manage Caches…` opens, where the caches are ticked and removed. The
+table is read on a daemon thread each time the page is shown, since a catalog on a share that is off must not hold up
+the window ([[data-model#local-file-trio]]). The per-type Locations pages keep their single-name templates: those are
+in-place renames, a root's layout is where a record lives.
 
 **Locations › Root Layout Templates** (#637) is the library of path templates the root editor's *Path template* cell
 offers: one list for every type, a row being the Locations grammar plus `/` between folder levels, shaped like the
@@ -839,10 +842,11 @@ A type with no entry has no default: layouts are never inherited across types.
 
 [[[appendices.settings-pages#catalog-state]]]
 
-The per-catalog, per-machine file the Browsers dock keeps ([[plugins#browsers]]): each browser's name, filter,
-header state and saved search, and where the browsers' sub-docks sit. [[plugins#session-restore]] (#576) adds each
-browser's `selection`, its rows' keys; `maximized_dock`, the browser's sub-dock filling the dock; and `roots_current`,
-the Root Catalog's current row as its `root` and the `path` of names down from it — re-selected once the rows and
-listings load, and written back unchanged until they have. The Browsers dock and the Root Catalog each write their own
-half of the file. `rehuco_path` (#730) is the `.rehuco` the id was last opened from, which tells a copy of the file
-from a move ([[data-model#local-file-trio]]).
+The per-catalog, per-machine file the Browsers dock keeps ([[plugins#browsers]]): each browser's name, filter, header
+state and saved search, and where the browsers' sub-docks sit. [[plugins#session-restore]] (#576) adds each browser's
+`selection`, its rows' keys; `maximized_dock`, the browser's sub-dock filling the dock; and `roots_current`, the Root
+Catalog's current row as its `root` and the `path` of names down from it — re-selected once the rows and listings load,
+and written back unchanged until they have. The Browsers dock and the Root Catalog each write their own half of the
+file. `rehuco_path` (#730) is the `.rehuco` the id was last opened from, which tells a copy of the file from a move
+([[data-model#local-file-trio]]). `Tools ▸ Manage Caches…` (#731) removes the file with its catalog's cache when the
+owner ticks its *View state* box, and only then: it holds the browsers and the layout, which a scan does not bring back.

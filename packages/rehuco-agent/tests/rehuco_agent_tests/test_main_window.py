@@ -697,7 +697,7 @@ def test_the_category_tree_is_one_flat_alphabetical_list(qtbot: QtBot) -> None:
       top-level rows, and the whole top-level list is sorted case-insensitively
     * verify "Images" nests exactly Display, Content Extensions and Sidecar Names, in that order
     * verify "Locations" nests one page per installed plugin main key and Root Layout Templates, alphabetically by title
-    * verify "Roots" nests New Root Presets and Root Catalog
+    * verify "Roots" nests Catalog Caches, New Root Presets and Root Catalog
     * verify "Videos" nests Duration Probe, Extensions and Player, in that order
     """
     window = MainWindow()
@@ -707,7 +707,7 @@ def test_the_category_tree_is_one_flat_alphabetical_list(qtbot: QtBot) -> None:
     model = settings_dialog._SettingsDialog__model  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     items = [model.item(row) for row in range(model.rowCount())]
     titles = [item.text() for item in items]
-    grouped_row_counts = {"Images": 3, "Locations": len(DEFAULT_PLUGIN_REGISTRY.main_keys) + 1, "Roots": 2, "Videos": 3}
+    grouped_row_counts = {"Images": 3, "Locations": len(DEFAULT_PLUGIN_REGISTRY.main_keys) + 1, "Roots": 3, "Videos": 3}
     assert [item.rowCount() for item in items] == [grouped_row_counts.get(title, 0) for title in titles]
     assert set(titles) >= {
         "Checksums",
@@ -738,6 +738,7 @@ def test_the_category_tree_is_one_flat_alphabetical_list(qtbot: QtBot) -> None:
 
     roots_item = items[titles.index("Roots")]
     assert [roots_item.child(row).text() for row in range(roots_item.rowCount())] == [
+        "Catalog Caches",
         "New Root Presets",
         "Root Catalog",
     ]
@@ -8059,13 +8060,14 @@ def test_view_no_longer_lists_documents_and_tools_holds_the_library_scan_and_the
     qtbot: QtBot,
 ) -> None:
     """``View`` ends on its last dock toggle, however many documents are open, and ``Tools`` holds the library scan
-    (#685), the balance of buckets (#681), the sweep, the legacy import and the conversion backups (#402).
+    (#685), the balance of buckets (#681), the sweep, the legacy import, the conversion backups (#402) and the catalog
+    caches' manager (#731).
 
     **Test steps:**
 
     * construct a real ``MainWindow`` and show ``View``
     * verify its last entry is the image previews toggle
-    * verify ``Tools``'s five actions in order
+    * verify ``Tools``'s six actions in order
     """
     window = MainWindow()
     qtbot.addWidget(window)
@@ -8080,6 +8082,7 @@ def test_view_no_longer_lists_documents_and_tools_holds_the_library_scan_and_the
         ui.sweep_checksums_action,
         ui.import_legacy_catalog_action,
         ui.conversion_backups_action,
+        ui.manage_caches_action,
     ]
 
 

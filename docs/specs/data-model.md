@@ -844,6 +844,15 @@ another machine's change; if that fails the file is not opened), copies the orig
 id, and starts an empty cache, so its roots are scanned once. No opens it as before, and asks again at the next open.
 A remembered path that is gone, or holds another id now, is a move or a rename and is followed without a question.
 
+**A cache outlives the `.rehuco` it was built for** (#731): the file deleted, or given another id, leaves its `.rehudb`
+in the cache folder with nothing to say so. `Roots › Catalog Caches` lists every cache with its size, its last use and
+the file it was last opened from, and marks it **orphan** when that file is gone, holds another id now, or was never
+remembered; a file on a drive or share that does not answer is *can't check*, never an orphan. `Tools ▸ Manage Caches…`
+removes the ones the owner ticks -- the `.rehudb` and its `-wal` and `-shm`, by the app's removal policy (the Recycle
+Bin while its setting is on and the drive has one, permanently otherwise), and the catalog's view state when ticked too
+-- orphans or caches in use alike, since a scan builds a cache again. **The open catalog's cache is never removed**, and
+nothing is removed unasked.
+
 **Retention has a store of its own, beside `.rehudb` and never inside it** (#405). The retained metadata of a cached
 root is the only copy there is while a removable medium is absent, so it cannot share a file that a rebuild deletes.
 Its container and layout are left to its first implementation; what is fixed is that it is durable, lives in the app's

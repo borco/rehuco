@@ -9,6 +9,7 @@ from pytest import FixtureRequest, fixture
 from pytest_mock import MockerFixture
 
 SETTINGS_PAGE_CLASSES: Final = (
+    "CatalogCachesPage",
     "ChecksumsPage",
     "DescriptionsPage",
     "FilesPage",
@@ -48,8 +49,17 @@ class StubSettingsPage(QWidget):
     tools_requested = Signal()
     """What `VideosProbePage` and `VideosPlayerPage` have, which `MainWindow` connects."""
 
+    manage_requested = Signal()
+    """What `CatalogCachesPage` has, which `MainWindow` connects."""
+
     def __init__(self, *_args: object) -> None:
         super().__init__()
+
+    def refresh(self) -> None:
+        """What `CatalogCachesPage` reads its caches again by, which `MainWindow` connects."""
+
+    def on_catalog_changed(self) -> None:
+        """What `CatalogCachesPage` is told when the open catalog changes, which `MainWindow` calls."""
 
     def is_dirty(self) -> bool:
         """Never dirty: there is nothing on it."""

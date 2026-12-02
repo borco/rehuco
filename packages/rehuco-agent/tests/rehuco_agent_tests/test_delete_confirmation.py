@@ -308,4 +308,32 @@ def test_ask_permanent_delete_is_put_whatever_the_gate_would_say(
     assert shared_deletion_settings().delete_images_without_asking is True
 
 
+def test_a_delete_no_box_covers_is_asked_with_no_box_and_remembers_nothing(
+    parent: QWidget, mocker: MockerFixture, store: FakeSettings
+) -> None:
+    """The catalog caches have no *without asking* box (#731): the question carries none, and an answer writes no
+    setting.
+
+    **Test steps:**
+
+    * ask with no kind, answering Yes, and record the box ``exec`` was called on
+    * verify the answer is Yes, the box carried no checkbox, and nothing was written to the store
+    * ask again, answering No, and verify the answer is No
+    """
+    boxes: list[QMessageBox] = []
+    answers = iter((QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No))
+
+    def exec_(box: QMessageBox) -> int:
+        boxes.append(box)
+        return int(next(answers))
+
+    mocker.patch.object(QMessageBox, "exec", exec_)
+
+    assert ask_permanent_delete(parent, None, TITLE, TEXT) is True
+    assert boxes[0].checkBox() is None
+    assert boxes[0].defaultButton() is boxes[0].button(QMessageBox.StandardButton.No)
+    assert persisted(store) == DeletionSettings()
+    assert ask_permanent_delete(parent, None, TITLE, TEXT) is False
+
+
 # endregion

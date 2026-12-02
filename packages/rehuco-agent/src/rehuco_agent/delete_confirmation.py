@@ -47,8 +47,9 @@ def confirm_delete(parent: QWidget | None, kind: DeletionKind, title: str, text:
     return ask_permanent_delete(parent, kind, title, text)
 
 
-def ask_permanent_delete(parent: QWidget | None, kind: DeletionKind, title: str, text: str) -> bool:
-    """Put the permanent-delete question, with ``kind``'s *without asking* box on it (#313).
+def ask_permanent_delete(parent: QWidget | None, kind: DeletionKind | None, title: str, text: str) -> bool:
+    """Put the permanent-delete question, with ``kind``'s *without asking* box on it (#313), or with none for a delete
+    no box covers (``kind`` ``None``, the catalog caches, #731).
 
     Always shown -- the gating is :func:`confirm_delete`'s and `AskingDeleter`'s, each of which knows
     why the delete is permanent. A constructed box rather than the static ``warning()``, because only a
@@ -58,7 +59,7 @@ def ask_permanent_delete(parent: QWidget | None, kind: DeletionKind, title: str,
     is asked next time: a No with "don't ask" would mean *never delete*, which the flag cannot express.
 
     :param parent: the widget the question is shown over.
-    :param kind: what kind of file is being deleted -- which box the question carries.
+    :param kind: what kind of file is being deleted -- which box the question carries; ``None`` for no box.
     :param title: the dialog's title.
     :param text: the dialog's body.
     :returns: whether the answer was Yes.
@@ -71,6 +72,8 @@ def ask_permanent_delete(parent: QWidget | None, kind: DeletionKind, title: str,
         parent,
     )
     box.setDefaultButton(QMessageBox.StandardButton.No)
+    if kind is None:
+        return QMessageBox.StandardButton(box.exec()) == QMessageBox.StandardButton.Yes
     check_box = QCheckBox(WITHOUT_ASKING_BOXES[kind].label)
     box.setCheckBox(check_box)
     answered_yes = QMessageBox.StandardButton(box.exec()) == QMessageBox.StandardButton.Yes
