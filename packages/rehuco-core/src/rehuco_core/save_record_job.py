@@ -536,11 +536,13 @@ class SaveRecordJob(TaskJobBase):
             raise FileNotFoundError(self.__gone)
 
     def capture_state(self) -> dict[str, Any]:
-        """Hand over what this job needs to be itself again in a later run.
+        """Hand over what this job needs to be itself again in a later run -- its record named where it is now, so
+        a save that waited across a move is not restored at the place the record left (#635).
 
         :returns: the payload, as JSON primitives.
         """
-        payload = self.payload
+        with self.__lock:
+            payload = None if self.__payload is None else self.__following(self.__payload)
         return {STATE_PAYLOAD_KEY: None if payload is None else payload.to_json()}
 
     def restore_state(self, state: dict[str, Any]) -> None:

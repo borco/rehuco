@@ -433,6 +433,29 @@ def test_a_save_made_before_its_document_heard_of_a_move_writes_where_the_record
     assert not path.parent.exists()
 
 
+def test_a_save_waiting_across_a_rename_is_persisted_where_its_record_went(tmp_path: Path) -> None:
+    """A save that has not run yet when its record is renamed is written to the saved queue naming the record where
+    it now is: restored after a quit, it would otherwise look for the record where it no longer is (#635).
+
+    **Test steps:**
+
+    * write a record in its own folder, and build a save of an edit to it over a real coordinator
+    * rename the folder through the coordinator, and capture the job's state
+    * restore it into a bare job; verify its payload and source name the renamed record
+    """
+    path = resource(tmp_path)
+    coordinator = RenameCoordinator()
+    job = SaveRecordJob(snapshot(path, description="edited"), coordinator=coordinator)
+
+    renamed = coordinator.rename(path, "carving")
+    restored = SaveRecordJob(coordinator=coordinator)
+    restored.restore_state(job.capture_state())
+
+    payload = restored.payload
+    assert payload is not None
+    assert (payload.path, restored.source) == (renamed, renamed)
+
+
 def test_a_job_handed_its_first_save_tracks_it_and_follows_a_later_path(tmp_path: Path) -> None:
     """A job built empty starts following its record when handed one, keeps following it across a rename and a Save
     made there, and follows a Save that names another path.

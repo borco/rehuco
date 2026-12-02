@@ -13,7 +13,7 @@ from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from typing import Any, Final
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -121,6 +121,7 @@ from rehuco_core import (
     PluginSpec,
     RehucoFile,
     RehuDocument,
+    Relocation,
     SweepChecksumsJob,
     TaskJobBase,
     TaskQueue,
@@ -5709,6 +5710,33 @@ def test_a_rename_makes_the_queue_re_read_its_job_sources(mocker: MockerFixture,
     coordinator.rename(Path("C:/tutorials/old_folder/info.rehu"), "new_name")
 
     assert resync.call_count == 1
+
+
+def test_a_rename_run_on_a_worker_is_landing_until_the_window_has_heard_it(qtbot: QtBot) -> None:
+    """A move's step runs on its job's thread: the window carries its renames, so until one has arrived a path read
+    off a document is carried across it, and no longer once it has (#635).
+
+    **Test steps:**
+
+    * construct a real ``MainWindow``, and run a step through its coordinator on a worker thread that moves a folder
+    * verify, before dispatching, that a path under the folder as it was is tracked where the folder went
+    * dispatch until the move is announced; verify the same path is then tracked as given
+    """
+    window = MainWindow()
+    qtbot.addWidget(window)
+    coordinator = window._MainWindow__rename_coordinator  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    events = window._MainWindow__resource_events  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    old = Path("C:/tutorials/old_folder/info.rehu")
+    new = Path("C:/tutorials/new_name/info.rehu")
+    worker = Thread(target=coordinator.run, args=(old, lambda: Relocation(((old.parent, new.parent),))))
+
+    with qtbot.waitSignal(events.moved, timeout=5000):
+        worker.start()
+        worker.join()
+        assert coordinator.track_announced(old).path == new
+    qtbot.wait(1)
+
+    assert coordinator.track_announced(old).path == old
 
 
 def test_a_closed_window_hears_no_more_renames(mocker: MockerFixture, qtbot: QtBot) -> None:

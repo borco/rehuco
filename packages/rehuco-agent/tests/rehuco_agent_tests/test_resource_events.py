@@ -22,6 +22,7 @@ from rehuco_core.access import (
     RootReachable,
     RootStale,
 )
+from shiboken6 import delete
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
@@ -176,7 +177,14 @@ def test_a_rename_run_on_a_worker_is_still_landing_until_it_is_heard_here(
     coordinator = RenameCoordinator()
     events.carry_renames(coordinator)
     heard: list[tuple[object, QThread]] = []
-    events.moved.connect(lambda relocation: heard.append((relocation, QThread.currentThread())))
+    landing_as_heard: list[Path] = []
+
+    def on_moved(relocation: object) -> None:
+        """Note the move, and where the old path is tracked while the documents are still hearing of it."""
+        heard.append((relocation, QThread.currentThread()))
+        landing_as_heard.append(coordinator.track_announced(FOLDER / "info.rehu").path)
+
+    events.moved.connect(on_moved)
     worker = Thread(target=coordinator.run, args=(FOLDER / "info.rehu", lambda: RELOCATION))
     worker.start()
     worker.join()
@@ -188,7 +196,33 @@ def test_a_rename_run_on_a_worker_is_still_landing_until_it_is_heard_here(
     qtbot.wait(1)
 
     assert heard == [(MOVED_KEYS, events.thread())]
+    # the coordinator is told only after the signal: a slot later in line may not have followed yet
+    assert landing_as_heard == [FOLDER.with_name("kit") / "info.rehu"]
     assert coordinator.track_announced(FOLDER / "info.rehu").path == FOLDER / "info.rehu"
+
+
+def test_a_rename_carried_to_events_that_are_gone_is_not_left_landing(qtbot: QtBot) -> None:
+    """Events deleted while a worker's rename is on its way to them hear nothing, and the coordinator, which outlives
+    them, is told all the same.
+
+    **Test steps:**
+
+    * carry a coordinator's renames; run a step on a worker thread that moves the folder, without dispatching
+    * delete the events, then dispatch
+    * verify a path under the folder as it was is tracked as given
+    """
+    events = ResourceEvents()
+    coordinator = RenameCoordinator()
+    events.carry_renames(coordinator)
+    worker = Thread(target=coordinator.run, args=(FOLDER / "info.rehu", lambda: RELOCATION))
+    worker.start()
+    worker.join()
+    assert coordinator.track_announced(FOLDER / "info.rehu").path == FOLDER.with_name("kit") / "info.rehu"
+
+    delete(events)
+    qtbot.waitUntil(
+        lambda: coordinator.track_announced(FOLDER / "info.rehu").path == FOLDER / "info.rehu", timeout=TIMEOUT
+    )
 
 
 def test_a_rename_run_on_the_gui_thread_is_heard_at_once(qtbot: QtBot, delete_at_teardown: DeleteAtTeardown) -> None:

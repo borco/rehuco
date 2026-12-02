@@ -233,24 +233,28 @@ def test_a_lock_held_elsewhere_waits(mocker: MockerFixture, tmp_path: Path) -> N
 
 
 def test_a_share_that_does_not_answer_waits_without_a_write(mocker: MockerFixture) -> None:
-    """A share found offline before the write makes the save wait, naming the host, and nothing is attempted.
+    """A share found offline before the write makes the save wait, naming the host, and nothing is attempted -- the
+    rename barrier is never held for it, so a save waiting for its share keeps no rename out.
 
     **Test steps:**
 
     * patch the share offline on host ``nas``
     * verify the write raises waiting for the offline retry, naming ``nas``
-    * verify the records were never asked to save
+    * verify the records were never asked to save, and the barrier was never held
     """
     mocker.patch(f"{MODULE}.presence_of", return_value=Presence.OFFLINE)
     mocker.patch(f"{MODULE}.device_of", side_effect=network_device)
     records = mock_records()
+    coordinator = Mock(spec=RenameCoordinator)
+    coordinator.track_announced.side_effect = ResourceLocation
 
     with raises(JobWaiting) as caught:
-        SaveRecordJob(fake_payload(), records=records).write()
+        SaveRecordJob(fake_payload(), records=records, coordinator=coordinator).write()
 
     assert caught.value.retry_after == OFFLINE_RETRY_SECONDS
     assert caught.value.reason == "Waiting for the share: nas"
     records.save.assert_not_called()
+    coordinator.holding.assert_not_called()
 
 
 def test_a_failed_write_on_a_share_gone_offline_waits(mocker: MockerFixture, tmp_path: Path) -> None:
