@@ -8,11 +8,13 @@ is a real :class:`~rehuco_core.RenameCoordinator`'s; the rename barrier itself i
 """
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
+from threading import Event, Thread
 from typing import Any, Final
 from unittest.mock import MagicMock, Mock
 
-from borco_core import Presence
+from borco_core import Presence, presence_of
 from pytest import raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
@@ -21,6 +23,7 @@ from rehuco_core import (
     RecordLockedError,
     Records,
     RecordVersion,
+    Relocation,
     RenameCoordinator,
     ResourceKey,
     ResourceLocation,
@@ -32,6 +35,7 @@ from rehuco_core import (
 )
 
 from rehuco_core_tests.access.test_records import UNKNOWN, USERNAME, on_disk, tutorial_data, write_record
+from rehuco_core_tests.concurrency import BRIEF, SETTLE
 from rehuco_core_tests.test_save_record_job import MODULE, VERSION, fake_payload, snapshot
 
 DISK_FULL: Final = "disk full"
@@ -314,6 +318,87 @@ def test_a_save_follows_an_in_app_rename_of_its_record(tmp_path: Path) -> None:
     assert payload.path == renamed
     assert on_disk(renamed)["core"]["description"] == "edited"
     assert not path.parent.exists()
+
+
+def test_a_save_waiting_at_the_barrier_writes_where_the_step_took_its_record(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """A save started while a move's last step holds the barrier waits for it, then writes where the step took the
+    record -- read once it holds the barrier, not before (#635).
+
+    **Test steps:**
+
+    * write a record in its own folder, and build a save of an edit to it over a real coordinator
+    * run a step through the barrier that starts the save on another thread, then moves the folder and says so
+    * verify the save wrote the edit into the moved folder, and the old folder was not made again
+    """
+    path = resource(tmp_path)
+    moved = tmp_path / "carving"
+    coordinator = RenameCoordinator()
+    job = SaveRecordJob(snapshot(path, description="edited"), coordinator=coordinator)
+    holding = coordinator.holding
+    asked = Event()
+
+    def holding_noted() -> AbstractContextManager[None]:
+        """Note that the save asked to hold, then hold."""
+        asked.set()
+        return holding()
+
+    mocker.patch.object(coordinator, "holding", side_effect=holding_noted)
+    saver = Thread(target=job.write, daemon=True)
+
+    def step() -> Relocation:
+        """Start the save, and move the folder once it has asked to hold."""
+        saver.start()
+        assert asked.wait(SETTLE)
+        path.parent.rename(moved)
+        return Relocation(((path.parent, moved),))
+
+    coordinator.run(path, step)
+    saver.join(SETTLE)
+
+    assert not saver.is_alive()
+    assert on_disk(moved / "info.rehu")["core"]["description"] == "edited"
+    assert not path.parent.exists()
+
+
+def test_a_move_asked_while_a_save_checks_its_record_waits_for_the_write(tmp_path: Path, mocker: MockerFixture) -> None:
+    """A save asks whether its record is there only once it holds the barrier (#635): a move's last step asked while
+    it checks waits for the write, rather than taking the record away between the check and the write.
+
+    **Test steps:**
+
+    * write a record in its own folder, and build a save of an edit to it over a real coordinator
+    * as the save first asks whether the share answers, start a step on another thread that moves the folder
+    * write; then wait for the step
+    * verify the save landed, and the moved folder holds the edit
+    """
+    path = resource(tmp_path)
+    moved = tmp_path / "carving"
+    coordinator = RenameCoordinator()
+    job = SaveRecordJob(snapshot(path, description="edited"), coordinator=coordinator)
+    mover: list[Thread] = []
+
+    def step() -> Relocation:
+        """Move the folder."""
+        path.parent.rename(moved)
+        return Relocation(((path.parent, moved),))
+
+    def presence_moving_once(folder: Path) -> Presence:
+        """Start the move the first time the save asks; give it the time to land if it can."""
+        if not mover:
+            mover.append(Thread(target=lambda: coordinator.run(path, step), daemon=True))
+            mover[0].start()
+            mover[0].join(BRIEF)
+        return presence_of(folder)
+
+    mocker.patch(f"{MODULE}.presence_of", side_effect=presence_moving_once)
+
+    job.write()
+    mover[0].join(SETTLE)
+
+    assert job.result is not None
+    assert on_disk(moved / "info.rehu")["core"]["description"] == "edited"
 
 
 def test_a_job_handed_its_first_save_tracks_it_and_follows_a_later_path(tmp_path: Path) -> None:

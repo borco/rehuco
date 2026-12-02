@@ -1,12 +1,13 @@
-"""What the app lends a record's move (#339): where this machine finds a root, whether a save of the record is still
-on its way, and the thread a rename runs on -- and what it lends a rebalance of a root's buckets besides (#681).
+"""What the app lends a record's move (#339): where this machine finds a root and whether a save of the record is still
+on its way -- and what it lends a rebalance of a root's buckets besides (#681). Every step of a move runs on its job's
+own thread (#635); a host answers from there.
 
-The app installs its host at startup (:data:`DEFAULT_RECORD_MOVE_HOST`); without one a step runs where the job does.
-Split from :mod:`~rehuco_core.move_record_job`, whose jobs ask it.
+The app installs its host at startup (:data:`DEFAULT_RECORD_MOVE_HOST`). Split from :mod:`~rehuco_core.move_record_job`,
+whose jobs ask it.
 """
 
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, Protocol
 from uuid import UUID
@@ -17,11 +18,12 @@ from .replacement_rule import ReplacementRule
 BUCKETS_GUARD: Final = threading.Lock()
 """Held by a move while it reads its buckets and says which it read, and by a rebalance while it asks for such a move
 and takes one step (#681): neither can come between the other's two halves, so no record lands in a bucket a join is
-removing. Never taken on the host's thread, which a step waits for with it held."""
+removing. Never taken on the GUI thread, which a step held under it may wait on for a video player to let go
+(:meth:`~rehuco_core.RenameCoordinator.add_before_rename_listener`)."""
 
 
 class RecordMoveHost(Protocol):
-    """What the app lends a move: this machine's roots, its saves, and the thread a rename runs on."""
+    """What the app lends a move: this machine's roots and its saves, asked from the move's own thread."""
 
     def root_folder(self, root_id: UUID) -> Path | None:
         """Where this machine finds a root.
@@ -31,19 +33,15 @@ class RecordMoveHost(Protocol):
         """
 
     def save_pending(self, rehu_path: Path) -> bool:  # pyright: ignore[reportReturnType]
-        """Whether a save of a record has not landed yet -- a move removing the original waits for it. Asked inside a
-        step :meth:`run_step` runs, on the host's thread.
+        """Whether a save of a record has not landed yet -- a move removing the original waits for it. Asked from the
+        move's own thread, just before its last step.
+
+        A save queued after the asking is no harm: a save writes inside the rename barrier, so one made while the step
+        runs waits for it and then writes where the record went; one that wrote before the step is seen by the step's
+        own listing of the original.
 
         :param rehu_path: the record's ``.rehu`` file.
-        :returns: whether one is queued or running.
-        """
-
-    def run_step(self, step: Callable[[], object], checkpoint: Callable[[], None]) -> None:
-        """Run ``step`` where a rename runs, and return once it has.
-
-        :param step: what to run; what it raises leaves through here.
-        :param checkpoint: called while waiting for ``step`` to start; what it raises abandons ``step``, which then
-            never runs.
+        :returns: whether one has not landed -- queued, running, waiting, paused or failed.
         """
 
     def split_limit(self) -> int:  # pyright: ignore[reportReturnType]
@@ -102,18 +100,6 @@ class RecordMoveHosting:
         :returns: whether one is queued or running.
         """
         return self.__host is not None and self.__host.save_pending(rehu_path)
-
-    def run_step(self, step: Callable[[], object], checkpoint: Callable[[], None]) -> None:
-        """See :meth:`RecordMoveHost.run_step`; with no host installed, ``step`` runs here.
-
-        :param step: what to run.
-        :param checkpoint: called first.
-        """
-        if self.__host is None:
-            checkpoint()
-            step()
-            return
-        self.__host.run_step(step, checkpoint)
 
     def split_limit(self) -> int:
         """See :meth:`RecordMoveHost.split_limit`; with no host installed, the default.

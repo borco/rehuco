@@ -278,7 +278,7 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
 
         control.report(self.__moved)
         root = self.__root_folder()
-        mover = GuardedMover(RecordBucketMover(self.__coordinator, self.__host, self.checkpoint), self.__step, moved)
+        mover = GuardedMover(RecordBucketMover(self.__coordinator, self.checkpoint), self.__step, moved)
         try:
             self.__left = ()
             self.__join_ungoverned(root, mover)

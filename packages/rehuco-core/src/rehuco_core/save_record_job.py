@@ -230,7 +230,8 @@ class SaveRecordJob(TaskJobBase):
     first write left (:func:`rebase_payload`).
 
     **It follows renames** (#241): the record is tracked through ``coordinator``, so a save of a record renamed in the
-    app writes where it went, and the write holds the rename barrier.
+    app writes where it went, and the write holds the rename barrier. Where the record is is read once the barrier is
+    held, so a save that waited there while a move's last step took the record elsewhere writes where it went (#635).
 
     **Safely interruptible**: the write is atomic, so a stop leaves the record either as it was or saved.
 
@@ -452,16 +453,21 @@ class SaveRecordJob(TaskJobBase):
         self.__result = None
         self.__conflict = None
         self.__gone = None
-        self.__check_reachable(payload)
-        document = RehuDocument(
-            copy.deepcopy(payload.payload),
-            payload.path,
-            username=payload.username,
-            # an existing record's version keeps `created` from being stamped as though this were its first write
-            on_disk_format_version=None if payload.first_save else self.__format_version(payload.payload),
-        )
         try:
             with self.__holding():
+                # a move's last step may have taken the record elsewhere until this held (#635): where it is, and
+                # whether it is there, are both asked only now
+                with self.__lock:
+                    payload = self.__following(payload)
+                self.__check_reachable(payload)
+                document = RehuDocument(
+                    copy.deepcopy(payload.payload),
+                    payload.path,
+                    username=payload.username,
+                    # an existing record's version keeps `created` from being stamped as though this were its first
+                    # write
+                    on_disk_format_version=None if payload.first_save else self.__format_version(payload.payload),
+                )
                 saved = self.__records.save(
                     ResourceKey(payload.path),
                     document,

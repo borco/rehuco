@@ -21,7 +21,6 @@ from rehuco_core import (
     BucketListing,
     BucketSplitter,
     RecordBucketMover,
-    RecordMoveHosting,
     RenameCoordinator,
     bucket_key,
     bucket_of,
@@ -99,7 +98,7 @@ def fixture_splitter() -> BucketSplitter:
 
     :returns: the splitter.
     """
-    return BucketSplitter(LIMIT, RecordBucketMover(RenameCoordinator(), RecordMoveHosting(), lambda: None))
+    return BucketSplitter(LIMIT, RecordBucketMover(RenameCoordinator(), lambda: None))
 
 
 # region The rules of a name
@@ -889,7 +888,7 @@ def test_a_stop_between_moves_leaves_every_record_whole(tmp_path: Path) -> None:
         if next(calls) == 2:
             raise InterruptedError
 
-    mover = RecordBucketMover(RenameCoordinator(), RecordMoveHosting(), lambda: None)
+    mover = RecordBucketMover(RenameCoordinator(), lambda: None)
     with raises(InterruptedError):
         BucketSplitter(LIMIT, mover, checkpoint).settle(tmp_path, ())
 

@@ -785,6 +785,112 @@ def test_a_failing_step_releases_the_readers_and_announces_nothing(coordinator: 
     assert not heard
 
 
+def test_a_rename_waits_for_a_before_listener_and_goes_on_once_its_wait_ran_out(coordinator: RenameCoordinator) -> None:
+    """A before-listener is told with the rename's own lock held, so nothing takes the files back before the step; a
+    rename asked meanwhile waits for it, and goes on once the listener's bounded wait has run out -- the first step
+    never running (#635).
+
+    **Test steps:**
+
+    * add a before-listener that, for one record, waits until released and then raises the barrier's timeout
+    * run a step for that record on one thread; once it waits, run a step for another record on a second thread
+    * check the second has not run while the first waits; release the first
+    * check the first raised the timeout without running its step, and the second then ran
+    """
+    other = DIRECTORY / "other" / "info.rehu"
+    waiting = Event()
+    release = Event()
+    first_ran = Event()
+    second_ran = Event()
+    raised: list[BaseException] = []
+
+    def listener(record: Path) -> None:
+        """Wait, for the first record, until released; then run out of time."""
+        if record == INFO_PATH:
+            waiting.set()
+            release.wait(SETTLE)
+            raise RenameYieldTimeout("The player did not let go.")
+
+    def step(ran: Event) -> Relocation:
+        """Note that a step ran; move nothing."""
+        ran.set()
+        return Relocation(())
+
+    def first() -> None:
+        """Run the first record's step, keeping what it raises."""
+        try:
+            coordinator.run(INFO_PATH, lambda: step(first_ran))
+        except RenameYieldTimeout as error:
+            raised.append(error)
+
+    coordinator.add_before_rename_listener(listener)
+    try:
+        with running(first):
+            assert waiting.wait(SETTLE)
+            with running(lambda: coordinator.run(other, lambda: step(second_ran))):
+                assert not second_ran.wait(BRIEF)
+                release.set()
+                assert second_ran.wait(SETTLE)
+    finally:
+        release.set()
+
+    assert len(raised) == 1
+    assert not first_ran.is_set()
+
+
+def test_a_path_tracked_while_a_move_is_announced_is_carried_across_it(coordinator: RenameCoordinator) -> None:
+    """A step runs on its job's thread, so a path may be picked up just after it moved and before anyone heard: a
+    location made then starts where the step took it, and one made once the listeners have heard starts as given
+    (#635).
+
+    **Test steps:**
+
+    * add a rename listener that tracks the content file's old path as it hears of the move
+    * run a step that answers a relocation of the folder; then track the old path once more
+    * check the first location is at the new path, and the second still at the old one
+    """
+    during: list[ResourceLocation] = []
+    coordinator.add_rename_listener(lambda _relocation: during.append(coordinator.track(CONTENT)))
+
+    coordinator.run(INFO_PATH, lambda: Relocation(((FOLDER, RENAMED),)))
+    after = coordinator.track(CONTENT)
+
+    assert [location.path for location in during] == [RENAMED / "content.zip"]
+    assert after.path == CONTENT
+
+
+def test_a_before_listener_that_ran_out_of_time_stops_the_step(coordinator: RenameCoordinator) -> None:
+    """A before-listener whose bounded wait ran out raises the barrier's own timeout, and nothing moves (#635).
+
+    **Test steps:**
+
+    * add a before-listener raising :class:`RenameYieldTimeout`, and a rename listener
+    * run a step
+    * check the timeout came out, the step never ran, the flag is down, and nothing was announced
+    """
+    heard: list[Relocation] = []
+    ran: list[bool] = []
+
+    def listener(_record: Path) -> None:
+        """Run out of time."""
+        raise RenameYieldTimeout("The player did not let go.")
+
+    def step() -> Relocation:
+        """Note that it ran."""
+        ran.append(True)
+        return Relocation(())
+
+    coordinator.add_before_rename_listener(listener)
+    coordinator.add_rename_listener(heard.append)
+
+    with raises(RenameYieldTimeout, match="player"):
+        coordinator.run(INFO_PATH, step)
+
+    assert not ran
+    assert coordinator.yield_wanted is False
+    assert not heard
+
+
 # endregion
 
 

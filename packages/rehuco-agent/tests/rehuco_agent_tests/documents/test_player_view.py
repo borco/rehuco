@@ -8,6 +8,7 @@ its playing methods patched (``player_view_support``), so a test emits the signa
 # patched player; a split would only scatter the support
 # pylint: disable=too-many-lines
 
+import threading
 from pathlib import Path
 from unittest.mock import Mock, call
 
@@ -1377,6 +1378,42 @@ def test_a_rename_of_this_resource_pauses_a_playing_video_first(
     assert let_go(media)
     assert shown_of(view).objectName() == "video_widget"
     assert slider_of(view).value() == 33_000
+
+
+def test_a_moves_step_on_a_worker_has_the_playing_video_let_go_on_the_gui_thread(
+    view: PlayerView, media: Media, coordinator: RenameCoordinator, qtbot: QtBot
+) -> None:
+    """A move's last step renames on its job's thread (#635): the player is told there, lets go on the GUI thread, and
+    the step goes on only once it has.
+
+    **Test steps:**
+
+    * play a video, and have the coordinator say from a worker thread that this resource is about to move
+    * dispatch until the worker returns
+    * verify the worker raised nothing, and the file was let go of, on the GUI thread, by the time it returned
+    """
+    start_playing(view)
+    listener = coordinator.add_before_rename_listener.call_args.args[0]  # type: ignore[attr-defined]
+    raised: list[BaseException] = []
+    released: list[bool] = []
+    sources_set_on: list[threading.Thread] = []
+    media.set_source.side_effect = lambda *_: sources_set_on.append(threading.current_thread())
+
+    def step() -> None:
+        """Tell the player, from the worker, then note whether the file was let go of."""
+        try:
+            listener(RECORD)  # pylint: disable=not-callable
+        except BaseException as error:  # pylint: disable=broad-exception-caught  # handed back to the test
+            raised.append(error)
+        released.append(let_go(media))
+
+    worker = threading.Thread(target=step, daemon=True)
+    worker.start()
+    qtbot.waitUntil(lambda: not worker.is_alive(), timeout=5000)
+
+    assert not raised
+    assert released == [True]
+    assert sources_set_on == [threading.main_thread()]
 
 
 def test_a_rename_of_another_resource_leaves_the_video_playing(

@@ -25,7 +25,6 @@ from rehuco_core import (
     NoTrashBinError,
     RecordBucketMover,
     RecordLockedError,
-    RecordMoveHosting,
     RenameCoordinator,
     bucket_of,
     is_split,
@@ -58,7 +57,7 @@ def make_mover() -> RecordBucketMover:
 
     :returns: the mover.
     """
-    return RecordBucketMover(RenameCoordinator(), RecordMoveHosting(), lambda: None)
+    return RecordBucketMover(RenameCoordinator(), lambda: None)
 
 
 def make_joiner(

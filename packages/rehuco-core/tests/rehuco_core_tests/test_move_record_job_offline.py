@@ -185,7 +185,7 @@ def test_a_reconcile_whose_source_goes_away_waits(
 def test_a_detach_whose_source_goes_away_waits(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
 ) -> None:
-    """The original stopping being a record, on the host's thread, waits for its share too.
+    """The original stopping being a record, inside the rename barrier, waits for its share too.
 
     **Test steps:**
 

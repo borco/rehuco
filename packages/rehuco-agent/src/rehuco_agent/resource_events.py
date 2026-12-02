@@ -13,7 +13,7 @@ nothing. Everything is named by :class:`~rehuco_core.access.ResourceKey`.
 from collections.abc import Sequence
 from typing import Final, assert_never
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Signal
 from rehuco_core import Relocation
 from rehuco_core.access import (
     Changed,
@@ -106,6 +106,15 @@ class ResourceEvents(QObject):
         :param relocation: the rename's executed plan.
         """
         self.__changes.publish(Moved(KeyRelocation.from_local(relocation)))
+
+    def deliver_pending(self) -> None:
+        """Emit, now, every announcement another thread published that this thread has not got to yet (GUI thread).
+
+        For whoever is about to read a path off something that follows these signals -- a Save reading its document's
+        (#635): a move's step runs on its job's thread, and its announcement may still wait behind the click being
+        handled. Whatever is emitted here would have been emitted a moment later, in the same order.
+        """
+        QCoreApplication.sendPostedEvents(self, QEvent.Type.MetaCall)
 
     def announce_accessed(self, keys: Sequence[ResourceKey]) -> None:
         """Announce records the app is opening, for the cache to verify them (#487).

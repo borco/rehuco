@@ -152,10 +152,9 @@ class LibraryRecordWriter:
         if not written.chains:
             return
         root = self.root_folder()
-        host = DEFAULT_RECORD_MOVE_HOST
         splitter = BucketSplitter(
-            host.split_limit(),
-            RecordBucketMover(DEFAULT_RENAME_COORDINATOR, host, self.__checkpoint),
+            DEFAULT_RECORD_MOVE_HOST.split_limit(),
+            RecordBucketMover(DEFAULT_RENAME_COORDINATOR, self.__checkpoint),
             self.__checkpoint,
         )
         try:

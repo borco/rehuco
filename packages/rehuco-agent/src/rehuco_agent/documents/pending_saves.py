@@ -141,11 +141,16 @@ class PendingSaves(QObject):
         retried -- which is how a failure is settled from the document ([[sync#unlanded-save]]). Refused, saying
         nothing more than the banner already does, while the document's file or folder is gone.
 
+        **A move still being announced is heard first** (#635): a move's last step runs on its job's thread, so its
+        announcement may wait behind the click that asked for this, and the document would be saved where its record
+        no longer is.
+
         :param parent: the widget the conflict dialog is parented to.
         :param model: the document.
         :returns: ``True`` once the edits are with their save, or discarded in the dialog; ``False`` when nothing was
             saved -- the dialog canceled, or the record gone.
         """
+        self.__events.deliver_pending()
         if model.gone:
             return False
         if model.conflict is not None and not self.__settle_differences(parent, model, model.conflict):

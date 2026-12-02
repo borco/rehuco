@@ -49,8 +49,8 @@ DEFAULT_LOCK_TTL_SECONDS: Final = 120.0
 longer than the ~10 s the Windows SMB client caches a file's attributes."""
 
 DEFAULT_LOCK_TIMEOUT_SECONDS: Final = 2.0
-"""How long a busy lock is retried before the write gives up. Short: a save runs on the GUI thread, and a lock is held
-for milliseconds."""
+"""How long a busy lock is retried before the write gives up. Short: a lock is held for milliseconds, and a save that
+gives up waits on its row and tries again (#497)."""
 
 LOCK_BACKOFF_SECONDS: Final = (0.01, 0.05)
 """The range a busy lock's random back-off is drawn from, so contenders spread out rather than retry in step."""
@@ -83,6 +83,32 @@ def locked_record(path: Path, *, user: str | None, timeout: float = DEFAULT_LOCK
     """
     with record_lock(path), RecordFileLock(path, user=user, timeout=timeout):
         yield
+
+
+@contextmanager
+def held_for_removal(path: Path) -> Iterator[None]:
+    """Hold a record's lock file across its removal, so no save from anywhere lands between a check and the removal
+    (#635) -- taken at once or refused, never waited for.
+
+    A folder this process may not create a file in (a read-only one on POSIX, #711) takes no lock: the lock is then
+    only refused while someone else holds it, as a rename's is -- which loses nothing, since no save can land in such a
+    folder either.
+
+    :param path: the record.
+    :returns: a context holding the lock, when it could be made.
+    :raises RecordLockedError: someone else holds it.
+    :raises OSError: the lock could not be made for another reason, such as a folder that is gone.
+    """
+    lock = RecordFileLock(path, timeout=0)
+    try:
+        lock.acquire()
+    except PermissionError:
+        lock.refuse_if_held()
+    try:
+        yield
+    finally:
+        # nothing to release when the lock was not made
+        lock.release()
 
 
 def record_lock(path: Path) -> threading.Lock:

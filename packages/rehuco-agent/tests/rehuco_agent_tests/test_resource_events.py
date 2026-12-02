@@ -160,6 +160,33 @@ def test_an_announcement_off_the_gui_thread_arrives_on_it(qtbot: QtBot, delete_a
     assert threads == [events.thread()]
 
 
+def test_an_announcement_still_on_its_way_is_delivered_when_asked(
+    qtbot: QtBot, delete_at_teardown: DeleteAtTeardown
+) -> None:
+    """A move announced from another thread and not yet dispatched is emitted at once when asked for (#635), so a
+    Save pressed that instant reads a document that has already followed -- and is not emitted again afterwards.
+
+    **Test steps:**
+
+    * announce a move from a worker thread, without dispatching; verify nothing was emitted
+    * ask for what is pending; verify the move was emitted, on the GUI thread
+    * dispatch; verify it was emitted once only
+    """
+    events = delete_at_teardown(ResourceEvents())
+    heard: list[tuple[object, QThread]] = []
+    events.moved.connect(lambda relocation: heard.append((relocation, QThread.currentThread())))
+    worker = Thread(target=events.announce_moved, args=(RELOCATION,))
+    worker.start()
+    worker.join()
+    assert not heard
+
+    events.deliver_pending()
+
+    assert heard == [(MOVED_KEYS, events.thread())]
+    qtbot.wait(1)
+    assert len(heard) == 1
+
+
 def test_a_feed_event_published_off_the_gui_thread_arrives_on_it(
     qtbot: QtBot, delete_at_teardown: DeleteAtTeardown
 ) -> None:

@@ -11,7 +11,7 @@ from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.dialogs.balance_buckets_dialog import BalanceBucketsDialog
-from rehuco_agent.documents.main_thread_move_host import MainThreadMoveHost
+from rehuco_agent.documents.app_move_host import AppMoveHost
 from rehuco_agent.main_window import MainWindow
 from rehuco_agent.rehuco import RootCatalog
 from rehuco_agent.settings.move_settings import shared_move_settings
@@ -167,7 +167,7 @@ def test_the_move_host_follows_the_windows_queue(mocker: MockerFixture, qtbot: Q
     * build a window, recording what its host is told to follow
     * verify the window's own queue
     """
-    follow = mocker.spy(MainThreadMoveHost, "follow_queue")
+    follow = mocker.spy(AppMoveHost, "follow_queue")
 
     window = MainWindow()
     qtbot.addWidget(window)
