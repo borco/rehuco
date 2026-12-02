@@ -85,6 +85,7 @@ from .commands import (
     shared_command_registry,
 )
 from .dialogs.balance_buckets_dialog import BalanceBucketsDialog
+from .dialogs.catalog_caches_dialog import CatalogCachesDialog
 from .dialogs.conversion_backups_dialog import ConversionBackupsDialog
 from .dialogs.import_legacy_catalog_wizard import ImportLegacyCatalogWizard
 from .dialogs.library_wizard_dialog import LibraryWizardDialog
@@ -142,6 +143,7 @@ from .settings.theme_settings import ThemeSettings
 from .settings.tool_discovery import shared_tool_discovery
 from .settings.tools_settings import shared_tools_settings
 from .settings.tray_settings import shared_tray_settings
+from .settings.ui.catalog_caches_page import CatalogCachesPage
 from .settings.ui.checksums_page import ChecksumsPage
 from .settings.ui.descriptions_page import DescriptionsPage
 from .settings.ui.files_page import FilesPage
@@ -387,6 +389,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # when floated alone; this hides that lone tab (#488, [[appendices.qt-ads#floating-titles]]). Parents itself
         QtAdsLoneTabHider(self.__dock_manager)
         self.__settings_dialog: Final = SettingsDialog()
+        # the open catalog is asked of when the page reads, long after the window has built its catalog
+        self.__catalog_caches_page: Final = CatalogCachesPage(self.__open_catalog_id)
+        self.__catalog_caches_page.manage_requested.connect(self.__on_manage_caches)
         self.__register_settings_pages()
         # after the pages, which follow it: the tools are found once, on a thread of their own, and only verified after
         # (#521)
@@ -910,6 +915,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__ui.sweep_checksums_action.triggered.connect(self.__on_sweep_checksums)
         self.__ui.import_legacy_catalog_action.triggered.connect(self.__on_import_legacy_catalog)
         self.__ui.conversion_backups_action.triggered.connect(self.__on_conversion_backups)
+        self.__ui.manage_caches_action.triggered.connect(self.__on_manage_caches)
         self.__ui.quit_action.triggered.connect(self.request_quit)
         self.__ui.open_recents_menu.aboutToShow.connect(self.__populate_recents_menu)
         # settings_action's checked state can go stale without emitting toggled (see
@@ -1279,6 +1285,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         """
         self.__ui.scan_library_action.setEnabled(path is not None)
         self.__ui.balance_buckets_action.setEnabled(path is not None)
+        self.__catalog_caches_page.on_catalog_changed()
 
     def ask_library_scan(self) -> tuple[ScraperWizard, LibraryScanTarget] | None:
         """Ask which store to scan into which root of the open catalog (#685).
@@ -1372,6 +1379,26 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         """
         dialog = ConversionBackupsDialog(self.__task_queue, parent=self)
         dialog.exec()
+
+    def __open_catalog_id(self) -> UUID | None:
+        """The open catalog's id, or ``None`` while none is open: its cache is the one the caches' manager never
+        removes (#731).
+
+        :returns: the id.
+        """
+        file = self.__root_catalog.file
+        return None if file is None else file.rehuco_id
+
+    def __on_manage_caches(self) -> None:
+        """Open the caches' manager (``Tools`` > ``Manage Caches...``, or the button of Roots > Catalog Caches, #731),
+        and have that page read the caches again once something was removed.
+
+        Built for each opening and deleted after it, so a closed one is not left listening for the catalogs.
+        """
+        dialog = CatalogCachesDialog(self.__open_catalog_id, parent=self)
+        dialog.caches_removed.connect(self.__catalog_caches_page.refresh)
+        dialog.exec()
+        dialog.deleteLater()
 
     def __populate_recents_menu(self) -> None:
         """Rebuild ``Open recents`` with the most-recently-opened paths, newest first (#64).
@@ -1501,6 +1528,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         for title, page in sorted(location_pages.items()):
             self.__settings_dialog.add_page("Locations", title, page)
         self.__settings_dialog.add_page("Logs", LogsPage())
+        self.__settings_dialog.add_page("Roots", "Catalog Caches", self.__catalog_caches_page)
         self.__settings_dialog.add_page("Roots", "New Root Presets", NewRootPresetsPage())
         self.__settings_dialog.add_page("Roots", "Root Catalog", RootCatalogPage())
         self.__settings_dialog.add_page("Scrapers", ScrapersPage())

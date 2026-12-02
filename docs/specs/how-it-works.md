@@ -151,38 +151,38 @@ machine: Revert goes back to it and opening the record shows it, and only droppi
 app-wide **Tasks** panel shows the queue, with a filter for the saves not yet landed, beside an app-wide **Log**.
 
 A **root catalog** is a `.rehuco` file listing, in order, the folders to catalog — its **roots**. Each root is a
-`.rehuroot` file of its own, by default beside the `.rehuco`, made when the root is added, holding its id, its label,
-a location that reads the same on every machine (`//nas/data/Tutorials`), and where each type of record lives under
-it (its layouts and fallbacks, edited in the Roots view's edit mode), so two catalogs listing one root file share the
-root. `Add Roots…` adds many at once: folders, which become new root files with a layout preset from the settings,
-and root files another catalog made, picked from a file browser in one dialog. Where a machine finds a root is that machine's own mapping, kept in its data folder under the root's id,
-not in either file: opening a catalog maps the roots whose share the machine has mounted, asks about the rest, and
-leaves a root nobody mapped listed but grayed, with `Map…` to map it later. A root whose `.rehuroot` is missing or
-unreadable is listed grayed too, with the reason, and its records already in the cache stay listed, grayed, until the
-root is removed. Where the storage is a share, a drive or a disc is detected, never
-chosen. A catalog written before roots were files of their own is not opened; its roots are added to a new one.
-`Root Catalog` >
-`New…` or `Open…` opens one, one at a time, in two app-wide panels — **Root Catalog**, which lists its roots, and
-**Browsers**, which lists what its cache holds — and it is
-reopened on start with the documents, under the same Session setting; a file written by a newer build opens read-only. `Root Catalog` > **Scan all roots** puts one job per root on the
-task queue; a root row's **Scan root** puts one for that root alone. Each job walks its root and records every `.rehu` it finds, and every legacy `.tc` that no `.rehu`
-covers, in a **`.rehudb`** cache. The cache sits in the machine's local cache folder and is named by the
-`.rehuco`'s own id, so moving the `.rehuco` keeps its cache; it is only ever a copy, rebuilt by scanning again.
-A table in the Browsers panel lists what the cache holds — authors, title, type, path, publisher, tags, release date, size, last update
-and the file's format version, with the URL and a tutorial's or a reference pack's own fields a right-click on the
-header away, an asset's among them — and double-clicking a row opens that resource in Documents. Each table has a **filter line**: free
-text, every word of which must be found in a title, a path, or part of an author, publisher or tag (`"quoted words"`
-as one phrase, case and accents ignored; `in:title`, `in:authors,tags` and the like keep the words to those places),
-and `field:value` tokens (`folder`, `authors`, `tags`, `publishers`, `type`, `kind`, `licenses`, `formats`), each matching a whole value, narrow the
-rows as the text settles. The rows are read from
-the cache in the background, every row when it opens and then only the rows a scan or a change touched, and a filter
-picks from the rows already read. Clicking an
-author's name in a document sets that author on it. The Browsers panel keeps any number of tables, each with its own
-columns, filter and name: `Browsers` > `New Table Browser` starts one from a preset (the plain columns, or one type's
-extra columns), and a browser can be renamed, cloned and deleted. They are kept by the app, not in the `.rehuco`.
-The Root Catalog panel lists the roots, which the `Root Catalog` menu adds and removes, as a column view: one column
-per open folder, with the details of the current row beside them — its checksum state where a checksum record covers
-it, and, for a `.rehu` or a folder holding one, its URL and rendered description.
+`.rehuroot` file of its own, by default beside the `.rehuco`, made when the root is added, holding its id, its label, a
+location that reads the same on every machine (`//nas/data/Tutorials`), and where each type of record lives under it
+(its layouts and fallbacks, edited in the Roots view's edit mode), so two catalogs listing one root file share the root.
+`Add Roots…` adds many at once: folders, which become new root files with a layout preset from the settings, and root
+files another catalog made, picked from a file browser in one dialog. Where a machine finds a root is that machine's own
+mapping, kept in its data folder under the root's id, not in either file: opening a catalog maps the roots whose share
+the machine has mounted, asks about the rest, and leaves a root nobody mapped listed but grayed, with `Map…` to map it
+later. A root whose `.rehuroot` is missing or unreadable is listed grayed too, with the reason, and its records already
+in the cache stay listed, grayed, until the root is removed. Where the storage is a share, a drive or a disc is
+detected, never chosen. A catalog written before roots were files of their own is not opened; its roots are added to a
+new one. `Root Catalog` > `New…` or `Open…` opens one, one at a time, in two app-wide panels — **Root Catalog**, which
+lists its roots, and **Browsers**, which lists what its cache holds — and it is reopened on start with the documents,
+under the same Session setting; a file written by a newer build opens read-only. `Root Catalog` > **Scan all roots**
+puts one job per root on the task queue; a root row's **Scan root** puts one for that root alone. Each job walks its
+root and records every `.rehu` it finds, and every legacy `.tc` that no `.rehu` covers, in a **`.rehudb`** cache. The
+cache sits in the machine's local cache folder and is named by the `.rehuco`'s own id, so moving the `.rehuco` keeps its
+cache; it is only ever a copy, rebuilt by scanning again. `Roots › Catalog Caches` in Settings lists the caches, marking
+the ones no `.rehuco` opens any more, and `Tools` > `Manage Caches…` removes the ones you tick. A table in the Browsers
+panel lists what the cache holds — authors, title, type, path, publisher, tags, release date, size, last update and the
+file's format version, with the URL and a tutorial's or a reference pack's own fields a right-click on the header away,
+an asset's among them — and double-clicking a row opens that resource in Documents. Each table has a **filter line**:
+free text, every word of which must be found in a title, a path, or part of an author, publisher or tag (`"quoted
+words"` as one phrase, case and accents ignored; `in:title`, `in:authors,tags` and the like keep the words to those
+places), and `field:value` tokens (`folder`, `authors`, `tags`, `publishers`, `type`, `kind`, `licenses`, `formats`),
+each matching a whole value, narrow the rows as the text settles. The rows are read from the cache in the background,
+every row when it opens and then only the rows a scan or a change touched, and a filter picks from the rows already
+read. Clicking an author's name in a document sets that author on it. The Browsers panel keeps any number of tables,
+each with its own columns, filter and name: `Browsers` > `New Table Browser` starts one from a preset (the plain
+columns, or one type's extra columns), and a browser can be renamed, cloned and deleted. They are kept by the app, not
+in the `.rehuco`. The Root Catalog panel lists the roots, which the `Root Catalog` menu adds and removes, as a column
+view: one column per open folder, with the details of the current row beside them — its checksum state where a checksum
+record covers it, and, for a `.rehu` or a folder holding one, its URL and rendered description.
 
 **Every root is watched while its catalog is open.** A folder on this machine's own disks is watched through the
 system's change events; a share, on Windows, through a session the app opens with the server itself, which reports

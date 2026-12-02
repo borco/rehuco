@@ -43,7 +43,8 @@ class AskingDeleter:  # pylint: disable=too-few-public-methods
     the refusal, so a tick made on this operation's own up-front confirm already silences this.
 
     :param inner: the deleter tried first -- typically `configured_deleter`'s answer.
-    :param kind: what kind of file this operation deletes -- which box its question carries.
+    :param kind: what kind of file this operation deletes -- which box its question carries. ``None`` for a delete no
+        *without asking* box covers (the catalog caches, #731): the question is then always asked and carries none.
     :param parent: the widget a confirmation (and, if `report_delete_failures`, a failure notice) is
         shown over.
     :param files: every file this operation will delete, listed in the question so the answer is given
@@ -59,7 +60,7 @@ class AskingDeleter:  # pylint: disable=too-few-public-methods
     def __init__(
         self,
         inner: Deleter,
-        kind: DeletionKind,
+        kind: DeletionKind | None,
         parent: QWidget | None = None,
         *,
         files: Sequence[Path] = (),
@@ -100,13 +101,26 @@ class AskingDeleter:  # pylint: disable=too-few-public-methods
             raise
 
     def __permanent_delete_allowed(self, path: Path, error: NoTrashBinError) -> bool:
-        if shared_deletion_settings().without_asking(self.__kind):
+        """Whether a file the bin refused may be deleted permanently: by its kind's box, or by this operation's one
+        answer, asked for at the first refusal.
+
+        :param path: the file refused.
+        :param error: the refusal.
+        :returns: whether to delete it permanently.
+        """
+        if self.__kind is not None and shared_deletion_settings().without_asking(self.__kind):
             return True
         if self.__delete_permanently is None:
             self.__delete_permanently = self.__ask(path, error)
         return self.__delete_permanently
 
     def __ask(self, path: Path, error: NoTrashBinError) -> bool:
+        """Put the question, naming every file the operation deletes.
+
+        :param path: the file refused, named when the operation listed none.
+        :param error: the refusal, whose text opens the question.
+        :returns: whether the answer was Yes.
+        """
         files = self.__files or (path,)
         listed = "<br>".join(f"&nbsp;&nbsp;{file.name}" for file in files)
         what = f"<b>{files[0].name}</b>" if len(files) == 1 else f"these <b>{len(files)} files</b>"
@@ -114,6 +128,11 @@ class AskingDeleter:  # pylint: disable=too-few-public-methods
         return ask_permanent_delete(self.__parent, self.__kind, TITLE, text)
 
     def __report(self, path: Path, error: OSError) -> None:
+        """Show and log a delete that failed, when this deleter was asked to report them.
+
+        :param path: the file that could not be deleted.
+        :param error: why.
+        """
         # a file already gone is a rescan, not a failure -- `RecycleBinDeleter` passes it through
         # unwrapped for the same reason (#298), and the caller's rebuild is the right answer to it
         if not self.__report_delete_failures or isinstance(error, FileNotFoundError):

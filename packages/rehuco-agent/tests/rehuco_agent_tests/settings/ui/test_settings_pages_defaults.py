@@ -20,6 +20,7 @@ from pytestqt.qtbot import QtBot
 from rehuco_agent.scraping.registry import ScraperRow
 from rehuco_agent.scraping.scraper_wizard_registry import ScraperWizardRegistry
 from rehuco_agent.settings.ui import scrapers_page, session_page
+from rehuco_agent.settings.ui.catalog_caches_page import CatalogCachesPage
 from rehuco_agent.settings.ui.checksums_page import ChecksumsPage
 from rehuco_agent.settings.ui.descriptions_page import DescriptionsPage
 from rehuco_agent.settings.ui.files_page import FilesPage
@@ -48,7 +49,13 @@ def tutorial_location_templates_page() -> LocationTemplatesPage:
     return LocationTemplatesPage("tutorial")
 
 
+def no_catalog_caches_page() -> CatalogCachesPage:
+    """The Catalog Caches page, with no catalog open."""
+    return CatalogCachesPage(lambda: None)
+
+
 PAGE_FACTORIES: list[Callable[[], SettingsPage]] = [
+    no_catalog_caches_page,
     ChecksumsPage,
     DescriptionsPage,
     FilesPage,

@@ -384,6 +384,7 @@ from .rehuco_file import RehucoChangedError, RehucoFile, RehucoFileError, Rehuco
 from .rehudb import (
     ACQUIRED_MILLISECOND_LENGTH,
     MAX_STORED_INTEGER,
+    SIDECAR_SUFFIXES,
     TYPE_FIELD_COLUMNS,
     TYPE_FIELD_NAMES,
     CatalogCache,
@@ -404,6 +405,7 @@ from .rehudb import (
     RootScanEffects,
     catalog_path_key,
     catalog_type_fields,
+    count_unreachable_roots,
     rehudb_path,
 )
 from .rehudb_jobs import (
@@ -1022,6 +1024,7 @@ __all__ = [
     "SCREENSHOT_NAME_PATTERNS",
     "SCREENSHOT_STEM_PATTERN",
     "SET_ASIDE_FILE_NAME",
+    "SIDECAR_SUFFIXES",
     "SITE_ID_KEY",
     "STRAY_GROUP_MARKER_PROBLEM",
     "SaveOutcome",
@@ -1121,6 +1124,7 @@ __all__ = [
     "canonical_json",
     "catalog_path_key",
     "catalog_type_fields",
+    "count_unreachable_roots",
     "check_move_source",
     "check_records",
     "checksum_entry_name",

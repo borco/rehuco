@@ -319,3 +319,25 @@ def test_a_file_already_gone_is_re_raised_but_never_reported(mocker: MockerFixtu
         AskingDeleter(VanishedDeleter(), KIND, report_delete_failures=True).delete(PATH)
 
     critical.assert_not_called()
+
+
+def test_a_delete_no_box_covers_always_asks_and_asks_with_no_box(mocker: MockerFixture) -> None:
+    """With no kind (the catalog caches, #731) no *without asking* box can silence the question, whatever the
+    shared settings hold, and the question is put with no kind.
+
+    **Test steps:**
+
+    * tick every kind's box on the shared settings
+    * delete a refused file through an `AskingDeleter` with no kind, the question answering Yes
+    * verify the question was asked with no kind, and the file was deleted permanently
+    """
+    question = mocker.patch(QUESTION, return_value=True)
+    unlink = mocker.patch.object(Path, "unlink", autospec=True)
+    for kind in DeletionKind:
+        shared_deletion_settings().set_without_asking(kind, True)
+
+    AskingDeleter(RefusingDeleter(), None).delete(PATH)
+
+    question.assert_called_once()
+    assert question.call_args.args[1] is None
+    unlink.assert_called_once_with(PATH)

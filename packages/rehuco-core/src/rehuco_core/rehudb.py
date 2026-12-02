@@ -43,7 +43,7 @@ import sqlite3
 import string
 import time
 from collections.abc import Callable, Collection, Generator, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -628,6 +628,25 @@ def rehudb_path(cache_dir: Path, rehuco_id: UUID) -> Path:
     :returns: the cache file's path.
     """
     return cache_dir / f"{rehuco_id}{REHUDB_SUFFIX}"
+
+
+def count_unreachable_roots(path: Path) -> int:
+    """How many roots a cache holds rows for that its last scan could not reach -- rows that come back only when
+    the root is reachable again, so removing the cache loses them until then.
+
+    Read **immutable**, which opens the file for reading alone and creates nothing: a plain read-only connection to a
+    WAL file leaves its ``-shm`` and ``-wal`` behind, and a file that is not a current cache is never created,
+    migrated or discarded here, so asking never changes the cache. The cost is that a ``-wal`` left by a crash is not
+    read, so what a crashed run had not yet checkpointed is not counted: this is for a cache nothing has open.
+
+    :param path: the cache file.
+    :returns: the roots marked unreachable; ``0`` when the file cannot be read as a cache.
+    """
+    try:
+        with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)) as reader:
+            return reader.execute("SELECT COUNT(*) FROM roots WHERE reachable = 0").fetchone()[0]
+    except sqlite3.Error:
+        return 0
 
 
 class CatalogCache:  # pylint: disable=too-many-public-methods
