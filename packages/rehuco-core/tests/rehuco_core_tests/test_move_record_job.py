@@ -10,6 +10,7 @@ from typing import Any, Final
 from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
+from freezegun.api import FrozenDateTimeFactory
 from pytest import LogCaptureFixture, fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
@@ -50,6 +51,7 @@ NEW_NAME: Final = "Intro [2024]"
 INTO: Final = PurePosixPath("Smith") / "2024"
 SOURCE_ROOT: Final = UUID("00000000-0000-0000-0000-000000000001")
 DESTINATION_ROOT: Final = UUID("00000000-0000-0000-0000-000000000002")
+LOCKED_AT: Final = datetime(2026, 10, 12, 10, 0, tzinfo=UTC)
 
 
 def make_record(root: Path, *, checksums: bool = True) -> Path:
@@ -449,12 +451,12 @@ def test_removing_the_original_waits_for_a_save(roots: dict[UUID, Path], host: M
 @mark.parametrize(
     "holder",
     [
-        param(LockHolder("bob", "elsewhere", 4242, "rehuco-agent", datetime.now(UTC)), id="another-machine"),
-        param(LockHolder.current("ann", datetime.now(UTC).timestamp()), id="this-process"),
+        param(LockHolder("bob", "elsewhere", 4242, "rehuco-agent", LOCKED_AT), id="another-machine"),
+        param(LockHolder.current("ann", LOCKED_AT.timestamp()), id="this-process"),
     ],
 )
 def test_removing_the_original_waits_for_a_held_lock(
-    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, holder: LockHolder
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, holder: LockHolder, freezer: FrozenDateTimeFactory
 ) -> None:
     """A record whose lock is held is being written: the move waits rather than removing it, and leaves that lock
     alone -- refused before the rename barrier, so a video playing from it is not paused for nothing. This process's
@@ -462,9 +464,11 @@ def test_removing_the_original_waits_for_a_held_lock(
 
     **Test steps:**
 
-    * write a fresh lock beside the record naming its holder, and move it through a barrier with a before-listener
+    * freeze the clock at the lock's time, so a run reaching this test minutes after collection still finds it fresh
+    * write that lock beside the record naming its holder, and move it through a barrier with a before-listener
     * check the move waits at its finish phase, the original whole, the lock as written, and the listener never told
     """
+    freezer.move_to(LOCKED_AT)
     record = make_record(roots[SOURCE_ROOT])
     lock = lock_path_for(record)
     held = holder.text()

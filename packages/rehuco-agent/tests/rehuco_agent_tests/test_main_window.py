@@ -5712,7 +5712,7 @@ def test_a_rename_makes_the_queue_re_read_its_job_sources(mocker: MockerFixture,
     assert resync.call_count == 1
 
 
-def test_a_rename_run_on_a_worker_is_landing_until_the_window_has_heard_it(qtbot: QtBot) -> None:
+def test_a_rename_run_on_a_worker_is_landing_until_the_window_has_heard_it(qtbot: QtBot, tmp_path: Path) -> None:
     """A move's step runs on its job's thread: the window carries its renames, so until one has arrived a path read
     off a document is carried across it, and no longer once it has (#635).
 
@@ -5726,8 +5726,8 @@ def test_a_rename_run_on_a_worker_is_landing_until_the_window_has_heard_it(qtbot
     qtbot.addWidget(window)
     coordinator = window._MainWindow__rename_coordinator  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     events = window._MainWindow__resource_events  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
-    old = Path("C:/tutorials/old_folder/info.rehu")
-    new = Path("C:/tutorials/new_name/info.rehu")
+    old = tmp_path / "old_folder" / "info.rehu"
+    new = tmp_path / "new_name" / "info.rehu"
     worker = Thread(target=coordinator.run, args=(old, lambda: Relocation(((old.parent, new.parent),))))
 
     with qtbot.waitSignal(events.moved, timeout=5000):
