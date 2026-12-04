@@ -562,6 +562,38 @@ def test_removing_a_root_cascades_and_returns_its_space(database: MemoryDatabase
     assert database.scalar("SELECT count(*) FROM publishers") == 1
 
 
+def test_clearing_a_root_keeps_the_root_never_scanned_and_returns_its_space(
+    database: MemoryDatabase, cache: CatalogCache
+) -> None:
+    """What was found under a root goes, the root stays as it was before any scan, and a scan of it applies (#717).
+
+    **Test steps:**
+
+    * reconcile two roots, scan 400 large records under the first and one record with a publisher under the second
+    * mark the first root unreachable, then clear it
+    * verify only the second root's record remains, both roots are still listed, and the first reads never scanned
+      and with no reachability
+    * verify the freelist is empty and the second root's publisher is kept
+    * scan the first root again and verify the scan is applied, not dropped
+    """
+    rehuco, first, second = two_roots()
+    cache.reconcile_roots(mapped(rehuco))
+    cache.apply_root_scan(first.root_id, [record(f"r{index}/info.rehu", title="x" * 500) for index in range(400)])
+    cache.apply_root_scan(second.root_id, [record("kept/info.rehu", publishers=("Pub",))])
+    cache.mark_root_unreachable(first.root_id)
+
+    cache.clear_root(first.root_id)
+
+    assert [row.record.path for row in cache.rows()] == ["kept/info.rehu"]
+    roots = {root.root_id: root for root in cache.roots()}
+    assert set(roots) == {first.root_id, second.root_id}
+    assert (roots[first.root_id].scanned_at, roots[first.root_id].reachable) == (None, None)
+    assert database.scalar("PRAGMA freelist_count") == 0
+    assert database.scalar("SELECT count(*) FROM publishers") == 1
+    assert cache.apply_root_scan(first.root_id, [record("new/info.rehu")])
+    assert sorted(row.record.path for row in cache.rows()) == ["kept/info.rehu", "new/info.rehu"]
+
+
 def test_an_unreachable_root_keeps_its_rows(cache: CatalogCache) -> None:
     """Offline is recorded on the root, and nothing under it changes.
 

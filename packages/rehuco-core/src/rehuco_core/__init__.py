@@ -410,9 +410,11 @@ from .rehudb import (
     rehudb_path,
 )
 from .rehudb_jobs import (
+    REHUDB_CLEAR_ROOT_KIND,
     REHUDB_REMOVE_ROOT_KIND,
     REHUDB_SCAN_KIND,
     CatalogRootJob,
+    ClearCatalogRootJob,
     RemoveCatalogRootJob,
     ScanCatalogRootJob,
 )
@@ -799,6 +801,7 @@ __all__ = [
     "ChecksumReport",
     "ChecksumStatus",
     "ChecksumTrust",
+    "ClearCatalogRootJob",
     "CollectionEntry",
     "ContentEnumeration",
     "ContentExclusionTier",
@@ -960,6 +963,7 @@ __all__ = [
     "REFERENCE_IMAGES_FIELD_NAMES",
     "REFERENCE_IMAGES_PLUGIN",
     "REHUCO_SUFFIX",
+    "REHUDB_CLEAR_ROOT_KIND",
     "REHUDB_REMOVE_ROOT_KIND",
     "REHUDB_SCAN_KIND",
     "REHUDB_SUFFIX",

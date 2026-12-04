@@ -15,6 +15,7 @@ from rehuco_agent.documents.app_move_host import AppMoveHost
 from rehuco_agent.settings.location_replacements_settings import LocationReplacementsSettings
 from rehuco_agent.settings.move_settings import MoveSettings
 from rehuco_core import (
+    BUCKET_REBALANCE_KIND,
     RECORD_MOVE_KIND,
     SAVE_RECORD_KIND,
     BucketChain,
@@ -22,6 +23,7 @@ from rehuco_core import (
     JobStatus,
     MovePhase,
     MoveRecordJob,
+    RebalanceBucketsJob,
     ReplacementRule,
     TaskJob,
     TaskQueue,
@@ -204,6 +206,95 @@ def test_a_move_whose_files_a_rebalance_would_take_is_told(
     host.follow_queue(queue)
 
     assert host.blocking_move(ROOT_ID) == ("Move to Library" if waits else None)
+
+
+@mark.parametrize(
+    "state, names",
+    [
+        param(JobState.QUEUED, True, id="queued"),
+        param(JobState.RUNNING, True, id="running"),
+        param(JobState.PAUSED, True, id="paused"),
+        param(JobState.WAITING, True, id="waiting"),
+        param(JobState.FAILED, True, id="failed"),
+        param(JobState.CANCELED, True, id="canceled"),
+        param(JobState.DONE, False, id="done"),
+    ],
+)
+@mark.parametrize("end", ["source_root", "destination_root"])
+def test_a_move_names_a_root_in_every_state_short_of_done(
+    tmp_path: Path, state: JobState, names: bool, end: str
+) -> None:
+    """A root is held by any move row of the Tasks list that names it at either end, until the row is done (#717).
+
+    **Test steps:**
+
+    * follow a queue holding one move that names the root at one end, in each state
+    * ask which move names the root
+    * verify its label, or none once it is done
+    """
+    queue = Mock(spec=TaskQueue)
+    queue.jobs.return_value = (
+        Mock(spec=JobStatus, serial=1, kind=RECORD_MOVE_KIND, state=state, label="Move to Library"),
+    )
+    move = Mock(spec=MoveRecordJob, source_root=None, destination_root=None)
+    setattr(move, end, ROOT_ID)
+    queue.job.return_value = move
+    host = AppMoveHost(tmp_path / "root-mappings.json")
+    assert host.move_naming(ROOT_ID) is None
+    host.follow_queue(queue)
+
+    assert host.move_naming(ROOT_ID) == ("Move to Library" if names else None)
+
+
+@mark.parametrize("state", [JobState.QUEUED, JobState.RUNNING, JobState.FAILED])
+def test_a_rebalance_of_the_root_names_it_until_it_is_done(tmp_path: Path, state: JobState) -> None:
+    """A bucket rebalance resolves the root's folder as it runs, so it holds the root like a move does (#717).
+
+    **Test steps:**
+
+    * follow a queue holding a rebalance of the root, in each state short of done, then done
+    * verify its label names the root, and none once it is done
+    """
+    queue = Mock(spec=TaskQueue)
+    status = Mock(spec=JobStatus, serial=1, kind=BUCKET_REBALANCE_KIND, state=state, label="Balance buckets")
+    queue.jobs.return_value = (status,)
+    queue.job.return_value = Mock(spec=RebalanceBucketsJob, root_id=ROOT_ID)
+    host = AppMoveHost(tmp_path / "root-mappings.json")
+    host.follow_queue(queue)
+
+    assert host.move_naming(ROOT_ID) == "Balance buckets"
+    assert host.move_naming(UUID(int=2)) is None
+    status.state = JobState.DONE
+    assert host.move_naming(ROOT_ID) is None
+
+
+@mark.parametrize(
+    "kind, job",
+    [
+        param(
+            RECORD_MOVE_KIND,
+            Mock(spec=MoveRecordJob, source_root=UUID(int=2), destination_root=UUID(int=3)),
+            id="elsewhere",
+        ),
+        param(RECORD_MOVE_KIND, None, id="gone-meanwhile"),
+        param(SAVE_RECORD_KIND, Mock(spec=TaskJob), id="no-move"),
+    ],
+)
+def test_a_move_not_naming_the_root_does_not_name_it(tmp_path: Path, kind: str, job: TaskJob | None) -> None:
+    """Moves between other roots, a row whose job has gone, and jobs that are no move hold nothing (#717).
+
+    **Test steps:**
+
+    * follow a queue holding one such row, in a state short of done
+    * verify no move names the root
+    """
+    queue = Mock(spec=TaskQueue)
+    queue.jobs.return_value = (Mock(spec=JobStatus, serial=1, kind=kind, state=JobState.RUNNING, label="Move"),)
+    queue.job.return_value = job
+    host = AppMoveHost(tmp_path / "root-mappings.json")
+    host.follow_queue(queue)
+
+    assert host.move_naming(ROOT_ID) is None
 
 
 # endregion

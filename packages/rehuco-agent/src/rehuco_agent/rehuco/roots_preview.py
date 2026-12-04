@@ -220,6 +220,9 @@ class RootsPreview(QWidget):
         """Whether a root's name may be changed at all, as :meth:`set_editable` last said."""
         self.__renamable = True
         """Whether the root shown has a file its name can be written to (#577)."""
+        self.__mapped = False
+        """Whether this machine maps the root shown: its Location editor points it elsewhere when it does, and maps it
+        when it does not (#717)."""
         self.__editing = False
         """Whether the edit mode is on, as :meth:`set_editing` last said (#578)."""
         self.__root_file = ""
@@ -371,10 +374,14 @@ class RootsPreview(QWidget):
         self.__enable_root_editors()
 
     def __enable_root_editors(self) -> None:
-        """Let the editors be used only while the file may be edited and the root shown has a file to write to."""
+        """Let the editors be used only while the file may be edited and the root shown has a file to write to -- the
+        Location button of a root this machine does not map too while it may not, since mapping writes no file
+        (#717)."""
         usable = self.__editable and self.__renamable
         self.root_name_edit.setEnabled(usable)
         self.root_layouts_editor.setEnabled(usable)
+        self.root_edit_pane.root_file_button.setEnabled(usable)
+        self.root_edit_pane.location_button.setEnabled(self.__renamable and (self.__editable or not self.__mapped))
         self.__update_default_name()
 
     def __image_token(self, point: QPoint) -> object | None:
@@ -486,6 +493,7 @@ class RootsPreview(QWidget):
         ui.path_value.set_text(self.__location)
         ui.path_label.setVisible(bool(self.__location))
         ui.path_value.setVisible(bool(self.__location))
+        self.__show_location_editor()
         self.__rebuild_buttons(index)
         if path is not None and file_type is FileType.IMAGE:
             self.__start_image(path)
@@ -556,6 +564,15 @@ class RootsPreview(QWidget):
             return str(path)
         return root_where(root) if isinstance(root, RehucoRoot) else ""
 
+    def __show_location_editor(self) -> None:
+        """Fill the Location editor with what the Location row says, and let it take that row's place while a root is
+        in its editors (#717)."""
+        ui = self.__ui
+        ui.root_edit_pane.location_edit.setText(self.__location)
+        if self.__editing and self.__renamable:
+            ui.path_label.hide()
+            ui.path_value.hide()
+
     def __show_root_editors(self, root: ShownRoot | None) -> None:
         """Show a root's rows -- its name, layouts and fallbacks read-only, or in their editors while the edit mode is
         on, and its storage and root file either way -- or hide them for any other row.
@@ -571,8 +588,8 @@ class RootsPreview(QWidget):
         shown = {
             ui.root_storage_label: root is not None,
             ui.root_storage_value: root is not None,
-            ui.root_file_label: root is not None and root.file is not None,
-            ui.root_file_value: root is not None and root.file is not None,
+            ui.root_file_label: root is not None and root.file is not None and not editing,
+            ui.root_file_value: root is not None and root.file is not None and not editing,
             ui.edit_root_button: self.__renamable,
             ui.root_edit_pane: editing,
             ui.root_name_label: root is not None and not editing,
@@ -593,6 +610,9 @@ class RootsPreview(QWidget):
         ui.root_fallbacks_value.setText(RootsPreview.__rows_lines(fallbacks.items()) or NO_FALLBACKS)
         self.__root_file = "" if root.file is None else str(root.file)
         ui.root_file_value.set_text(self.__root_file)
+        self.__mapped = isinstance(root, MappedRoot)
+        ui.root_edit_pane.root_file_edit.setText(self.__root_file)
+        ui.root_edit_pane.location_button.setText("Browse..." if self.__mapped else "Map...")
         self.__default_name = RehucoFile.default_label(root.location)
         self.root_name_edit.setPlaceholderText(self.__default_name)
         retyping = self.__shown_root == root.root_id and ui.root_edit_pane.editing_here()

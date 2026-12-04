@@ -4,7 +4,6 @@ details of the current one (#377, #378, #461, [[plugins#rehuco-dock]]).
 
 import logging
 from collections.abc import Callable
-from pathlib import Path
 from typing import Final, cast
 from uuid import UUID
 
@@ -13,7 +12,7 @@ from borco_pyside.theming import ActionIconThemeHandler
 from borco_pyside.widgets import MessageBanner, MessageBannerSeverity
 from PySide6.QtCore import QItemSelectionModel, QModelIndex, QPersistentModelIndex, QPoint, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QDesktopServices
-from PySide6.QtWidgets import QDialog, QFileDialog, QLabel, QLineEdit, QMenu, QMessageBox, QWidget
+from PySide6.QtWidgets import QDialog, QLabel, QLineEdit, QMenu, QMessageBox, QWidget
 from rehuco_core import (
     CHECKSUM_RECORD_SUFFIX,
     DEFAULT_CHECKSUM_TRUST,
@@ -36,6 +35,8 @@ from ..settings.catalog_state_store import CatalogStateStore
 from .add_roots_dialog import AddRootsDialog
 from .rehuco_roots_panel_ui import Ui_RehucoRootsPanel
 from .root_catalog import RootCatalog
+from .root_holds import RootHolds
+from .root_place_editor import RootPlaceEditor
 from .root_properties_editor import RootPropertiesEditor
 from .roots_adding import RootsAdding
 from .roots_checksum_verbs import RootsChecksumVerbs
@@ -97,6 +98,8 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         app changed is listed again. ``None`` leaves the view to F5.
     :param records: what a record shown in the details pane is read through ([[nodes#access-seam]]); records
         announcing on a private feed when not given.
+    :param holds: what keeps a root where it is -- the records open under it and the moves naming it -- which a
+        root's location is not changed under (#717); ``None`` for a panel with none.
     """
 
     open_requested: Signal = Signal(object)
@@ -133,6 +136,7 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         resource_events: ResourceEvents | None = None,
         records: Records | None = None,
         catalog_store: CatalogStateStore | None = None,
+        holds: RootHolds | None = None,
     ) -> None:
         super().__init__(parent)
         self.__catalog: Final = catalog
@@ -214,6 +218,7 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         RootPropertiesEditor(
             catalog, self.__roots_model, self.__preview, self.__current_root_row, self.__commit_root_edit, self
         )
+        RootPlaceEditor(catalog, self.__preview, self.__current_root_row, holds, self)
         self.__follow_the_catalog(catalog)
         self.__path_restore: Final = RootsPathRestore(
             catalog,
@@ -298,11 +303,6 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
     def edit_root_action(self) -> QAction:
         """Turns the details pane's edit mode for a root on and off (F2); it stays on from one root to the next."""
         return self.__roots_ui.edit_root_action
-
-    @property
-    def map_root_action(self) -> QAction:
-        """Asks for the folder of this machine a root not mapped here is, and maps it (#514)."""
-        return self.__roots_ui.map_root_action
 
     @property
     def remove_root_action(self) -> QAction:
@@ -472,7 +472,6 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         self.__preview.set_edit_action(ui.edit_root_action)
         self.__catalog.overlaps.changed.connect(self.__show_duplicates)
         ui.remove_root_action.triggered.connect(self.__on_remove_root)
-        ui.map_root_action.triggered.connect(self.__on_map_root)
         ui.refresh_roots_action.triggered.connect(self.__on_refresh_roots)
         ui.filter_folder_action.triggered.connect(self.__on_filter_folder)
         ui.open_record_action.triggered.connect(self.__on_open_record)
@@ -492,8 +491,9 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
     def __update_enablement(self, *_args: object) -> None:
         """Enable Scan while a file is open, and the root edits only while it can also be saved -- Remove and the moves
         needing a selected **root row** besides, the moves not at the end they move toward. Refresh and the folder
-        filter need a catalog, the filter a root or folder to name. Map needs a root this machine does not map, and
-        no save: it writes this machine's mappings, not the file. Scan root needs a root this machine does map
+        filter need a catalog, the filter a root or folder to name. Edit also works on a file that cannot be saved
+        for a root this machine does not map, whose Location row maps it: that writes this machine's mappings, not
+        the file (#717). Scan root needs a root this machine does map
         (#644), and so does Balance Buckets (#681)."""
         is_open = self.__catalog.file is not None
         editable = self.__catalog.editable
@@ -511,8 +511,7 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         ui.rebalance_root_action.setEnabled(isinstance(shown, MappedRoot))
         # checked or not, the mode stays as it is when it cannot be used: it is sticky (#578)
         readable = shown is not None and (not isinstance(shown, RehucoRoot) or shown.readable)
-        ui.edit_root_action.setEnabled(editable and readable)
-        ui.map_root_action.setEnabled(isinstance(shown, RehucoRoot) and shown.readable)
+        ui.edit_root_action.setEnabled((editable or isinstance(shown, RehucoRoot)) and readable)
         ui.refresh_roots_action.setEnabled(is_open)
         ui.move_to_top_action.setEnabled(editable and row > 0)
         ui.move_up_action.setEnabled(editable and row > 0)
@@ -924,15 +923,6 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         finally:
             dialog.deleteLater()
 
-    def ask_root_folder(self, root: RehucoRoot) -> Path | None:
-        """Ask for the folder of this machine a root is. The one modal behind Map, so a test replaces it per instance.
-
-        :param root: the root to map.
-        :returns: the folder, or ``None`` if the dialog was canceled.
-        """
-        folder = QFileDialog.getExistingDirectory(self, f'Map "{root_title(root)}"', "")
-        return Path(folder) if folder else None
-
     def confirm_remove_root(self, root: ShownRoot, cached: int) -> bool:
         """Ask whether to remove a root, saying what goes and what stays. The one modal behind Remove Root, so a test
         replaces it per instance.
@@ -968,15 +958,6 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
             return
         if not self.__catalog.remove_root(current.row()):
             self.__warn_unsaved()
-
-    def __on_map_root(self) -> None:
-        """Ask for the folder the current root is on this machine and map it; say why if it cannot be."""
-        root = self.__roots_model.root_at(self.__acting_index())
-        if not isinstance(root, RehucoRoot) or not root.readable:
-            return
-        folder = self.ask_root_folder(root)
-        if folder is not None and not self.__catalog.map_root(root.root_id, folder):
-            QMessageBox.warning(self, "Map Root", self.__catalog.save_error)
 
     def __commit(self) -> None:
         """Save an edit of the roots through the catalog, which shows it; say so if it could not be saved."""

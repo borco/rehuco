@@ -25,6 +25,7 @@ stamped newer than this build loads, but read-only, with the reason stated. A sa
 if the file is still what this machine last read or wrote (:class:`RehurootChangedError` otherwise).
 """
 
+import copy
 import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -227,8 +228,29 @@ class RehurootFile:
 
     @property
     def location(self) -> str:
-        """Where the root is, spelled the same on every machine."""
+        """Where the root is, spelled the same on every machine -- the root's identity, so a change of it changes the
+        root for every machine and every catalog listing the file (#717)."""
         return self.__data[ROOT_LOCATION_KEY]
+
+    @location.setter
+    def location(self, value: str) -> None:
+        reason = self.lock_reason
+        if reason is not None:
+            raise ValueError(f"Refusing to move a read-only .rehuroot: {reason.message}")
+        if not value:
+            raise ValueError("A root's location cannot be empty")
+        if value != self.location:
+            self.__data[ROOT_LOCATION_KEY] = value
+            self.__dirty = True
+
+    def copy_to(self, path: Path) -> RehurootFile:
+        """The same root -- its id, label, location, layouts, fallbacks and any carried key -- as a file never saved at
+        another path, which is how a root file moves (#717): its first :meth:`save` refuses a file already there.
+
+        :param path: where the copy is to be saved.
+        :returns: the copy, :attr:`dirty`.
+        """
+        return RehurootFile(copy.deepcopy(self.__data), path)
 
     @property
     def label(self) -> str:

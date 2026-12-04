@@ -15,10 +15,12 @@ from pytest_mock import MockerFixture
 from rehuco_core import (
     DEFAULT_TASK_JOB_REGISTRY,
     PROGRESS_UNIT_RESOURCES,
+    REHUDB_CLEAR_ROOT_KIND,
     REHUDB_REMOVE_ROOT_KIND,
     REHUDB_SCAN_KIND,
     CatalogRecord,
     CatalogRoot,
+    ClearCatalogRootJob,
     HardlinkedRecord,
     RecordKind,
     RemoveCatalogRootJob,
@@ -233,7 +235,14 @@ def test_a_rescan_compares_against_the_cached_rows_and_reports_against_their_cou
     mocker: MockerFixture, cache: MagicMock
 ) -> None:
     """The root's rows are what the scan skips by, and how many there were is the total -- raised, not exceeded,
-    when more turn up."""
+    when more turn up.
+
+    **Test steps:**
+
+    * make the cache hold two rows, and the scan report three records of progress
+    * run the job
+    * verify the scan was handed the rows, and the progress counted against two, then three
+    """
     known = {"a.rehu": mocker.sentinel.a, "b.rehu": mocker.sentinel.b}
     cache.signatures.return_value = known
     scan_class = mocker.patch("rehuco_core.rehudb_jobs.CatalogRootScan")
@@ -280,7 +289,13 @@ def test_an_offline_root_keeps_its_rows(mocker: MockerFixture, cache: MagicMock,
 
 
 def test_a_scan_reads_through_its_coordinator_and_checkpoint(mocker: MockerFixture, cache: MagicMock) -> None:
-    """The job's own stop protocol reaches every listing and every read."""
+    """The job's own stop protocol reaches every listing and every read.
+
+    **Test steps:**
+
+    * run a job over a coordinator of its own
+    * verify the scan was built over the root, that coordinator and the job's own checkpoint
+    """
     del cache
     scan_class = scan_returning(mocker, RootScanResult(ROOT, RootScanOutcome.SCANNED))
     coordinator = RenameCoordinator()
@@ -295,7 +310,13 @@ def test_a_scan_reads_through_its_coordinator_and_checkpoint(mocker: MockerFixtu
 
 
 def test_a_retried_scan_reports_its_own_run(mocker: MockerFixture, cache: MagicMock) -> None:
-    """Resetting drops the last scan's result along with the stop request."""
+    """Resetting drops the last scan's result along with the stop request.
+
+    **Test steps:**
+
+    * run a scan, then reset the job
+    * verify it holds no result
+    """
     del cache
     scan_returning(mocker, RootScanResult(ROOT, RootScanOutcome.SCANNED))
     job = scan_job()
@@ -307,7 +328,13 @@ def test_a_retried_scan_reports_its_own_run(mocker: MockerFixture, cache: MagicM
 
 
 def test_a_scan_that_names_nothing_refuses_to_run() -> None:
-    """A job built bare and never restored says what it is missing rather than scanning nothing."""
+    """A job built bare and never restored says what it is missing rather than scanning nothing.
+
+    **Test steps:**
+
+    * run a job naming nothing, and one naming no root
+    * verify each raises ``ValueError`` saying what is missing
+    """
     with raises(ValueError, match="no folder"):
         ScanCatalogRootJob().run(FakeControl())
     with raises(ValueError, match="no root"):
@@ -315,13 +342,25 @@ def test_a_scan_that_names_nothing_refuses_to_run() -> None:
 
 
 def test_a_root_removal_with_no_cache_refuses_to_run() -> None:
-    """There is no file to remove the root from."""
+    """There is no file to remove the root from.
+
+    **Test steps:**
+
+    * run a removal naming no cache
+    * verify ``ValueError``
+    """
     with raises(ValueError, match="no cache"):
         RemoveCatalogRootJob(None, ROOT_ID).run(FakeControl())
 
 
 def test_a_scan_counts_resources_and_is_named_for_its_root() -> None:
-    """What the queue reads off it."""
+    """What the queue reads off it.
+
+    **Test steps:**
+
+    * build a scan
+    * verify its kind, progress unit, label, folder, interruptibility and validation
+    """
     job = scan_job()
 
     assert job.kind == REHUDB_SCAN_KIND
@@ -333,13 +372,25 @@ def test_a_scan_counts_resources_and_is_named_for_its_root() -> None:
 
 
 def test_a_scan_with_nothing_to_scan_says_so() -> None:
-    """A job built bare, and never restored, cannot start."""
+    """A job built bare, and never restored, cannot start.
+
+    **Test steps:**
+
+    * build a job naming nothing, and one naming no folder
+    * verify what each says is missing
+    """
     assert ScanCatalogRootJob().validate() == "This task names no catalog root."
     assert ScanCatalogRootJob(CACHE, ROOT_ID).validate() == "This task names no folder to scan."
 
 
 def test_a_scan_survives_the_saved_queue() -> None:
-    """Paths and ids, written down and read back."""
+    """Paths and ids, written down and read back.
+
+    **Test steps:**
+
+    * restore a scan from its saved state
+    * verify its cache, root, folder and label
+    """
     restored = DEFAULT_TASK_JOB_REGISTRY.create(REHUDB_SCAN_KIND, scan_job().capture_state())
 
     assert isinstance(restored, ScanCatalogRootJob)
@@ -357,7 +408,13 @@ def test_a_scan_survives_the_saved_queue() -> None:
     ],
 )
 def test_a_malformed_saved_scan_is_dropped(state: dict[str, str]) -> None:
-    """The registry logs and drops a state that does not describe a runnable job."""
+    """The registry logs and drops a state that does not describe a runnable job.
+
+    **Test steps:**
+
+    * restore a scan from a state missing or misspelling one part
+    * verify nothing is restored
+    """
     assert DEFAULT_TASK_JOB_REGISTRY.create(REHUDB_SCAN_KIND, state) is None
 
 
@@ -367,7 +424,13 @@ def test_a_malformed_saved_scan_is_dropped(state: dict[str, str]) -> None:
 
 
 def test_removing_a_root_removes_it_from_the_cache(cache: MagicMock) -> None:
-    """One step, one call."""
+    """One step, one call.
+
+    **Test steps:**
+
+    * run a removal
+    * verify the cache removed the root once, and the progress went from none to all
+    """
     control = FakeControl()
 
     RemoveCatalogRootJob(CACHE, ROOT_ID, root_label="library").run(control)
@@ -377,7 +440,13 @@ def test_removing_a_root_removes_it_from_the_cache(cache: MagicMock) -> None:
 
 
 def test_a_root_removal_survives_the_saved_queue() -> None:
-    """Restored by kind, named as it was."""
+    """Restored by kind, named as it was.
+
+    **Test steps:**
+
+    * restore a removal from its saved state
+    * verify its class, cache, root and label, and that it is not safely interruptible
+    """
     job = RemoveCatalogRootJob(CACHE, ROOT_ID, root_label="library")
 
     restored = DEFAULT_TASK_JOB_REGISTRY.create(REHUDB_REMOVE_ROOT_KIND, job.capture_state())
@@ -385,6 +454,70 @@ def test_a_root_removal_survives_the_saved_queue() -> None:
     assert isinstance(restored, RemoveCatalogRootJob)
     assert (restored.cache_path, restored.root_id, restored.label) == (CACHE, ROOT_ID, "Remove root - library")
     assert not restored.safely_interruptible
+
+
+# endregion
+
+# region Clearing a root
+
+
+def test_clearing_a_root_clears_it_in_the_cache(cache: MagicMock) -> None:
+    """One step, one call -- and the root is not removed (#717).
+
+    **Test steps:**
+
+    * run a clear
+    * verify the cache cleared the root once, removed nothing, and the progress went from none to all
+    """
+    control = FakeControl()
+
+    ClearCatalogRootJob(CACHE, ROOT_ID, root_label="library").run(control)
+
+    cache.clear_root.assert_called_once_with(ROOT_ID)
+    cache.remove_root.assert_not_called()
+    assert control.reports == [(0, 1), (1, 1)]
+
+
+def test_a_root_clear_with_no_cache_refuses_to_run() -> None:
+    """There is no file to clear the root in.
+
+    **Test steps:**
+
+    * run a clear naming no cache
+    * verify ``ValueError``
+    """
+    with raises(ValueError, match="no cache"):
+        ClearCatalogRootJob(None, ROOT_ID).run(FakeControl())
+
+
+def test_a_root_clear_survives_the_saved_queue() -> None:
+    """Restored by kind, named as it was, and a kind of its own -- not a removal's.
+
+    **Test steps:**
+
+    * restore a clear from its saved state
+    * verify its class, cache, root and label, that it is not safely interruptible, and that its kind is not the
+      removal's
+    """
+    job = ClearCatalogRootJob(CACHE, ROOT_ID, root_label="library")
+
+    restored = DEFAULT_TASK_JOB_REGISTRY.create(REHUDB_CLEAR_ROOT_KIND, job.capture_state())
+
+    assert isinstance(restored, ClearCatalogRootJob)
+    assert (restored.cache_path, restored.root_id, restored.label) == (CACHE, ROOT_ID, "Clear root - library")
+    assert not restored.safely_interruptible
+    assert REHUDB_CLEAR_ROOT_KIND != REHUDB_REMOVE_ROOT_KIND
+
+
+def test_a_root_clear_runs_beside_the_scans_on_one_chain() -> None:
+    """A clear queued before a scan runs first, because both take turns in the disk chain (#717).
+
+    **Test steps:**
+
+    * build a clear and a scan
+    * verify they declare the same chain
+    """
+    assert ClearCatalogRootJob(CACHE, ROOT_ID).chain == scan_job().chain
 
 
 # endregion

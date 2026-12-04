@@ -256,7 +256,8 @@ def test_a_scan_that_touched_nothing_says_nothing(
 
     docks.roots.scan_action.trigger()
     wait_for_jobs(qtbot, queue)
-    scans = docks.catalog._RootCatalog__scans  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    jobs = docks.catalog._RootCatalog__jobs  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    scans = jobs._CatalogJobs__watched  # pylint: disable=protected-access
     qtbot.waitUntil(lambda: not scans, timeout=WAIT_TIMEOUT_MS)
 
     touched.assert_not_called()

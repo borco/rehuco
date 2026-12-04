@@ -835,6 +835,19 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         # a pragma that steps: it frees pages only as its rows are read
         self.__connection.execute("PRAGMA incremental_vacuum").fetchall()
 
+    def clear_root(self, root_id: UUID) -> None:
+        """Delete everything found under a root but keep the root, never scanned, so a scan starts it over -- what a
+        root pointed at another location needs (#717): the records under the old one are no records of the new one.
+
+        :param root_id: the root.
+        """
+        with self.__transaction() as connection:
+            connection.execute("DELETE FROM resources WHERE root_id = ?", (str(root_id),))
+            connection.execute("UPDATE roots SET reachable = NULL, scanned_at = NULL WHERE id = ?", (str(root_id),))
+            self.__prune_values(connection)
+        # a pragma that steps: it frees pages only as its rows are read
+        self.__connection.execute("PRAGMA incremental_vacuum").fetchall()
+
     # endregion
 
     # region Resources

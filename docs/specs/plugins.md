@@ -674,7 +674,8 @@ third, the **Tag Browser**, lists the values its records share ([[plugins#tag-br
   location, its **Root file** (the `.rehuroot`'s path) and its **Layouts** and **Fallbacks**, one `type → template`
   line each, all read-only, above an **Edit** button. **Edit** (also `F2`, from anywhere in the Roots view, the
   pane's tables included) turns the **edit mode** on and off (#578): the name, the layouts and the fallbacks become
-  editors, and the mode **stays on** from one root to the next, each shown in the editors, until it is turned off.
+  editors, the location and the root file each get a button that changes it (#717, [[mounts-and-storage#rehuroot]]),
+  and the mode **stays on** from one root to the next, each shown in the editors, until it is turned off.
   The **Name** is the label, which nothing on disk follows: saved as typed when the field is left, even empty -- the
   column then shows where the root is -- and shown in the column while it is typed; a button beside the field gives
   the root its default name, the one it was added with, which is also the empty field's placeholder. The
@@ -692,8 +693,9 @@ third, the **Tag Browser**, lists the values its records share ([[plugins#tag-br
   added, duplicated or removed, an empty one not written, and with no buttons, the full width. The same editor serves the
   New Root Presets page and the Add Roots dialog's *New layout…*.
   A root whose file cannot be read, or a catalog open read-only, offers no edit. **A root this machine has not mapped**
-  is listed in its place, grayed, with one row saying so, never read; its **Map…** action (the root's menu and its
-  details pane) asks for the folder, and the *Map roots* question opens with the catalog for the roots nobody has
+  is listed in its place, grayed, with one row saying so, never read; the Location row of its edit mode, which opens
+  for it on a read-only catalog too, has a **Map…** button that asks for the folder, and the *Map roots* question
+  opens with the catalog for the roots nobody has
   answered for ([[mounts-and-storage#rehuco-scope]]). `F5` re-lists the visible columns: a
   folder deleted outside the app disappears, and the selection falls back to its nearest surviving ancestor. The
   cache follows what the columns show (#645): a cached record a listed folder no longer leads to loses its row, even

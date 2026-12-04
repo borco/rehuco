@@ -1,0 +1,146 @@
+"""The jobs one open catalog put on the task queue, and the moment each of them ended (#377, #511, #717)."""
+
+import logging
+import threading
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Final
+
+from borco_core.logging import LogScope
+from PySide6.QtCore import QObject, Qt, Signal
+from rehuco_core import FINISHED_JOB_STATES, ClearCatalogRootJob, JobStatus, ScanCatalogRootJob, TaskJob, TaskQueue
+
+LOG: Final = logging.getLogger(__name__)
+
+
+class CatalogJobs(QObject):
+    """What a catalog enqueued -- its scans, its clears, its removals -- and when each ended.
+
+    This is a queue listener only to learn that one of its own jobs may have ended, and then says which: the scans and
+    the clears, whose end the catalog acts on (:attr:`ended`). The same marshaling the checksum actions use
+    ([[appendices.task-queue#observation]]): the listener's callbacks arrive on the worker thread, under the queue's
+    lock, and only emit a signal that is read on the GUI thread.
+
+    :param queue: the task queue the jobs go on.
+    :param parent: optional Qt parent.
+    """
+
+    ended = Signal(object)
+    """Emitted, on the GUI thread, with the ``list`` of this catalog's scans and clears that ended since it was last
+    emitted -- finished, failed or canceled, or cleared from the queue by the user."""
+
+    class Marshaler(QObject):
+        """Carries "one of our jobs may have finished" across the thread boundary, and nothing else."""
+
+        queue_changed = Signal()
+        """Carries nothing: the payload is whatever the queue says by the time the slot runs."""
+
+    def __init__(self, queue: TaskQueue, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.__queue: Final = queue
+        self.__lock: Final = threading.Lock()
+        self.__serials: Final[set[int]] = set()
+        """The jobs enqueued that have not been read back yet. Written under :attr:`__lock` from both the GUI thread
+        and the worker's listener callbacks; the lock is never held while calling the queue, whose own lock the
+        listener callbacks arrive under."""
+        self.__watched: Final[dict[int, ScanCatalogRootJob | ClearCatalogRootJob]] = {}
+        """The scans and clears among them, by serial, so their end can be said (GUI thread only)."""
+        self.__marshaler: Final = CatalogJobs.Marshaler(self)
+        self.__marshaler.queue_changed.connect(self.__on_queue_changed, Qt.ConnectionType.QueuedConnection)
+        queue.add_listener(self)
+
+    def detach(self) -> None:
+        """Stop listening to the queue. Safe to call again."""
+        self.__queue.remove_listener(self)
+
+    def forget(self) -> None:
+        """Let go of every job tracked: the file they were for is closed, and nothing more is said of them."""
+        with self.__lock:
+            self.__serials.clear()
+        self.__watched.clear()
+
+    def enqueue(self, job: TaskJob, scope: Path, *, anew: bool = False) -> None:
+        """Put ``job`` on the queue inside ``scope``'s log scope, and remember its serial so its end can be read back.
+
+        **Asked twice is not asked again** ([[data-model#checksums]]'s rule for the checksum jobs), but only among the
+        jobs this catalog itself enqueued and still tracks: a queue-wide match on label and folder would also refuse
+        another catalog's scan of a root with the same label and folder. A job naming no folder -- a removal, a clear --
+        is never refused: its label is all a row shows, and two of them for roots that happened to share a label would
+        read alike, while running one twice is a cascade over nothing. Nor is a job asked for ``anew``: the scan
+        that follows a clear, which a scan of the same folder queued before that clear does not stand for (#717).
+
+        :param job: the job.
+        :param scope: the folder the job is about, which its log records are attributed to.
+        :param anew: whether to queue it even when one like it is waiting.
+        """
+        with self.__lock:
+            tracked = set(self.__serials)
+        waiting = (status for status in self.__queue.jobs() if status.serial in tracked)
+        if (
+            not anew
+            and job.source is not None
+            and any(
+                status.state not in FINISHED_JOB_STATES and status.label == job.label and status.source == job.source
+                for status in waiting
+            )
+        ):
+            LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+            return
+        with LogScope.open(scope):
+            serial = self.__queue.enqueue(job)
+        with self.__lock:
+            self.__serials.add(serial)
+        if isinstance(job, ScanCatalogRootJob | ClearCatalogRootJob):
+            self.__watched[serial] = job  # pylint: disable=unsupported-assignment-operation
+        # the job may have finished before its serial was remembered, in which case no callback is left to say so: ask
+        # once now
+        self.__marshaler.queue_changed.emit()
+
+    def __on_queue_changed(self) -> None:
+        """Say which of the scans and clears that ended (GUI thread)."""
+        with self.__lock:
+            tracked = set(self.__serials)
+        if not tracked:
+            return
+        present = {status.serial: status for status in self.__queue.jobs()}
+        # a serial the queue no longer lists was cleared by the user: nothing more will be said about it
+        ended = {serial for serial in tracked if serial not in present or present[serial].state in FINISHED_JOB_STATES}
+        if not ended:
+            return
+        with self.__lock:
+            self.__serials.difference_update(ended)
+        jobs = [job for serial in sorted(ended) if (job := self.__watched.pop(serial, None)) is not None]
+        if jobs:
+            self.ended.emit(jobs)
+
+    # region TaskQueueListener -- called on the worker thread, under the queue's lock
+
+    def job_enqueued(self, status: JobStatus, index: int) -> None:
+        """See :class:`~rehuco_core.TaskQueueListener`."""
+        del status, index
+
+    def job_updated(self, status: JobStatus) -> None:
+        """See :class:`~rehuco_core.TaskQueueListener`."""
+        if status.state not in FINISHED_JOB_STATES:
+            return
+        with self.__lock:
+            tracked = status.serial in self.__serials
+        if tracked:
+            self.__marshaler.queue_changed.emit()
+
+    def jobs_reordered(self, serials: Sequence[int]) -> None:
+        """See :class:`~rehuco_core.TaskQueueListener`."""
+        del serials
+
+    def jobs_removed(self, serials: Sequence[int]) -> None:
+        """See :class:`~rehuco_core.TaskQueueListener`."""
+        with self.__lock:
+            tracked = any(serial in self.__serials for serial in serials)
+        if tracked:
+            self.__marshaler.queue_changed.emit()
+
+    def queue_paused_changed(self, paused: bool) -> None:
+        """See :class:`~rehuco_core.TaskQueueListener`."""
+        del paused
+
+    # endregion

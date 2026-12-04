@@ -161,6 +161,14 @@ class DocumentRegistry(QObject):
         """
         return list(self.__holders)
 
+    def models_beneath(self, folder: ResourceKey) -> list[RehuDocumentModel]:
+        """The held models whose record is a folder or lies inside it (#717).
+
+        :param folder: the folder, as the caller resolved it.
+        :returns: the models, in no particular order.
+        """
+        return [model for key, model in self.__models.items() if key.is_at_or_beneath(folder)]
+
     def acquire(
         self, key: ResourceKey, *, new: bool = False, lazy: bool = False, record: LoadedRecord | None = None
     ) -> RehuDocumentModel:

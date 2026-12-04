@@ -141,6 +141,104 @@ def test_setting_the_same_label_changes_nothing(tutorials: RehurootFile) -> None
     assert not tutorials.dirty
 
 
+def test_a_new_location_is_saved(tmp_path: Path, tutorials: RehurootFile) -> None:
+    """A location changed marks the file dirty, and the save writes it with everything else as it was (#717).
+
+    **Test steps:**
+
+    * set a new location, verify it is read back and the file is dirty, and save
+    * verify the file's content
+    """
+    tutorials.location = "//nas/data/Courses"
+    assert (tutorials.location, tutorials.dirty) == ("//nas/data/Courses", True)
+
+    tutorials.save()
+
+    assert read_json(tmp_path / "tutorials.rehuroot") == {**TUTORIALS, "location": "//nas/data/Courses"}
+
+
+def test_setting_the_same_location_changes_nothing(tutorials: RehurootFile) -> None:
+    """A location set to what it is leaves nothing to save.
+
+    **Test steps:**
+
+    * set the location to its own value and verify the file is not dirty
+    """
+    tutorials.location = "//nas/data/Tutorials"
+
+    assert not tutorials.dirty
+
+
+def test_an_empty_location_is_refused(tutorials: RehurootFile) -> None:
+    """A root always has a location.
+
+    **Test steps:**
+
+    * set an empty location
+    * verify ``ValueError``, the location kept and the file not dirty
+    """
+    with pytest.raises(ValueError, match="empty"):
+        tutorials.location = ""
+
+    assert (tutorials.location, tutorials.dirty) == ("//nas/data/Tutorials", False)
+
+
+def test_a_read_only_file_refuses_a_new_location(tmp_path: Path) -> None:
+    """A file stamped newer than this build is not pointed elsewhere.
+
+    **Test steps:**
+
+    * load a file stamped newer and set a new location
+    * verify ``ValueError`` and the location kept
+    """
+    root = RehurootFile.load(write_json(tmp_path / "newer.rehuroot", {**TUTORIALS, "format_version": 2}))
+
+    with pytest.raises(ValueError, match="read-only"):
+        root.location = "//nas/data/Courses"
+
+    assert root.location == "//nas/data/Tutorials"
+
+
+def test_a_copy_is_the_same_root_saved_at_another_path(tmp_path: Path, tutorials: RehurootFile) -> None:
+    """A copy carries the id and every key, unknown ones included, and is written only at its own path (#717).
+
+    **Test steps:**
+
+    * relabel the root without saving, then copy it to another path
+    * verify the copy is dirty and names the new path, and the original is untouched by the copy's edits
+    * save the copy and verify its content is the original's with the relabel
+    """
+    tutorials.label = "Courses"
+    copied = tutorials.copy_to(tmp_path / "moved.rehuroot")
+    copied.fallbacks = {}
+
+    assert (copied.path, copied.root_id, copied.dirty) == (tmp_path / "moved.rehuroot", tutorials.root_id, True)
+    assert dict(tutorials.fallbacks) == TUTORIALS["fallbacks"]
+
+    copied.fallbacks = TUTORIALS["fallbacks"]
+    copied.save()
+
+    assert read_json(tmp_path / "moved.rehuroot") == {**TUTORIALS, "label": "Courses"}
+    assert read_json(tmp_path / "tutorials.rehuroot") == TUTORIALS
+
+
+def test_a_copy_never_writes_over_a_file_already_there(tmp_path: Path, tutorials: RehurootFile) -> None:
+    """A copy is a file never saved, so it refuses to land on one (#717).
+
+    **Test steps:**
+
+    * put a file where the copy goes, copy the root there and save
+    * verify ``RehurootChangedError`` and the other file kept
+    """
+    path = tmp_path / "taken.rehuroot"
+    path.write_text("someone else's", encoding="utf-8")
+
+    with pytest.raises(RehurootChangedError, match="already there"):
+        tutorials.copy_to(path).save()
+
+    assert path.read_text(encoding="utf-8") == "someone else's"
+
+
 def test_new_layouts_and_fallbacks_are_saved_and_copied(tmp_path: Path, tutorials: RehurootFile) -> None:
     """Layouts and fallbacks set are the file's own copies, written by the next save, the unknown key carried (#578).
 
