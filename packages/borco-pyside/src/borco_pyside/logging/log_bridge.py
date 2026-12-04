@@ -1,7 +1,7 @@
 """The seam between Python's logging and Qt: a handler that caches, batches, and routes."""
 
 from collections import deque
-from collections.abc import Callable, Hashable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from logging import Handler, LogRecord
 from typing import Final, override
 from weakref import WeakMethod
@@ -198,7 +198,7 @@ class LogBridge(Handler):
 
         :param sink: where to put entries from now on.
         """
-        self.__attach(sink, self.__entries)
+        self.__attach(sink, None)
         self.__sinks.append(sink)
 
     def add_scoped_sink(self, sink: LogRecordSink, scope: Hashable) -> None:
@@ -215,7 +215,7 @@ class LogBridge(Handler):
         :param sink: where to put matching entries from now on.
         :param scope: the scope to match, compared by equality (:class:`~borco_core.logging.log_scope.LogScope`).
         """
-        self.__attach(sink, (entry for entry in self.__entries if scope in entry.scopes))
+        self.__attach(sink, scope)
         self.__scoped_sinks.append((sink, scope))
 
     def remove_sink(self, sink: LogRecordSink) -> None:
@@ -229,20 +229,32 @@ class LogBridge(Handler):
         self.__sinks = [attached for attached in self.__sinks if attached is not sink]
         self.__scoped_sinks = [pair for pair in self.__scoped_sinks if pair[0] is not sink]
 
-    def __attach(self, sink: LogRecordSink, replay: Iterable[LogEntry]) -> None:
-        """Hand a not-yet-registered sink its share of the cache, exactly once.
+    def __attach(self, sink: LogRecordSink, scope: Hashable | None) -> None:
+        """Hand a not-yet-registered sink its share of the cache, exactly once (#718).
 
         Dispatches first, deliberately: any entry that arrived but has not reached the GUI thread yet
         is still in the cache, so replaying without draining first would give the new sink those
         entries now and again when the pending batch runs.
 
+        The replay is a snapshot taken under the lock, as :meth:`__dispatch` takes its batch, because
+        another thread may be appending to the cache meanwhile. It holds only what has been dispatched:
+        an entry logged after the dispatch above reaches the sink with the next batch, once the sink is
+        registered, not twice. The scope is matched and the sink called outside the lock, so neither a
+        sink that logs nor a scope key's comparison can deadlock against the thread that is logging.
+
         :param sink: the sink about to be registered.
-        :param replay: its share of the cache, oldest first.
+        :param scope: the scope its share is matched on, anywhere in a record's stack; ``None`` for all of it.
         """
         self.__dispatch()
-        entries = list(replay)
-        if entries:
-            sink.handle_log_records(entries)
+        self.acquire()
+        try:
+            replay = [entry for entry in self.__entries if entry.serial <= self.__dispatched_through]
+        finally:
+            self.release()
+        if scope is not None:
+            self.__dispatch_scoped(sink, scope, replay)
+        elif replay:
+            sink.handle_log_records(replay)
 
     # endregion
 
