@@ -1,4 +1,5 @@
-"""The Roots view's edit mode for a root: its name, its layouts and its fallbacks, editable (#514, #578)."""
+"""The Roots view's edit mode for a root: its name, its layouts and its fallbacks, editable (#514, #578), and where it
+is and where its file is, which buttons change (#717)."""
 
 from typing import Final
 
@@ -34,6 +35,27 @@ class RootEditPane(QWidget):
     def layouts_editor(self) -> RootLayoutsEditor:
         """The root's layouts and fallbacks."""
         return self.__ui.layouts_editor
+
+    @property
+    def location_edit(self) -> QLineEdit:
+        """Where this machine finds the root, read-only (#717)."""
+        return self.__ui.location_edit
+
+    @property
+    def location_button(self) -> QToolButton:
+        """The button beside the location: *Map...* for a root this machine does not map, *Browse...* for one it
+        does."""
+        return self.__ui.location_button
+
+    @property
+    def root_file_edit(self) -> QLineEdit:
+        """The root's ``.rehuroot``, read-only (#717)."""
+        return self.__ui.root_file_edit
+
+    @property
+    def root_file_button(self) -> QToolButton:
+        """The button beside the root file that moves it."""
+        return self.__ui.root_file_button
 
     def editing_here(self) -> bool:
         """Whether the keyboard is in one of the editors -- what a refill of the same root leaves alone.

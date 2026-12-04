@@ -91,6 +91,29 @@ def test_distinct_keys_get_distinct_models(mocker: MockerFixture, qtbot: QtBot) 
     assert registry.find(OTHER_KEY) is second
 
 
+def test_models_beneath_a_folder_are_the_held_records_inside_it(mocker: MockerFixture, qtbot: QtBot) -> None:
+    """A root is held by the records open at or under its folder, and by no record beside it whose name only starts
+    the same (#717).
+
+    **Test steps:**
+
+    * acquire two records under a folder, one in a folder whose name only begins like it, and one elsewhere
+    * ask for the models beneath the folder, and beneath a folder holding none
+    * verify the two inside, and none
+    """
+    del qtbot  # only needed so a QApplication exists
+    load_document(mocker)
+    registry = DocumentRegistry()
+    inside = [registry.acquire(FAKE_KEY), registry.acquire(OTHER_KEY)]
+    registry.acquire(ResourceKey(Path.cwd() / "fake" / "tutorials-extra" / "info.rehu"))
+    registry.acquire(ResourceKey(Path.cwd() / "fake" / "packs" / "info.rehu"))
+
+    beneath = registry.models_beneath(ResourceKey(Path.cwd() / "fake" / "tutorials"))
+
+    assert sorted(beneath, key=id) == sorted(inside, key=id)
+    assert registry.models_beneath(ResourceKey(Path.cwd() / "fake" / "empty")) == []
+
+
 def test_an_edit_through_one_holders_view_shows_in_the_others(mocker: MockerFixture, qtbot: QtBot) -> None:
     """Two views over the one shared model stay in step before anything is saved ([[plugins#view-model]]).
 

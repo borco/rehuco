@@ -12,7 +12,7 @@ from typing import Final
 
 from PySide6.QtCore import QModelIndex, QObject
 from PySide6.QtGui import QAction, QFont
-from rehuco_core import FileType, MappedRoot, RehucoRoot
+from rehuco_core import FileType, MappedRoot
 
 from .rehuco_roots_panel_ui import Ui_RehucoRootsPanel
 from .roots_checksum_verbs import RootsChecksumVerbs
@@ -60,7 +60,7 @@ class RootsRowActions:
         """What the Roots view's context menu holds for a row (#469).
 
         A root: the folder filter, Open in file explorer, Scan root, **Balance Buckets** where this machine maps it
-        (#681), and Refresh, then the four moves, then Map for a root this machine does not map, and Remove. A folder:
+        (#681), and Refresh, then the four moves, and Remove. A folder:
         **Open associated rehu** if it has one, **Create a rehu** if nothing manages it, the folder filter and Open in
         file explorer. A rehu record: Open and Open in file explorer. A checksum file: its associated rehu and Open in
         file explorer. Any other file: Open with its application, then its associated rehu or Create likewise, then
@@ -88,7 +88,6 @@ class RootsRowActions:
                     ui.move_down_action,
                     ui.move_to_bottom_action,
                     self.__separators[1],
-                    *([ui.map_root_action] if isinstance(shown, RehucoRoot) and shown.readable else []),
                     ui.remove_root_action,
                 ]
             case RootsNodeKind.FOLDER:

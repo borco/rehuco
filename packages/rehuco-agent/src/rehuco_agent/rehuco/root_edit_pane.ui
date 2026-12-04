@@ -56,6 +56,68 @@
        </item>
       </layout>
      </item>
+     <item row="1" column="0">
+      <widget class="QLabel" name="location_label">
+       <property name="text">
+        <string>Location:</string>
+       </property>
+       <property name="buddy">
+        <cstring>location_button</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="1" column="1">
+      <layout class="QHBoxLayout" name="location_layout">
+       <item>
+        <widget class="QLineEdit" name="location_edit">
+         <property name="toolTip">
+          <string>The folder this machine finds the root in. Pointing a mapped root at another folder changes its location for every machine that lists it, and the cache starts over from the new folder.</string>
+         </property>
+         <property name="readOnly">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="location_button">
+         <property name="text">
+          <string>Browse...</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </item>
+     <item row="2" column="0">
+      <widget class="QLabel" name="root_file_label">
+       <property name="text">
+        <string>Root file:</string>
+       </property>
+       <property name="buddy">
+        <cstring>root_file_button</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="2" column="1">
+      <layout class="QHBoxLayout" name="root_file_layout">
+       <item>
+        <widget class="QLineEdit" name="root_file_edit">
+         <property name="toolTip">
+          <string>The .rehuroot file this root is kept in. Save As moves it: the old file is deleted and this catalog names the new one. It never lives inside a root.</string>
+         </property>
+         <property name="readOnly">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QToolButton" name="root_file_button">
+         <property name="text">
+          <string>Save As...</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </item>
     </layout>
    </item>
    <item>

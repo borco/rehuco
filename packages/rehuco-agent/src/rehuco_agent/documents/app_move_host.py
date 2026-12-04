@@ -15,12 +15,14 @@ from uuid import UUID
 
 from PySide6.QtCore import QObject
 from rehuco_core import (
+    BUCKET_REBALANCE_KIND,
     FINISHED_JOB_STATES,
     RECORD_MOVE_KIND,
     ROOT_MAPPINGS_FILE_NAME,
     JobState,
     MovePhase,
     MoveRecordJob,
+    RebalanceBucketsJob,
     ReplacementRule,
     ResourceKey,
     RootMappings,
@@ -121,6 +123,27 @@ class AppMoveHost(QObject):
         for status in self.__queue.jobs():
             job = self.__queue.job(status.serial) if status.kind == RECORD_MOVE_KIND else None
             if isinstance(job, MoveRecordJob) and self.__blocks(job, status.state, root_id):
+                return status.label
+        return None
+
+    def move_naming(self, root_id: UUID) -> str | None:
+        """A move or a bucket rebalance whose row is still on the queue and names a root -- a move at either end --
+        whatever state it is in short of done: queued, running, paused, waiting, failed or canceled (#717). Either
+        resolves the root's folder when it runs, so it would follow a root pointed elsewhere, and a move stopped
+        part-way leaves a copy in the old folder.
+
+        :param root_id: the root.
+        :returns: how its row names the first such job; ``None`` when there is none, or no queue yet.
+        """
+        if self.__queue is None:
+            return None
+        for status in self.__queue.jobs():
+            if status.kind not in (RECORD_MOVE_KIND, BUCKET_REBALANCE_KIND) or status.state is JobState.DONE:
+                continue
+            job = self.__queue.job(status.serial)
+            if isinstance(job, MoveRecordJob) and root_id in (job.source_root, job.destination_root):
+                return status.label
+            if isinstance(job, RebalanceBucketsJob) and job.root_id == root_id:
                 return status.label
         return None
 

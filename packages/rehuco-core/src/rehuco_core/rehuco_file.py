@@ -29,6 +29,7 @@ roots never overwrite each other silently.
 """
 
 import json
+import logging
 import os
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -47,6 +48,8 @@ from .rehu_format import FORMAT_VERSION_KEY
 from .rehuroot_file import DEFAULT_LAYOUTS, REHUROOT_SUFFIX, Layouts, RehurootFile, RehurootFileError
 from .sanitized_names import location_stem
 from .shared_file_digest import disk_digest, text_digest
+
+LOG: Final = logging.getLogger(__name__)
 
 REHUCO_ID_KEY: Final = "id"
 """The file's top-level key holding the rehuco id, a UUID string."""
@@ -464,6 +467,82 @@ class RehucoFile:  # pylint: disable=too-many-public-methods
         ):
             raise ValueError(f"Another root is already labeled {label!r}")
         root.label = label
+
+    def set_root_location(self, at: int, location: str) -> None:
+        """Point a root at another location, in its ``.rehuroot``; the next :meth:`save` writes it (#717). The root's
+        id stays, so this machine's mapping of it, and every catalog listing the file, follow.
+
+        :param at: the root's row.
+        :param location: where the root now is, as :func:`rehuco_core.root_location.location_of` spells it.
+        :raises IndexError: no such row.
+        :raises ValueError: another root is already at that location (case-insensitively), the location is empty, or
+            the root's file is unreadable or read-only.
+        """
+        self.__check_row(at)
+        root = self.__references[at].root
+        if root is None:
+            raise ValueError(f"The root's file could not be read: {self.__references[at].problem}")
+        folded = location.casefold()
+        if any(other is not root and other.location.casefold() == folded for other in self.__readable()):
+            raise ValueError(f"Already a root: {location}")
+        root.location = location
+
+    def move_root_file(self, at: int, file: Path) -> None:
+        """Move a root's ``.rehuroot`` to another file and point the reference at it, saving as it goes (#717).
+
+        In an order that leaves a working catalog whichever step fails: the new file is written -- the same id and
+        content, atomically, under its lock -- then the ``.rehuco``; only then is the old file deleted. A ``.rehuco``
+        that cannot be saved puts the reference back and deletes the new file instead. An old file that cannot be
+        deleted is logged and left: the catalog no longer names it.
+
+        :param at: the root's row.
+        :param file: where the root file goes; a relative one is beside the ``.rehuco``.
+        :raises IndexError: no such row.
+        :raises ValueError: the ``.rehuco`` was never saved or is read-only, the root's file is unreadable or
+            read-only, or the file chosen is already listed or already there.
+        :raises RecordLockedError: someone else held a lock for longer than a save waits.
+        :raises RehurootChangedError: a file appeared where the root file goes, or another root file changed on disk.
+        :raises RehucoChangedError: the ``.rehuco`` on disk is no longer what this machine last read or wrote.
+        :raises OSError: a file could not be written.
+        """
+        self.__check_row(at)
+        old = self.__references[at]
+        if old.root is None:
+            raise ValueError(f"The root's file could not be read: {old.problem}")
+        for reason in (self.lock_reason, old.root.lock_reason):
+            if reason is not None:
+                raise ValueError(f"Refusing to move a root file of a read-only catalog: {reason.message}")
+        if (
+            self.__path is None
+        ):  # pragma: no cover  (a catalog with a readable root has been saved: add_root needs a folder)
+            raise ValueError("A root file needs the .rehuco saved first")
+        file = Path(os.path.normpath(self.__path.parent / file))
+        if self.__lists(file) or file.exists():
+            raise ValueError(f"A root file is already there: {file}")
+        moved = old.root.copy_to(file)
+        moved.save()
+        self.__references[at] = RehucoFile.Reference(dict(old.raw), file, moved)
+        try:
+            self.save()
+        except BaseException:
+            self.__references[at] = old
+            self.__delete_root_file(file, "the root file just written")
+            raise
+        self.__delete_root_file(old.path, "the root file moved away from")
+
+    @staticmethod
+    def __delete_root_file(file: Path, what: str) -> None:
+        """Delete a root file no reference names any more, under its lock; a failure is logged, since the catalog
+        works without the deletion.
+
+        :param file: the root file.
+        :param what: what it is, for the log.
+        """
+        try:
+            with RecordFileLock(file):
+                file.unlink(missing_ok=True)
+        except OSError as error:
+            LOG.warning("Could not delete %s, %s: %s", what, file, error)
 
     def move(self, at: int, to: int) -> int:
         """Move a root to any row -- what a drag and drop of one asks for.

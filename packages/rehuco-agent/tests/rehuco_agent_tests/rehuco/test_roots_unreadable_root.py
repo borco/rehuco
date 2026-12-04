@@ -17,6 +17,7 @@ from pytest import LogCaptureFixture, fixture
 from pytest_mock import MockerFixture
 from rehuco_agent.rehuco.root_storage import NOT_MAPPED_ROW, UNREADABLE_ROW
 from rehuco_agent.rehuco.roots_folder_model import RootsFolderModel
+from rehuco_agent.rehuco.roots_preview import RootsPreview
 from rehuco_core import RemoveCatalogRootJob
 from rehuco_core.access import CatalogUnreadable
 
@@ -62,15 +63,15 @@ def fixture_gone_dock(
     return dock
 
 
-def test_an_unreadable_root_is_listed_grayed_with_why_and_offers_no_map(gone_dock: CatalogDocks) -> None:
+def test_an_unreadable_root_is_listed_grayed_with_why(gone_dock: CatalogDocks) -> None:
     """The view lists the root by its file's name, grayed, with one row saying its file cannot be read and the reason
-    as the tooltip; nothing offers to map it, and it is not among the roots to ask about.
+    as the tooltip; it is not among the roots to ask about.
 
     **Test steps:**
 
     * open a file naming a missing root file, and read the view
     * verify the rows, the third grayed with its one row, its tooltip the reason and its path the file
-    * verify its menu offers no Map, the Map action stays disabled with it selected, and nothing asks to map it
+    * verify nothing asks to map it
     """
     roots = gone_dock.roots
     model = roots.roots_model
@@ -80,11 +81,9 @@ def test_an_unreadable_root_is_listed_grayed_with_why_and_offers_no_map(gone_doc
     assert model.index(0, 0, gone).data() == UNREADABLE_ROW
     assert gone.data(Qt.ItemDataRole.ToolTipRole) == f"The root file is missing: {GONE}"
     assert gone.data(RootsFolderModel.PATH_ROLE) == str(GONE)
-    assert roots.map_root_action not in roots.roots_context_actions(gone)
 
     select_root(gone_dock, 2)
 
-    assert not roots.map_root_action.isEnabled()
     assert gone_dock.catalog.unmapped_roots() == ()
 
 
@@ -115,20 +114,20 @@ def test_an_unreadable_roots_card_has_no_name_to_edit(gone_dock: CatalogDocks) -
     assert roots.root_storage_value.text() != NOT_MAPPED_ROW
 
 
-def test_the_map_slot_refuses_an_unreadable_root(mocker: MockerFixture, gone_dock: CatalogDocks) -> None:
-    """Called directly, as a stray trigger might, the slot asks nothing for a root with no file to map.
+def test_an_unreadable_roots_place_buttons_are_off(gone_dock: CatalogDocks) -> None:
+    """With no file to read, there is nothing to map or to move: both buttons are off even in the edit mode.
 
     **Test steps:**
 
-    * select the unreadable root and call the Map slot
-    * verify the question was not asked
+    * select the unreadable root
+    * verify the edit toggle is disabled and the Location and Root file buttons are too
     """
-    ask = mocker.patch.object(gone_dock.roots, "ask_root_folder")
     select_root(gone_dock, 2)
 
-    gone_dock.roots._RootsPanel__on_map_root()  # type: ignore[attr-defined]  # pylint: disable=protected-access
-
-    ask.assert_not_called()
+    pane = gone_dock.roots.findChild(RootsPreview).root_edit_pane  # type: ignore[union-attr]
+    assert not gone_dock.roots.edit_root_action.isEnabled()
+    assert not pane.location_button.isEnabled()
+    assert not pane.root_file_button.isEnabled()
 
 
 def test_an_unreadable_root_can_be_removed(gone_dock: CatalogDocks, saves: MagicMock) -> None:

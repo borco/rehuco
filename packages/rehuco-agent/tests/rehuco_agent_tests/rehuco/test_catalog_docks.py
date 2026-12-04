@@ -46,6 +46,7 @@ from rehuco_agent.rehuco import BrowsersDock, RootCatalog, RootsPanel, TableBrow
 from rehuco_agent.rehuco.add_roots_dialog import AddRootsDialog
 from rehuco_agent.rehuco.browser_presets import browser_presets
 from rehuco_agent.rehuco.catalog_table_model import CatalogColumn
+from rehuco_agent.rehuco.root_holds import RootHolds
 from rehuco_agent.rehuco.root_properties_editor import RootPropertiesEditor
 from rehuco_agent.rehuco.root_storage import ROOT_STORAGE_LABELS
 from rehuco_agent.rehuco.roots_adding import RootsAdding
@@ -467,6 +468,7 @@ class CatalogDocks:
         self.catalog.detach()
 
 
+# pylint: disable-next=too-many-arguments
 def build_docks(
     qtbot: QtBot,
     queue: TaskQueue,
@@ -474,6 +476,7 @@ def build_docks(
     notifiers: RootNotifiers | None = None,
     *,
     catalog: Catalog,
+    holds: RootHolds | None = None,
 ) -> CatalogDocks:
     """A catalog over ``queue`` and both docks' contents over it, the folder filter wired to the browsers.
 
@@ -482,10 +485,11 @@ def build_docks(
     :param events: the file announcements to follow, if any.
     :param notifiers: the roots' file notifiers the catalog keeps in step with its roots, if any.
     :param catalog: what it reads the cache through -- a mock (:func:`mock_catalog`).
+    :param holds: what keeps a root where it is, if any (#717).
     :returns: the three.
     """
     root_catalog = RootCatalog(queue, resource_events=events, notifiers=notifiers, catalog=catalog)
-    roots = RootsPanel(root_catalog, queue, resource_events=events)
+    roots = RootsPanel(root_catalog, queue, resource_events=events, holds=holds)
     # the window owns the catalog in the app; here the panel qtbot deletes does, so the collector never has to (#529)
     root_catalog.setParent(roots)
     browsers = BrowsersDock(root_catalog)
@@ -2361,11 +2365,12 @@ def test_a_tracked_job_cleared_from_the_queue_is_forgotten_and_reads_nothing(
     set_rows = mocker.spy(TableBrowser, "set_rows")
     touched = MagicMock()
     dock.catalog.rows_changed.connect(touched)
-    tracked = dock.catalog._RootCatalog__serials  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    jobs = dock.catalog._RootCatalog__jobs  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    tracked = jobs._CatalogJobs__serials  # pylint: disable=protected-access
 
-    dock.catalog.jobs_reordered(serials)
-    dock.catalog.queue_paused_changed(True)
-    dock.catalog.jobs_removed([999])
+    jobs.jobs_reordered(serials)
+    jobs.queue_paused_changed(True)
+    jobs.jobs_removed([999])
     qtbot.wait(50)
     assert tracked == set(serials)
 

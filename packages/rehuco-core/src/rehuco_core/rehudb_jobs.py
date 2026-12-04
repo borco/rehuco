@@ -1,5 +1,5 @@
-"""The catalog cache's slow work, as task-queue jobs: scanning a root, and removing one
-([[data-model#cache-schema]], [[appendices.task-queue#lifetime]], #372).
+"""The catalog cache's slow work, as task-queue jobs: scanning a root, removing one, and clearing one to scan it over
+([[data-model#cache-schema]], [[appendices.task-queue#lifetime]], #372, #717).
 
 **Each job opens its own** :class:`~rehuco_core.CatalogCache` **on the worker**, because a connection belongs
 to the thread that opened it; what a job carries is the cache file's path, never a connection. That is also
@@ -26,6 +26,9 @@ REHUDB_SCAN_KIND: Final = "rehudb-scan"
 
 REHUDB_REMOVE_ROOT_KIND: Final = "rehudb-remove-root"
 """What a saved queue spells :class:`RemoveCatalogRootJob` as."""
+
+REHUDB_CLEAR_ROOT_KIND: Final = "rehudb-clear-root"
+"""What a saved queue spells :class:`ClearCatalogRootJob` as."""
 
 STATE_CACHE_KEY: Final = "cache"
 """The key a job writes its cache file under."""
@@ -306,5 +309,32 @@ class RemoveCatalogRootJob(CatalogRootJob):
         LOG.info("%s: removed from %s.", self.label, self.cache_path)
 
 
+class ClearCatalogRootJob(CatalogRootJob):
+    """Delete what the cache found under one root but keep the root, as never scanned (#717): a root pointed at
+    another location starts over there, and the scan queued after this one -- on the same chain, so never first --
+    fills it.
+
+    One transaction and one vacuum, like :class:`RemoveCatalogRootJob`, so a pause or a cancel asked of a running one
+    waits for it to finish.
+    """
+
+    kind = REHUDB_CLEAR_ROOT_KIND
+    verb = "Clear root"
+    safely_interruptible = False
+
+    def run(self, control: JobControl) -> None:
+        """Clear the root.
+
+        :param control: the engine's face to this job.
+        """
+        root_id = self.required_root_id()
+        control.report(0, 1)
+        with self.cache() as cache:
+            cache.clear_root(root_id)
+        control.report(1, 1)
+        LOG.info("%s: cleared in %s.", self.label, self.cache_path)
+
+
 DEFAULT_TASK_JOB_REGISTRY.register(REHUDB_SCAN_KIND, ScanCatalogRootJob)
 DEFAULT_TASK_JOB_REGISTRY.register(REHUDB_REMOVE_ROOT_KIND, RemoveCatalogRootJob)
+DEFAULT_TASK_JOB_REGISTRY.register(REHUDB_CLEAR_ROOT_KIND, ClearCatalogRootJob)

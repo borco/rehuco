@@ -115,6 +115,7 @@ from .rehuco.catalog_table_model import RowKey
 from .rehuco.license_refresh import LicenseRefresh
 from .rehuco.log_link_opener import LogLinkOpener
 from .rehuco.map_roots_dialog import MapRootsDialog
+from .rehuco.root_holds import RootHolds
 from .rehuco.selection_preview import SelectionPreview
 from .rehuco.table_browser import TableBrowser
 from .remembered_paths import RememberedPaths
@@ -530,6 +531,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             rename_coordinator=self.__rename_coordinator,
             resource_events=self.__resource_events,
             records=self.__records,
+            holds=RootHolds(self.__document_registry, self.__move_host),
         )
         self.__browsers_dock: Final = BrowsersDock(self.__root_catalog, self, stylesheet_host=self.__dock_manager)
         self.__browsers_dock.open_refused.connect(
@@ -946,7 +948,6 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         menu.addAction(roots.scan_action)
         menu.addAction(roots.add_roots_action)
         menu.addAction(roots.remove_root_action)
-        menu.addAction(roots.map_root_action)
         menu.addAction(roots.rebalance_root_action)
         menu.addSeparator()
         menu.addAction(self.__make_auto_preview_action())

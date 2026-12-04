@@ -1,5 +1,5 @@
-"""Tests for the Roots view's handling of a root this machine does not map (#514): it is listed grayed with *Map...* in
-its menu, which asks for a folder and maps it; removing it and adding a root report in terms of the location.
+"""Tests for the Roots view's handling of a root this machine does not map (#514): it is listed grayed with *Map...* on
+its Location row, which asks for a folder and maps it; removing it and adding a root report in terms of the location.
 
 The panel runs over the mock catalog of ``test_catalog_docks``, with the ``.rehuco`` served and its writes captured.
 """
@@ -14,9 +14,12 @@ from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.rehuco.root_catalog import RootCatalog
+from rehuco_agent.rehuco.root_edit_pane import RootEditPane
+from rehuco_agent.rehuco.root_place_editor import RootPlaceEditor
 from rehuco_agent.rehuco.root_storage import NOT_MAPPED_ROW
 from rehuco_agent.rehuco.roots_folder_model import RootsFolderModel
 from rehuco_agent.rehuco.roots_panel import RootsPanel
+from rehuco_agent.rehuco.roots_preview import RootsPreview
 from rehuco_core import MappedRoot, RehucoRoot
 
 from rehuco_agent_tests.mapped_roots import location_at, mapped_root
@@ -47,7 +50,30 @@ AWAY: Final = "//nas/data/Tutorials"
 AWAY_ID: Final = UUID("a41b9c3d-0000-4000-8000-000000000003")
 """The root served at :data:`AWAY`."""
 
-WARNING: Final = "rehuco_agent.rehuco.roots_panel.QMessageBox.warning"
+WARNING: Final = "rehuco_agent.rehuco.root_place_editor.QMessageBox.warning"
+"""Where the Map and Browse refusals are shown."""
+
+
+def place_editor(dock: CatalogDocks) -> RootPlaceEditor:
+    """The editor behind the Location and Root file buttons.
+
+    :param dock: the docks.
+    :returns: the roots panel's place editor.
+    """
+    editor = dock.roots.findChild(RootPlaceEditor)
+    assert editor is not None
+    return editor
+
+
+def place_pane(dock: CatalogDocks) -> RootEditPane:
+    """The edit pane of the details pane.
+
+    :param dock: the docks.
+    :returns: the pane holding the Location and Root file buttons.
+    """
+    preview = dock.roots.findChild(RootsPreview)
+    assert preview is not None
+    return preview.root_edit_pane
 
 
 @fixture(name="away_dock")
@@ -66,16 +92,18 @@ def fixture_away_dock(dock: CatalogDocks, served: dict[str, Any], saves: MagicMo
     return dock
 
 
-def test_an_unmapped_root_is_listed_grayed_and_offers_map_where_a_mapped_one_does_not(away_dock: CatalogDocks) -> None:
-    """The view lists every root of the file; the one this machine cannot find says so, and only its menu and the
-    Map action are for it.
+def test_an_unmapped_root_is_listed_grayed_and_its_location_button_maps_where_a_mapped_ones_browses(
+    away_dock: CatalogDocks,
+) -> None:
+    """The view lists every root of the file; the one this machine cannot find says so, and its Location row offers
+    Map where a mapped root's offers Browse.
 
     **Test steps:**
 
     * open a file with a third, unmapped root, and read the view
-    * verify the rows in the file's order, the third grayed with its one row, and its menu offering Map where the
-      others' do not
-    * select each kind of root and verify the Map action is enabled only for the unmapped one
+    * verify the rows in the file's order, the third grayed with its one row, and no Map entry in its menu
+    * turn the edit mode on for each kind of root and verify the Location button reads Map for the unmapped one and
+      Browse for the mapped one
     """
     roots = away_dock.roots
     model = roots.roots_model
@@ -83,13 +111,13 @@ def test_an_unmapped_root_is_listed_grayed_and_offers_map_where_a_mapped_one_doe
     away = model.index(2, 0)
     assert away.data(RootsFolderModel.GRAYED_ROLE) is True
     assert model.index(0, 0, away).data() == NOT_MAPPED_ROW
-    assert roots.map_root_action in roots.roots_context_actions(away)
-    assert roots.map_root_action not in roots.roots_context_actions(model.index(0, 0))
+    assert "Map..." not in [action.text() for action in roots.roots_context_actions(away)]
 
+    roots.edit_root_action.setChecked(True)
     select_root(away_dock, 2)
-    assert roots.map_root_action.isEnabled()
+    assert place_pane(away_dock).location_button.text() == "Map..."
     select_root(away_dock, 0)
-    assert not roots.map_root_action.isEnabled()
+    assert place_pane(away_dock).location_button.text() == "Browse..."
 
 
 def test_scan_root_is_enabled_for_a_mapped_root_only(mocker: MockerFixture, away_dock: CatalogDocks) -> None:
@@ -120,22 +148,47 @@ def test_map_asks_for_the_folder_and_maps_the_root(mocker: MockerFixture, away_d
 
     **Test steps:**
 
-    * select the unmapped root and trigger Map, answering a folder
+    * select the unmapped root, turn the edit mode on and click the Location button, answering a folder
     * verify the question was about that root, the root is mapped to the folder, and the row is a plain root again
     """
-    roots = away_dock.roots
     folder = TUTORIALS.parent / "away"
-    ask = mocker.patch.object(roots, "ask_root_folder", return_value=folder)
+    ask = mocker.patch.object(place_editor(away_dock), "ask_folder", return_value=folder)
+    away_dock.roots.edit_root_action.setChecked(True)
     select_root(away_dock, 2)
 
-    roots.map_root_action.trigger()
+    place_pane(away_dock).location_button.click()
 
-    (asked,) = ask.call_args.args
-    assert isinstance(asked, RehucoRoot)
-    assert asked.root_id == AWAY_ID
+    assert ask.call_args.args[0] == 'Map "away"'
     assert away_dock.catalog.root_paths()[AWAY_ID] == folder
-    assert roots.roots_model.index(2, 0).data(RootsFolderModel.GRAYED_ROLE) is False
-    assert not roots.map_root_action.isEnabled()
+    assert away_dock.roots.roots_model.index(2, 0).data(RootsFolderModel.GRAYED_ROLE) is False
+    assert place_pane(away_dock).location_button.text() == "Browse..."
+
+
+def test_an_unmapped_root_is_mapped_on_a_catalog_that_cannot_be_saved(
+    mocker: MockerFixture, away_dock: CatalogDocks
+) -> None:
+    """Mapping writes this machine's mappings, not the file, so a read-only catalog still maps; its Save As stays off.
+
+    **Test steps:**
+
+    * make the catalog read-only, select the unmapped root and turn the edit mode on
+    * verify the Location button is enabled and the Root file button is not
+    * click the Location button, answering a folder, and verify the root is mapped
+    """
+    folder = TUTORIALS.parent / "away"
+    mocker.patch.object(RootCatalog, "editable", new_callable=mocker.PropertyMock, return_value=False)
+    mocker.patch.object(place_editor(away_dock), "ask_folder", return_value=folder)
+    select_root(away_dock, 2)
+
+    assert away_dock.roots.edit_root_action.isEnabled()
+    away_dock.roots.edit_root_action.setChecked(True)
+    pane = place_pane(away_dock)
+    assert pane.location_button.isEnabled()
+    assert not pane.root_file_button.isEnabled()
+
+    pane.location_button.click()
+
+    assert away_dock.catalog.root_paths()[AWAY_ID] == folder
 
 
 def test_canceling_the_folder_question_maps_nothing(mocker: MockerFixture, away_dock: CatalogDocks) -> None:
@@ -143,15 +196,16 @@ def test_canceling_the_folder_question_maps_nothing(mocker: MockerFixture, away_
 
     **Test steps:**
 
-    * select the unmapped root and trigger Map, canceling
+    * select the unmapped root and click the Location button, canceling
     * verify nothing was mapped and no warning shown
     """
     warning = mocker.patch(WARNING)
-    mocker.patch.object(away_dock.roots, "ask_root_folder", return_value=None)
+    mocker.patch.object(place_editor(away_dock), "ask_folder", return_value=None)
     map_root = mocker.spy(RootCatalog, "map_root")
+    away_dock.roots.edit_root_action.setChecked(True)
     select_root(away_dock, 2)
 
-    away_dock.roots.map_root_action.trigger()
+    place_pane(away_dock).location_button.click()
 
     map_root.assert_not_called()
     warning.assert_not_called()
@@ -165,72 +219,40 @@ def test_a_folder_the_catalog_refuses_is_reported_with_its_reason(
 
     **Test steps:**
 
-    * select the unmapped root and trigger Map, answering a folder inside the first root
+    * select the unmapped root and click the Location button, answering a folder inside the first root
     * verify a warning titled Map Root with the catalog's reason, and the root is still unmapped
     """
     warning = mocker.patch(WARNING)
-    mocker.patch.object(away_dock.roots, "ask_root_folder", return_value=TUTORIALS / "python")
+    mocker.patch.object(place_editor(away_dock), "ask_folder", return_value=TUTORIALS / "python")
+    away_dock.roots.edit_root_action.setChecked(True)
     select_root(away_dock, 2)
 
-    away_dock.roots.map_root_action.trigger()
+    place_pane(away_dock).location_button.click()
 
     warning.assert_called_once_with(away_dock.roots, "Map Root", away_dock.catalog.save_error)
     assert "is inside the root tutorials" in away_dock.catalog.save_error
     assert AWAY_ID not in away_dock.catalog.root_paths()
 
 
-def test_the_map_slot_refuses_a_row_that_is_not_an_unmapped_root(
-    mocker: MockerFixture, away_dock: CatalogDocks
-) -> None:
-    """Called directly, as a stray trigger might, the slot asks nothing for a mapped root.
-
-    **Test steps:**
-
-    * select a mapped root and call the Map slot
-    * verify the question was not asked
-    """
-    ask = mocker.patch.object(away_dock.roots, "ask_root_folder")
-    select_root(away_dock, 0)
-
-    away_dock.roots._RootsPanel__on_map_root()  # type: ignore[attr-defined]  # pylint: disable=protected-access
-
-    ask.assert_not_called()
-
-
 @mark.parametrize(("picked", "expected"), [("/picked/folder", Path("/picked/folder")), ("", None)])
 def test_the_real_folder_question_returns_the_folder_picked(
     mocker: MockerFixture, away_dock: CatalogDocks, picked: str, expected: Path | None
 ) -> None:
-    """The system's folder dialog is the question, titled with the root's name; canceling answers nothing.
+    """The system's folder dialog is the question, with the title and the folder it opens in; canceling answers
+    nothing.
 
     **Test steps:**
 
     * ask the real question with the system dialog answering a folder, then nothing
-    * verify the folder or none, and the dialog's title named the root
+    * verify the folder or none, and the dialog's title and starting folder
     """
-    chooser = mocker.patch("rehuco_agent.rehuco.roots_panel.QFileDialog.getExistingDirectory", return_value=picked)
-    root = RehucoRoot(AWAY_ID, "away", AWAY)
+    chooser = mocker.patch(
+        "rehuco_agent.rehuco.root_place_editor.QFileDialog.getExistingDirectory", return_value=picked
+    )
 
-    assert away_dock.roots.ask_root_folder(root) == expected
+    assert place_editor(away_dock).ask_folder('Map "away"', None) == expected
 
-    assert chooser.call_args.args[1] == 'Map "away"'
-
-
-def test_the_folder_question_names_a_root_with_an_empty_name_by_its_location(
-    mocker: MockerFixture, away_dock: CatalogDocks
-) -> None:
-    """With no name to show, the folder question is titled with the root's location.
-
-    **Test steps:**
-
-    * ask the real question for a root whose name is empty
-    * verify the dialog's title named its location
-    """
-    chooser = mocker.patch("rehuco_agent.rehuco.roots_panel.QFileDialog.getExistingDirectory", return_value="")
-
-    away_dock.roots.ask_root_folder(RehucoRoot(AWAY_ID, "", AWAY))
-
-    assert chooser.call_args.args[1] == f'Map "{AWAY}"'
+    assert chooser.call_args.args[1:] == ('Map "away"', "")
 
 
 def test_removing_an_unmapped_root_asks_with_no_cached_entries_and_removes_it(

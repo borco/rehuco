@@ -57,7 +57,9 @@ and *Open* starts there; putting one on the share is the user's choice, and noth
 for a share, the server and share path (`//nas/data/Tutorials`), read from this machine's mount table when the root is
 added (`WNetGetConnection` on Windows, the mount table on macOS and Linux); for a folder on one machine's own disk, that
 machine's name and path (`//ryzen-5600/d/Downloads/FOO`). The host is lower-cased, and a server spelled by name on one
-machine and by address on another is two locations.
+machine and by address on another is two locations. **Changing a root's location** (#717) rewrites it in the
+`.rehuroot`, so every machine and catalog listing the file hear of it: another machine goes on using its own mapping,
+kept under the root's id, until it maps the root again, and another catalog here follows at its next scan.
 
 ```json
 {
@@ -94,9 +96,10 @@ renaming a `.rehuco` keeps it, and a machine that is renamed loses nothing, sinc
   share this machine mounts, or whose location names this machine, is mapped from the mount table or the drive table
   without asking; the rest are listed in a wizard with Browse and Skip per row. A skipped root stays **visible but
   disabled** — not scanned, not browsed, not served by the node — and is not asked about again; a root neither mapped
-  nor skipped (the wizard was canceled) is asked again at the next open. *Map…* in the Roots view maps a root later,
-  once the share is mounted or the folder shared, and replaces a skip. A root a machine cannot reach by nature (another
-  box's local disk, not shared) sits there the same way.
+  nor skipped (the wizard was canceled) is asked again at the next open. The Location row of the Roots view's edit mode
+  maps a root later (its *Map…* button, which writes this machine's mappings and works on a read-only catalog), once the
+  share is mounted or the folder shared, and replaces a skip. A root a machine cannot reach by nature (another box's
+  local disk, not shared) sits there the same way.
 - **The `.rehuco` changes only when the roots do** — one added, removed or moved; a relabel writes the root's
   `.rehuroot` instead — so two machines rarely save it at once, and mapping a root never writes it. The save goes through the same lock as a `.rehu`
   ([[sync#overview]]) and then compares the file with what this machine last read or wrote: if another machine changed
@@ -120,6 +123,7 @@ it.
 - [#577: feat(core): the .rehuroot file — id, label, location, layouts, fallbacks; .rehuco format 4 as an ordered list of references; mappings keyed by root id; path templates with /](https://github.com/borco/rehuco/issues/577)
 - [#578: feat(agent): Add Roots — pick existing .rehuroot files or a folder with a default layout; default layouts in settings; layouts and fallbacks on the root's properties](https://github.com/borco/rehuco/issues/578)
 - [#579: feat(agent): the path row's root destinations — rename in place within the root, the verified move across roots once #339 lands, grayed with the reason otherwise](https://github.com/borco/rehuco/issues/579)
+- [#717: feat(agent): a root's location and its root file edited in the Roots view](https://github.com/borco/rehuco/issues/717)
 
 With a root's id, label and location inline in the `.rehuco`, the same folder listed by two catalogs is two roots:
 two ids, two mappings, two caches, and nothing that is a fact about the root — how it is laid out — has a home at
@@ -165,15 +169,16 @@ references** to such files and nothing more about a root: its role is to aggrega
   only**: a group whose placeholder is empty drops out, a fallback for it notwithstanding. An empty placeholder
   outside an optional group with no fallback **forbids** the root for that record, and the renderer says why; the
   path row offers no place in that root ([[plugins#tutorial-plugin]]). A field's own `/` opens no level.
-- **A reference whose `.rehuroot` is missing or unreadable** — a file on a share that is offline, one deleted by
-  hand — does not refuse the catalog: the root is listed grayed under its file's name, with one row saying its file
-  cannot be read and the reason as the tooltip, offering neither *Map…* nor a name to edit; the reference survives a
+- **A reference whose `.rehuroot` is missing or unreadable** — a file on a share that is offline, one deleted by hand —
+  does not refuse the catalog: the root is listed grayed under its file's name, with one row saying its file cannot be
+  read and the reason as the tooltip, offering neither a folder to map nor a name to edit; the reference survives a
   save, and *Remove Root* drops it. **The cache keeps what it held of that root**, matched to it by the file, as it
   keeps an offline root's: its records still show, grayed, and nothing scans or watches it. Only *Remove Root* clears
   them; a reference this machine never read holds nothing to keep.
 - **Adding a root** is picking existing `.rehuroot` files, or a folder, which makes one with a layout chosen from the
   default root layouts the settings keep ([[plugins#rehuco-dock]]), many at once; the Roots view edits a root's
-  layouts and fallbacks in its edit mode, with its name. **A folder's new root file is named after its location** (#626):
+  layouts and fallbacks in its edit mode, with its name, its location and its root file.
+  **A folder's new root file is named after its location** (#626):
   its segments, `//` dropped, each sanitized as a name is, joined by `--` --
   `nas--data_14t--DATA1--TUTORIALS.rehuroot` -- and not after its label, so two catalogs naming one root differently
   still agree on the file; a name taken is suffixed, one typed or browsed to wins, and files already written keep their
@@ -182,6 +187,17 @@ references** to such files and nothing more about a root: its role is to aggrega
   file for `//nas/data/blender` beside a `NAS--data--Blender.rehuroot` is `nas--data--blender (2).rehuroot`, spelled as
   its source, and a folder in another case is the same root. A resource's key and the cache's path keys keep the platform's own rule
   ([[nodes#access-seam]]).
+- **Editing where a root is, and where its file is** (#717) are two edits of the Roots view's edit mode, each refused
+  with a message that changes nothing. *Browse…* points a root this machine maps at another folder, after asking: the
+  location is rewritten in its `.rehuroot`, this machine's mapping follows, the root's cached entries are cleared (its
+  row stays, as never scanned) and the new folder is scanned, the clear queued before the scan on the one disk chain. It
+  is refused for a folder that overlaps another root or would hold a root file of the catalog, a location another root
+  of the file has, a catalog read-only, a bucket rebalance or a move (not done) naming the root, and a record open under
+  the root's folder; a failed save puts the old mapping back. *Save As…* moves the `.rehuroot` itself, for any readable
+  root, mapped here or not: the file is written at the new path first (never over a file there, never inside a root this
+  machine maps), the `.rehuco`'s reference is rewritten and saved, and only then is the old file deleted -- a failed
+  step leaves the old file and reference as they were, a failed delete of the old file is logged and leaves the move
+  done. The root keeps its id and its cached entries; the file keeps the name it is given.
 - **Nothing is migrated**, as format 2 was not: a format-3 `.rehuco` is refused with a message saying to add its
   roots again, and a format-1 mapping file is set aside, as `root-mappings.format-1.json`. Overlap is checked across
   the catalog's `.rehuroot`s as it was across its roots.
