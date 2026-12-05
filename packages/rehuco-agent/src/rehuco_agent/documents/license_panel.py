@@ -12,8 +12,10 @@ from PySide6.QtWidgets import QWidget
 from rehuco_core import AssetLicense, LicenseTerms
 
 from ..commands import LICENSE_EDIT, shared_command_registry
+from ..dialogs.license_compare_dialog import LicenseCompareDialog
 from ..fields.widgets.markdown_edit import MarkdownEdit
 from ..rehuco.web_pages import is_web_page
+from ..scraping.sites.fab_license_texts import FabLicenseTexts
 from ..settings.description_editor_settings import shared_description_editor_settings
 from ..settings.markdown_rendering_settings import shared_markdown_rendering_settings
 from .license_panel_ui import Ui_LicensePanel
@@ -45,6 +47,11 @@ class LicensePanel(QWidget):
     be read** is named and left alone until it is fixed; **a document that cannot be written** shows the terms and
     cannot edit them.
 
+    **Compare with Store** shows the selected license's text beside the store's, read now
+    (:class:`~rehuco_agent.dialogs.license_compare_dialog.LicenseCompareDialog`, #722): offered while the license has a
+    text and its ``url`` is one a reader here knows. The text compared is the one shown, unsaved edits and all, and
+    nothing is changed.
+
     A link in the terms opens in the system's browser when it is a web page, and does nothing otherwise: the text is
     outside input. Images are never loaded.
 
@@ -74,6 +81,7 @@ class LicensePanel(QWidget):
         view.anchorClicked.connect(self.__on_anchor)
         self.__ui.info_label.linkActivated.connect(self.__on_link)
         self.__ui.edit_action.toggled.connect(self.__on_edit_toggled)
+        self.__ui.compare_action.triggered.connect(self.__compare)
         self.__editor.notifyChange.connect(lambda *_: self.__on_text_edited())
         shared_command_registry().bind(self.__ui.edit_action, LICENSE_EDIT.id)
         self.addAction(self.__ui.edit_action)
@@ -107,8 +115,8 @@ class LicensePanel(QWidget):
 
     @property
     def title_bar_actions(self) -> list[QAction]:
-        """*Edit*, for the dock's title bar."""
-        return [self.__ui.edit_action]
+        """*Edit* and *Compare with Store*, for the dock's title bar."""
+        return [self.__ui.edit_action, self.__ui.compare_action]
 
     @property
     def selected(self) -> str | None:
@@ -222,6 +230,20 @@ class LicensePanel(QWidget):
             self.__render()
         self.__give("" if terms is None else terms.text)
         self.__editor.setEnabled(editable and self.__selected is not None)
+        self.__update_compare()
+
+    def __store_url(self) -> str | None:
+        """The address the store's text of the selected license is read at.
+
+        :returns: the ``url`` the record states for it, if a reader here knows it; ``None`` otherwise, or with none
+            selected.
+        """
+        url = next((entry.url for entry in self.__model.licenses if entry.license == self.__selected), None)
+        return url if url and FabLicenseTexts.path_of_url(url) is not None else None
+
+    def __update_compare(self) -> None:
+        """Offer *Compare with Store* while the selected license has a text and an address a reader knows (#722)."""
+        self.__ui.compare_action.setEnabled(self.__terms() is not None and self.__store_url() is not None)
 
     def __show_title(self, terms: LicenseTerms | None) -> None:
         """Show the selected license's title above its rendered terms; none while editing, where the list holds it.
@@ -316,12 +338,20 @@ class LicensePanel(QWidget):
         rows = self.__list.licenses
         rows.set_entries(licenses)
         current = self.__list.current_index
-        if 0 <= current < rows.count and rows.license_at(current) in (keep, None):
-            self.__sync_selected()
-            return
-        row = rows.row_of(keep) if keep is not None else -1
-        self.__list.set_current_index(row if row >= 0 else (0 if rows.count else -1))
+        if not (0 <= current < rows.count and rows.license_at(current) in (keep, None)):
+            row = rows.row_of(keep) if keep is not None else -1
+            self.__list.set_current_index(row if row >= 0 else (0 if rows.count else -1))
         self.__sync_selected()
+        # a license whose url changed keeps its id, so the selection does not change and show nothing anew
+        self.__update_compare()
+
+    def __compare(self) -> None:
+        """Show the selected license's text beside the store's, read now (#722)."""
+        terms = self.__terms()
+        url = self.__store_url()
+        if terms is None or url is None or self.__selected is None:
+            return
+        LicenseCompareDialog(self.__selected, url, terms, self.window()).show()
 
     def __sync_selected(self, *_args: object) -> None:
         """Show the text of the license in the current row -- after the row changed, or the license in it did.

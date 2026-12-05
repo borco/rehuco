@@ -15,15 +15,17 @@
 - [#679: feat(agent): Open in Web Browser on the browser's selection](https://github.com/borco/rehuco/issues/679)
 - [#688: feat(agent): the license subdock, Refresh License, and the sidecar's path in Copy as JSON](https://github.com/borco/rehuco/issues/688)
 - [#705: feat: an asset holds a list of licenses, each with its own text](https://github.com/borco/rehuco/issues/705)
+- [#722: feat(agent): compare a license's saved text with the store's current one](https://github.com/borco/rehuco/issues/722)
 
 **The block, the cache, the license sidecar, the editor, the browser and the license's dock are built**
-(#674, #676, #677, #678, #679, #688): `asset` is a declared type whose fields are read and checked as §19.1 says, kept
-in the catalog cache, one column each and `formats` in a link table of its own, shown and edited beside a record's
-other fields, and a column, a preset and a filter token of the browsers, with *Open in Web Browser* and *Refresh
-License* on their selection, and the license's text shown and edited in a dock of its own. The rest is the design for
-this fourth resource type: something acquired from a store to be used in other work, such as a 3D model, a texture
-set, an animation pack, an audio pack, a Blender add-on or an Unreal plugin. It answers the *3D objects as a resource
-category* question [[appendices.open-questions#still-open]] left open.
+(#674, #676, #677, #678, #679, #688, #722): `asset` is a declared type whose fields are read and checked as
+§19.1 says, kept in the catalog cache, one column each and `formats` in a link table of its own, shown and
+edited beside a record's other fields, and a column, a preset and a filter token of the browsers, with *Open
+in Web Browser* and *Refresh License* on their selection, and the license's text shown, edited and compared
+with the store's in a dock of its own. The rest is the design for this fourth resource type: something
+acquired from a store to be used in other work, such as a 3D model, a texture set, an animation pack, an
+audio pack, a Blender add-on or an Unreal plugin. It answers the *3D objects as a resource category* question
+[[appendices.open-questions#still-open]] left open.
 
 - **What it is for.** A store library of a few thousand items, most of them never downloaded, that has to answer three
   questions fast: *what do I own*, *can I use it in this project* (format, engine version, license) and *where is it*.
@@ -73,8 +75,8 @@ block does ([[plugins#plugin-blocks]]).
   versions differ has an update waiting.
 - **The advertised counts are what the store states, as text** ([[assets#ranges]]); the **measured** ones are
   filled after a download, by hand until something measures them, and the scan never guesses them.
-  The measured fields are `triangles` and `texture_size`. `triangles` is the heaviest single mesh because a pack's total says nothing
-  about what one object costs to draw.
+  The measured fields are `triangles` and `texture_size`. `triangles` is the heaviest single mesh because a pack's
+  total says nothing about what one object costs to draw.
 - **`acquired` is never asked for.** Where the store shows the date the scan records it; where it does not, the field
   stays empty. Fab states it for every owned item (the entitlement's `createdAt`). It sorts the library, and beside
   the date a license was read ([[assets#licenses]]) it says how far the saved terms are from the day the item was got.
@@ -118,8 +120,8 @@ glance and types by hand**, inclusive at both ends: a value alone (`12`), a band
 bands apart as a comma list, ascending (`1024,2048`, `12,40-60`), written and read only by
 `rehuco_core.ValueRange`. A count the store states no range for, or one with nothing inside it, is left out.
 A text typed that is no range stays as it was typed: it never locks the document, and a search finds nothing in it.
-A value has at most 18 digits (`rehuco_core.value_range.MAX_DIGITS`); a longer one is no value, since the cache's integers could not
-hold it.
+A value has at most 18 digits (`rehuco_core.value_range.MAX_DIGITS`); a longer one is no value, since the cache's
+integers could not hold it.
 
 **A search compares by the bounds** (#678): `advertised_triangles<15` finds a record when **any** value of its range is
 below 15, so `14`, `12-13`, `1-14` and `10-20` all match; `>15` finds one whose largest value is above it, and `<=` and
@@ -208,9 +210,10 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   the presets a scan writes, a preset another row holds shown but not to be picked. **A preset is its `url` and its
   text**: picking one sets the row's `url` and reads its text in the background over plain HTTP, as *Refresh License*
   does, the text landing when it arrives (none for `fab-ue-only`, which has no terms page; a text that cannot be read
-  is logged, and a refresh fills it in later). **Picking *Custom* leaves that name in the cell, selected**, to be typed over or kept as it
-  is, with no `url` or text of a preset's -- many records can hold a license so named, each with its own text; a custom license renamed keeps the `url` and text its user gave it. The `url` cell is
-  typed into. An id is never emptied or given twice. **A row added stays while the dock edits**, wherever the focus
+  is logged, and a refresh fills it in later). **Picking *Custom* leaves that name in the cell, selected**, to be
+  typed over or kept as it is, with no `url` or text of a preset's -- many records can hold a license so named, each
+  with its own text; a custom license renamed keeps the `url` and text its user gave it. The `url` cell is typed
+  into. An id is never emptied or given twice. **A row added stays while the dock edits**, wherever the focus
   goes, and is a license once it has an id; the rows still without one go when the editing stops or the record is
   saved. Deleting a license takes its text out of the file. Reading, the list shows neither buttons nor grips and
   takes no edit. A license with no text shows nothing but its row, the empty view saying so. The text's day, and its
@@ -221,6 +224,14 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   `.rehuterms` row in the Files list shows the dock** in its reading mode; for a type with no such dock, as in the
   Roots view, the system's app opens the file. A file that cannot be read is named in the dock and left alone until it
   is fixed, and a document that cannot be written shows the terms and cannot edit them.
+- **The dock's *Compare with Store* shows what the store says now beside what the record keeps** (#722), for a license
+  with a text whose `url` a reader knows. It reads the store's text in the background, as a refresh does, into a window
+  that does not block the app: the text the dock shows, unsaved edits and all, on the left, the store's on the right,
+  each line beside its counterpart, a changed line tinted with its differing words marked and a line one side alone
+  holds facing a blank. *Two panes* shows each text whole instead, the two scrolled together; switching keeps the row
+  selected, or the one at the top. *Ignore whitespace* compares again, taking lines whose words are the same as the
+  same, whatever blanks lie between or around them, and keeps the place too. Nothing is stored or replaced, and a text
+  that cannot be read is said in the window and logged.
 - **The text is saved with the record, by its Save** (#688). In memory the terms ride the document's payload as a
   per-user state does, under a reserved top-level key that no `.rehu` ever holds, so an edit makes the document dirty, a
   Revert drops it, and the save's check, a save kept across a quit and the conflict dialog treat it as one of the
@@ -242,15 +253,16 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   **a text is compared as its Markdown without the blanks around it**, never by its title or its day, and a write
   changes that license's text alone. A text with no `url` is never touched, whatever its license's `url` says, and a
   record that is not an asset, a license that states no address and one that states an address no reader knows are
-  left as they are. The texts Fab's listings point at are read over plain HTTP, with no login: the Standard License from its
-  public JSON and Creative Commons BY from its plain legal code (an address is matched to its reader whatever its case
-  or closing slash, since the record's is the license's page and not where its text is read from); a text is kept with
-  its lines ended in LF whatever the server sent. A store that does not answer costs the records of that license,
-  counted as such, and no other; a record that is unreadable, locked, on a share that does not answer or gone is
-  counted, logged and left as it was, and the rest go on. **The question is a dialog that does not block the window**: one row per license, each unchecked,
-  with how many records hold another text, the days those were read and the day the store's was; *Replace Checked*
-  enqueues a second job that replaces the checked licenses' texts **only in a record that still holds the text that
-  was compared**, and *Keep All* changes nothing. The row of the Tasks dock says what the run counted.
+  left as they are. The texts Fab's listings point at are read over plain HTTP, with no login: the Standard License
+  from its public JSON and Creative Commons BY from its plain legal code (an address is matched to its reader whatever
+  its case or closing slash, since the record's is the license's page and not where its text is read from); a text is
+  kept with its lines ended in LF whatever the server sent. A store that does not answer costs the records of that
+  license, counted as such, and no other; a record that is unreadable, locked, on a share that does not answer or gone
+  is counted, logged and left as it was, and the rest go on. **The question is a dialog that does not block the
+  window**: one row per license, each unchecked, with how many records hold another text, the days those were read and
+  the day the store's was; *Replace Checked* enqueues a second job that replaces the checked licenses' texts **only in a
+  record that still holds the text that was compared**, and *Keep All* changes nothing. The row of the Tasks dock says
+  what the run counted.
 - **A restriction is a different license, never a note.** Content a store limits to one engine gets an id of its own
   (`fab-ue-only`; Fab's UEFN *reference only* tier, `fab-uefn-reference-only`) so the limit is a filter, not a
   sentence in a description.
@@ -310,8 +322,9 @@ of that is rehuco's to drive.
 - **What the browser offers instead is *Open in Web Browser*** (#679) on the selected records, in the table's context
   menu above *Refresh License* and the two copies: each record's primary source URL, opened in the user's everyday
   browser, in the table's order and once however many records share it. From there the store's own page does the rest.
-  Only an `http` or `https` address naming a host counts, since a `.rehu` is outside input; a record with none adds nothing, and with
-  none selected that has one the entry is disabled. More than ten pages asks first, with Cancel the default.
+  Only an `http` or `https` address naming a host counts, since a `.rehu` is outside input; a record with none adds
+  nothing, and with none selected that has one the entry is disabled. More than ten pages asks first, with Cancel the
+  default.
 - **A site may bring its own install manager later.** Daz3D is the first, and the per-user, per-machine `installed`
   field [[data-model]] reserves for it belongs to that manager's block, as does `current_version` when a manager sets
   it. A store that turns out to be worth the same treatment gets the same shape.
