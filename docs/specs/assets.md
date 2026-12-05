@@ -230,8 +230,8 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   each line beside its counterpart, a changed line tinted with its differing words marked and a line one side alone
   holds facing a blank. *Two panes* shows each text whole instead, the two scrolled together; switching keeps the row
   selected, or the one at the top. *Ignore whitespace* compares again, taking lines whose words are the same as the
-  same, whatever blanks lie between or around them, and keeps the place too. Nothing is stored or replaced, and a text
-  that cannot be read is said in the window and logged.
+  same, whatever blanks lie between or around them, and keeps the place too; both choices are remembered for the next
+  window. Nothing is stored or replaced, and a text that cannot be read is said in the window and logged.
 - **The text is saved with the record, by its Save** (#688). In memory the terms ride the document's payload as a
   per-user state does, under a reserved top-level key that no `.rehu` ever holds, so an edit makes the document dirty, a
   Revert drops it, and the save's check, a save kept across a quit and the conflict dialog treat it as one of the

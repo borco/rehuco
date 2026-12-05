@@ -11,6 +11,8 @@ from rehuco_core import LicenseTerms
 from ..documents.latest_runner import LatestRunner
 from ..documents.license_text_reader import LicenseTextReader
 from ..rehuco.text_comparison import TextComparison
+from ..settings.license_compare_dialog_settings import LicenseCompareDialogSettings
+from ..settings.persistent_settings import persistent_settings
 from .license_compare_dialog_ui import Ui_LicenseCompareDialog
 
 LOG: Final = logging.getLogger(__name__)
@@ -47,7 +49,9 @@ class LicenseCompareDialog(QDialog):
     panes* checked, each text whole in a pane of its own, the two scrolled together
     (:class:`~rehuco_agent.rehuco.text_comparison_panes.TextComparisonPanes`). **Switching keeps the place**: the row
     selected in one view, or the one at its top, is selected and scrolled to in the other. *Ignore whitespace* compares
-    the texts again, lines differing in their blanks alone taken as the same, and keeps the place too.
+    the texts again, lines differing in their blanks alone taken as the same, and keeps the place too. Both are
+    remembered for the next comparison, as each is toggled
+    (:class:`~rehuco_agent.settings.license_compare_dialog_settings.LicenseCompareDialogSettings`).
 
     **Nothing is stored or replaced**: the store's text is read each time the dialog opens, in the background
     (:class:`~rehuco_agent.documents.license_text_reader.LicenseTextReader`), and one that cannot be read is said in the
@@ -77,8 +81,14 @@ class LicenseCompareDialog(QDialog):
         self.__ui.saved_label.setText(f"Saved, read {saved.read.isoformat()}")
         self.__ui.store_label.setText("Store's")
         self.__ui.status_label.setText(READING_TEXT)
+        remembered = LicenseCompareDialogSettings()
+        remembered.load(persistent_settings())
+        # set before they are listened to: nothing is shown yet, so there is no place to keep
+        self.__ui.two_panes_checkbox.setChecked(remembered.two_panes)
+        self.__ui.views_stack.setCurrentIndex(PANES_PAGE if remembered.two_panes else TABLE_PAGE)
         self.__ui.two_panes_checkbox.setEnabled(False)
         self.__ui.two_panes_checkbox.toggled.connect(self.__on_two_panes)
+        self.__ui.ignore_whitespace_checkbox.setChecked(remembered.ignore_whitespace)
         self.__ui.ignore_whitespace_checkbox.toggled.connect(self.__on_ignore_whitespace)
         self.__reader: Final = LicenseTextReader(self)
         self.__reader.text_read.connect(self.__on_text_read)
@@ -86,6 +96,14 @@ class LicenseCompareDialog(QDialog):
         self.__comparer: Final = LatestRunner(self)
         self.__comparer.read.connect(self.__on_compared)
         self.__reader.read(license_id, url)
+
+    def __remember(self) -> None:
+        """Remember *Two panes* and *Ignore whitespace*, as each is toggled: the dialog does not block the window, and
+        quitting the app while it is open closes it by no path of its own."""
+        LicenseCompareDialogSettings(
+            two_panes=self.__ui.two_panes_checkbox.isChecked(),
+            ignore_whitespace=self.__ui.ignore_whitespace_checkbox.isChecked(),
+        ).save(persistent_settings())
 
     @staticmethod
     def describe(comparison: TextComparison) -> str:
@@ -119,6 +137,7 @@ class LicenseCompareDialog(QDialog):
 
         :param _ignore: whether whitespace is to be ignored; :meth:`__compare` reads the checkbox.
         """
+        self.__remember()
         if self.__store is not None:
             self.__compare(self.__store)
 
@@ -186,6 +205,7 @@ class LicenseCompareDialog(QDialog):
 
         :param two_panes: whether the panes are to be shown, else the table.
         """
+        self.__remember()
         ui = self.__ui
         leaving = ui.table_view if two_panes else ui.panes_view
         row = leaving.current_row()

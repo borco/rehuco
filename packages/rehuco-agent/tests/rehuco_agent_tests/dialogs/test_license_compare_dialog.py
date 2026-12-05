@@ -30,7 +30,10 @@ from rehuco_agent.dialogs.license_compare_dialog import (
 )
 from rehuco_agent.documents.license_text_reader import LicenseTextReader
 from rehuco_agent.rehuco.text_comparison import TextComparison
+from rehuco_agent.settings.license_compare_dialog_settings import LicenseCompareDialogSettings
 from rehuco_core import LicenseTerms
+
+from rehuco_agent_tests.conftest import FakeSettings
 
 ID: Final = "fab-standard"
 URL: Final = "https://www.fab.com/eula"
@@ -50,6 +53,18 @@ def fixture_reads(mocker: MockerFixture) -> list[tuple[str, str]]:
     asked: list[tuple[str, str]] = []
     mocker.patch.object(LicenseTextReader, "read", lambda _self, license_id, url: asked.append((license_id, url)))
     return asked
+
+
+@fixture(name="stored", autouse=True)
+def fixture_stored(mocker: MockerFixture) -> FakeSettings:
+    """What the dialog remembers is kept in memory, fresh for each test.
+
+    :param mocker: pytest-mock fixture.
+    :returns: the store.
+    """
+    stored = FakeSettings()
+    mocker.patch("rehuco_agent.dialogs.license_compare_dialog.persistent_settings", return_value=stored)
+    return stored
 
 
 def open_dialog(qtbot: QtBot) -> LicenseCompareDialog:
@@ -204,6 +219,47 @@ def test_ignore_whitespace_checked_before_the_text_is_read_applies_to_its_compar
     qtbot.waitUntil(ui.two_panes_checkbox.isEnabled)
 
     assert ui.status_label.text() == WHITESPACE_TEXT
+
+
+def test_two_panes_and_ignore_whitespace_are_remembered_for_the_next_comparison(
+    qtbot: QtBot, stored: FakeSettings
+) -> None:
+    """**Test steps:**
+
+    * open the dialog, verify both checkboxes start unchecked and the table is shown
+    * hand it the store's text, and click *Two panes* and *Ignore whitespace*
+    * verify both choices are stored at once, the dialog still open: quitting the app closes it by no path of its own
+    * open another, and verify both start checked and the panes are shown, the switch offered only once compared
+    * hand it the store's text, differing in a trailing blank alone
+    * verify the status says only whitespace differs, and the panes show the texts
+    """
+    first = open_dialog(qtbot)
+    ui = parts(first)
+    assert not ui.two_panes_checkbox.isChecked()
+    assert not ui.ignore_whitespace_checkbox.isChecked()
+    assert ui.views_stack.currentIndex() == TABLE_PAGE
+    hand_store_text(qtbot, first)
+    click(qtbot, ui.two_panes_checkbox)
+    click(qtbot, ui.ignore_whitespace_checkbox)
+
+    remembered = LicenseCompareDialogSettings()
+    remembered.load(stored)  # type: ignore[arg-type]
+    assert remembered.two_panes
+    assert remembered.ignore_whitespace
+
+    second = open_dialog(qtbot)
+    ui = parts(second)
+    assert ui.two_panes_checkbox.isChecked()
+    assert ui.ignore_whitespace_checkbox.isChecked()
+    assert ui.views_stack.currentIndex() == PANES_PAGE
+    assert not ui.two_panes_checkbox.isEnabled()
+    spaced = TEXT.replace("Line 30 of the terms.", "Line 30 of the terms. ")
+    reader_of(second).text_read.emit(ID, URL, store_text(spaced))
+    qtbot.waitUntil(ui.two_panes_checkbox.isEnabled)
+
+    assert ui.status_label.text() == WHITESPACE_TEXT
+    assert ui.views_stack.currentIndex() == PANES_PAGE
+    assert ui.panes_view.store.toPlainText() == spaced
 
 
 def test_ignore_whitespace_compares_again_and_keeps_the_place_in_either_view(qtbot: QtBot) -> None:
