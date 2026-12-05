@@ -35,7 +35,15 @@ from .rehu_document import RehuDocument
 from .rehu_format import FORMAT_VERSION_KEY
 from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator, ResourceLocation
 from .resource_scoping import resource_name
-from .tasks import DEFAULT_CHAIN_REGISTRY, DEFAULT_TASK_JOB_REGISTRY, JobControl, JobOutcome, JobWaiting, TaskJobBase
+from .tasks import (
+    DEFAULT_CHAIN_REGISTRY,
+    DEFAULT_TASK_JOB_REGISTRY,
+    JobControl,
+    JobFailed,
+    JobOutcome,
+    JobWaiting,
+    TaskJobBase,
+)
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -370,12 +378,18 @@ class SaveRecordJob(TaskJobBase):
     def run(self, control: JobControl) -> None:
         """Write the payload (:meth:`write`).
 
+        A conflict is the save's refusal, not a crash (#719): the row fails as :class:`~rehuco_core.tasks.JobFailed`,
+        and the conflict itself is :attr:`conflict`, which is what a document reads to settle it.
+
         :param control: the engine's face to this job; a save reports no progress.
         :raises JobWaiting: the record's share does not answer, or its lock is held elsewhere.
-        :raises RecordConflict: the record's details were changed on disk since the payload's base.
+        :raises JobFailed: the record's details were changed on disk since the payload's base.
         :raises FileNotFoundError: the record's file or folder is gone.
         """
-        self.write()
+        try:
+            self.write()
+        except RecordConflict as conflict:
+            raise JobFailed(str(conflict)) from conflict
 
     def write(self) -> SaveOutcome:
         """Write the payload as a read-merge-write under the record's lock, on the caller's thread -- and then any Save

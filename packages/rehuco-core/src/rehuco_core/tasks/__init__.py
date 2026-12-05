@@ -24,6 +24,9 @@ Nothing here imports Qt, and nothing here knows what any job does
 ([[appendices.task-queue#home]]).
 """
 
+# pylint: disable=duplicate-code
+# rehuco_core re-exports every name below, so its __all__ repeats this one.
+
 from .chain_registry import DEFAULT_CHAIN_REGISTRY, ChainFamily, ChainRegistry
 from .persistable_task_job import PersistableTaskJob, TaskQueueItem
 from .task_job import (
@@ -35,6 +38,7 @@ from .task_job import (
     AbandonableTaskJob,
     JobCanceled,
     JobControl,
+    JobFailed,
     JobOutcome,
     JobPaused,
     JobScope,
@@ -67,6 +71,7 @@ __all__ = [
     "FINISHED_JOB_STATES",
     "JobCanceled",
     "JobControl",
+    "JobFailed",
     "JobOutcome",
     "JobPaused",
     "JobScope",

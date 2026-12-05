@@ -5,14 +5,16 @@ Split from :mod:`test_move_record_job`, whose fixtures and helpers are imported 
 """
 
 import logging
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from unittest.mock import MagicMock
 from uuid import UUID
 
-from pytest import LogCaptureFixture, raises
+from pytest import LogCaptureFixture, mark, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
+    ChecksumRecordError,
     JobCanceled,
+    JobFailed,
     JobPaused,
     MoveMode,
     MovePhase,
@@ -187,6 +189,71 @@ def test_a_refused_copy_is_taken_back_even_when_asked_to_keep_it(
         job.run(control)
 
     assert not roots[DESTINATION_ROOT].exists()
+
+
+def test_a_checksum_record_this_build_cannot_read_fails_the_move_as_a_refusal(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock
+) -> None:
+    """A record whose ``.checksum`` is not JSON cannot be verified: the move fails as its own refusal (#719).
+
+    **Test steps:**
+
+    * make a record and write its checksum record as something other than JSON
+    * run a move checking its source; check it raises ``JobFailed`` naming the file, and the record stayed
+    """
+    record = make_record(roots[SOURCE_ROOT])
+    record.with_suffix(".checksum").write_text("not json", encoding="utf-8")
+
+    with raises(JobFailed, match="Not JSON"):
+        mover(record, host, check_source=True).run(control)
+
+    assert record.is_file()
+
+
+def test_a_copy_whose_checksum_record_cannot_be_read_is_taken_back(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
+) -> None:
+    """A checksum record this build cannot read leaves the copy unverified: the move is refused, and its copy goes even
+    when asked to keep it (#719).
+
+    **Test steps:**
+
+    * ask a move to keep its partial copy, make the copy's check meet an unreadable checksum record, and run it
+    * check it failed as ``JobFailed`` and the destination root holds nothing
+    """
+    record = make_record(roots[SOURCE_ROOT])
+    mocker.patch(
+        "rehuco_core.move_record_job.VerifiedCopy.verify_target",
+        side_effect=ChecksumRecordError("Not JSON: info.checksum"),
+    )
+    job = mover(record, host)
+    job.keep_partial(True)
+
+    with raises(JobFailed, match="Not JSON"):
+        job.run(control)
+
+    assert not roots[DESTINATION_ROOT].exists()
+
+
+@mark.parametrize("mode", [MoveMode.RENAME, MoveMode.COPY])
+def test_a_move_into_the_records_own_folder_fails_as_a_refusal(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mode: MoveMode
+) -> None:
+    """A folder cannot move beneath itself: the move fails as its own refusal, nothing made and nothing moved (#719).
+
+    **Test steps:**
+
+    * run a move of ``Old/Intro`` into ``Old/Intro/sub`` of its own root, as a rename and as a copy
+    * check it raises ``JobFailed`` saying so, the record stayed, and no ``sub`` was made
+    """
+    record = make_record(roots[SOURCE_ROOT])
+    job = mover(record, host, destination_root=SOURCE_ROOT, into=PurePosixPath("Old") / "Intro" / "sub", mode=mode)
+
+    with raises(JobFailed, match="into itself"):
+        job.run(control)
+
+    assert record.is_file()
+    assert not (record.parent / "sub").exists()
 
 
 def test_a_retry_forgets_a_kept_copy_choice(roots: dict[UUID, Path], host: MagicMock, control: MagicMock) -> None:

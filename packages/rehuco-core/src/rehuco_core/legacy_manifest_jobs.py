@@ -22,10 +22,11 @@ import logging
 from pathlib import Path
 from typing import Any, Final
 
+from .checksum_record import ChecksumRecordError
 from .checksum_seeding import LegacySeed, log_legacy_seed, remediate_legacy_manifest
 from .constants import EXCLUDED_FILE_PATTERNS
 from .resource_scoping import resource_name
-from .tasks import DEFAULT_TASK_JOB_REGISTRY, JobControl, TaskJobBase
+from .tasks import DEFAULT_TASK_JOB_REGISTRY, JobControl, JobFailed, TaskJobBase
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -114,12 +115,15 @@ class RetireLegacyManifestJob(TaskJobBase):
 
         :param control: the engine's face to this job.
         :raises ContentUnreachableError: the resource's directory would not list (#245).
-        :raises ChecksumRecordError: a record this build cannot read at all.
+        :raises JobFailed: a record this build cannot read at all -- the job's refusal, not a crash (#719).
         :raises OSError: the record could not be read or re-written.
         """
         control.report(0, 1)
         path = self.resource_path()
-        seed = remediate_legacy_manifest(path, excluded_patterns=self.excluded_patterns)
+        try:
+            seed = remediate_legacy_manifest(path, excluded_patterns=self.excluded_patterns)
+        except ChecksumRecordError as error:
+            raise JobFailed(str(error)) from error
         self.__seed = seed
         control.report(1, 1)
         if seed is None:

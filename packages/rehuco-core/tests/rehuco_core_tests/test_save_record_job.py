@@ -23,6 +23,7 @@ from rehuco_core import (
     EXCLUDED_FILE_PATTERNS,
     SAVE_RECORD_KIND,
     JobControl,
+    JobFailed,
     JobOutcome,
     JobWaiting,
     RecordConflict,
@@ -207,6 +208,29 @@ def test_a_conflict_is_kept_and_raised(tmp_path: Path) -> None:
 
     assert job.conflict is caught.value
     assert (job.result, job.outcome) == (None, None)
+    assert on_disk(path)["core"]["description"] == "theirs"
+
+
+def test_a_conflict_fails_the_run_as_a_refusal(tmp_path: Path) -> None:
+    """Run on the queue, a conflict is the save's refusal, not a bug: ``JobFailed`` with the conflict's message, raised
+    from the conflict the job keeps for the document to settle (#719).
+
+    **Test steps:**
+
+    * write a record and snapshot it with an edited description
+    * meanwhile, another writer changes the description
+    * verify the run raises ``JobFailed`` with the conflict's message, its cause the conflict the job keeps
+    """
+    path = tmp_path / "info.rehu"
+    write_record(path, tutorial_data())
+    job = SaveRecordJob(snapshot(path, description="mine"))
+    write_meanwhile(path, description="theirs")
+
+    with raises(JobFailed, match="changed by someone else") as caught:
+        job.run(Mock(spec=JobControl))
+
+    assert job.conflict is not None
+    assert caught.value.__cause__ is job.conflict
     assert on_disk(path)["core"]["description"] == "theirs"
 
 

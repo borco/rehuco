@@ -18,6 +18,7 @@ from rehuco_core import (
     MIN_SPLIT_LIMIT,
     BucketChain,
     BucketedPlace,
+    JobFailed,
     JobPaused,
     JobWaiting,
     MoveMode,
@@ -29,6 +30,7 @@ from rehuco_core import (
     move_record_job,
     resolve_buckets,
 )
+from rehuco_core.move_record_state import STATE_BUCKETED_KEY, STATE_CHAINS_KEY
 
 from rehuco_core_tests.test_move_record_job import (  # noqa: F401  # pylint: disable=unused-import
     DESTINATION_ROOT,
@@ -240,12 +242,12 @@ def test_a_bucketed_move_whose_root_is_not_mapped_cannot_read_its_buckets(
     **Test steps:**
 
     * run a bucketed move whose destination root this machine does not map
-    * verify the error saying so
+    * verify it fails as the move's own refusal, saying so
     """
     host.root_folder.side_effect = {SOURCE_ROOT: roots[SOURCE_ROOT]}.get
     job = bucketed_mover(make_record(roots[SOURCE_ROOT]), host)
 
-    with raises(ValueError, match="not mapped"):
+    with raises(JobFailed, match="not mapped"):
         job.run(control)
 
 
@@ -277,7 +279,7 @@ def test_a_state_saved_before_buckets_has_none(roots: dict[UUID, Path], host: Ma
     * verify no levels and no chains
     """
     state = mover(make_record(roots[SOURCE_ROOT]), host).capture_state()
-    del state[move_record_job.STATE_BUCKETED_KEY], state[move_record_job.STATE_CHAINS_KEY]
+    del state[STATE_BUCKETED_KEY], state[STATE_CHAINS_KEY]
 
     restored = MoveRecordJob(host=host)
     restored.restore_state(state)
@@ -296,9 +298,9 @@ def test_a_state_with_malformed_buckets_is_refused(roots: dict[UUID, Path], host
     state = mover(make_record(roots[SOURCE_ROOT]), host).capture_state()
 
     with raises(ValueError, match="indices"):
-        MoveRecordJob(host=host).restore_state(state | {move_record_job.STATE_BUCKETED_KEY: ["1"]})
+        MoveRecordJob(host=host).restore_state(state | {STATE_BUCKETED_KEY: ["1"]})
     with raises(ValueError, match="not a list"):
-        MoveRecordJob(host=host).restore_state(state | {move_record_job.STATE_CHAINS_KEY: {}})
+        MoveRecordJob(host=host).restore_state(state | {STATE_CHAINS_KEY: {}})
 
 
 def test_a_move_into_a_crowded_layout_folder_splits_it(

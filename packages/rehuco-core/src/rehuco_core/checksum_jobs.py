@@ -51,6 +51,7 @@ from .tasks import (
     PROGRESS_UNIT_BYTES,
     PROGRESS_UNIT_RESOURCES,
     JobControl,
+    JobFailed,
     JobOutcome,
     TaskJobBase,
 )
@@ -294,10 +295,13 @@ class ChecksumJob(TaskJobBase):
         :raises FileNotFoundError: the record is missing and this run may not create one.
         :raises ContentUnreachableError: the resource's directory would not list (#245) -- the failure
             row then says the mount is away, which is a different thing to retry than a missing record.
-        :raises ChecksumRecordError: a record this build cannot read at all.
+        :raises JobFailed: a record this build cannot read at all -- the job's refusal, not a crash (#719).
         :raises OSError: the record could not be written.
         """
-        report = self.perform(control)
+        try:
+            report = self.perform(control)
+        except ChecksumRecordError as error:
+            raise JobFailed(str(error)) from error
         self.__report = report
         if report.seed is not None:
             log_legacy_seed(report.seed)

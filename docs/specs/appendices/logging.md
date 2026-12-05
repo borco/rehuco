@@ -279,6 +279,11 @@ has no `[x]`: it goes when its cause goes, and dismissing a lock would hide why 
 kinds pass through says either *"read, as this type"* or *"could not be read, because"* — with the
 reason, since *"could not be read"* alone leaves the reader nothing to fix.
 
+**A traceback in the log means a bug** (#719). A task that fails for a reason its code expects — the disk refusing, the
+job refusing — is one ERROR line, its label and the message ([[appendices.task-queue#failure]] says which failures
+those are); any other exception keeps its traceback, as the last-resort hooks' CRITICAL records do
+([[appendices.logging#run-outcome]]).
+
 Records made about a resource are placed under its **path** ([[appendices.logging#scopes]]). A resource
 renamed mid-session re-scopes its surface to the new path and keeps the rows it already showed: the
 thing was renamed, not replaced. A resource with no path yet — a never-saved document — is the log of
