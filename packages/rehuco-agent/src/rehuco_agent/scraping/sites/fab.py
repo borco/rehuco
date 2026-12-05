@@ -7,9 +7,9 @@ size and engine versions from ``/i/listings/<uid>/asset-formats/<code>`` (#686).
 addresses itself, and never reads the page. The library scan (#684) reads each of its items through the same mapping,
 so an item filed either way reads alike.
 
-**What a listing does not say is left out**, never guessed: a license of several tiers (the account owns some, which
-only the account's own state says, :meth:`Fab.scrape_url` asks for it), a size with no files, a count Fab states no
-range for. ``acquired`` is the scan's alone.
+**What a listing does not say is left out**, never guessed: a license (the listing offers tiers, the account owns
+some, which only the account's own state says, :meth:`Fab.scrape_url` asks for it), a size with no files, a count Fab
+states no range for. ``acquired`` is the scan's alone.
 """
 
 import json
@@ -173,10 +173,10 @@ class Fab:
 
     def scrape_url(self, url: str, fetcher: PageFetcher) -> ScrapeResult:
         """Read a listing as :meth:`scrape_listing` does, then what the account owns of it: the licenses it holds the
-        item under replace the one tier a listing may offer (#702).
+        item under (#702), the only licenses a drop names (#723).
 
         The answer is the account's, so it comes only through a session logged in to Fab (the persona browser); a
-        plain request is refused, and the scrape goes on as :meth:`scrape_listing` read it, with one line in the log.
+        plain request is refused, and the scrape goes on with no license and no text, with one line in the log.
 
         :param url: the listing page dropped.
         :param fetcher: what to fetch with.
@@ -189,22 +189,16 @@ class Fab:
         result = self.scrape_listing(url, fetcher)
         uid = str(result.fields["site_id"])
         fields = dict(result.fields)
-        paths: dict[str, str] = {}
         tiers = Fab.__owned_tiers(fetcher, uid)
-        if tiers:
-            owned = dict(result.fields)
-            paths = Fab.apply_owned_licenses(owned, tiers)
-            if "licenses" in owned:
-                fields = owned
-            else:
-                # tiers that name nothing a license id can be made of: what the listing offered is not taken away
-                paths = {}
-                Fab.__not_read(uid, "the answer names no license")
+        paths = Fab.apply_owned_licenses(fields, tiers)
+        if tiers and "licenses" not in fields:
+            # tiers that name nothing a license id can be made of
+            Fab.__not_read(uid, "the answer names no license")
         return ScrapeResult(
             fields=fields,
             description=result.description,
             images=result.images,
-            license_terms=Fab.__license_texts(fields.get("licenses"), paths),
+            license_terms=Fab.__license_texts(paths),
         )
 
     def scrape_listing(self, url: str, fetcher: PageFetcher) -> ScrapeResult:
@@ -239,8 +233,8 @@ class Fab:
 
     @staticmethod
     def license_entry(group: object, slug: object) -> dict[str, str] | None:
-        """The ``licenses`` entry of one of Fab's license tiers ([[assets#licenses]], #705): the one tier a listing
-        offers, and each tier the account owns (:meth:`apply_owned_licenses`).
+        """The ``licenses`` entry of one of Fab's license tiers ([[assets#licenses]], #705): each tier the account owns
+        (:meth:`apply_owned_licenses`).
 
         :param group: the tier's group slug (``standard``).
         :param slug: the tier's own slug (``personal``).
@@ -258,12 +252,11 @@ class Fab:
         and each id once (#705); a tier this scraper has no id for is kept under its own slug, with no url. The one
         rule of the library scan and of a drop.
 
-        :param fields: the item's fields, changed here; what the listing offered is replaced.
+        :param fields: the item's fields, changed here: ``licenses`` is set when a license is made of the tiers.
         :param owned: the owned tiers, in any order.
         :returns: the path naming each license's text, by id, from the first tier of that id that states one; empty
             when none is owned.
         """
-        fields.pop("licenses", None)
         entries: list[dict[str, str]] = []
         paths: dict[str, str] = {}
         for tier in sorted(owned, key=Fab.__rank):
@@ -325,23 +318,18 @@ class Fab:
         )
 
     @staticmethod
-    def __license_texts(licenses: object, paths: Mapping[str, str]) -> dict[str, ScrapedLicenseText]:
-        """The text of each license a drop's result names (#703), read from where Fab states it.
+    def __license_texts(paths: Mapping[str, str]) -> dict[str, ScrapedLicenseText]:
+        """The text of each license the account owns (#703), read from the path its owned tier names: never from a
+        ``url`` a license states (#723).
 
         Each is read over plain HTTP, no login needed. One that cannot be read costs that text only, never the scrape.
 
-        :param licenses: the result's ``licenses`` entries.
-        :param paths: the path naming each license's text, by id, from the owned tiers; a license not here is read by
-            the ``url`` it states.
+        :param paths: the path naming each license's text, by id, from the owned tiers.
         :returns: the texts, by license id; a license Fab states no text for has none.
         """
         reader = FabLicenseTexts(fetch_public_json)
         texts: dict[str, ScrapedLicenseText] = {}
-        for entry in licenses if isinstance(licenses, list) else []:
-            license_id, license_url = str(entry["license"]), entry.get("url", "")
-            path = paths.get(license_id) or FabLicenseTexts.path_of_url(license_url)
-            if path is None:
-                continue
+        for license_id, path in paths.items():
             try:
                 terms = reader.read(path)
             except (StoreOfflineError, FetchError) as error:
@@ -541,7 +529,8 @@ class Fab:
 
     @staticmethod
     def __listing_fields(listing: Mapping[str, Any]) -> dict[str, Any]:
-        """What the listing alone gives: title, seller, dates, kind, formats, license.
+        """What the listing alone gives: title, seller, dates, kind, formats. Never a license: the listing says what is
+        for sale, and what the account owns is its state's (#723).
 
         :param listing: the listing's JSON.
         :returns: the fields it states.
@@ -565,7 +554,6 @@ class Fab:
         extensions = Fab.__extensions(listing)
         if extensions:
             fields["formats"] = extensions
-        fields.update(Fab.__license(listing))
         return fields
 
     @staticmethod
@@ -606,17 +594,6 @@ class Fab:
             if first and first not in found:
                 found.append(first)
         return found
-
-    @staticmethod
-    def __license(listing: Mapping[str, Any]) -> dict[str, list[dict[str, str]]]:
-        """The license a listing offers when it offers one, as the record's one ``licenses`` entry.
-
-        :param listing: the listing's JSON.
-        :returns: ``licenses`` of that one entry; empty for several tiers, or for a license this scraper has no id for.
-        """
-        licenses = Fab.__entries(listing, "licenses")
-        entry = Fab.license_entry(licenses[0].get("group"), licenses[0].get("slug")) if len(licenses) == 1 else None
-        return {} if entry is None else {"licenses": [entry]}
 
     @staticmethod
     def __format_fields(formats: tuple[dict[str, Any], ...]) -> dict[str, Any]:
