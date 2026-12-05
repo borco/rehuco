@@ -81,6 +81,15 @@ class PartialRenameError(OSError):
     """
 
 
+class RenameRefusedError(ValueError):
+    """A rename or move refused before anything on disk was touched, for what was asked of it: a name that is not a
+    plain file or folder name, or a folder that would move into itself (#719).
+
+    A ``ValueError`` subclass, so a caller that treats every refused name alike still catches it; its own type so a
+    queued move can tell this refusal -- a result, said in one line -- from any other ``ValueError``, which is a bug.
+    """
+
+
 def rename_rehu_resource(path: Path, new_name: str) -> Path:
     """Rename the resource at ``path`` to ``new_name`` on disk ([[plugins#toolkit-surfaces]]).
 
@@ -90,7 +99,7 @@ def rename_rehu_resource(path: Path, new_name: str) -> Path:
         separators.
     :returns: the resource's ``.rehu`` path under its new name; ``path`` unchanged when ``new_name`` is
         already the resource's name (nothing on disk is touched).
-    :raises ValueError: ``new_name`` is empty or is anything but a plain file/folder name.
+    :raises RenameRefusedError: ``new_name`` is empty or is anything but a plain file/folder name.
     :raises FileNotFoundError: ``path`` is not on disk; nothing is attempted.
     :raises RecordLockedError: another process holds the record's lock file ([[sync#lock-file]]); nothing is
         attempted, and the error names the holder.
@@ -127,7 +136,7 @@ def move_rehu_resource(path: Path, into: Path, new_name: str) -> Path:
     :param into: the folder the resource's own entry -- its folder, or its file set -- lands in.
     :param new_name: the destination folder/file name; see :func:`rename_rehu_resource`.
     :returns: the resource's ``.rehu`` path where it now is.
-    :raises ValueError: ``new_name`` is not a plain name, or a folder would move into itself.
+    :raises RenameRefusedError: ``new_name`` is not a plain name, or a folder would move into itself.
     :raises FileNotFoundError: see :func:`rename_rehu_resource`.
     :raises RecordLockedError: see :func:`rename_rehu_resource`.
     :raises FileExistsError: see :func:`rename_rehu_resource`.
@@ -317,7 +326,7 @@ class RehuRenamer:
         """Run the full plan-check-execute sequence.
 
         :returns: the resource's ``.rehu`` path under its new name; see :func:`rename_rehu_resource`.
-        :raises ValueError: see :func:`rename_rehu_resource`.
+        :raises RenameRefusedError: see :func:`rename_rehu_resource`.
         :raises FileNotFoundError: see :func:`rename_rehu_resource`.
         :raises RecordLockedError: see :func:`rename_rehu_resource`.
         :raises FileExistsError: see :func:`rename_rehu_resource`.
@@ -463,7 +472,7 @@ class RehuRenamer:
 
         :returns: the planned pairs, the resource's own entry first: its folder, or its ``.rehu`` and the files named
             after it.
-        :raises ValueError: see :func:`move_rehu_resource`.
+        :raises RenameRefusedError: see :func:`move_rehu_resource`.
         :raises FileNotFoundError: see :func:`rename_rehu_resource`.
         :raises OSError: the resource's directory cannot be listed.
         """
@@ -517,13 +526,13 @@ class RehuRenamer:
     def __check_not_into_itself(self) -> None:
         """Refuse moving a resource's folder into itself or beneath it.
 
-        :raises ValueError: the destination folder is the resource's own folder or inside it.
+        :raises RenameRefusedError: the destination folder is the resource's own folder or inside it.
         """
         if not self.__directory_scoped:
             return
         source = tuple(map(path_key, self.__path.parent.parts))
         if tuple(map(path_key, self.__folder.parts[: len(source)])) == source:
-            raise ValueError(f'"{self.__current_name}" cannot be moved into itself: {self.__folder}')
+            raise RenameRefusedError(f'"{self.__current_name}" cannot be moved into itself: {self.__folder}')
 
     def __make_folder(self) -> list[Path]:
         """Make the destination folder's missing parents, the topmost first.
@@ -589,10 +598,10 @@ class RehuRenamer:
     def __check_name(self) -> None:
         """Refuse a destination that isn't a plain file/folder name (:meth:`__is_plain_name`).
 
-        :raises ValueError: ``new_name`` is empty or names anything but a plain file/folder name.
+        :raises RenameRefusedError: ``new_name`` is empty or names anything but a plain file/folder name.
         """
         if not self.__is_plain_name():
-            raise ValueError(f"{self.__new_name!r} is not a plain file or folder name.")
+            raise RenameRefusedError(f"{self.__new_name!r} is not a plain file or folder name.")
 
     def __check_source_exists(self) -> None:
         """Refuse to do anything at all when the resource's ``.rehu`` is not on disk.

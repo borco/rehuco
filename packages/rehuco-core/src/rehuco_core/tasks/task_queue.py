@@ -30,6 +30,7 @@ from .task_job import (
     FINISHED_JOB_STATES,
     AbandonableTaskJob,
     JobCanceled,
+    JobFailed,
     JobOutcome,
     JobPaused,
     JobScope,
@@ -1346,6 +1347,11 @@ class TaskQueue:
         exception escaping it must cost that job and nothing else -- a queue that stopped on the first
         failure would strand every job behind it ([[appendices.task-queue#failure]]).
 
+        **A failure the code expects is one line** (#719): an :class:`OSError` -- the disk refusing -- or a
+        :class:`~rehuco_core.tasks.JobFailed` -- the job refusing -- is logged at ERROR as the job's label and the
+        message, with no traceback, since the message is all there is to say. Anything else is a bug in rehuco and is
+        logged at ERROR with its traceback, to be fixed. The row's text is ``Type: message`` either way.
+
         **Returning normally is** :attr:`~rehuco_core.tasks.JobState.DONE`, stop request or not. A job
         that never looked was never stopped, and the work it did is finished; the request survives on
         :attr:`~rehuco_core.tasks.JobStatus.stop_requested`, where it describes what was asked without
@@ -1371,7 +1377,11 @@ class TaskQueue:
             except JobWaiting as waiting:
                 LOG.info("Task waiting: %s -- %s", entry.label, waiting.reason)
                 return JobState.WAITING, waiting.reason, waiting.retry_after
+            except (OSError, JobFailed) as error:
+                LOG.error("Task failed: %s -- %s", entry.label, error)
+                return JobState.FAILED, f"{type(error).__name__}: {error}", 0.0
             except Exception as error:  # pylint: disable=broad-exception-caught
+                # a bug in rehuco: its traceback is what fixes it
                 LOG.error("Task failed: %s", entry.label, exc_info=error)
                 return JobState.FAILED, f"{type(error).__name__}: {error}", 0.0
         return JobState.DONE, None, 0.0

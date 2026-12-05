@@ -31,8 +31,10 @@ from rehuco_core import (
     CHECKSUM_ALGORITHMS,
     DEFAULT_CHECKSUM_ALGORITHM,
     EXCLUDED_FILE_PATTERNS,
+    ChecksumRecordError,
     ChecksumReport,
     ContentUnreachableError,
+    JobFailed,
     RetireLegacyManifestJob,
     VerifyChecksumsJob,
     checksum_report_summary,
@@ -1456,6 +1458,24 @@ def test_a_retirement_job_merges_and_retires(disk: FakeDisk) -> None:
     assert job.seed.retired == (SFV_PATH,)
     assert disk.entries[VIDEO]["crc32"] == VIDEO_CRC
     assert disk.reads == []
+
+
+def test_a_retirement_job_over_a_record_this_build_cannot_read_fails_as_a_refusal(mocker: MockerFixture) -> None:
+    """A checksum record this build cannot read is the job's refusal, not a bug: it fails as ``JobFailed``, raised from
+    the record's error (#719).
+
+    **Test steps:**
+
+    * make the retirement raise :class:`ChecksumRecordError`
+    * check the run raises ``JobFailed`` with its message, its cause the record's error
+    """
+    unreadable = ChecksumRecordError(f"Not JSON: {INFO_PATH.with_suffix('.checksum')}")
+    mocker.patch("rehuco_core.legacy_manifest_jobs.remediate_legacy_manifest", side_effect=unreadable)
+
+    with raises(JobFailed, match="Not JSON") as caught:
+        RetireLegacyManifestJob(INFO_PATH).run(FakeControl())
+
+    assert caught.value.__cause__ is unreadable
 
 
 def test_a_retirement_job_with_nothing_to_do_succeeds(disk: FakeDisk) -> None:

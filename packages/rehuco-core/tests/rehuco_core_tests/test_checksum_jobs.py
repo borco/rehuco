@@ -24,10 +24,12 @@ from rehuco_core import (
     PROGRESS_UNIT_BYTES,
     PRUNE_REASONS,
     ChecksumJob,
+    ChecksumRecordError,
     ChecksumReport,
     CoveringRecord,
     GenerateChecksumsJob,
     JobCanceled,
+    JobFailed,
     JobPaused,
     JobState,
     JobStatus,
@@ -536,6 +538,28 @@ def test_a_stop_travels_out_of_the_run_untouched(
 
     with raises(JobPaused if request_stop == "pause" else JobCanceled):
         job.run(control)  # pyright: ignore[reportArgumentType]
+
+
+@mark.parametrize("job_type", [GenerateChecksumsJob, VerifyChecksumsJob])
+def test_a_record_this_build_cannot_read_fails_the_run_as_a_refusal(
+    mocker: MockerFixture, control: FakeControl, present: None, job_type: type[ChecksumJob]
+) -> None:
+    """A checksum record this build cannot read is the job's refusal, not a bug: it fails as ``JobFailed``, raised
+    from the record's error (#719).
+
+    **Test steps:**
+
+    * make the run raise :class:`ChecksumRecordError`
+    * check the run raises ``JobFailed`` with its message, its cause the record's error
+    """
+    del present
+    unreadable = ChecksumRecordError(f"Not JSON: {RECORD_PATH}")
+    mocker.patch(f"rehuco_core.checksum_jobs.{job_type.__name__}.perform", side_effect=unreadable)
+
+    with raises(JobFailed, match="Not JSON") as caught:
+        job_type(INFO_PATH).run(control)  # pyright: ignore[reportArgumentType]
+
+    assert caught.value.__cause__ is unreadable
 
 
 # endregion

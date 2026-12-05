@@ -15,6 +15,7 @@ from pytest_mock import MockerFixture
 from rehuco_core import (
     DEFAULT_TASK_JOB_REGISTRY,
     RECORD_MOVE_KIND,
+    JobFailed,
     Leftover,
     LeftoversRemoved,
     MoveMode,
@@ -167,6 +168,26 @@ def test_a_source_root_unmapped_on_restore_waits_for_its_mapping(roots: dict[UUI
     assert restored.source is None
     assert "not mapped" in str(restored.validate())
     assert restored.capture_state()["source"] == "Old/Intro/info.rehu"
+
+
+def test_a_source_root_unmapped_on_restore_fails_its_run_as_a_refusal(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock
+) -> None:
+    """Run without the start check, a restored move whose source root is unmapped fails as the move's own refusal,
+    not a bug (#719).
+
+    **Test steps:**
+
+    * capture a move, unmap the source root, restore it
+    * run it; check it raises ``JobFailed`` saying the record's root is not mapped
+    """
+    state = mover(make_record(roots[SOURCE_ROOT]), host).capture_state()
+    del roots[SOURCE_ROOT]
+    restored = mover(None, host)
+    restored.restore_state(state)
+
+    with raises(JobFailed, match="record's root is not mapped"):
+        restored.run(control)
 
 
 def test_a_move_with_no_record_saves_no_source(host: MagicMock) -> None:

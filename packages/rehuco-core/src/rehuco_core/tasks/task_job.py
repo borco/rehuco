@@ -175,6 +175,18 @@ class JobPaused(Exception):
         self.reason: Final = reason
 
 
+class JobFailed(Exception):
+    """Raised out of a job to report a failure its code expects: a refusal of its own, not a crash (#719).
+
+    A root not mapped on this machine, a record changed on disk since it was read, a file this build cannot read: the
+    job ends failed with the message as its row's sentence, and the engine logs it as one line at ERROR, no traceback.
+    An :class:`OSError` is logged the same way, since it is the disk's refusal; anything else is a bug in rehuco and
+    keeps its traceback ([[appendices.task-queue#failure]]).
+
+    Raised ``from`` the error it reports, where there is one, so the cause is still there for a reader of the code.
+    """
+
+
 @runtime_checkable
 # one method is the design, not an omission -- see the docstring below
 # pylint: disable-next=too-few-public-methods
@@ -485,8 +497,9 @@ class JobStatus:
     :param message: why a :attr:`JobState.FAILED` job failed, as ``"TypeName: message"``, what a
         :attr:`JobState.WAITING` job waits for (#497), or why a :attr:`JobState.PAUSED` job paused itself
         (:attr:`JobPaused.reason`, #682), else ``None``. The text rather than the exception: the
-        full traceback is written to the log, where it can be read, and a snapshot carrying a live exception
-        invites a reader to re-raise it on a thread that has nothing to do with where it happened.
+        failure is written to the log, where it can be read -- a bug's with its traceback (#719) -- and a snapshot
+        carrying a live exception invites a reader to re-raise it on a thread that has nothing to do with where it
+        happened.
     :param stop_requested: what the job was last asked to do about stopping, or ``None``. A **fact
         separate from the state**, so a watcher can be honest while the running job has not acted yet
         -- and so that a job which finished anyway can be reported :attr:`JobState.DONE` without the

@@ -514,7 +514,7 @@ def test_save_and_wait_shows_a_conflict_and_saves_what_was_kept(
     def refuse() -> None:
         """Fail the row as a conflict."""
         rig.model.conflict = conflict
-        rig.land(rig.serial_of_save(), JobState.FAILED, "RecordConflict: changed")
+        rig.land(rig.serial_of_save(), JobState.FAILED, "JobFailed: changed")
 
     patch_wait(mocker, [refuse, lambda: rig.land(rig.serial_of_save())])
 

@@ -21,6 +21,11 @@ and takes one step (#681): neither can come between the other's two halves, so n
 removing. Never taken on the GUI thread, which a step held under it may wait on for a video player to let go
 (:meth:`~rehuco_core.RenameCoordinator.add_before_rename_listener`)."""
 
+SOURCE_UNMAPPED_REASON: Final = "The record's root is not mapped on this machine."
+DESTINATION_UNMAPPED_REASON: Final = "The root this record moves to is not mapped on this machine."
+"""What a move says when :meth:`RecordMoveHost.root_folder` maps no folder to one of its roots: the check before a
+start, and a run whose root went from the mappings after it, which fails as the move's own refusal (#719)."""
+
 
 class RecordMoveHost(Protocol):
     """What the app lends a move: this machine's roots and its saves, asked from the move's own thread."""

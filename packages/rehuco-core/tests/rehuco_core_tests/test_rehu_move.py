@@ -20,6 +20,7 @@ from rehuco_core import (
     RehuRenamer,
     Relocation,
     RenameCoordinator,
+    RenameRefusedError,
     generate_checksums,
     is_cross_device,
     load_checksum_record,
@@ -165,7 +166,7 @@ def test_a_folder_cannot_move_into_itself(tmp_path: Path) -> None:
     """
     record = make_folder_record(tmp_path)
 
-    with raises(ValueError, match="into itself"):
+    with raises(RenameRefusedError, match="into itself"):
         move_rehu_resource(record, record.parent / "sub", NEW_NAME)
 
     assert record.is_file()
@@ -663,7 +664,7 @@ def test_the_plan_is_checked_but_not_for_collisions(tmp_path: Path) -> None:
     assert RehuRenamer(record, NEW_NAME, into=tmp_path / "Smith").plan() == [
         (record.parent, tmp_path / "Smith" / NEW_NAME)
     ]
-    with raises(ValueError, match="not a plain"):
+    with raises(RenameRefusedError, match="not a plain"):
         RehuRenamer(record, "a/b").plan()
 
 

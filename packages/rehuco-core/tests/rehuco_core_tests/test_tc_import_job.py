@@ -21,11 +21,13 @@ from rehuco_core import (
     FINISHED_JOB_STATES,
     SCREENSHOT_NAME_PATTERNS,
     TC_IMPORT_KIND,
+    JobFailed,
     JobState,
     JobStatus,
     LegacyDrop,
     LegacySeed,
     RehuDocument,
+    RehuFormatError,
     TaskJobRegistry,
     TaskQueue,
     TcImportJob,
@@ -301,6 +303,28 @@ def test_a_conversion_failure_escapes_the_run(mocker: MockerFixture, control: Fa
 
     with raises(FileExistsError):
         TcImportJob(TC_PATH).run(control)  # pyright: ignore[reportArgumentType]
+
+
+def test_a_tc_that_will_not_parse_fails_the_run_as_a_refusal(
+    mocker: MockerFixture, control: FakeControl, present: None
+) -> None:
+    """A `.tc` that is not readable YAML is the import's refusal, not a bug: it fails as ``JobFailed``, naming the
+    file and the reason, raised from the parse error (#719).
+
+    **Test steps:**
+
+    * make the conversion raise :class:`RehuFormatError`
+    * check the run raises ``JobFailed`` naming the `.tc` and the reason, its cause the format error
+    """
+    del present
+    refused = RehuFormatError("Invalid YAML -- bad indent.")
+    mocker.patch("rehuco_core.tc_import_job.convert_tc", side_effect=refused)
+
+    with raises(JobFailed, match="bad indent") as caught:
+        TcImportJob(TC_PATH).run(control)  # pyright: ignore[reportArgumentType]
+
+    assert str(TC_PATH) in str(caught.value)
+    assert caught.value.__cause__ is refused
 
 
 def test_a_run_carries_the_legacy_manifest_into_the_new_record(

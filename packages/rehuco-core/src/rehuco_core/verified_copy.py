@@ -410,7 +410,7 @@ class VerifiedCopy:
         read.
 
         :returns: the listing.
-        :raises ValueError: the name is not a plain name, or a folder would land inside itself.
+        :raises RenameRefusedError: the name is not a plain name, or a folder would land inside itself.
         :raises FileNotFoundError: the ``.rehu`` is not on disk.
         :raises LinkInRecordError: the record holds a symbolic link or a junction.
         :raises OSError: a folder of the record would not list.
@@ -446,7 +446,7 @@ class VerifiedCopy:
 
         :param listing: the listing to say it from; taken now when ``None``.
         :returns: the set.
-        :raises ValueError: see :meth:`listing`.
+        :raises RenameRefusedError: see :meth:`listing`.
         :raises FileNotFoundError: see :meth:`listing`.
         :raises OSError: see :meth:`listing`.
         """

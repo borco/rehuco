@@ -32,8 +32,8 @@ work rather than running it all at once."*
   its guest status by being given rehuco's code early, and [[packaging-deployment#three-packages]] says
   plainly that nothing rehuco should assume the `borco-*` packages stay in this repo.
 - **The node runs jobs too.** [[architecture-design#components]] gives the node the long jobs and the web pages —
-  headless, a child of the agent with no display of its own ([[nodes#node-status]]). A Qt-based engine could never be one of its pieces, and
-  [[packaging-deployment#three-packages]] rejected extras precisely so that "the node has no GUI
+  headless, a child of the agent with no display of its own ([[nodes#node-status]]). A Qt-based engine could never be
+  one of its pieces, and [[packaging-deployment#three-packages]] rejected extras precisely so that "the node has no GUI
   dependencies" stays structural rather than carefully-maintained.
 - **It is what makes the engine testable.** Concurrency is the whole risk here; being able to test
   ordering, pausing, cancelation and teardown with no `QApplication` and no event loop is worth more
@@ -323,23 +323,32 @@ written (§7): a save waiting for its share must come back waiting, not held. A 
 is running, which then reports a wait, wins — the job ends `PAUSED` or `CANCELED`, as asked.
 
 **A job may also pause itself, saying why** (#682): `JobPaused(reason)`, for what will not pass by itself and is not a
-failure either — a library scan meeting a challenge page, a disk that filled ([[acquisition-tooling#library-scan-stops]]).
-The job ends `PAUSED` with the reason as the row's message, held like any pause until the user resumes it, which clears
-the reason and runs the job again; canceling it, or a cancel or a late resume landing as it unwinds, clears it too. A
-pause asked from outside carries none, so a row's message never says something the user already knows.
+failure either — a library scan meeting a challenge page, a disk that filled
+([[acquisition-tooling#library-scan-stops]]). The job ends `PAUSED` with the reason as the row's message, held like any
+pause until the user resumes it, which clears the reason and runs the job again; canceling it, or a cancel or a late
+resume landing as it unwinds, clears it too. A pause asked from outside carries none, so a row's message never says
+something the user already knows.
 
 ## 4. A failure costs its job and nothing else
 
 [[[appendices.task-queue#failure]]]
 
 An exception escaping a job is caught, recorded on that job as `failed` with its type and message, and
-**written to the log with its traceback** — then the next job starts. A queue that stopped on the first
+written to the log at ERROR — then the next job starts. A queue that stopped on the first
 failure would strand every job behind it, which for a bulk conversion means one unreadable file halting
 a run of thousands.
 
+**A failure the code expects is one line; a bug keeps its traceback** (#719). An `OSError` (the disk refusing: a
+verified copy that did not prove out, a lock held elsewhere, a permission) or a `JobFailed` (the job refusing: a root
+not mapped on this machine, a record changed on disk since it was read, a file this build cannot read, a move into the
+record's own folder) is a result of the job, and its log line is the job's label and the message, with no traceback. A
+job raises `JobFailed` for its own refusals, `from` the error it reports, so a refusal that some library spells as a
+`ValueError` is still read as one.
+Anything else is a bug in rehuco: logged at ERROR **with its traceback**, to be fixed, never quieted.
+
 The log is deliberately where the detail lives ([[appendices.logging#what-is-logged]]): a status carries
-the sentence, the log carries the traceback, and a job's records land under the scope it was enqueued in
-(below), so a failure while working on a document is readable in *that document's* log.
+the sentence, the log carries the failure line — and a bug's traceback — and a job's records land under the scope it
+was enqueued in (below), so a failure while working on a document is readable in *that document's* log.
 
 ### 4.1 A failure is kept, because it is the thing worth acting on
 

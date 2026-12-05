@@ -14,12 +14,14 @@ from freezegun.api import FrozenDateTimeFactory
 from pytest import LogCaptureFixture, fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
+    ChecksumRecordError,
     ChecksumReport,
     ChecksumTrust,
     CopyTally,
     Deleter,
     JobCanceled,
     JobControl,
+    JobFailed,
     JobPaused,
     JobWaiting,
     Leftover,
@@ -346,16 +348,17 @@ def test_a_cancel_that_cannot_take_everything_back_logs_what_stayed(
 def test_a_move_with_nothing_to_move_or_nowhere_to_go_is_refused(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock
 ) -> None:
-    """Run without the start check, a move with no record, or with a destination root unmapped, raises.
+    """Run without the start check, a move with no record raises a bug's ``ValueError``; one with a destination root
+    unmapped fails as the move's own refusal (#719).
 
     **Test steps:**
 
     * run a move with no record, then one to a root this machine does not map
-    * check each raises ``ValueError`` saying which
+    * check the first raises ``ValueError`` and the second ``JobFailed``, each saying which
     """
     with raises(ValueError, match="no record"):
         mover(None, host).run(control)
-    with raises(ValueError, match="not mapped"):
+    with raises(JobFailed, match="not mapped"):
         mover(make_record(roots[SOURCE_ROOT]), host, destination_root=uuid4(), check_source=False).run(control)
 
 
@@ -882,24 +885,38 @@ def test_an_unverified_rename_reads_nothing(
     assert not (roots[SOURCE_ROOT] / "Old").exists()
 
 
-def test_a_rename_that_does_not_verify_after_says_so(
-    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
+@mark.parametrize(
+    ("after", "raised", "said"),
+    [
+        param(ChecksumReport(statuses={"a": "missing"}), VerifiedCopyError, "did not verify there", id="mismatch"),
+        param(ChecksumRecordError("Not JSON: info.checksum"), JobFailed, "Not JSON", id="unreadable-record"),
+    ],
+)
+def test_a_rename_that_does_not_verify_after_says_so(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    roots: dict[UUID, Path],
+    host: MagicMock,
+    control: MagicMock,
+    mocker: MockerFixture,
+    after: object,
+    raised: type[Exception],
+    said: str,
 ) -> None:
-    """The record moved, so a failed check after it is reported as that, not as a failed move.
+    """The record moved, so a failed check after it -- a mismatch, or a checksum record this build cannot read (#719)
+    -- is reported as that, and the move is over: a retry never renames it again.
 
     **Test steps:**
 
-    * make the first verify clean and the second report a mismatch, and rename with verifying on
-    * check the move raises naming the check after, and the record is at the destination
+    * make the first verify clean and the second refuse, and rename with verifying on
+    * check the move raises naming the refusal, its phase is done, and the record is at the destination
     """
     record = make_record(roots[SOURCE_ROOT])
     mocker.patch(
         "rehuco_core.move_record_job.verify_checksums",
-        side_effect=[ChecksumReport(statuses={"content.zip": "matched"}), ChecksumReport(statuses={"a": "missing"})],
+        side_effect=[ChecksumReport(statuses={"content.zip": "matched"}), after],
     )
     job = mover(record, host, mode=MoveMode.RENAME, check_renamed=True)
 
-    with raises(VerifiedCopyError, match="did not verify there"):
+    with raises(raised, match=said):
         job.run(control)
 
     assert job.phase is MovePhase.DONE

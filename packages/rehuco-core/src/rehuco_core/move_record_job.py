@@ -40,8 +40,9 @@ the queue never runs a paused job it cancels or removes, so it tells the job (:m
 removes its copy from a thread of its own. Whoever cancels may ask for the copy to be kept instead
 (:class:`~rehuco_core.tasks.PartialOutputJob`); and a copy whose destination does not answer is left, said in the
 log, never removed through a dead share. **A move that is refused always takes it back**: a copy that did not match
-its record, an original that changed under it, a link found in the record -- nothing unverified is left at the
-destination. A copy stopped by anything else (an end gone, a pause, a quit, a failure) is kept, to resume from.
+its record, an original that changed under it, a link found in the record, a checksum record this build cannot read
+(#719) -- nothing unverified is left at the destination. A copy stopped by anything else (an end gone, a pause, a
+quit, a failure) is kept, to resume from.
 
 **Once the original stopped being a record the cleanup always runs**: the copy verified, so a cancel no longer takes
 anything back -- one given up on in its cleanup phase finishes removing the original instead.
@@ -64,11 +65,35 @@ from uuid import UUID
 from borco_core import Presence, device_of, presence_of
 
 from .checksum_algorithms import CHECKSUM_ALGORITHMS, DEFAULT_CHECKSUM_ALGORITHM
+from .checksum_record import ChecksumRecordError
 from .checksum_reporting import checksum_report_is_clean, checksum_report_summary
 from .checksum_trust import DEFAULT_CHECKSUM_TRUST, ChecksumTrust
 from .constants import EXCLUDED_FILE_PATTERNS
 from .move_cleanup import MoveCleanup
 from .move_phases import COPYING_PHASES, MoveMode, MovePhase
+from .move_record_state import (
+    STATE_ALGORITHM_KEY,
+    STATE_BUCKETED_KEY,
+    STATE_CHAINS_KEY,
+    STATE_CHECK_RENAMED_KEY,
+    STATE_CHECK_SOURCE_KEY,
+    STATE_CLEANUP_KEY,
+    STATE_CREATE_IF_MISSING_KEY,
+    STATE_DESTINATION_ROOT_KEY,
+    STATE_EXCLUDED_PATTERNS_KEY,
+    STATE_INTO_KEY,
+    STATE_JOURNAL_KEY,
+    STATE_LEFTOVER_KEY,
+    STATE_MODE_KEY,
+    STATE_NAME_KEY,
+    STATE_ORIGIN_KEY,
+    STATE_PHASE_KEY,
+    STATE_REMOVE_EMPTY_FOLDERS_KEY,
+    STATE_SOURCE_KEY,
+    STATE_SOURCE_ROOT_KEY,
+    STATE_VERIFIED_KEY,
+    saved_root_id,
+)
 from .move_step_log import MoveStepLog, leftovers_text
 from .prefix_buckets import (
     BucketChain,
@@ -80,9 +105,15 @@ from .prefix_buckets import (
 )
 from .record_bucket_mover import RecordBucketMover
 from .record_file_lock import RecordFileLock, RecordLockedError, held_for_removal
-from .record_move_host import BUCKETS_GUARD, DEFAULT_RECORD_MOVE_HOST, RecordMoveHost
+from .record_move_host import (
+    BUCKETS_GUARD,
+    DEFAULT_RECORD_MOVE_HOST,
+    DESTINATION_UNMAPPED_REASON,
+    SOURCE_UNMAPPED_REASON,
+    RecordMoveHost,
+)
 from .rehu_checksums import verify_checksums
-from .rehu_rename import is_cross_device, remove_empty_parents
+from .rehu_rename import RenameRefusedError, is_cross_device, remove_empty_parents
 from .rehu_screenshot_ordering import Deleter
 from .relocation import Relocation
 from .rename_coordination import (
@@ -97,6 +128,7 @@ from .tasks import (
     DEFAULT_TASK_JOB_REGISTRY,
     PROGRESS_UNIT_BYTES,
     JobControl,
+    JobFailed,
     JobOutcome,
     JobPaused,
     JobWaiting,
@@ -130,32 +162,6 @@ READERS_BUSY_RETRY: Final = 2.0
 SOURCE_SIDE: Final = "source"
 DESTINATION_SIDE: Final = "destination"
 """A move's two ends, as a waiting row names the one that does not answer."""
-
-STATE_SOURCE_ROOT_KEY: Final = "source_root"
-STATE_SOURCE_KEY: Final = "source"
-STATE_DESTINATION_ROOT_KEY: Final = "destination_root"
-STATE_INTO_KEY: Final = "into"
-STATE_NAME_KEY: Final = "name"
-STATE_MODE_KEY: Final = "mode"
-STATE_PHASE_KEY: Final = "phase"
-STATE_JOURNAL_KEY: Final = "journal"
-STATE_VERIFIED_KEY: Final = "verified"
-STATE_CLEANUP_KEY: Final = "cleanup"
-STATE_CHECK_SOURCE_KEY: Final = "check_source"
-STATE_CHECK_RENAMED_KEY: Final = "check_renamed"
-STATE_CREATE_IF_MISSING_KEY: Final = "create_if_missing"
-STATE_REMOVE_EMPTY_FOLDERS_KEY: Final = "remove_empty_folders"
-STATE_ALGORITHM_KEY: Final = "algorithm"
-STATE_EXCLUDED_PATTERNS_KEY: Final = "excluded_patterns"
-STATE_BUCKETED_KEY: Final = "bucketed"
-STATE_CHAINS_KEY: Final = "bucket_chains"
-STATE_ORIGIN_KEY: Final = "origin"
-STATE_LEFTOVER_KEY: Final = "leftover"
-"""The keys this job writes itself down under; read back by it and by nothing else.
-
-The source is its root's id and the path under it, or with no root the absolute path; the destination is always a root
-and a path under it. The settings are captured, so a restored job is the job that was queued. Where the record was once
-it left, and what of the original its cleanup could not remove, are absolute paths, as the cleanup's are (#712)."""
 
 
 # a move's members are what it was asked and where it has got; grouping them would put a second shape between the
@@ -342,12 +348,12 @@ class MoveRecordJob(TaskJobBase):
         path = self.source
         if path is None:
             if self.__unresolved is not None:
-                return "The record's root is not mapped on this machine."
+                return SOURCE_UNMAPPED_REASON
             return "This task has no record."
         if self.phase is not MovePhase.DONE and presence_of(path) is Presence.GONE:
             return f"The record no longer exists: {path}"
         if self.destination is None:
-            return "The root this record moves to is not mapped on this machine."
+            return DESTINATION_UNMAPPED_REASON
         return None
 
     def reset(self) -> None:
@@ -416,6 +422,8 @@ class MoveRecordJob(TaskJobBase):
         :raises VerifiedCopyError: with both ends answering, the record cannot be checked or holds a link, the original
             did not verify, or the copy did not; a copy's files are removed on the way out.
         :raises JobCanceled: canceled; a copy's files are removed on the way out, unless asked to be kept.
+        :raises JobFailed: a root is not mapped on this machine, a checksum record this build cannot read, or a place
+            inside the record's own folder.
         :raises OSError: with both ends answering, a file could not be read, written, renamed or removed.
         """
         refused = False
@@ -425,6 +433,13 @@ class MoveRecordJob(TaskJobBase):
                 while self.phase is not MovePhase.DONE:
                     try:
                         self.__run_phase(control)
+                    except (ChecksumRecordError, RenameRefusedError) as error:
+                        # a checksum record this build cannot read, or a place inside the record itself: a refusal
+                        # (#719), handled as a check's refusal is
+                        refused = True
+                        if self.__renamed_and_refused(error):
+                            self.phase = MovePhase.DONE
+                        raise JobFailed(str(error)) from error
                     except OSError as error:
                         # a check that could not read a dead share is no verdict: asked before it counts as one
                         self.__wait_if_offline(error)
@@ -538,7 +553,7 @@ class MoveRecordJob(TaskJobBase):
         ones read before it failed (#681); a copy with files there goes on into the folder they are in.
 
         :raises JobPaused: the place leads into a folder split where its layout has no buckets.
-        :raises ValueError: the destination root is not mapped here.
+        :raises JobFailed: the destination root is not mapped here.
         :raises OSError: a folder of the place could not be read.
         """
         if self.mode is MoveMode.COPY and (self.journal.written or self.journal.made):
@@ -620,13 +635,15 @@ class MoveRecordJob(TaskJobBase):
             )
         self.phase = self.__landed()
 
-    def __renamed_and_refused(self, error: OSError) -> bool:
-        """Whether ``error`` is the check after a rename refusing the record, both ends answering.
+    def __renamed_and_refused(self, error: Exception) -> bool:
+        """Whether ``error`` is the check after a rename refusing the record, both ends answering: a verdict, or a
+        checksum record this build cannot read (#719).
 
         :param error: what a phase failed with.
         :returns: whether the move is over, the record renamed.
         """
-        return self.mode is MoveMode.RENAME and self.phase is MovePhase.TARGET and isinstance(error, VerifiedCopyError)
+        refusal = isinstance(error, (VerifiedCopyError, ChecksumRecordError))
+        return self.mode is MoveMode.RENAME and self.phase is MovePhase.TARGET and refusal
 
     def __finish(self) -> None:
         """Bring the copy level with the original; then make the original stop being a record, here too (#635) --
@@ -815,10 +832,13 @@ class MoveRecordJob(TaskJobBase):
         """The record now.
 
         :returns: its ``.rehu`` file.
-        :raises ValueError: the job has none.
+        :raises JobFailed: its root is not mapped on this machine.
+        :raises ValueError: the job has none -- built bare and never restored.
         """
         path = self.source
         if path is None:
+            if self.__unresolved is not None:
+                raise JobFailed(SOURCE_UNMAPPED_REASON)
             raise ValueError("A move has no record to move.")
         return path
 
@@ -826,7 +846,7 @@ class MoveRecordJob(TaskJobBase):
         """The folder the record lands in.
 
         :returns: the folder.
-        :raises ValueError: its root is not mapped here.
+        :raises JobFailed: its root is not mapped here.
         """
         return self.__root_folder().joinpath(*self.into.parts)
 
@@ -834,11 +854,11 @@ class MoveRecordJob(TaskJobBase):
         """The destination root's folder.
 
         :returns: the folder.
-        :raises ValueError: the root is not mapped here.
+        :raises JobFailed: the root is not mapped here.
         """
         root = None if self.destination_root is None else self.__host.root_folder(self.destination_root)
         if root is None:
-            raise ValueError("The root this record moves to is not mapped on this machine.")
+            raise JobFailed(DESTINATION_UNMAPPED_REASON)
         return root
 
     def __source_root_folder(self) -> Path | None:
@@ -890,7 +910,7 @@ class MoveRecordJob(TaskJobBase):
         :param state: whatever :meth:`capture_state` wrote.
         :raises ValueError: the state does not describe a move.
         """
-        destination_root = self.__uuid(state.get(STATE_DESTINATION_ROOT_KEY), "destination root")
+        destination_root = saved_root_id(state.get(STATE_DESTINATION_ROOT_KEY), "destination root")
         if destination_root is None:
             raise ValueError("A saved move names no destination root.")
         name = state.get(STATE_NAME_KEY)
@@ -954,7 +974,7 @@ class MoveRecordJob(TaskJobBase):
         source = state.get(STATE_SOURCE_KEY)
         if not isinstance(source, str) or not source:
             raise ValueError("A saved move names no record.")
-        self.source_root = self.__uuid(state.get(STATE_SOURCE_ROOT_KEY), "source root")
+        self.source_root = saved_root_id(state.get(STATE_SOURCE_ROOT_KEY), "source root")
         self.__unresolved = None
         if self.source_root is None:
             self.__location = self.__coordinator.track(Path(source))
@@ -965,22 +985,6 @@ class MoveRecordJob(TaskJobBase):
             self.__unresolved = PurePosixPath(source)
             return
         self.__location = self.__coordinator.track(root.joinpath(*PurePosixPath(source).parts))
-
-    @staticmethod
-    def __uuid(value: Any, what: str) -> UUID | None:
-        """A root's id as saved.
-
-        :param value: the saved value.
-        :param what: what it is, for the error.
-        :returns: the id, or ``None`` when none was saved.
-        :raises ValueError: something other than an id was saved.
-        """
-        if value is None:
-            return None
-        try:
-            return UUID(str(value))
-        except ValueError as error:
-            raise ValueError(f"A saved move's {what} is not an id: {value!r}") from error
 
     # endregion
 

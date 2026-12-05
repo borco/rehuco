@@ -26,9 +26,9 @@ from .checksum_record import ChecksumRecordError
 from .checksum_seeding import LegacySeed, log_legacy_seed, remediate_legacy_manifest, seed_checksum_record
 from .constants import EXCLUDED_FILE_PATTERNS, REHU_SUFFIX
 from .plugins import DEFAULT_UNKNOWN_USERNAME
-from .rehu_document import RehuDocument
+from .rehu_document import RehuDocument, RehuFormatError
 from .resource_scoping import resource_name
-from .tasks import DEFAULT_TASK_JOB_REGISTRY, JobControl, TaskJobBase
+from .tasks import DEFAULT_TASK_JOB_REGISTRY, JobControl, JobFailed, TaskJobBase
 from .tc_conversion import convert_tc
 from .tc_screenshots import (
     SCREENSHOT_NAME_PATTERNS,
@@ -150,17 +150,21 @@ class TcImportJob(TaskJobBase):
         :param control: the engine's face to this job.
         :raises FileExistsError: the target ``.rehu`` exists and :attr:`overwrite` is ``False``, or a
             stale ``.orig`` backup is in the way -- see :func:`~rehuco_core.convert_tc`.
-        :raises RehuFormatError: the `.tc` could not be parsed.
+        :raises JobFailed: the `.tc` could not be parsed -- the import's refusal, not a crash (#719).
         """
         control.report(0, 1)
-        self.__document = convert_tc(
-            self.resource_path(),
-            keep_backups=self.keep_backups,
-            overwrite=self.overwrite,
-            username=self.username,
-            excluded_patterns=self.excluded_patterns,
-            screenshot_name_patterns=self.screenshot_name_patterns,
-        )
+        tc_path = self.resource_path()
+        try:
+            self.__document = convert_tc(
+                tc_path,
+                keep_backups=self.keep_backups,
+                overwrite=self.overwrite,
+                username=self.username,
+                excluded_patterns=self.excluded_patterns,
+                screenshot_name_patterns=self.screenshot_name_patterns,
+            )
+        except RehuFormatError as error:
+            raise JobFailed(f"{tc_path} could not be read: {error}") from error
         control.report(1, 1)
         LOG.info("Converted %s.", self.resource_path())
         self.__seed_checksums(self.resource_path().with_suffix(REHU_SUFFIX))
