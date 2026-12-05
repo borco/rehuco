@@ -190,7 +190,13 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   Fab URL dropped on a record reads them from the account's own state of that listing, when the persona browser is
   logged in to Fab, by the same rule (#702), and **reads the text of each** (#703): a license the record has no text for
   holds the one read, as a preset picked in the dock does, and the record's next Save writes it; a text the record
-  already has, saved or typed, is kept.
+  already has, saved or typed, is kept. **A drop only adds** (#723): when the state cannot be read it edits no license
+  and no text, and the one tier a listing offers is never a license, since it says what is for sale, not what the
+  account owns. A license the record holds keeps its place, its `url` and its text, and only the License dock's Delete
+  or a hand edit removes one, so no text is orphaned in the `.rehuterms`; the one exception is a held license with no
+  `url`, which takes the owned one's when the text read there matches the record's saved text (Markdown, whitespace
+  normalized), and is left alone when the record has no saved text: it takes neither the `url` nor the text read, which
+  would fill the `url` at the next drop.
 - **What Fab gives** (#686): each owned item names its license(s) as a `group` (`name`, `slug`, `url`) and a `path`
   (`license/standard/reference-plus-source`, `license/cc/cc-by`, `license/legacy/uem`). **The `path` is the stable
   identifier** and the short id is derived from it; the label is not (*Creative Commons* and *Creative Commons

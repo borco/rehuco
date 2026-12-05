@@ -24,10 +24,6 @@ SOURCE_FIELD_NAMES: Final = frozenset({"description", "url", SITE_ID_KEY})
 """The scraped fields that are not written as a field: ``url`` and ``site_id`` land on a source, and ``description``
 is written with the scrape's own Markdown (:meth:`ScrapeApplication.apply`)."""
 
-FIELD_READERS: Final[dict[str, Callable[[Any], object]]] = {"licenses": AssetLicense.read_list}
-"""How a scraped field whose value the targets hold as objects is read from its JSON before it is written: an asset's
-``licenses`` arrive as ``{license, url?}`` objects and are written as `~rehuco_core.AssetLicense` entries (#705)."""
-
 
 class ScrapeTarget(Protocol):
     """What a scrape result's sources are written onto: the primary source's three fields, and the source list.
@@ -62,6 +58,10 @@ class ScrapeTarget(Protocol):
     @sources.setter
     def sources(self, value: list[Any]) -> None: ...
 
+    @property
+    def licenses(self) -> list[AssetLicense]:  # pyright: ignore[reportReturnType]
+        """The licenses the record is held under, which a scrape only adds to (#723)."""
+
 
 class ScrapeApplication:
     """The rules a scrape result is written by: which fields, what becomes a source, and what the description is."""
@@ -76,6 +76,7 @@ class ScrapeApplication:
         image_stem: str,
         declared: Collection[str],
         write_field: Callable[[str, object], None],
+        held_text: Callable[[str], str | None] = lambda _license_id: None,
     ) -> tuple[ScrapedImage, ...]:
         """Write ``result`` onto ``target``, and hand back the images it names for the caller to fetch.
 
@@ -94,6 +95,8 @@ class ScrapeApplication:
             the images are written as (:func:`~.markdown_images.substitute_image_stem`).
         :param declared: the field names the target's type declares.
         :param write_field: writes one declared field onto the target, the description included.
+        :param held_text: the Markdown a license the record holds has saved, or ``None`` for one with no text; what a
+            held license's ``url`` is filled against (:meth:`merge_licenses`).
         :returns: the result's images, in slot order.
         """
         for name, value in result.fields.items():
@@ -102,8 +105,10 @@ class ScrapeApplication:
             if name not in declared:
                 LOG.info("%s is not a field of this document's type; left unset.", name)
                 continue
-            reader = FIELD_READERS.get(name)
-            write_field(name, value if reader is None else reader(value))
+            if name == "licenses":
+                ScrapeApplication.__add_licenses(target, result, held_text, write_field)
+            else:
+                write_field(name, value)
         canonical_url = result.fields.get("url")
         site_id = cast("str | None", result.fields.get(SITE_ID_KEY))
         if isinstance(canonical_url, str) and canonical_url:
@@ -119,6 +124,62 @@ class ScrapeApplication:
             write_field("description", description)
         ScrapeApplication.add_source(target, publisher, page_url, site_id)
         return result.images
+
+    @staticmethod
+    def merge_licenses(
+        held: list[AssetLicense],
+        owned: list[AssetLicense],
+        result: ScrapeResult,
+        held_text: Callable[[str], str | None],
+    ) -> list[AssetLicense]:
+        """The licenses a record holds after a scrape: only ever added to (#723, [[assets#licenses]]).
+
+        A held license keeps its place, its ``url`` and its text, and none is removed, so no text is left orphaned in
+        the ``.rehuterms``. An owned license the record lacks is appended, in the scrape's order. The one exception: a
+        held license with no ``url`` takes the owned one's, but only when the text the scrape read there is the text
+        the record has saved (Markdown, whitespace normalized); with no saved text it is left alone.
+
+        :param held: the licenses the record holds.
+        :param owned: the licenses the account owns, as the scrape read them.
+        :param result: the scrape's result, whose ``license_terms`` hold the text read for each owned license.
+        :param held_text: the saved text of a held license, ``None`` when it has none.
+        :returns: the merged list.
+        """
+        by_id = {entry.license: entry for entry in owned}
+        merged: list[AssetLicense] = []
+        for entry in held:
+            wanted = by_id.get(entry.license)
+            if entry.url is None and wanted is not None and wanted.url is not None:
+                read = result.license_terms.get(entry.license)
+                saved = held_text(entry.license)
+                if read is not None and saved is not None and " ".join(read.text.split()) == " ".join(saved.split()):
+                    entry = AssetLicense(entry.license, wanted.url)
+            merged.append(entry)
+        merged.extend(entry for entry in owned if not any(kept.license == entry.license for kept in held))
+        return merged
+
+    @staticmethod
+    def __add_licenses(
+        target: ScrapeTarget,
+        result: ScrapeResult,
+        held_text: Callable[[str], str | None],
+        write_field: Callable[[str, object], None],
+    ) -> None:
+        """Merge a result's ``licenses`` into the target's (:meth:`merge_licenses`), written only when they change. An
+        asset's licenses arrive as ``{license, url?}`` objects and are written as `~rehuco_core.AssetLicense` entries
+        (#705).
+
+        :param target: what holds the licenses.
+        :param result: the result, whose ``licenses`` field is merged.
+        :param held_text: the saved text of a held license.
+        :param write_field: writes the ``licenses`` field.
+        """
+        held = target.licenses
+        merged = ScrapeApplication.merge_licenses(
+            held, AssetLicense.read_list(result.fields["licenses"]), result, held_text
+        )
+        if merged != held:
+            write_field("licenses", merged)
 
     @staticmethod
     def add_source(target: ScrapeTarget, publisher: str, url: str, site_id: str | None = None) -> None:

@@ -433,6 +433,8 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
         :param result: the result to apply.
         """
         model = self.__model
+        # read before the result's licenses are added: a license held with no url is one a drop leaves alone (#723)
+        without_url = frozenset(held.license for held in model.licenses if held.url is None)
         images = ScrapeApplication.apply(
             cast(ScrapeTarget, model),  # see ScrapeTarget: its SimpleProperty attributes are its properties
             result,
@@ -444,24 +446,41 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
             image_stem=cast(Path, model.path).stem,
             declared=declared_field_names(model),
             write_field=model.write_declared_field,
+            held_text=self.__saved_text,
         )
-        self.__hold_license_texts(result)
+        self.__hold_license_texts(result, without_url)
         for image in images:
             self.__image_downloads.submit(image.url, image.referrer, image.slot)
 
-    def __hold_license_texts(self, result: ScrapeResult) -> None:
+    def __saved_text(self, license_id: str) -> str | None:
+        """The text the record holds for one license, saved or not yet.
+
+        :param license_id: the license's id.
+        :returns: its Markdown; ``None`` when the record has none.
+        """
+        held = self.__model.license_terms
+        terms = None if held is None else held.get(license_id)
+        return None if terms is None else terms.text
+
+    def __hold_license_texts(self, result: ScrapeResult, without_url: frozenset[str]) -> None:
         """Hold the text a result read for each license the record has none for (#703, [[assets#licenses]]), as a
         preset picked in the License dock does: a dirty edit the next Save writes to the ``.rehuterms``.
 
         A license that already has a text -- saved, or typed and not yet saved -- keeps it: replacing one is *Refresh
-        License*'s, with its confirmation.
+        License*'s, with its confirmation. A license the record held with no ``url`` before the drop is left alone
+        (#723): nothing says the store's text is the one it was written under, and a text held here would fill its
+        ``url`` at the next drop.
 
         :param result: the applied result.
+        :param without_url: the ids of the licenses the record held with no ``url`` before the result was applied.
         """
         model = self.__model
         for license_id, scraped in result.license_terms.items():
             held = model.license_terms
             if held is not None and held.get(license_id) is not None:
                 LOG.info("The license %s keeps the text it has.", license_id)
+                continue
+            if license_id in without_url:
+                LOG.info("The license %s has no url and no text; left as it is.", license_id)
                 continue
             model.hold_license_text(license_id, LicenseTerms(scraped.title, scraped.url, date.today(), scraped.text))

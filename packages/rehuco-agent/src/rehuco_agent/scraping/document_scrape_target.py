@@ -4,7 +4,7 @@ thread, by the rules a drop fills an open document by (:class:`~.scrape_applicat
 
 from typing import Any, Final
 
-from rehuco_core import CORE_FIELD_NAMES, RehuDocument
+from rehuco_core import CORE_FIELD_NAMES, AssetLicense, RehuDocument
 
 from .results import ScrapedImage, ScrapeResult
 from .scrape_application import ScrapeApplication
@@ -65,6 +65,14 @@ class DocumentScrapeTarget:
     @sources.setter
     def sources(self, value: list[Any]) -> None:
         self.__document.set_source_records(value)
+
+    @property
+    def licenses(self) -> list[AssetLicense]:
+        """The licenses the record holds: none for a new record.
+
+        :returns: the licenses.
+        """
+        return self.__document.licenses
 
     def apply(self, result: ScrapeResult, *, publisher: str, page_url: str) -> tuple[ScrapedImage, ...]:
         """Write ``result`` onto the record (:meth:`~.scrape_application.ScrapeApplication.apply`).

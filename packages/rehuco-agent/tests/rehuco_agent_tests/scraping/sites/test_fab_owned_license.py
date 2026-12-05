@@ -125,24 +125,19 @@ def test_the_group_is_the_second_segment_of_the_path() -> None:
     ]
 
 
-def test_the_owned_license_replaces_the_one_the_listing_offers() -> None:
-    """A listing of one tier writes that license by itself; what the account owns it under replaces it.
+def test_the_owned_license_is_the_only_one_a_listing_of_one_tier_gives() -> None:
+    """A listing of one tier offers that license, which is no license (#723); what the account owns it under is.
 
     **Test steps:**
 
-    * scrape a listing offering only Creative Commons BY, with no state: verify that one license
-    * scrape it with a state owning it under the Marketplace license
+    * scrape a listing offering only Creative Commons BY, with a state owning it under the Marketplace license
     * verify the one license is the Marketplace's, with no address
     """
     url = f"{SITE}/listings/{ONE_TIER_LISTING['uid']}"
     state = {"acquired": True, "ownership": [{"slug": "legacy-uem", "path": "license/legacy/uem"}]}
 
-    offered = Fab().scrape_listing(url, fetcher_for(state, ONE_TIER_LISTING))
     result = Fab().scrape_url(url, fetcher_for(state, ONE_TIER_LISTING))
 
-    assert offered.fields["licenses"] == [
-        {"license": "cc-by-4.0", "url": "https://creativecommons.org/licenses/by/4.0/"}
-    ]
     assert result.fields["licenses"] == [{"license": "fab-ue-only"}]
 
 
@@ -174,13 +169,14 @@ def test_an_entry_that_is_no_tier_is_skipped_and_the_others_kept() -> None:
     ]
 
 
-def test_tiers_that_name_no_license_leave_the_offered_one(caplog: LogCaptureFixture) -> None:
-    """A tier whose group and slug hold nothing an id can be made of gives no license, so the listing's own stays.
+def test_tiers_that_name_no_license_give_none(caplog: LogCaptureFixture) -> None:
+    """A tier whose group and slug hold nothing an id can be made of gives no license, and the listing's offer is
+    none either.
 
     **Test steps:**
 
     * scrape a one-tier listing with a state whose only tier is punctuation
-    * verify the license is the one the listing offers, and one info line says the owned license was not read
+    * verify no license is written, and one info line says the owned license was not read
     """
     url = f"{SITE}/listings/{ONE_TIER_LISTING['uid']}"
     state = {"acquired": True, "ownership": [{"slug": "!!!", "path": "license//x"}]}
@@ -188,9 +184,7 @@ def test_tiers_that_name_no_license_leave_the_offered_one(caplog: LogCaptureFixt
 
     result = Fab().scrape_url(url, fetcher_for(state, ONE_TIER_LISTING))
 
-    assert result.fields["licenses"] == [
-        {"license": "cc-by-4.0", "url": "https://creativecommons.org/licenses/by/4.0/"}
-    ]
+    assert "licenses" not in result.fields
     lines = [record.getMessage() for record in caplog.records if "owned for Fab listing" in record.getMessage()]
     assert len(lines) == 1
     assert "names no license" in lines[0]
@@ -282,16 +276,15 @@ def test_scraping_a_listing_asks_nothing_of_the_account() -> None:
 
 
 def test_owned_licenses_replace_what_the_fields_held_and_name_each_text() -> None:
-    """The rule the scan and the drop share: the broadest first, each id once, the offered license replaced, and the
-    path of each text by id.
+    """The rule the scan and the drop share: the broadest first, each id once, and the path of each text by id.
 
     **Test steps:**
 
-    * apply tiers out of order, two of one id, to fields that held another license
+    * apply tiers out of order, two of one id, to fields
     * verify the licenses, and the path kept for the id's first tier
-    * verify that no tier clears the offered license and names no path
+    * verify that no tier writes no license and names no path
     """
-    fields: dict[str, Any] = {"licenses": [{"license": "cc-by-4.0"}], "title": "T"}
+    fields: dict[str, Any] = {"title": "T"}
     tiers = [
         OwnedTier("standard", "uefn-reference-only", "license/standard/reference-only"),
         OwnedTier("standard", "personal", "license/standard/reference-plus-source"),
@@ -305,5 +298,6 @@ def test_owned_licenses_replace_what_the_fields_held_and_name_each_text() -> Non
         "fab-standard": "license/standard/professional",
         "fab-uefn-reference-only": "license/standard/reference-only",
     }
-    assert not Fab.apply_owned_licenses(fields, [])
-    assert fields == {"title": "T"}
+    bare: dict[str, Any] = {"title": "T"}
+    assert not Fab.apply_owned_licenses(bare, [])
+    assert bare == {"title": "T"}

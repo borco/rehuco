@@ -43,21 +43,23 @@ def test_each_owned_license_gets_its_text(fab_license_texts: Mock) -> None:
     assert asked == ["license/standard/reference-only", "license/standard/reference-plus-source"]
 
 
-def test_a_license_with_no_owned_state_is_read_by_the_address_it_states(fab_license_texts: Mock) -> None:
-    """A scrape that cannot read the state reads the text of the one license the listing offers by its address.
+def test_a_listing_with_no_owned_state_reads_no_text(fab_license_texts: Mock) -> None:
+    """A scrape that cannot read the state names no license, so it reads no text: the one tier a listing offers is
+    not owned, and its address is not asked for (#723).
 
     **Test steps:**
 
     * scrape a listing offering only Creative Commons BY, its state refused
-    * verify the reader was asked for ``license/cc/cc-by`` and the result carries the text
+    * verify the result holds no license and no text, and the reader was never asked
     """
     fab_license_texts.return_value.read.return_value = CC
     url = f"{SITE}/listings/{ONE_TIER_LISTING['uid']}"
 
     result = Fab().scrape_url(url, fetcher_for({"detail": "no"}, ONE_TIER_LISTING))
 
-    fab_license_texts.return_value.read.assert_called_once_with("license/cc/cc-by")
-    assert result.license_terms == {"cc-by-4.0": ScrapedLicenseText(CC.title, CC.url, "CC.")}
+    fab_license_texts.return_value.read.assert_not_called()
+    assert "licenses" not in result.fields
+    assert not result.license_terms
 
 
 def test_a_license_with_no_text_adds_none(fab_license_texts: Mock) -> None:

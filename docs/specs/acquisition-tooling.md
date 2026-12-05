@@ -297,22 +297,24 @@ listing (#702, the license bullet below), which only a persona logged in to Fab 
   (`5.0-5.6`, compared as numbers); `advertised_triangles` and `advertised_texture_size` are the ranges the
   formats state, as a value, a band or a list (`12`, `1000-4999`, `1024,2048`: [[assets#block]]); a format whose
   range holds only zero (`[0, 1)`, a ZBrush sculpt's placeholder beside its FBX's real band) states nothing.
-- **The licenses the account owns, else the one the listing offers**, by Fab's `(group, slug)`: Standard's tiers
+- **The licenses the account owns**, by Fab's `(group, slug)`: Standard's tiers
   `fab-standard` with the EULA's address, `cc-by` `cc-by-4.0` with its page, the Marketplace license `fab-ue-only`
   with none, and Standard's *UEFN - Reference only* tier `fab-uefn-reference-only` with the EULA's address, a
   restriction being a license of its own ([[assets#licenses]]).
-  A listing of several tiers, or a license with no id here, is left out of what the listing alone says: the account
-  owns some tier, which only its own state says. So a drop asks for it, one more request after the formats,
+  A listing never says a license (#723): what it offers is what is for sale, and the account owns some tier, which
+  only its own state says. So a drop asks for it, one more request after the formats,
   `GET /i/users/me/listings-states/<uid>` (#702): logged in it answers `acquired` and an `ownership` list of tiers, each
   a `slug` and a `path` whose second segment is the group, and those tiers are the record's `licenses` by the rule the
-  library scan applies (`Fab.apply_owned_licenses`: broadest first, each id once, the listing's own offer replaced).
+  library scan applies (`Fab.apply_owned_licenses`: broadest first, each id once).
   Logged out, as any plain HTTP request is, it answers `401`: the owned license needs **Use browser** ticked for Fab
   and a persona logged in to it. Whatever stops the answer being read (a login wall, a refusal, a challenge page, an
-  item not acquired, tiers that name no license) leaves the scrape as the listing alone gives it, with one line in
-  the log; it never fails the scrape. The state carries no acquisition time, so `acquired` stays the scan's.
+  item not acquired, tiers that name no license) leaves the drop with no license and no text to write, with one
+  line in the log; it never fails the scrape. The state carries no acquisition time, so `acquired` stays the scan's.
   **The license texts** (#703) are read by a drop, one per license the result names, from the path its owned tier
-  gives or else the `url` it states, over plain HTTP as *Refresh License* reads them, and carried in the result's
-  `license_terms`; a text that cannot be read costs that text and a warning, never the scrape.
+  gives, over plain HTTP as *Refresh License* reads them, and carried in the result's `license_terms`; a text that
+  cannot be read costs that text and a warning, never the scrape. **A drop only adds** (#723): the result's licenses
+  are merged into the record's by `ScrapeApplication.merge_licenses`, the same rule the scan's new records go
+  through ([[assets#licenses]]).
 - **Never written**: `acquired` (the library's), the measured counts, a size or a count the listing does not
   state, a kind it does not name (`unknown` instead).
 - **A listing that answers 404** (delisted: 102 of 4,250 in the owner's library) fails the drop with *This Fab
