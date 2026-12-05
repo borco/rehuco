@@ -203,26 +203,27 @@ structural, both plain classes:
   ([[acquisition-tooling#library-scan-job]]) reads an item through the same mapping, handing the scraper a
   fetcher over its own lease.
 
-A `ScrapeResult` holds three things, and optionally a fourth. **`fields`** is a plain mapping spelled from `SCRAPED_FIELD_NAMES`
-([[field-schema#resource-types]], e.g. `"title"`, `"advertised_duration"`) — the part of the plugin field-name
-vocabulary a web page can actually show, not restricted to any one type's declared set: a scraper returns
-whatever it found, and picking out what fits the document a result is applied to happens where it is applied, not
-at scrape time. Left out on purpose are what the app measures from the local files (`original_size`, `current_size`,
+A `ScrapeResult` holds three things, and optionally a fourth. **`fields`** is a plain mapping spelled from
+`SCRAPED_FIELD_NAMES` ([[field-schema#resource-types]], e.g. `"title"`, `"advertised_duration"`) — the part of the
+plugin field-name vocabulary a web page can actually show, not restricted to any one type's declared set: a scraper
+returns whatever it found, and picking out what fits the document a result is applied to happens where it is applied,
+not at scrape time. Left out on purpose are what the app measures from the local files (`original_size`, `current_size`,
 `original_duration`, `current_duration`, `current_count` — a page's own claim goes in `advertised_duration` /
 `advertised_count` instead) and the user's own state (`hidden_images`, `extra_tags`, the boolean flags, `rating`,
-`learning_paths`, the `.rehu` timestamps): a scraper converts the page it fetched, and none of those come from a
-page. **The asset block's** scraped fields ([[assets#block]], #701) are the ones a store states: `kind`,
-`licenses` (each `{license, url}`, #705), `formats`, `compatibility`, `source_updated`, `advertised_version`, `advertised_size` and the
+`learning_paths`, the `.rehu` timestamps): a scraper converts the page it fetched, and none of those come from a page.
+**The asset block's** scraped fields ([[assets#block]], #701) are the ones a store states: `kind`, `licenses` (each
+`{license, url}`, #705), `formats`, `compatibility`, `source_updated`, `advertised_version`, `advertised_size` and the
 two advertised counts; never `acquired`, which only the library scan knows from the account, nor the measured
-`triangles` and `texture_size`. **`description`** is Markdown, with any images the scraper chooses to embed already rewritten to a stem-less
-placeholder in encounter order (the `<stem>` of `<stem>NN` is a per-document fact no scraper knows). **`images`**
-are the `(slot, url, referrer)` triples the image pipeline of
+`triangles` and `texture_size`. **`description`** is Markdown, with any images the scraper chooses to embed already
+rewritten to a stem-less placeholder in encounter order (the `<stem>` of `<stem>NN` is a per-document fact no scraper
+knows). **`images`** are the `(slot, url, referrer)` triples the image pipeline of
 [[acquisition-tooling#drag-drop-aids]] downloads, substituting the real stem in. A scraper decides for itself whether
-any of `images` are also referenced in `description` — ArtStation, Udemy and Gnomon download images without ever mentioning
-them in the description text, while a scraper that embeds several of what it downloads directly into the description
-is equally supported (Gumroad: its covers, then the images its description shows). **`license_terms`** (#703), optional, is the text of each license the result's `licenses` name, by
-license id: `title`, `url` or `null`, and `text` as Markdown. A result without it stays valid, since user scripts
-return results too; `--scrape` prints it with the rest and writes no file.
+any of `images` are also referenced in `description` — ArtStation, Udemy and Gnomon download images without ever
+mentioning them in the description text, while a scraper that embeds several of what it downloads directly into the
+description is equally supported (Gumroad: its covers, then the images its description shows). **`license_terms`**
+(#703), optional, is the text of each license the result's `licenses` name, by license id: `title`, `url` or `null`, and
+`text` as Markdown. A result without it stays valid, since user scripts return results too; `--scrape` prints it with
+the rest and writes no file.
 
 A result is a proposal. A field the scraper could not find is absent, never filled with a guess, and the editor shows
 what arrived beside what was there.
@@ -259,16 +260,15 @@ scraper a second parsing path with its own selectors rather than reuse the marke
 check alone — verify against a saved real page before assuming otherwise for the next site a scraper like this
 covers.
 
-**A refused store page is retried on the marketplace** (#369). A `503` or `429` from an artist's store host is
-often not what the marketplace answers at the same moment, and the store URL alone is enough to build the
-marketplace one, so the ArtStation scraper asks for that instead of the same page again. The reverse has nothing
-to go on: a marketplace URL never names the artist whose store serves it, and a refused page is no page to read
-the author from, so a refused marketplace page asks for itself. The refusal is read from the page's status, or,
-when that is missing or a `200`, from the page itself: ArtStation's is its front server's stock error page, titled
-`503 Service Temporarily Unavailable` (seen through the persona browser), and only a whole stock title for a
-retryable status counts, never a product whose name starts with a number. A product id → artist table learned from earlier
-scrapes was tried and dropped: it only ever helps a product scraped before, and a re-scraped document already
-names its store in its own sources and author link.
+**A refused store page is retried on the marketplace** (#369). A `503` or `429` from an artist's store host is often not
+what the marketplace answers at the same moment, and the store URL alone is enough to build the marketplace one, so the
+ArtStation scraper asks for that instead of the same page again. The reverse has nothing to go on: a marketplace URL
+never names the artist whose store serves it, and a refused page is no page to read the author from, so a refused
+marketplace page asks for itself. The refusal is read from the page's status, or, when that is missing or a `200`, from
+the page itself: ArtStation's is its front server's stock error page, titled `503 Service Temporarily Unavailable` (seen
+through the persona browser), and only a whole stock title for a retryable status counts, never a product whose name
+starts with a number. A product id → artist table learned from earlier scrapes was tried and dropped: it only ever helps
+a product scraped before, and a re-scraped document already names its store in its own sources and author link.
 
 ### §15.2.2 The Fab scraper
 
@@ -280,14 +280,14 @@ A `fab.com/listings/<uid>` URL dropped on an open record fills it from the listi
 whose request fails costs only what it would have given, and is logged. Last it asks what the account owns of the
 listing (#702, the license bullet below), which only a persona logged in to Fab is answered.
 
-- **From the listing**: `title`; the seller as an author with the seller's page; `released` from the first
-  publication and `source_updated` from the latest, each a day; the description as Markdown; `site_id` the uid and
-  `url` the listing's page; `kind` from `listingType` (`3d-model` a `model`, or a `pack` where a format
-  `containsPack`; `decal`, `brush`, `material`, `animation`, `hdri`, `audio`, `vfx` as themselves;
-  `tool-and-plugin` a `plugin`; `tutorials-examples` a `template`; any other type `unknown`); `formats`, each
-  format's first extension that is not an archive's (a *Texture Set* states only `zip`, which names a
-  container, so it gives none); the pictures, the gallery the page shows by position (the cover the search cards use is a file of its
-  own the page never shows, so it is taken only when the gallery holds no picture).
+- **From the listing**: `title`; the seller as an author with the seller's page; `released` from the first publication
+  and `source_updated` from the latest, each a day; the description as Markdown; `site_id` the uid and `url` the
+  listing's page; `kind` from `listingType` (`3d-model` a `model`, or a `pack` where a format `containsPack`; `decal`,
+  `brush`, `material`, `animation`, `hdri`, `audio`, `vfx` as themselves; `tool-and-plugin` a `plugin`;
+  `tutorials-examples` a `template`; any other type `unknown`); `formats`, each format's first extension that is not an
+  archive's (a *Texture Set* states only `zip`, which names a container, so it gives none); the pictures, the gallery
+  the page shows by position (the cover the search cards use is a file of its own the page never shows, so it is taken
+  only when the gallery holds no picture).
 - **Tags**: the category's name and the listing's tags as they are, then the store's labels as prefixed tags
   ([[assets#block]]): `rating-mature`, `ai-forbidden`, `ai-generated`, and `platform-<name>` for each platform an
   Unreal format is limited to, the name lower-cased and slugged (`platform-xbox-one`,
@@ -350,31 +350,30 @@ indistinguishable from a helper, and would vanish in silence. A declared role th
 Error column: the class cannot be built with no arguments, lacks a member, or (a wizard) names a key or a label that
 is not text. A replaced wizard says what replaced it, as a note and no error.
 
-A user's own script needs no import from this package at all: `SiteScraper` is a plain structural Protocol, so a copied-and-edited file satisfies it by shape alone, with
-no registration step beyond being a `.py` file in the folder. Scripts in that folder are **trusted local code**, run
-with the app's own privileges; the page says so and the app does nothing to sandbox them. Built-in scrapers ship for
-**ArtStation** and **Udemy** first, the two the predecessors kept alive longest, then **Fab** (#701,
-[[acquisition-tooling#fab-scraper]]) and **The Gnomon Workshop** (#726): its pages are behind an AWS WAF
-challenge, so it always runs in the persona browser, and a challenge page it is handed is a re-fetch. It fills the
-cover only, not the lessons' preview images. Its description is laid out, not copied (#728): the
-opening text, the lessons under the page's own `## 18 Lessons` with a `### 01. Title` each, then every headed
-section as a `##` in page order (tools, project files, skills, who the workshop is for, learning outcomes). The
-tools and skills become lists, and are read as tags too; the project files' archive is kept as `name (size)`, one
-line each, and its subscribe button dropped; a list the site writes as text becomes a list; relative links are made
-absolute.
-**Gumroad** (#727) needs no browser: it reads
-the `Products/Show` props in the `data-page` attribute of `#app` (the `schema.org` `Product` is its fallback) and
-fills the title, the seller, the product's own address as `url`, the permalink as `site_id`, the description, and
-the covers as uploaded, followed by the images the description embeds. A `gum.co` short link is matched too. A YouTube
-embed's poster is stated small, so the scraper asks YouTube for the 1280x720 one, then the 640x480 one, and keeps the
-stated one when the video has neither: a fallback is the scraper's own business, never the result's. A script author gets the schema
-every result is validated against ([[acquisition-tooling#scraper-protocols]]) by running `rehuco-agent --scrape-schema PATH`,
-which writes it to a file. It writes a file rather than printing because the packaged Windows build prints nothing
-to a console ([[appendices.release-runbook#windows-console]]), and it is the same schema the installed app uses.
-`rehuco-agent --scrape URL [--scrapers-folder DIR] [--output PATH]` runs the same lookup, fetch and parse from the
-console: `--scrapers-folder` builds the registry over that folder for this call only, without touching the saved
-Scrapers setting, so a script can be developed and tested end to end without opening the GUI; the result prints to
-stdout, or to `--output PATH` when the packaged build's silent console makes that the only way to see it.
+A user's own script needs no import from this package at all: `SiteScraper` is a plain structural Protocol, so a
+copied-and-edited file satisfies it by shape alone, with no registration step beyond being a `.py` file in the folder.
+Scripts in that folder are **trusted local code**, run with the app's own privileges; the page says so and the app does
+nothing to sandbox them. Built-in scrapers ship for **ArtStation** and **Udemy** first, the two the predecessors kept
+alive longest, then **Fab** (#701, [[acquisition-tooling#fab-scraper]]) and **The Gnomon Workshop** (#726): its pages
+are behind an AWS WAF challenge, so it always runs in the persona browser, and a challenge page it is handed is a
+re-fetch. It fills the cover only, not the lessons' preview images. Its description is laid out, not copied (#728): the
+opening text, the lessons under the page's own `## 18 Lessons` with a `### 01. Title` each, then every headed section as
+a `##` in page order (tools, project files, skills, who the workshop is for, learning outcomes). The tools and skills
+become lists, and are read as tags too; the project files' archive is kept as `name (size)`, one line each, and its
+subscribe button dropped; a list the site writes as text becomes a list; relative links are made absolute. **Gumroad**
+(#727) needs no browser: it reads the `Products/Show` props in the `data-page` attribute of `#app` (the `schema.org`
+`Product` is its fallback) and fills the title, the seller, the product's own address as `url`, the permalink as
+`site_id`, the description, and the covers as uploaded, followed by the images the description embeds. A `gum.co` short
+link is matched too. A YouTube embed's poster is stated small, so the scraper asks YouTube for the 1280x720 one, then
+the 640x480 one, and keeps the stated one when the video has neither: a fallback is the scraper's own business, never
+the result's. A script author gets the schema every result is validated against
+([[acquisition-tooling#scraper-protocols]]) by running `rehuco-agent --scrape-schema PATH`, which writes it to a file.
+It writes a file rather than printing because the packaged Windows build prints nothing to a console
+([[appendices.release-runbook#windows-console]]), and it is the same schema the installed app uses. `rehuco-agent
+--scrape URL [--scrapers-folder DIR] [--output PATH]` runs the same lookup, fetch and parse from the console:
+`--scrapers-folder` builds the registry over that folder for this call only, without touching the saved Scrapers
+setting, so a script can be developed and tested end to end without opening the GUI; the result prints to stdout, or to
+`--output PATH` when the packaged build's silent console makes that the only way to see it.
 
 ### §15.2.5 The browser fetcher and its persona
 
@@ -393,23 +392,23 @@ members-only page**: the user logs in once, by hand, and every later scrape thro
 session, the way tutcatalogpy3's driver launched Firefox on a dedicated profile.
 
 **Logging in and scraping are two different processes on the same profile, never one shared session.** A
-WebDriver-controlled browser is flagged as automated by the browser itself for as long as the session runs, whatever
-it happens to be doing at that moment — Firefox's Marionette sets `navigator.webdriver` the instant remote control
-is enabled, not only while a command is in flight, because the WebDriver spec requires it. Google's and
-Cloudflare-grade sign-in checks key off exactly that flag, so a Selenium-driven session cannot sign in anywhere
-either of them guards, no matter how long the user is given to answer a challenge by hand, and no per-site workaround
-changes that — it is what a WebDriver session *is*. **Open the browser** therefore never touches Selenium at all: it
-launches the persona's browser directly, the same way double-clicking its icon would, so the browser Google or
-Cloudflare sees is an ordinary one. What carries a login forward to a later, Selenium-driven scrape is not a shared
-live session — it is the **profile directory** the two share: cookies a plain login window wrote are on disk before
-that window ever closes, and any scrape opened later on the same folder reads them like any other returning visit.
-The one thing the two cannot do is run at once: a profile can be held open by only one browser process at a time,
-plain or Selenium-driven alike, so a scrape attempted while the login window is still open fails to start its own
-session, with a message naming that as the likely cause. A scrape itself always starts a short-lived Selenium
-session (headless unless **Show the browser while scraping** is ticked), loads every page it asks for in that one
-window, and quits it when done — there is nothing left running for a next scrape, or a login, to find. Firefox's JSON viewer is off in that session: it replaces a JSON
-document with the viewer's own markup, and a scraper that reads a site's JSON has to find it through the browser as it
-does over plain HTTP. The preference stays in the persona's profile.
+WebDriver-controlled browser is flagged as automated by the browser itself for as long as the session runs, whatever it
+happens to be doing at that moment — Firefox's Marionette sets `navigator.webdriver` the instant remote control is
+enabled, not only while a command is in flight, because the WebDriver spec requires it. Google's and Cloudflare-grade
+sign-in checks key off exactly that flag, so a Selenium-driven session cannot sign in anywhere either of them guards, no
+matter how long the user is given to answer a challenge by hand, and no per-site workaround changes that — it is what a
+WebDriver session *is*. **Open the browser** therefore never touches Selenium at all: it launches the persona's browser
+directly, the same way double-clicking its icon would, so the browser Google or Cloudflare sees is an ordinary one. What
+carries a login forward to a later, Selenium-driven scrape is not a shared live session — it is the **profile
+directory** the two share: cookies a plain login window wrote are on disk before that window ever closes, and any scrape
+opened later on the same folder reads them like any other returning visit. The one thing the two cannot do is run at
+once: a profile can be held open by only one browser process at a time, plain or Selenium-driven alike, so a scrape
+attempted while the login window is still open fails to start its own session, with a message naming that as the likely
+cause. A scrape itself always starts a short-lived Selenium session (headless unless **Show the browser while scraping**
+is ticked), loads every page it asks for in that one window, and quits it when done — there is nothing left running for
+a next scrape, or a login, to find. Firefox's JSON viewer is off in that session: it replaces a JSON document with the
+viewer's own markup, and a scraper that reads a site's JSON has to find it through the browser as it does over plain
+HTTP. The preference stays in the persona's profile.
 
 Controls on the Scrapers page:
 
@@ -452,21 +451,22 @@ not try to keep a login alive, it only keeps the door to renewing one open.
 
 A drop submits one `ScrapeJob` to a small, dedicated `ScraperExecutor` — **not** the app-wide task queue
 ([[appendices.task-queue]]). That queue is a single worker running one job at a time, right for a checksum sweep or a
-catalog import measured in hours, wrong for an interactive fetch a sweep must never delay: a scrape dropped while one
-is running gets a free worker immediately, and two scrapes dropped close together run concurrently rather than
-serializing behind each other. A scrape is submitted under the document's log scope, so its fetch and its parse are
-readable in that document's log alongside the app-wide one ([[appendices.logging#scopes]]) — the one piece of the
-task queue's machinery still needed, since a pool thread otherwise inherits no context from whoever submitted the
-work to it. Not a `TaskJob`: with no pause/resume worth the machinery for one fetch-and-parse, a scrape has no
-row on the Tasks dock. Its trace is its log lines, plus one banner on the document while it runs — the inline strip
-every other condition already uses, saying `Scraping <url>…` and, past the first attempt, which one it is — and, if it
-did not succeed, one more naming why, which the reader may dismiss: the no-scraper-matched host, worded exactly as
-`rehuco-agent --scrape URL` prints it ([[acquisition-tooling#scraper-registry]]), or the scraper's own failure. Each
-banner is written to the document's log as it appears ([[appendices.logging#what-is-logged]]), so the running banner
-is the one record of an attempt starting; a failure no banner will show (the document moved on or closed) is written
-where it happened. Its result is applied on the GUI thread, and only if the document is still open at the same path;
-a document closed or renamed while its page was being fetched simply discards the result. `markdownify`, `beautifulsoup4`, `requests` and `selenium` are all plain runtime
-dependencies of `rehuco-agent` ([[acquisition-tooling#browser-persona]] for why Selenium is not an opt-in extra).
+catalog import measured in hours, wrong for an interactive fetch a sweep must never delay: a scrape dropped while one is
+running gets a free worker immediately, and two scrapes dropped close together run concurrently rather than serializing
+behind each other. A scrape is submitted under the document's log scope, so its fetch and its parse are readable in that
+document's log alongside the app-wide one ([[appendices.logging#scopes]]) — the one piece of the task queue's machinery
+still needed, since a pool thread otherwise inherits no context from whoever submitted the work to it. Not a `TaskJob`:
+with no pause/resume worth the machinery for one fetch-and-parse, a scrape has no row on the Tasks dock. Its trace is
+its log lines, plus one banner on the document while it runs — the inline strip every other condition already uses,
+saying `Scraping <url>…` and, past the first attempt, which one it is — and, if it did not succeed, one more naming why,
+which the reader may dismiss: the no-scraper-matched host, worded exactly as `rehuco-agent --scrape URL` prints it
+([[acquisition-tooling#scraper-registry]]), or the scraper's own failure. Each banner is written to the document's log
+as it appears ([[appendices.logging#what-is-logged]]), so the running banner is the one record of an attempt starting; a
+failure no banner will show (the document moved on or closed) is written where it happened. Its result is applied on the
+GUI thread, and only if the document is still open at the same path; a document closed or renamed while its page was
+being fetched simply discards the result. `markdownify`, `beautifulsoup4`, `requests` and `selenium` are all plain
+runtime dependencies of `rehuco-agent` ([[acquisition-tooling#browser-persona]] for why Selenium is not an opt-in
+extra).
 
 **A re-fetch is the next attempt, never a sleeping worker.** Each `ScrapeJob` is one attempt, ending in a result, a
 failure, or a re-fetch request ([[acquisition-tooling#scraper-protocols]]); a sleep inside one would hold a pool slot
@@ -577,8 +577,8 @@ scheme needed to be, because a screenshot rename is not a write and loses nothin
   `.rehu.orig` an overwrite would make (a leftover from a prior interrupted run) — so a rollback target is never
   silently clobbered.
 
-The I/O failure of a convert surfaces through the same Retry/Cancel discipline as a save ([[data-model#write-integrity]]),
-as a "Conversion Failed" dialog.
+The I/O failure of a convert surfaces through the same Retry/Cancel discipline as a save
+([[data-model#write-integrity]]), as a "Conversion Failed" dialog.
 
 Before a bulk import over a folder tree runs, a **dry-run plan** reports what it would do without writing
 anything: the mapped `.rehu` payload and image rename plan for every `.tc` found, and per-resource flags
@@ -658,12 +658,12 @@ legacy manifest).
 
 [[[acquisition-tooling#adopted-backups]]]
 
-The predecessor design kept every recognized legacy screenshot as a backup and let it rejoin the numbered set one
-file at a time (**Adopt**) or leave the set for good (**Delete**). The number-preserving migration ([[acquisition-tooling#tc-to-rehu]])
-makes that unnecessary: nothing is renamed away from what it is, so there is no separate backup set for a screenshot
-to leave. Its place is taken by the images dock listing **un-converted** pattern-matched images beside the numbered
-set and offering **Convert** or **Delete** on each (#270) — the correction surface moved from "restore what
-conversion set aside" to "finish what conversion left alone."
+The predecessor design kept every recognized legacy screenshot as a backup and let it rejoin the numbered set one file
+at a time (**Adopt**) or leave the set for good (**Delete**). The number-preserving migration
+([[acquisition-tooling#tc-to-rehu]]) makes that unnecessary: nothing is renamed away from what it is, so there is no
+separate backup set for a screenshot to leave. Its place is taken by the images dock listing **un-converted**
+pattern-matched images beside the numbered set and offering **Convert** or **Delete** on each (#270) — the correction
+surface moved from "restore what conversion set aside" to "finish what conversion left alone."
 
 ### §15.3.3 Screenshot name patterns
 
@@ -822,8 +822,8 @@ several stores (`{site}/{buckets}/{site_id}`).
 serialized work a user wants to see, pause and find again after a restart, which is exactly what that section says the
 queue is right for.
 
-Every scan takes turns on the queue's one library chain, whatever its store, and so does the rebalance of a root's buckets
-([[mounts-and-storage#bucket-rebalance]], #681); neither waits behind this machine's disks.
+Every scan takes turns on the queue's one library chain, whatever its store, and so does the rebalance of a root's
+buckets ([[mounts-and-storage#bucket-rebalance]], #681); neither waits behind this machine's disks.
 
 - **Oldest acquisition first.** The job asks the store for the library sorted by acquisition time, ascending, as
   TutCatalog's Udemy import did. The order is then stable for good: whatever is acquired later lands after everything
@@ -838,9 +838,11 @@ Every scan takes turns on the queue's one library chain, whatever its store, and
   id and `acquired`, are written beside it.
 - **Its license texts are saved with it**, as the record's `.rehuterms` ([[assets#licenses]]), one per license it is
   held under: each distinct license is read once per run, keyed by the store's license **path** (Fab:
-  `license/cc/cc-by`), not by its `url`, since one license arrives under different URLs and the URL may be empty. A known item's saved text is never touched by a scan.
-  The text of a Fab license is read by one class (`FabLicenseTexts`) that the scan calls by path, through the persona,
-  and *Refresh License* ([[assets#licenses]], #688) by the address a record's license states, over plain HTTP.
+  `license/cc/cc-by`), not by its `url`, since one license arrives under different URLs and the URL may be empty. A
+  known item's saved text is never touched by a scan. The text of a Fab license is read by one class (`FabLicenseTexts`)
+  that the scan calls by path, through the persona, and the rest by the address a record's license states, over plain
+  HTTP: *Refresh License* ([[assets#licenses]], #688), a preset picked in the License dock (#705), and the dock's
+  *Compare with Store* (#722).
 - **An item whose public page is gone** (Fab: `isActiveInLive` false, its listing a 404; 102 of 4,250) is still in the
   account, so it is written from the library entry alone, its unknown fields left empty and `online` left true, and
   **its source URL is the library link** (`/library/assets/<entitlement id>`) instead of the dead public one.
@@ -868,8 +870,8 @@ Every scan takes turns on the queue's one library chain, whatever its store, and
   same reason. The title names the record by the **store's id** (root, store, `site_id`) and the catalog is asked at
   the click, off the GUI thread, so a record a bucket split moved after the line was logged is still found; one that
   is gone says so on the status bar.
-- **It shares the persona with a drop.** A scan holds the persona browser for hours, and a URL dropped meanwhile must not
-  wait behind it: the scan takes a *lease* on the profile, keeping its session between items and giving it up before
+- **It shares the persona with a drop.** A scan holds the persona browser for hours, and a URL dropped meanwhile must
+  not wait behind it: the scan takes a *lease* on the profile, keeping its session between items and giving it up before
   the next item, or in the wait between two pages, whenever a drop's fetch or another store's scan is waiting for it.
   Two scans of different stores therefore take turns, and a scan waiting its turn can still be paused. A scan nobody
   waits for pays nothing.

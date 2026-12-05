@@ -23,6 +23,7 @@ from rehuco_agent.documents.license_text_reader import LicenseTextReader
 from rehuco_agent.documents.licenses_list_editor import LicensesListEditor
 from rehuco_agent.documents.licenses_table_model import LICENSE_COLUMN, PRESET_URLS, URL_COLUMN
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
+from rehuco_agent.scraping.sites.fab_site import EULA_URL
 from rehuco_agent.settings.description_editor_settings import shared_description_editor_settings
 from rehuco_agent.settings.markdown_rendering_settings import shared_markdown_rendering_settings
 from rehuco_core import (
@@ -548,12 +549,12 @@ def test_the_document_becoming_unwritable_ends_the_editing(panel: LicensePanel) 
 def test_f2_is_the_edit_actions_key(panel: LicensePanel) -> None:
     """**Test steps:**
 
-    * verify the *Edit* action carries F2, and is the title bar's one action
+    * verify the *Edit* action carries F2, and the title bar holds it, then *Compare with Store*
     """
     action = panel.title_bar_actions[0]
 
     assert action.shortcut() == QKeySequence("F2")
-    assert panel.title_bar_actions == [parts(panel).edit_action]
+    assert panel.title_bar_actions == [parts(panel).edit_action, parts(panel).compare_action]
 
 
 @mark.parametrize(("href", "opened"), [("https://example.com/", True), ("file:///c:/windows", False), ("x", False)])
@@ -783,6 +784,108 @@ def test_leaving_edit_writes_a_cell_being_typed_into(panel: LicensePanel, qtbot:
 
     assert model.licenses == [AssetLicense(ID, "https://example.com/other")]
     assert view.indexWidget(cell) is None
+
+
+# endregion
+
+# region comparing with the store
+
+
+def test_compare_is_offered_for_a_text_whose_address_a_reader_knows(qtbot: QtBot, tmp_path: Path) -> None:
+    """**Test steps:**
+
+    * open a record holding a text for a license at Fab's Standard License address, written in another case
+    * verify *Compare with Store* is offered, while reading and while editing
+    """
+    panel = show(qtbot, make_model(tmp_path, licenses=(AssetLicense(ID, EULA_URL.upper() + "/"),)))
+
+    assert parts(panel).compare_action.isEnabled()
+    parts(panel).edit_action.setChecked(True)
+    assert parts(panel).compare_action.isEnabled()
+
+
+@mark.parametrize(
+    ("terms", "license_entry"),
+    [
+        (TERMS, AssetLicense(ID)),
+        (TERMS, AssetLicense(ID, URL)),
+        (None, AssetLicense(ID, EULA_URL)),
+    ],
+    ids=["no address", "an address no reader knows", "no text"],
+)
+def test_compare_is_not_offered_without_a_text_and_an_address_a_reader_knows(
+    qtbot: QtBot, tmp_path: Path, terms: LicenseTerms | None, license_entry: AssetLicense
+) -> None:
+    """**Test steps:**
+
+    * open a record whose license has no address, one no reader knows, or no text
+    * verify *Compare with Store* is not offered
+    """
+    panel = show(qtbot, make_model(tmp_path, terms, licenses=(license_entry,)))
+
+    assert not parts(panel).compare_action.isEnabled()
+
+
+def test_compare_follows_the_selected_license_and_its_address(qtbot: QtBot, tmp_path: Path) -> None:
+    """A license's address edited keeps its id, so the selection does not change: the offer follows it anyway.
+
+    **Test steps:**
+
+    * open a record whose license is at an address no reader knows, then give it Fab's
+    * verify *Compare with Store* is offered
+    * select a second license with no text
+    * verify it is not offered
+    """
+    model = make_model(tmp_path, licenses=(AssetLicense(ID, URL), AssetLicense(OTHER, EULA_URL)))
+    panel = show(qtbot, model)
+    assert not parts(panel).compare_action.isEnabled()
+
+    model.licenses = [AssetLicense(ID, EULA_URL), AssetLicense(OTHER, EULA_URL)]
+    assert parts(panel).compare_action.isEnabled()
+
+    list_of(panel).set_current_index(1)
+    assert panel.selected == OTHER
+    assert not parts(panel).compare_action.isEnabled()
+
+
+def test_compare_shows_the_text_the_dock_shows_beside_the_store_s(
+    qtbot: QtBot, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """The text compared is the document's, unsaved edits and all (#722).
+
+    **Test steps:**
+
+    * open a record holding a text at Fab's address, and edit the text without saving
+    * trigger *Compare with Store*
+    * verify a comparison opened for the license at its address, with the edited text, over the panel's window
+    """
+    model = make_model(tmp_path, licenses=(AssetLicense(ID, EULA_URL),))
+    panel = show(qtbot, model)
+    model.edit_license(ID, text="Edited.")
+    dialog = mocker.patch("rehuco_agent.documents.license_panel.LicenseCompareDialog")
+
+    parts(panel).compare_action.trigger()
+
+    license_id, url, saved, parent = dialog.call_args.args
+    assert (license_id, url, parent) == (ID, EULA_URL, panel.window())
+    assert saved.text == "Edited."
+    dialog.return_value.show.assert_called_once_with()
+
+
+def test_a_compare_asked_with_nothing_to_compare_opens_nothing(
+    qtbot: QtBot, tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """**Test steps:**
+
+    * open a record whose license has no text, and ask the panel to compare, as a stale trigger would
+    * verify no comparison opened
+    """
+    panel = show(qtbot, make_model(tmp_path, None, licenses=(AssetLicense(ID, EULA_URL),)))
+    dialog = mocker.patch("rehuco_agent.documents.license_panel.LicenseCompareDialog")
+
+    panel._LicensePanel__compare()  # type: ignore[attr-defined]
+
+    dialog.assert_not_called()
 
 
 # endregion

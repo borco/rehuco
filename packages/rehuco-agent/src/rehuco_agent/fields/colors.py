@@ -41,3 +41,17 @@ same soft pink as :data:`DIRTY_COLOR`: both say "look at this one", and neither 
 DIRTY_BACKGROUND: Final = "rgba(244, 143, 177, 24)"
 """:data:`DIRTY_COLOR` at low alpha, for tinting a dirty settings frame's background without
 overpowering the labels and controls painted on top of it."""
+
+REMOVED_BACKGROUND: Final = "#30C62828"
+""":data:`ERROR_COLOR` at low alpha: a line one text holds and the other lacks, in a comparison of two texts (#722).
+Written ``#AARRGGBB``, which both ``QColor`` and Qt's rich text read, where ``rgba()`` is rich text's alone."""
+
+ADDED_BACKGROUND: Final = "#3043A047"
+""":data:`DONE_COLOR` at low alpha: a line the other text adds, in a comparison of two texts (#722)."""
+
+CHANGED_BACKGROUND: Final = "#24FFB300"
+""":data:`QUEUED_COLOR` at low alpha: a line both texts hold, changed, in a comparison of two texts (#722)."""
+
+CHANGED_WORDS_BACKGROUND: Final = "#60FFB300"
+""":data:`QUEUED_COLOR` at a stronger alpha than :data:`CHANGED_BACKGROUND`: the words that differ in a changed line,
+marked over the line's own tint (#722)."""

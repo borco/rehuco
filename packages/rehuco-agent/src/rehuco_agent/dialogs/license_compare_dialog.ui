@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>LicenseCompareDialog</class>
+ <widget class="QDialog" name="LicenseCompareDialog">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1100</width>
+    <height>720</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Compare with Store</string>
+  </property>
+  <layout class="QVBoxLayout" name="main_layout" stretch="0,0,0,1,0">
+   <item>
+    <widget class="QLabel" name="status_label">
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="options_layout" stretch="0,0,1">
+     <item>
+      <widget class="QCheckBox" name="two_panes_checkbox">
+       <property name="toolTip">
+        <string>Show each text whole in a pane of its own, the two scrolled together, instead of one table pairing their lines. The place selected is kept.</string>
+       </property>
+       <property name="text">
+        <string>Two panes</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="ignore_whitespace_checkbox">
+       <property name="toolTip">
+        <string>Take lines whose words are the same as the same, whatever blanks lie between the words or at the line's ends. The place selected is kept.</string>
+       </property>
+       <property name="text">
+        <string>Ignore whitespace</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="options_spacer">
+       <property name="orientation">
+        <enum>Qt::Orientation::Horizontal</enum>
+       </property>
+      </spacer>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="headers_layout" stretch="1,1">
+     <item>
+      <widget class="QLabel" name="saved_label">
+       <property name="font">
+        <font>
+         <bold>true</bold>
+        </font>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel" name="store_label">
+       <property name="font">
+        <font>
+         <bold>true</bold>
+        </font>
+       </property>
+       <property name="wordWrap">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QStackedWidget" name="views_stack">
+     <widget class="TextComparisonTable" name="table_view"/>
+     <widget class="TextComparisonPanes" name="panes_view"/>
+    </widget>
+   </item>
+   <item>
+    <widget class="QDialogButtonBox" name="button_box">
+     <property name="standardButtons">
+      <set>QDialogButtonBox::StandardButton::Close</set>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>TextComparisonTable</class>
+   <extends>QTextBrowser</extends>
+   <header>rehuco_agent.rehuco.text_comparison_table</header>
+  </customwidget>
+  <customwidget>
+   <class>TextComparisonPanes</class>
+   <extends>QWidget</extends>
+   <header>rehuco_agent.rehuco.text_comparison_panes</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections>
+  <connection>
+   <sender>button_box</sender>
+   <signal>rejected()</signal>
+   <receiver>LicenseCompareDialog</receiver>
+   <slot>reject()</slot>
+  </connection>
+ </connections>
+</ui>
