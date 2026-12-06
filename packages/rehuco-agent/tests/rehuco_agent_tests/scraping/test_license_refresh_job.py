@@ -1,36 +1,31 @@
-"""Tests for *Refresh License* as jobs (#688, #705, [[assets#licenses]]): what a refresh does with a license of a record
-that has no saved text, the same one, another one or terms of its own, how it counts and survives what it cannot read,
-and the second job that replaces only what was confirmed -- each license's text on its own, the others' left as they
-are.
+"""Tests for *Refresh License* as a job (#688, #705, #724, [[assets#licenses]]): that it writes the text of a license
+that has none, checks the one a record keeps against the store's and flags it when the store changed it, never replaces
+a text, writes a record once and only when something changed, and counts and survives what it cannot read or write.
 
 Real records under ``tmp_path``, read and written through core; the store's reader is a stand-in answering by address.
 """
 
 import datetime
+import logging
 from collections.abc import Callable
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 from unittest.mock import Mock
 
 from borco_core import Presence
-from pytest import fixture, mark, raises
+from pytest import LogCaptureFixture, fixture, mark, raises
 from pytest_mock import MockerFixture
-from rehuco_agent.scraping.library_site import StoreOfflineError
-from rehuco_agent.scraping.license_refresh_job import (
-    LicenseDifference,
-    LicenseRefreshResult,
-    RefreshLicenseJob,
-    ReplaceLicenseJob,
-    SavedLicense,
-    same_text,
-)
+from rehuco_agent.scraping.library_site import StoreLicenseText, StoreOfflineError
+from rehuco_agent.scraping.license_refresh_job import LicenseRefreshResult, RefreshLicenseJob
 from rehuco_agent.scraping.protocols import FetchError
 from rehuco_core import (
+    AssetLicense,
     JobCanceled,
     JobControl,
     LicenseTerms,
     LicenseTermsSet,
     RecordLockedError,
+    Records,
     RehuDocument,
     license_terms_path,
     read_license_terms,
@@ -43,7 +38,12 @@ URL: Final = "https://example.com/eula"
 OTHER_URL: Final = "https://example.com/other"
 OLD_DAY: Final = datetime.date(2026, 3, 1)
 NEW_DAY: Final = datetime.date(2026, 11, 25)
+OLD_HASH: Final = "old-hash"
+"""The hash of the store's text as a record first read it."""
+NEW_HASH: Final = "new-hash"
+"""The hash of the store's text today."""
 STORE: Final = LicenseTerms("Standard License", URL, NEW_DAY, "# Terms\n\nUse freely.")
+STORE_READ: Final = StoreLicenseText(STORE, NEW_HASH)
 OLD: Final = LicenseTerms("Standard License", URL, OLD_DAY, "# Terms\n\nOlder wording.")
 LICENSE_ID: Final = "fab-standard"
 """The license every record below is held under, unless a test gives it another beside."""
@@ -51,16 +51,26 @@ USER: Final = "admin"
 JOB_MODULE: Final = "rehuco_agent.scraping.license_refresh_job"
 
 
+# pylint: disable-next=too-many-arguments
 def asset(
-    tmp_path: Path, name: str, url: str | None = URL, terms: LicenseTerms | None = None, kind: str = "asset"
+    tmp_path: Path,
+    name: str,
+    url: str | None = URL,
+    terms: LicenseTerms | None = None,
+    kind: str = "asset",
+    *,
+    original_hash: str | None = None,
+    changed: bool = False,
 ) -> Path:
-    """A record, with the license address it states and a sidecar when given terms.
+    """A record, with the license it states and a license file when given terms.
 
     :param tmp_path: the folder.
     :param name: the record's folder name.
     :param url: the address its one license states; no license at all for ``None``.
-    :param terms: what the sidecar holds for that license; none made for ``None``.
+    :param terms: what the license file holds for that license; none made for ``None``.
     :param kind: the record's type.
+    :param original_hash: the hash its entry holds of the text first read; none for ``None``.
+    :param changed: whether its entry is flagged.
     :returns: the ``.rehu``.
     """
     path = tmp_path / name / "info.rehu"
@@ -69,26 +79,36 @@ def asset(
     document.core["type"] = kind
     document.title = name
     if url is not None:
-        document.set_active_field("licenses", [{"license": LICENSE_ID, "url": url}])
+        document.set_active_field("licenses", [AssetLicense(LICENSE_ID, url, original_hash, changed).to_data()])
     document.save()
     if terms is not None:
         keep_text(path, terms)
     return path
 
 
-def saved_text(record: Path, license_id: str = LICENSE_ID) -> LicenseTerms | None:
-    """What a record's sidecar holds for one license.
+def entry(record: Path, license_id: str = LICENSE_ID) -> AssetLicense | None:
+    """One license's entry as a record holds it on disk.
 
     :param record: the ``.rehu``.
     :param license_id: the license.
-    :returns: its text; ``None`` for no sidecar, or none for that license.
+    :returns: the entry; ``None`` when the record holds no such license.
+    """
+    return next((held for held in RehuDocument.load(record).licenses if held.license == license_id), None)
+
+
+def saved_text(record: Path, license_id: str = LICENSE_ID) -> LicenseTerms | None:
+    """What a record's license file holds for one license.
+
+    :param record: the ``.rehu``.
+    :param license_id: the license.
+    :returns: its text; ``None`` for no license file, or none for that license.
     """
     texts = read_license_terms(record)
     return None if texts is None else texts.get(license_id)
 
 
 def keep_text(record: Path, terms: LicenseTerms, license_id: str = LICENSE_ID) -> None:
-    """Write one license's text into a record's sidecar, keeping the others it holds.
+    """Write one license's text into a record's license file, keeping the others it holds.
 
     :param record: the ``.rehu``.
     :param terms: the text.
@@ -97,15 +117,24 @@ def keep_text(record: Path, terms: LicenseTerms, license_id: str = LICENSE_ID) -
     write_license_terms(record, (read_license_terms(record) or LicenseTermsSet()).with_terms(license_id, terms))
 
 
-def reader(texts: dict[str, LicenseTerms | Exception | None] | None = None) -> Mock:
-    """What stands for the store: answers each address with its terms, its failure, or none.
+def files(record: Path) -> tuple[bytes, bytes]:
+    """A record's two files, byte for byte.
 
-    :param texts: the answer for each address; the Standard text for :data:`URL` and nothing for others by default.
+    :param record: the ``.rehu``.
+    :returns: the ``.rehu``'s bytes and its license file's.
+    """
+    return record.read_bytes(), license_terms_path(record).read_bytes()
+
+
+def reader(texts: dict[str, StoreLicenseText | Exception | None] | None = None) -> Mock:
+    """What stands for the store: answers each address with its text, its failure, or none.
+
+    :param texts: the answer for each address; :data:`STORE_READ` for :data:`URL` and nothing for others by default.
     :returns: the reader, a mock, so its calls can be read.
     """
-    answers = {URL: STORE} if texts is None else texts
+    answers = {URL: STORE_READ} if texts is None else texts
 
-    def read(url: str) -> LicenseTerms | None:
+    def read(url: str) -> StoreLicenseText | None:
         answer = answers.get(url)
         if isinstance(answer, Exception):
             raise answer
@@ -114,11 +143,13 @@ def reader(texts: dict[str, LicenseTerms | Exception | None] | None = None) -> M
     return Mock(side_effect=read)
 
 
-def refresh(records: list[Path], read_text: Callable[[str], LicenseTerms | None] | None = None) -> RefreshLicenseJob:
+def refresh(
+    records: list[Path], read_text: Callable[[str], StoreLicenseText | None] | None = None
+) -> RefreshLicenseJob:
     """Run a refresh to its end.
 
     :param records: the selected records.
-    :param read_text: the store's reader; the default answers :data:`STORE` for :data:`URL`.
+    :param read_text: the store's reader; the default answers :data:`STORE_READ` for :data:`URL`.
     :returns: the job, after its run.
     """
     job = RefreshLicenseJob(records, read_text if read_text is not None else reader(), username=USER)
@@ -127,7 +158,7 @@ def refresh(records: list[Path], read_text: Callable[[str], LicenseTerms | None]
 
 
 def count(job: RefreshLicenseJob, result: LicenseRefreshResult) -> int:
-    """How many records a result happened to.
+    """How many licenses of records a result happened to.
 
     :param job: the job.
     :param result: the result.
@@ -145,89 +176,140 @@ def fixture_control() -> Mock:
     return Mock(spec=JobControl)
 
 
-# region what a refresh does with each record
+# region what a refresh does with each license
 
 
-def test_a_record_with_no_saved_text_gets_the_stores(tmp_path: Path) -> None:
+def test_a_license_with_no_text_gets_the_stores_with_its_hash_as_the_original(tmp_path: Path) -> None:
     """**Test steps:**
 
-    * refresh a record that states a license address and has no sidecar
-    * verify the sidecar now holds the store's text, the run counted it written, and no difference is offered
+    * refresh a record that states a license address and keeps no text
+    * verify the license file holds the store's text, the entry the store's hash unflagged, and it is counted written
+      and not among the changed records
     """
     record = asset(tmp_path, "a")
 
     job = refresh([record])
 
     assert saved_text(record) == STORE
+    assert entry(record) == AssetLicense(LICENSE_ID, URL, NEW_HASH, False)
     assert count(job, LicenseRefreshResult.WRITTEN) == 1
-    assert not job.differences
+    assert not job.changed_records
 
 
-def test_a_record_holding_the_same_text_is_left_alone_whatever_its_date_and_title(tmp_path: Path) -> None:
-    """The terms are the text: another day or title, or blanks around it, are not another license.
+def test_a_text_whose_store_text_hashes_as_its_original_is_not_written(tmp_path: Path, mocker: MockerFixture) -> None:
+    """**Test steps:**
 
-    **Test steps:**
-
-    * refresh a record whose saved text is the store's but for its title, its day and a trailing newline
-    * verify the file is byte for byte as it was, and counted unchanged
+    * refresh a record keeping an older text whose original hash is the store's today
+    * verify it was not saved, neither of its files changed, and it is counted unchanged
     """
-    saved = LicenseTerms("Old title", URL, OLD_DAY, STORE.text + "\n")
-    record = asset(tmp_path, "a", terms=saved)
-    before = license_terms_path(record).read_bytes()
+    record = asset(tmp_path, "a", terms=OLD, original_hash=NEW_HASH)
+    before = files(record)
+    save = mocker.spy(Records, "save")
 
     job = refresh([record])
 
-    assert license_terms_path(record).read_bytes() == before
+    save.assert_not_called()
+    assert files(record) == before
     assert count(job, LicenseRefreshResult.UNCHANGED) == 1
-    assert not job.differences
 
 
-def test_a_record_holding_another_text_is_kept_and_offered_for_the_user_to_decide(tmp_path: Path) -> None:
-    """The text an item was got under may be the one that still applies to it, so it is not the tool's to overwrite.
+def test_a_text_the_store_changed_is_kept_and_flagged(tmp_path: Path, caplog: LogCaptureFixture) -> None:
+    """The text an item was got under may be the one that still applies to it, so a refresh never replaces it.
 
     **Test steps:**
 
-    * refresh two records holding an older wording of one license, and a third with none, the store read once
-    * verify no saved text changed, the third got the store's, and one difference names the license, the store's
-      text and both holders with the text each holds
+    * refresh two records keeping an older text of one license, the store's text hashing otherwise today
+    * verify both keep their text, their entries are flagged with the original hash kept, the store was read once,
+      both are the changed records and each has its line in the log
     """
-    first = asset(tmp_path, "a", terms=OLD)
-    second = asset(tmp_path, "b", terms=OLD)
-    third = asset(tmp_path, "c")
+    first = asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH)
+    second = asset(tmp_path, "b", terms=OLD, original_hash=OLD_HASH)
     read_text = reader()
 
-    job = refresh([first, second, third], read_text)
+    with caplog.at_level(logging.INFO, logger=JOB_MODULE):
+        job = refresh([first, second], read_text)
 
-    assert saved_text(first) == OLD
-    assert saved_text(second) == OLD
-    assert saved_text(third) == STORE
+    assert saved_text(first) == saved_text(second) == OLD
+    assert entry(first) == entry(second) == AssetLicense(LICENSE_ID, URL, OLD_HASH, True)
     read_text.assert_called_once_with(URL)
-    assert job.differences == (
-        LicenseDifference(URL, STORE, (SavedLicense(first, LICENSE_ID, OLD), SavedLicense(second, LICENSE_ID, OLD))),
-    )
+    assert job.changed_records == (first, second)
     assert count(job, LicenseRefreshResult.DIFFERENT) == 2
+    for record in (first, second):
+        assert f"{record}: the store's text of {LICENSE_ID} changed since it was read (2026-03-01)." in caplog.messages
 
 
-def test_terms_with_no_address_are_the_items_own_and_never_touched(tmp_path: Path) -> None:
+def test_a_flag_already_set_is_not_written_again(tmp_path: Path, mocker: MockerFixture) -> None:
+    """**Test steps:**
+
+    * refresh a record already flagged, the store's text still hashing otherwise
+    * verify it was not saved, neither of its files changed, and it is counted and listed as changed at the store
+    """
+    record = asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH, changed=True)
+    before = files(record)
+    save = mocker.spy(Records, "save")
+
+    job = refresh([record])
+
+    save.assert_not_called()
+    assert files(record) == before
+    assert job.changed_records == (record,)
+    assert count(job, LicenseRefreshResult.DIFFERENT) == 1
+
+
+def test_a_store_text_back_to_the_original_clears_the_flag(tmp_path: Path) -> None:
+    """**Test steps:**
+
+    * refresh a flagged record whose original hash is the store's today
+    * verify the flag is cleared, the text kept, and it is counted unchanged and not listed
+    """
+    record = asset(tmp_path, "a", terms=OLD, original_hash=NEW_HASH, changed=True)
+
+    job = refresh([record])
+
+    assert entry(record) == AssetLicense(LICENSE_ID, URL, NEW_HASH, False)
+    assert saved_text(record) == OLD
+    assert not job.changed_records
+    assert count(job, LicenseRefreshResult.UNCHANGED) == 1
+
+
+def test_a_text_kept_before_the_hash_was_adopts_the_stores_unflagged(tmp_path: Path) -> None:
+    """Nothing says what such a text's original hashed to, so the first check takes today's.
+
+    **Test steps:**
+
+    * refresh a record keeping a text whose entry holds no hash
+    * verify the text is kept, the entry holds the store's hash unflagged, and it is counted checked the first time
+    """
+    record = asset(tmp_path, "a", terms=OLD)
+
+    job = refresh([record])
+
+    assert saved_text(record) == OLD
+    assert entry(record) == AssetLicense(LICENSE_ID, URL, NEW_HASH, False)
+    assert count(job, LicenseRefreshResult.FIRST) == 1
+    assert not job.changed_records
+
+
+def test_terms_with_no_address_are_the_items_own_and_never_checked(tmp_path: Path) -> None:
     """Typed in for one item, they are nothing a store's text is compared with, whatever the record's address says.
 
     **Test steps:**
 
-    * refresh a record whose saved terms have no ``url``
-    * verify the store was not asked, the file is as it was, and it is counted as terms of its own
+    * refresh a record whose kept terms have no ``url``
+    * verify the store was not asked, both files are as they were, and it is counted as terms of its own
     """
-    own = LicenseTerms("Mine", None, OLD_DAY, "Only for this item.")
-    record = asset(tmp_path, "a", terms=own)
+    record = asset(tmp_path, "a", terms=LicenseTerms("Mine", None, OLD_DAY, "Only for this item."))
+    before = files(record)
     read_text = reader()
 
     job = refresh([record], read_text)
 
     read_text.assert_not_called()
-    assert saved_text(record) == own
+    assert files(record) == before
     assert count(job, LicenseRefreshResult.OWN) == 1
 
 
-def test_a_record_that_states_no_license_address_has_no_text_to_refresh(tmp_path: Path) -> None:
+def test_a_record_that_states_no_license_has_no_text_to_refresh(tmp_path: Path) -> None:
     """**Test steps:**
 
     * refresh an asset holding no license
@@ -247,7 +329,7 @@ def test_an_address_no_reader_knows_leaves_every_record_stating_it_as_it_is(tmp_
     """**Test steps:**
 
     * refresh two records stating an address the reader answers nothing for
-    * verify no sidecar was made and both are counted as having no text to read, the address asked for once
+    * verify no license file was made and both are counted as having no text to read, the address asked for once
     """
     records = [asset(tmp_path, "a", url=OTHER_URL), asset(tmp_path, "b", url=OTHER_URL)]
     read_text = reader()
@@ -263,7 +345,7 @@ def test_a_record_that_is_not_an_asset_is_left_out(tmp_path: Path) -> None:
     """**Test steps:**
 
     * refresh a tutorial
-    * verify it is counted as no asset, and nothing was read or written
+    * verify it is counted as no asset, and nothing was read
     """
     record = asset(tmp_path, "a", kind="tutorial")
     read_text = reader()
@@ -287,22 +369,56 @@ def test_a_record_selected_twice_is_refreshed_once(tmp_path: Path) -> None:
     assert count(job, LicenseRefreshResult.WRITTEN) == 1
 
 
+def test_each_license_of_a_record_is_settled_on_its_own_in_one_write(tmp_path: Path, mocker: MockerFixture) -> None:
+    """A record of three licenses: one the store changed, one with no text and one stating no address (#705).
+
+    **Test steps:**
+
+    * save a record keeping an older Standard text, a second license with none, and a third with no url
+    * refresh it
+    * verify the first is flagged with its text kept, the second got the store's text and hash under its own id, the
+      third counted as having no text to read, and the record was saved once
+    """
+    other = StoreLicenseText(LicenseTerms("Other License", OTHER_URL, NEW_DAY, "Other terms."), "other-hash")
+    record = asset(tmp_path, "a", terms=OLD)
+    document = RehuDocument.load(record)
+    document.set_active_field(
+        "licenses",
+        [
+            AssetLicense(LICENSE_ID, URL, OLD_HASH).to_data(),
+            {"license": "other", "url": OTHER_URL},
+            {"license": "fab-ue-only"},
+        ],
+    )
+    document.save()
+    save = mocker.spy(Records, "save")
+
+    job = refresh([record], reader({URL: STORE_READ, OTHER_URL: other}))
+
+    assert saved_text(record) == OLD
+    assert entry(record) == AssetLicense(LICENSE_ID, URL, OLD_HASH, True)
+    assert saved_text(record, "other") == other.terms
+    assert entry(record, "other") == AssetLicense("other", OTHER_URL, "other-hash", False)
+    assert saved_text(record, "fab-ue-only") is None
+    assert (count(job, LicenseRefreshResult.DIFFERENT), count(job, LicenseRefreshResult.WRITTEN)) == (1, 1)
+    assert count(job, LicenseRefreshResult.NO_TEXT) == 1
+    assert save.call_count == 1
+
+
 # endregion
 
 # region what it survives
 
 
 def test_a_store_that_does_not_answer_costs_the_records_of_that_license_and_no_other(tmp_path: Path) -> None:
-    """One license's store being down neither holds back the others nor loses what the run already did.
-
-    **Test steps:**
+    """**Test steps:**
 
     * refresh a record of a license whose store does not answer, and one of a license that reads
     * verify the first is counted as unanswered and left without a text, and the second was written
     """
     down, fine = asset(tmp_path, "a", url=OTHER_URL), asset(tmp_path, "b")
 
-    job = refresh([down, fine], reader({OTHER_URL: StoreOfflineError("no network"), URL: STORE}))
+    job = refresh([down, fine], reader({OTHER_URL: StoreOfflineError("no network"), URL: STORE_READ}))
 
     assert count(job, LicenseRefreshResult.UNANSWERED) == 1
     assert not license_terms_path(down).exists()
@@ -315,33 +431,47 @@ def test_a_text_that_cannot_be_read_costs_its_records_and_nothing_else(tmp_path:
     * refresh a record whose license's text is no text, and another of a license that reads
     * verify the first is counted as unanswered and the second was written
     """
-    broken = asset(tmp_path, "a", url=OTHER_URL)
-    fine = asset(tmp_path, "b")
+    broken, fine = asset(tmp_path, "a", url=OTHER_URL), asset(tmp_path, "b")
 
-    job = refresh([broken, fine], reader({OTHER_URL: FetchError("not JSON"), URL: STORE}))
+    job = refresh([broken, fine], reader({OTHER_URL: FetchError("not JSON"), URL: STORE_READ}))
 
     assert count(job, LicenseRefreshResult.UNANSWERED) == 1
-    assert saved_text(fine) == STORE
     assert not license_terms_path(broken).exists()
+    assert saved_text(fine) == STORE
 
 
-def test_a_sidecar_or_a_record_that_cannot_be_read_is_counted_and_the_rest_go_on(tmp_path: Path) -> None:
-    """**Test steps:**
+@mark.parametrize(
+    "break_record",
+    [
+        lambda record: license_terms_path(record).write_text("no header", encoding="utf-8"),
+        lambda record: record.write_text("{not json", encoding="utf-8"),
+        lambda record: record.write_text(
+            record.read_text(encoding="utf-8").replace(f'"url": "{URL}"', f'"url": "{URL}", "original_hash": "x"'),
+            encoding="utf-8",
+        ),
+    ],
+    ids=["license-file-with-no-header", "not-a-record", "a-hash-with-no-flag"],
+)
+def test_a_record_that_cannot_be_read_is_counted_and_left_and_the_rest_go_on(
+    tmp_path: Path, break_record: Callable[[Path], Any]
+) -> None:
+    """A malformed entry locks its record (#724): a hash and a flag go together or not at all.
 
-    * refresh a record whose sidecar has no header, one that is no record, and a good one
-    * verify two are counted unreadable and the good one was written
+    **Test steps:**
+
+    * break one record, and refresh it with a good one
+    * verify it is counted unreadable and its ``.rehu`` is as it was, and the good one was written
     """
-    bad_sidecar = asset(tmp_path, "a")
-    license_terms_path(bad_sidecar).write_text("no header", encoding="utf-8")
-    bad_record = asset(tmp_path, "b")
-    bad_record.write_text("{not json", encoding="utf-8")
-    good = asset(tmp_path, "c")
+    bad = asset(tmp_path, "a", terms=OLD)
+    break_record(bad)
+    before = bad.read_bytes()
+    good = asset(tmp_path, "b")
 
-    job = refresh([bad_sidecar, bad_record, good])
+    job = refresh([bad, good])
 
-    assert count(job, LicenseRefreshResult.UNREADABLE) == 2
+    assert count(job, LicenseRefreshResult.UNREADABLE) == 1
+    assert bad.read_bytes() == before
     assert saved_text(good) == STORE
-    assert license_terms_path(bad_sidecar).read_text(encoding="utf-8") == "no header"
 
 
 def test_a_record_on_a_share_that_does_not_answer_is_counted_offline(tmp_path: Path, mocker: MockerFixture) -> None:
@@ -352,7 +482,7 @@ def test_a_record_on_a_share_that_does_not_answer_is_counted_offline(tmp_path: P
     * verify it is counted offline, not unreadable
     """
     record = asset(tmp_path, "a")
-    mocker.patch(f"{JOB_MODULE}.RehuDocument.load", side_effect=OSError("the network name is no longer available"))
+    mocker.patch(f"{JOB_MODULE}.RehuDocument.load_with_text", side_effect=OSError("the network name is gone"))
     mocker.patch(f"{JOB_MODULE}.presence_of", return_value=Presence.OFFLINE)
 
     job = refresh([record])
@@ -361,64 +491,187 @@ def test_a_record_on_a_share_that_does_not_answer_is_counted_offline(tmp_path: P
     assert count(job, LicenseRefreshResult.UNREADABLE) == 0
 
 
-def test_a_record_locked_by_someone_else_is_counted_and_left_without_a_text(
-    tmp_path: Path, mocker: MockerFixture
+def failing_save(mocker: MockerFixture, failing: Path, error: Callable[[Path], Exception]) -> None:
+    """Make the save of one record fail, and every other save as it is.
+
+    :param mocker: pytest-mock fixture.
+    :param failing: the record whose save fails.
+    :param error: what it raises, made from the record.
+    """
+    real_save = Records.save
+
+    def save(self: Records, key: Any, *args: Any, **kwargs: Any) -> Any:
+        if key.path == failing:
+            raise error(failing)
+        return real_save(self, key, *args, **kwargs)
+
+    mocker.patch.object(Records, "save", autospec=True, side_effect=save)
+
+
+@mark.parametrize(
+    ("error", "result"),
+    [
+        (lambda record: RecordLockedError(record, None), LicenseRefreshResult.LOCKED),
+        (lambda record: PermissionError("denied"), LicenseRefreshResult.UNREADABLE),
+    ],
+    ids=["locked", "disk-error"],
+)
+def test_a_record_that_cannot_be_written_is_counted_as_why_and_the_rest_go_on(
+    tmp_path: Path, mocker: MockerFixture, error: Callable[[Path], Exception], result: LicenseRefreshResult
 ) -> None:
     """**Test steps:**
 
-    * make the record's lock one someone else holds
-    * refresh it and a record that is free
-    * verify the locked one is counted and left, and the other was written
+    * make the save of one record fail: locked by someone else, or as a disk fails
+    * refresh it and a free one
+    * verify the first is counted as why and not as written, its license file never made, and the other was written
     """
-    locked = asset(tmp_path, "a")
-    free = asset(tmp_path, "b")
-    taken = mocker.patch(f"{JOB_MODULE}.locked_record")
-    taken.side_effect = [RecordLockedError(locked, None), mocker.MagicMock()]
+    failing, free = asset(tmp_path, "a"), asset(tmp_path, "b")
+    failing_save(mocker, failing, error)
 
-    job = refresh([locked, free])
+    job = refresh([failing, free])
 
-    assert count(job, LicenseRefreshResult.LOCKED) == 1
-    assert not license_terms_path(locked).exists()
+    assert count(job, result) == 1
+    assert count(job, LicenseRefreshResult.WRITTEN) == 1
+    assert not license_terms_path(failing).exists()
     assert saved_text(free) == STORE
 
 
-def test_a_sidecar_written_between_the_read_and_the_write_is_not_written_over(tmp_path: Path) -> None:
-    """Someone else's text, put there while the store was being read, is not a record with none.
+def test_a_record_written_between_its_read_and_its_save_is_not_written_over(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """The save is checked against the version read: what someone wrote meanwhile stays.
 
     **Test steps:**
 
-    * have the store's reader write a sidecar for the record while it answers
-    * verify the sidecar is the other writer's, and the record is counted as changed meanwhile
+    * make someone else rename the record just before its save lands
+    * refresh it
+    * verify their title is kept, no license file was made, and it is counted changed meanwhile, not written
     """
     record = asset(tmp_path, "a")
-    other = LicenseTerms("Other", URL, OLD_DAY, "Written meanwhile.")
+    real_save = Records.save
 
-    def read(url: str) -> LicenseTerms:
+    def save(self: Records, *args: Any, **kwargs: Any) -> Any:
+        other = RehuDocument.load(record)
+        other.title = "Renamed meanwhile"
+        other.save()
+        return real_save(self, *args, **kwargs)
+
+    mocker.patch.object(Records, "save", autospec=True, side_effect=save)
+
+    job = refresh([record])
+
+    assert RehuDocument.load(record).title == "Renamed meanwhile"
+    assert not license_terms_path(record).exists()
+    assert count(job, LicenseRefreshResult.CHANGED) == 1
+    assert count(job, LicenseRefreshResult.WRITTEN) == 0
+
+
+def test_a_license_whose_address_changed_while_the_store_was_read_is_left_as_it_is(tmp_path: Path) -> None:
+    """**Test steps:**
+
+    * have the store's reader change the record's license address while it answers
+    * verify the record keeps the new address and no text, and it is counted changed meanwhile
+    """
+    record = asset(tmp_path, "a")
+
+    def read(url: str) -> StoreLicenseText:
         del url
-        keep_text(record, other)
-        return STORE
+        document = RehuDocument.load(record)
+        document.set_active_field("licenses", [{"license": LICENSE_ID, "url": OTHER_URL}])
+        document.save()
+        return STORE_READ
 
     job = refresh([record], read)
 
-    assert saved_text(record) == other
+    assert entry(record) == AssetLicense(LICENSE_ID, OTHER_URL)
+    assert not license_terms_path(record).exists()
     assert count(job, LicenseRefreshResult.CHANGED) == 1
+
+
+def test_a_text_written_while_the_store_was_read_is_checked_not_written_over(tmp_path: Path) -> None:
+    """Someone else's text, put there while the store was being read, is not a license with none.
+
+    **Test steps:**
+
+    * have the store's reader write a text for the record while it answers
+    * verify the record keeps the other writer's text, adopting the store's hash as its first check
+    """
+    record = asset(tmp_path, "a")
+
+    def read(url: str) -> StoreLicenseText:
+        del url
+        keep_text(record, OLD)
+        return STORE_READ
+
+    job = refresh([record], read)
+
+    assert saved_text(record) == OLD
+    assert count(job, LicenseRefreshResult.FIRST) == 1
+
+
+def test_a_text_typed_while_the_store_was_read_is_never_checked(tmp_path: Path) -> None:
+    """**Test steps:**
+
+    * have the store's reader type a text of the record's own while it answers
+    * verify the record keeps it, its entry no hash, and it is counted as terms of its own
+    """
+    record = asset(tmp_path, "a")
+    own = LicenseTerms("Mine", None, OLD_DAY, "Typed meanwhile.")
+
+    def read(url: str) -> StoreLicenseText:
+        del url
+        keep_text(record, own)
+        return STORE_READ
+
+    job = refresh([record], read)
+
+    assert saved_text(record) == own
+    assert entry(record) == AssetLicense(LICENSE_ID, URL)
+    assert count(job, LicenseRefreshResult.OWN) == 1
 
 
 def test_a_record_gone_while_the_store_was_read_gets_no_stray_file(tmp_path: Path) -> None:
     """**Test steps:**
 
     * have the store's reader delete the record while it answers
-    * verify no sidecar was made beside the vanished record, and it is counted as gone
+    * verify no license file was made beside the vanished record, and it is counted as gone
     """
     record = asset(tmp_path, "a")
 
-    def read(url: str) -> LicenseTerms:
+    def read(url: str) -> StoreLicenseText:
         del url
         record.unlink()
-        return STORE
+        return STORE_READ
 
     job = refresh([record], read)
 
+    assert not license_terms_path(record).exists()
+    assert count(job, LicenseRefreshResult.GONE) == 1
+
+
+def test_a_record_gone_just_before_its_save_is_not_recreated(tmp_path: Path, mocker: MockerFixture) -> None:
+    """**Test steps:**
+
+    * make the record vanish between its second read and its save
+    * verify it was not recreated, and it is counted as gone
+    """
+    record = asset(tmp_path, "a")
+    real_open = RefreshLicenseJob._open  # pylint: disable=protected-access
+    calls = 0
+
+    def vanishing_open(self: RefreshLicenseJob, path: Path) -> Any:
+        nonlocal calls
+        calls += 1
+        opened = real_open(self, path)
+        if calls == 2:
+            path.unlink()
+        return opened
+
+    mocker.patch.object(RefreshLicenseJob, "_open", autospec=True, side_effect=vanishing_open)
+
+    job = refresh([record])
+
+    assert not record.exists()
     assert not license_terms_path(record).exists()
     assert count(job, LicenseRefreshResult.GONE) == 1
 
@@ -439,35 +692,6 @@ def test_a_cancel_stops_the_run_before_the_next_record(tmp_path: Path) -> None:
     assert not license_terms_path(record).exists()
 
 
-def test_a_write_that_fails_or_meets_a_sidecar_broken_meanwhile_is_counted_and_the_rest_go_on(
-    tmp_path: Path, mocker: MockerFixture
-) -> None:
-    """**Test steps:**
-
-    * make the first write fail as a disk does, and the sidecar of the second break after it was read
-    * verify both are counted unreadable, and a third record was written
-    """
-    failing, broken, fine = asset(tmp_path, "a"), asset(tmp_path, "b"), asset(tmp_path, "c")
-    real_write = write_license_terms
-
-    def write(record: Path, terms: LicenseTermsSet) -> None:
-        if record == failing:
-            raise PermissionError("denied")
-        real_write(record, terms)
-
-    mocker.patch(f"{JOB_MODULE}.write_license_terms", side_effect=write)
-
-    def read(url: str) -> LicenseTerms:
-        del url
-        license_terms_path(broken).write_text("no header", encoding="utf-8")
-        return STORE
-
-    job = refresh([failing, broken, fine], read)
-
-    assert count(job, LicenseRefreshResult.UNREADABLE) == 2
-    assert saved_text(fine) == STORE
-
-
 # endregion
 
 # region what it says
@@ -477,35 +701,36 @@ def test_a_run_says_what_it_did_in_one_line_and_whether_anything_needs_a_look(tm
     """**Test steps:**
 
     * verify a job that has not run says nothing
-    * refresh one record to write and one that differs
+    * refresh one record to write and one the store changed
     * verify the line counts both in order and is not clean
     * refresh only a record that is already current and verify the line is clean
     """
     job = RefreshLicenseJob([], reader(), username=USER)
     assert job.outcome is None
-    written, differing = asset(tmp_path, "a"), asset(tmp_path, "b", terms=OLD)
+    written, differing = asset(tmp_path, "a"), asset(tmp_path, "b", terms=OLD, original_hash=OLD_HASH)
 
     mixed = refresh([written, differing])
     current = refresh([written])
 
     assert mixed.outcome is not None
-    assert (mixed.outcome.summary, mixed.outcome.clean) == ("1 written, 1 differ", False)
+    assert (mixed.outcome.summary, mixed.outcome.clean) == ("1 written, 1 changed at the store", False)
     assert current.outcome is not None
     assert (current.outcome.summary, current.outcome.clean) == ("1 unchanged", True)
 
 
-def test_progress_is_reported_in_records_to_the_total(tmp_path: Path, control: Mock) -> None:
+def test_progress_is_reported_over_the_records_the_addresses_and_the_checks(tmp_path: Path, control: Mock) -> None:
     """**Test steps:**
 
     * run a refresh of a record that is no asset and one that is written
-    * verify the engine was told each record done, to the total of two
+    * verify the engine was told each record read, then the one address, then the one check, to a total that grows
+      once the addresses are known
     """
     records = [asset(tmp_path, "a", kind="tutorial"), asset(tmp_path, "b")]
     job = RefreshLicenseJob(records, reader(), username=USER)
 
     job.run(control)
 
-    assert [call.args for call in control.report.call_args_list] == [(1, 2), (2, 2)]
+    assert [call.args for call in control.report.call_args_list] == [(1, 2), (2, 2), (3, 4), (4, 4)]
 
 
 @mark.parametrize(("records", "label"), [(1, "Refresh License - 1 record"), (2, "Refresh License - 2 records")])
@@ -523,148 +748,16 @@ def test_the_label_counts_the_records(tmp_path: Path, records: int, label: str) 
 def test_a_reset_forgets_what_the_last_run_found(tmp_path: Path) -> None:
     """**Test steps:**
 
-    * run a job that finds a difference, then reset it
-    * verify nothing is left of its findings or its counts
+    * run a job that finds a changed text, then reset it
+    * verify nothing is left of its changed records or its counts
     """
-    job = refresh([asset(tmp_path, "a", terms=OLD)])
-    assert job.differences
+    job = refresh([asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH)])
+    assert job.changed_records
 
     job.reset()
 
-    assert not job.differences
+    assert not job.changed_records
     assert job.outcome is None
-
-
-def test_the_same_text_is_the_terms_without_the_blanks_around_them() -> None:
-    """**Test steps:**
-
-    * compare texts that differ in blanks around them, in their title and in their day, then in a word
-    * verify the first are the same and the last is not
-    """
-    assert same_text(OLD, LicenseTerms("T", None, NEW_DAY, f"\n{OLD.text}\n\n"))
-    assert not same_text(OLD, STORE)
-
-
-# endregion
-
-# region replacing what was confirmed
-
-
-def test_a_confirmed_text_replaces_the_one_a_record_holds(tmp_path: Path) -> None:
-    """**Test steps:**
-
-    * replace the text of two records that still hold the one that was compared
-    * verify both hold the store's, and the run says it replaced two
-    """
-    first, second = asset(tmp_path, "a", terms=OLD), asset(tmp_path, "b", terms=OLD)
-    difference = LicenseDifference(
-        URL, STORE, (SavedLicense(first, LICENSE_ID, OLD), SavedLicense(second, LICENSE_ID, OLD))
-    )
-    job = ReplaceLicenseJob([difference], username=USER)
-
-    job.run(Mock(spec=JobControl))
-
-    assert saved_text(first) == saved_text(second) == STORE
-    assert job.outcome is not None and job.outcome.summary == "2 replaced"
-    assert job.label == "Replace License text - 2 records"
-
-
-def test_a_text_changed_since_it_was_compared_is_not_replaced(tmp_path: Path) -> None:
-    """The user decided about the text they were shown, not about whatever is there now.
-
-    **Test steps:**
-
-    * edit one record's saved text after the comparison, and replace both
-    * verify the edited one is as the edit left it and counted as changed meanwhile, and the other was replaced
-    """
-    edited, untouched = asset(tmp_path, "a", terms=OLD), asset(tmp_path, "b", terms=OLD)
-    typed = LicenseTerms("Typed", URL, OLD_DAY, "Typed since.")
-    keep_text(edited, typed)
-    difference = LicenseDifference(
-        URL, STORE, (SavedLicense(edited, LICENSE_ID, OLD), SavedLicense(untouched, LICENSE_ID, OLD))
-    )
-    job = ReplaceLicenseJob([difference], username=USER)
-
-    job.run(Mock(spec=JobControl))
-
-    assert saved_text(edited) == typed
-    assert saved_text(untouched) == STORE
-    assert job.results[LicenseRefreshResult.CHANGED] == 1
-    assert job.results[LicenseRefreshResult.REPLACED] == 1
-    assert job.outcome is not None and not job.outcome.clean
-
-
-def test_a_second_run_of_a_replacement_counts_afresh(tmp_path: Path) -> None:
-    """**Test steps:**
-
-    * run a replacement, reset it and run it again
-    * verify the second run counts its own, the first run's records now holding the store's text
-    """
-    record = asset(tmp_path, "a", terms=OLD)
-    job = ReplaceLicenseJob([LicenseDifference(URL, STORE, (SavedLicense(record, LICENSE_ID, OLD),))], username=USER)
-    job.run(Mock(spec=JobControl))
-
-    job.reset()
-    assert job.outcome is None
-    job.run(Mock(spec=JobControl))
-
-    assert job.results[LicenseRefreshResult.CHANGED] == 1
-    assert job.results[LicenseRefreshResult.REPLACED] == 0
-
-
-# endregion
-
-
-# region several licenses
-
-
-def test_each_license_of_a_record_is_settled_on_its_own(tmp_path: Path) -> None:
-    """A record of three licenses: one holding the store's text, one with none and one stating no address (#705).
-
-    **Test steps:**
-
-    * save a record holding the Standard License with its text, a second license with none, and a third with no url
-    * refresh it
-    * verify the second got the store's text under its own id, the first was left as it was, and the third counted
-      as having no text to read
-    """
-    second_text = LicenseTerms("Other License", OTHER_URL, NEW_DAY, "Other terms.")
-    record = asset(tmp_path, "a", terms=STORE)
-    document = RehuDocument.load(record)
-    document.set_active_field(
-        "licenses",
-        [{"license": LICENSE_ID, "url": URL}, {"license": "other", "url": OTHER_URL}, {"license": "fab-ue-only"}],
-    )
-    document.save()
-
-    job = refresh([record], reader({URL: STORE, OTHER_URL: second_text}))
-
-    assert saved_text(record) == STORE
-    assert saved_text(record, "other") == second_text
-    assert saved_text(record, "fab-ue-only") is None
-    assert (count(job, LicenseRefreshResult.UNCHANGED), count(job, LicenseRefreshResult.WRITTEN)) == (1, 1)
-    assert count(job, LicenseRefreshResult.NO_TEXT) == 1
-
-
-def test_a_replacement_changes_its_license_s_text_alone(tmp_path: Path) -> None:
-    """Replacing one license's text keeps every other text the record holds (#705).
-
-    **Test steps:**
-
-    * save a record holding an older Standard text and a text of another license
-    * replace the Standard text as confirmed
-    * verify it is the store's now, and the other license's text is as it was
-    """
-    other = LicenseTerms("Other License", OTHER_URL, OLD_DAY, "Other terms.")
-    record = asset(tmp_path, "a", terms=OLD)
-    keep_text(record, other, "other")
-
-    ReplaceLicenseJob([LicenseDifference(URL, STORE, (SavedLicense(record, LICENSE_ID, OLD),))], username=USER).run(
-        Mock(spec=JobControl)
-    )
-
-    assert saved_text(record) == STORE
-    assert saved_text(record, "other") == other
 
 
 # endregion

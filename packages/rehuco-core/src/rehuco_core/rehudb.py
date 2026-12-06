@@ -151,6 +151,41 @@ class CatalogTextField(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class CatalogLicenseCheck:
+    """One license a record holds with the hash of its text as first read (#724, [[assets#licenses]]): its entry of
+    ``licenses`` as the cache mirrors it, so the records holding a text the store changed are found without reading
+    any.
+
+    :param license: the license's short id.
+    :param url: where the store states its terms, or ``None``.
+    :param original_hash: the hash of the store's text as first read.
+    :param changed_upstream: whether the store's text read since differs.
+    """
+
+    license: str
+    url: str | None
+    original_hash: str
+    changed_upstream: bool
+
+
+@dataclass(frozen=True)
+class ChangedLicenseGroup:
+    """The records holding one license whose store text changed since they read it, all of one original text
+    (#724).
+
+    :param license: the license's short id.
+    :param url: where the store states its terms, or ``None``.
+    :param original_hash: the hash the records' original text has.
+    :param records: each record's absolute path, in the cache's order.
+    """
+
+    license: str
+    url: str | None
+    original_hash: str
+    records: tuple[Path, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class CatalogRecord:  # pylint: disable=too-many-instance-attributes
     """What a scan read from one record: the common core a browser shows, its type's own fields, and how to tell
     it changed.
@@ -193,6 +228,8 @@ class CatalogRecord:  # pylint: disable=too-many-instance-attributes
         order is time order -- or ``None``.
     :param formats: the file formats delivered, in order.
     :param licenses: the short id of each license the item is held under, in order ([[assets#licenses]], #705).
+    :param license_checks: each of those licenses that holds the hash of its original text, in order (#724); kept
+        apart from the browser's columns.
     :param format_version: the file's own ``format_version`` as it is on disk (``0`` for an unstamped ``.rehu``), or
         ``None``: always for a legacy ``.tc``, which has no version of its own, and for a ``.rehu`` that could not be
         read (#379).
@@ -236,6 +273,7 @@ class CatalogRecord:  # pylint: disable=too-many-instance-attributes
     acquired: str | None = None
     formats: tuple[str, ...] = ()
     licenses: tuple[str, ...] = ()
+    license_checks: tuple[CatalogLicenseCheck, ...] = ()
     format_version: int | None = None
     mtime_ns: int = 0
     size: int = 0
@@ -1130,13 +1168,14 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         with self.__read():
             values = {table: self.__values(table, join, where, parameters) for table, join in VALUE_JOINS}
             site_ids = self.__site_ids(where, parameters)
+            license_checks = self.__license_checks(where, parameters)
             cursor = self.__connection.execute(
                 f"SELECT r.id, r.root_id, roots.label, r.scanned_at, {SELECTED_COLUMNS} "  # nosec  # B608: fixed names
                 f"FROM resources r JOIN roots ON roots.id = r.root_id WHERE {where} "
                 "ORDER BY roots.position, r.path_key",
                 parameters,
             )
-            return self.__rows_read(cursor, values, site_ids)
+            return self.__rows_read(cursor, values, site_ids, license_checks)
 
     @classmethod
     def __rows_read(
@@ -1144,13 +1183,15 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         cursor: sqlite3.Cursor,
         values: dict[str, dict[int, tuple[str, ...]]],
         site_ids: dict[int, tuple[tuple[str, str], ...]],
+        license_checks: dict[int, tuple[CatalogLicenseCheck, ...]],
     ) -> list[CatalogRow]:
-        """The rows a :meth:`rows` statement reads, each with its names and its sources' ids.
+        """The rows a :meth:`rows` statement reads, each with its names, its sources' ids and its license checks.
 
         :param cursor: the statement, its columns the id, the root's id and label, when scanned, then
             :data:`RESOURCE_COLUMNS`.
         :param values: each value table's names, by resource id (:meth:`__values`).
         :param site_ids: the sources' ids, by resource id (:meth:`__site_ids`).
+        :param license_checks: the licenses holding an original hash, by resource id (:meth:`__license_checks`).
         :returns: the rows, in the statement's order.
         """
         rows: list[CatalogRow] = []
@@ -1160,7 +1201,13 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             root_uuid = root_uuids.get(root_id)
             if root_uuid is None:
                 root_uuid = root_uuids[root_id] = UUID(root_id)
-            record = cls.__record_read(resource_id, fields, values, site_ids.get(resource_id, ()))
+            record = cls.__record_read(
+                resource_id,
+                fields,
+                values,
+                site_ids.get(resource_id, ()),
+                license_checks.get(resource_id, ()),
+            )
             rows.append(CatalogRow(resource_id, root_uuid, root_label, record, scanned_at))
         return rows
 
@@ -1224,6 +1271,31 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         """
         return self.__rows_where("r.root_id = ?", (str(root_id),))
 
+    def changed_license_groups(
+        self, root_ids: Collection[UUID], licenses: Collection[str] | None = None
+    ) -> list[ChangedLicenseGroup]:
+        """The records holding a license whose store text changed since they read it, one group per license, address
+        and original text (#724): what the License Update dialog offers to update.
+
+        :param root_ids: the roots to look under; a record of any other is left out.
+        :param licenses: only these license ids; every one when ``None``.
+        :returns: the groups, by license, address and original hash, each with its records in root order and then by
+            path.
+        """
+        roots = {root.root_id: root.path for root in self.roots() if root.root_id in root_ids}
+        cursor = self.__connection.execute(
+            "SELECT c.license, c.url, c.original_hash, r.root_id, r.path FROM resource_license_checks c "
+            "JOIN resources r ON r.id = c.resource_id JOIN roots ON roots.id = r.root_id WHERE c.changed_upstream = 1 "
+            "ORDER BY c.license, c.url, c.original_hash, roots.position, r.path_key"
+        )
+        groups: dict[tuple[str, str | None, str], list[Path]] = {}
+        for license_id, url, original_hash, root_id, path in cursor:
+            root = roots.get(UUID(root_id))
+            if root is None or (licenses is not None and license_id not in licenses):
+                continue
+            groups.setdefault((license_id, url, original_hash), []).append(root.joinpath(*path.split("/")))
+        return [ChangedLicenseGroup(*key, tuple(records)) for key, records in groups.items()]
+
     @classmethod
     def __record_read(
         cls,
@@ -1231,13 +1303,16 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         fields: Sequence[object],
         values: dict[str, dict[int, tuple[str, ...]]],
         site_ids: tuple[tuple[str, str], ...],
+        license_checks: tuple[CatalogLicenseCheck, ...],
     ) -> CatalogRecord:
-        """One row's record, from its :data:`RESOURCE_COLUMNS`, the value tables' names and its sources' ids.
+        """One row's record, from its :data:`RESOURCE_COLUMNS`, the value tables' names, its sources' ids and its
+        license checks.
 
         :param resource_id: the row's id.
         :param fields: its columns, in :data:`RESOURCE_COLUMNS` order.
         :param values: each value table's names, by resource id (:meth:`__values`).
         :param site_ids: its ``(site, site_id)`` pairs, in order (:meth:`__site_ids`).
+        :param license_checks: its licenses holding an original hash, in order (:meth:`__license_checks`).
         :returns: the record.
         """
         columns_read: dict[str, Any] = dict(zip(RESOURCE_COLUMNS, fields, strict=True))
@@ -1254,6 +1329,7 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             formats=values["formats"].get(resource_id, ()),
             licenses=values["licenses"].get(resource_id, ()),
             site_ids=site_ids,
+            license_checks=license_checks,
         )
 
     # endregion
@@ -1512,6 +1588,15 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         connection.executemany(
             "INSERT INTO resource_sources (resource_id, position, site, site_id) VALUES (?, ?, ?, ?)",
             ((resource_id, position, site, site_id) for position, (site, site_id) in enumerate(record.site_ids)),
+        )
+        connection.execute("DELETE FROM resource_license_checks WHERE resource_id = ?", (resource_id,))
+        connection.executemany(
+            "INSERT OR IGNORE INTO resource_license_checks "
+            "(resource_id, license, url, original_hash, changed_upstream) VALUES (?, ?, ?, ?, ?)",
+            (
+                (resource_id, check.license, check.url, check.original_hash, int(check.changed_upstream))
+                for check in record.license_checks
+            ),
         )
         return resource_id
 
@@ -1797,5 +1882,24 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         for resource_id, site, site_id in cursor:
             pairs.setdefault(resource_id, []).append((site, site_id))
         return {resource_id: tuple(found) for resource_id, found in pairs.items()}
+
+    def __license_checks(self, where: str, parameters: Sequence[object]) -> dict[int, tuple[CatalogLicenseCheck, ...]]:
+        """Every matching resource's licenses holding an original hash, in each resource's own order (#724).
+
+        :returns: the checks, keyed by resource id; a resource with none is absent.
+        """
+        cursor = self.__connection.execute(
+            "SELECT c.resource_id, c.license, c.url, c.original_hash, c.changed_upstream "
+            "FROM resource_license_checks c "
+            f"WHERE c.resource_id IN (SELECT r.id FROM resources r JOIN roots ON roots.id = r.root_id WHERE {where}) "
+            "ORDER BY c.resource_id, c.rowid",  # nosec  # B608: fixed fragments, values are parameters
+            parameters,
+        )
+        checks: dict[int, list[CatalogLicenseCheck]] = {}
+        for resource_id, license_id, url, original_hash, changed in cursor:
+            checks.setdefault(resource_id, []).append(
+                CatalogLicenseCheck(license_id, url, original_hash, bool(changed))
+            )
+        return {resource_id: tuple(found) for resource_id, found in checks.items()}
 
     # endregion

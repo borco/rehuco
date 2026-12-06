@@ -331,12 +331,13 @@ class Fab:
         texts: dict[str, ScrapedLicenseText] = {}
         for license_id, path in paths.items():
             try:
-                terms = reader.read(path)
+                read = reader.read(path)
             except (StoreOfflineError, FetchError) as error:
                 LOG.warning("The text of the license %s could not be read: %s", license_id, error)
                 continue
-            if terms is not None:
-                texts[license_id] = ScrapedLicenseText(terms.title, terms.url, terms.text)
+            if read is not None:
+                terms = read.terms
+                texts[license_id] = ScrapedLicenseText(terms.title, terms.url, terms.text, read.source_hash)
         return texts
 
     @staticmethod

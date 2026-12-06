@@ -11,6 +11,7 @@ from rehuco_core import LicenseTerms
 from ..documents.latest_runner import LatestRunner
 from ..documents.license_text_reader import LicenseTextReader
 from ..rehuco.text_comparison import TextComparison
+from ..scraping.library_site import StoreLicenseText
 from ..settings.license_compare_dialog_settings import LicenseCompareDialogSettings
 from ..settings.persistent_settings import persistent_settings
 from .license_compare_dialog_ui import Ui_LicenseCompareDialog
@@ -119,15 +120,16 @@ class LicenseCompareDialog(QDialog):
             return SAME_TEXT
         return WHITESPACE_TEXT if comparison.ignore_whitespace else BLANKS_TEXT
 
-    def __on_text_read(self, _license_id: str, url: str, terms: LicenseTerms) -> None:
+    def __on_text_read(self, _license_id: str, url: str, read: StoreLicenseText) -> None:
         """Compare the store's text with the saved one, and show both.
 
         :param _license_id: the license; this dialog asks for one only.
         :param url: where the text was read.
-        :param terms: the store's text.
+        :param read: the store's text, with its hash.
         """
         if url != self.__url:
             return
+        terms = read.terms
         self.__store = terms
         self.__ui.store_label.setText(f"Store's, read {terms.read.isoformat()} from {url}")
         self.__compare(terms)

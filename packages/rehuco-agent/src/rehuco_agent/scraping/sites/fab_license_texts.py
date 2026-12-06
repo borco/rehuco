@@ -7,7 +7,9 @@ legal code, a page of its own. The Marketplace license has none. **Neither needs
 drop read them over plain HTTP; the scan hands in its own way of fetching Fab's JSON, the persona's.
 
 A text is read with its line endings as LF, whatever the server sent: a saved text is compared with a fresh one, and
-the same terms must not differ for the way a page ends its lines.
+the same terms must not differ for the way a page ends its lines. **Each comes with the hash of the store's own text**
+(#724): the Standard License's HTML read as text, CC BY's plain text, so neither Fab's markup churn nor our conversion
+to Markdown ever reads as a change of terms.
 """
 
 import datetime
@@ -17,11 +19,12 @@ from collections.abc import Callable
 from typing import Any, Final
 
 import requests
-from rehuco_core import LicenseTerms
+from bs4 import BeautifulSoup
+from rehuco_core import AssetLicense, LicenseTerms
 
 from ..html_markdown import HtmlMarkdown
 from ..http_fetcher import HttpPageFetcher
-from ..library_site import StoreOfflineError
+from ..library_site import StoreLicenseText, StoreOfflineError
 from ..protocols import FetchError, LoginRequiredError
 from .fab_site import EULA_URL, LICENSES, SITE_URL
 
@@ -75,11 +78,12 @@ class FabLicenseTexts:
         """
         return LICENSE_URL_PATHS.get(url.strip().rstrip("/").casefold())
 
-    def read(self, path: str) -> LicenseTerms | None:
+    def read(self, path: str) -> StoreLicenseText | None:
         """Read a license's text.
 
         :param path: Fab's stable id for the license (``license/cc/cc-by``).
-        :returns: the terms, read today; ``None`` for a license Fab states no text for, the Marketplace's.
+        :returns: the terms, read today, with the hash of Fab's text; ``None`` for a license Fab states no text for,
+            the Marketplace's.
         :raises StorePausedError: the persona's fetch was stopped by a challenge page or an expired login.
         :raises StoreOfflineError: Fab, or the page holding a Creative Commons text, does not answer.
         :raises FetchError: Fab's text is not the JSON it should be.
@@ -89,7 +93,10 @@ class FabLicenseTexts:
             body = self.__get_json(EULA_JSON_URL).get("body")
             if not isinstance(body, str) or not body:
                 raise FetchError(f"Fab answered no text for its Standard License: {EULA_JSON_URL}")
-            return LicenseTerms(EULA_TITLE, EULA_URL, today, FabLicenseTexts.__lf(HtmlMarkdown.convert(body)))
+            return StoreLicenseText(
+                LicenseTerms(EULA_TITLE, EULA_URL, today, FabLicenseTexts.__lf(HtmlMarkdown.convert(body))),
+                AssetLicense.source_hash(BeautifulSoup(body, "html.parser").get_text(" ")),
+            )
         if path in CC_TEXTS:
             title, url = CC_TEXTS[path]
             try:
@@ -99,15 +106,17 @@ class FabLicenseTexts:
             # a refusal that passes comes back as a page: its body is never a license's text
             if page.status != 200 or not page.html.strip():
                 raise StoreOfflineError(f"The license text could not be read: {url} answered {page.status}")
-            return LicenseTerms(title, url, today, FabLicenseTexts.__lf(page.html.strip()))
+            text = FabLicenseTexts.__lf(page.html.strip())
+            return StoreLicenseText(LicenseTerms(title, url, today, text), AssetLicense.source_hash(text))
         LOG.info("Fab states no text for the license %s.", path)
         return None
 
-    def read_url(self, url: str) -> LicenseTerms | None:
+    def read_url(self, url: str) -> StoreLicenseText | None:
         """Read the text a record's license ``url`` names.
 
         :param url: the address the record states.
-        :returns: the terms, read today; ``None`` for an address no reader here knows.
+        :returns: the terms, read today, with the hash of the store's text; ``None`` for an address no reader here
+            knows.
         :raises StoreOfflineError: Fab, or the page holding a Creative Commons text, does not answer.
         :raises FetchError: Fab's text is not the JSON it should be.
         """

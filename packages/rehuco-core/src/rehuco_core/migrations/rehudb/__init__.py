@@ -383,6 +383,36 @@ def add_licenses_v12(connection: sqlite3.Connection) -> None:
         connection.execute(statement)
 
 
+V13_STATEMENTS: Final = (
+    """
+    CREATE TABLE resource_license_checks (
+        resource_id INTEGER NOT NULL REFERENCES resources (id) ON DELETE CASCADE,
+        license TEXT NOT NULL,
+        url TEXT,
+        original_hash TEXT NOT NULL,
+        changed_upstream INTEGER NOT NULL,
+        PRIMARY KEY (resource_id, license)
+    )
+    """,
+    "CREATE INDEX resource_license_checks_changed ON resource_license_checks (changed_upstream, license)",
+    "UPDATE resources SET mtime_ns = 0, content_hash = ''",
+)
+"""Version 13's statements -- frozen, like :data:`V1_STATEMENTS`."""
+
+
+def add_license_checks_v13(connection: sqlite3.Connection) -> None:
+    """12 -> 13: each license an asset holds with its original text's hash, its ``url`` and whether the store's text
+    changed since (#724, [[assets#licenses]]), mirrored from its ``licenses`` entries as the rest of a record is.
+
+    As in version 3, nothing on disk says a row written before this step lacks them, so its stat signature is cleared
+    and the next scan reads it again.
+
+    :param connection: the cache, inside the transaction the caller opened.
+    """
+    for statement in V13_STATEMENTS:
+        connection.execute(statement)
+
+
 CHAIN: Final[SchemaChain] = (
     (1, create_schema_v1),
     (2, add_join_spellings_v2),
@@ -396,6 +426,7 @@ CHAIN: Final[SchemaChain] = (
     (10, add_asset_fields_v10),
     (11, add_advertised_ranges_v11),
     (12, add_licenses_v12),
+    (13, add_license_checks_v13),
 )
 """This target's ordered ``(target, step)`` chain."""
 

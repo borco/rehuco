@@ -49,7 +49,6 @@ from rehuco_core import (
     JobPaused,
     JobWaiting,
     LibraryCursor,
-    LicenseTermsSet,
     PersistableTaskJob,
     RecordConflict,
     RecordKind,
@@ -304,7 +303,7 @@ def test_a_license_is_read_once_per_run_and_handed_to_the_writer(store: Store, t
 
     * list two new items under the same license
     * run the scan
-    * verify the license was read once, and both writes were handed its text under its id
+    * verify the license was read once, and both writes were handed its text, with its hash, under its id
     """
     store.entries = [NEW, NEWER]
     terms = Mock()
@@ -313,7 +312,7 @@ def test_a_license_is_read_once_per_run_and_handed_to_the_writer(store: Store, t
     job_of(store, target(tmp_path)).run(Mock(spec=JobControl))
 
     store.session.read_license.assert_called_once_with("license/standard")
-    handed = LicenseTermsSet({"fab-standard": terms})
+    handed = {"fab-standard": terms}
     assert [write.args[3] for write in store.writer.write.call_args_list] == [handed, handed]
 
 
@@ -336,7 +335,7 @@ def test_each_license_of_an_item_with_a_text_is_handed_to_the_writer(store: Stor
     job_of(store, target(tmp_path)).run(Mock(spec=JobControl))
 
     assert [read.args[0] for read in store.session.read_license.call_args_list] == list(paths.values())
-    assert store.writer.write.call_args.args[3] == LicenseTermsSet({"fab-standard": terms})
+    assert store.writer.write.call_args.args[3] == {"fab-standard": terms}
 
 
 def test_a_license_is_read_again_by_the_next_run(store: Store, tmp_path: Path) -> None:
@@ -372,7 +371,7 @@ def test_an_item_naming_no_license_reads_none(store: Store, tmp_path: Path) -> N
     job_of(store, target(tmp_path)).run(Mock(spec=JobControl))
 
     store.session.read_license.assert_not_called()
-    assert store.writer.write.call_args.args[3] == LicenseTermsSet()
+    assert store.writer.write.call_args.args[3] == {}
 
 
 def test_the_persona_is_offered_to_a_drop_before_every_item_and_in_every_wait(store: Store, tmp_path: Path) -> None:

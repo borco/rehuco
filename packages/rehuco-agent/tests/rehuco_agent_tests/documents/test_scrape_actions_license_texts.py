@@ -1,4 +1,5 @@
-"""Tests for the license texts a dropped result carries, held on the record (#703, [[assets#licenses]]).
+"""Tests for the license texts a dropped result carries, held on the record or checked against the one it keeps (#703,
+#724, [[assets#licenses]]).
 
 Kept apart from `test_scrape_actions.py`, whose fakes and fixtures it imports, so that module stays under its size cap;
 its autouse fixture is imported by name so it runs here too.
@@ -27,7 +28,13 @@ from .test_scrape_actions import (  # noqa: F401  # pylint: disable=unused-impor
 LICENSES: Final = [{"license": "fab-standard", "url": "https://www.fab.com/eula"}]
 """What a Fab drop's result names."""
 
-SCRAPED: Final = ScrapedLicenseText("Standard License", "https://www.fab.com/eula", "The terms.")
+EULA_URL: Final = "https://www.fab.com/eula"
+
+SCRAPED: Final = ScrapedLicenseText("Standard License", EULA_URL, "The terms.", "store-hash")
+"""The text a drop reads, with the hash of the store's text today."""
+
+SAVED: Final = LicenseTerms("Standard License", EULA_URL, date(2026, 1, 2), "Older terms.")
+"""A text the record kept from the store."""
 
 
 def result_with_text(fields: dict[str, object] | None = None) -> ScrapeResult:
@@ -50,7 +57,8 @@ def test_a_text_the_record_has_none_for_is_held_and_dirties_it(qtbot: QtBot, ima
     **Test steps:**
 
     * drop a page whose result names a license and carries its text onto an asset document
-    * verify the record holds that text, read today, from the address the result gave
+    * verify the record holds that text, read today, from the address the result gave, its entry the store's hash as
+      its original's, unflagged
     """
     doc_model = model("asset")
 
@@ -58,21 +66,20 @@ def test_a_text_the_record_has_none_for_is_held_and_dirties_it(qtbot: QtBot, ima
 
     held = doc_model.license_terms
     assert held is not None
-    assert held.get("fab-standard") == LicenseTerms(
-        "Standard License", "https://www.fab.com/eula", date.today(), "The terms."
-    )
+    assert held.get("fab-standard") == LicenseTerms("Standard License", EULA_URL, date.today(), "The terms.")
+    assert doc_model.licenses == [AssetLicense("fab-standard", EULA_URL, "store-hash", False)]
     assert doc_model.dirty is True
 
 
-def test_a_text_the_record_already_has_is_kept(
+def test_a_text_typed_for_the_item_is_kept_and_never_checked(
     qtbot: QtBot, image_downloads: ImageDownloads, caplog: LogCaptureFixture
 ) -> None:
-    """A license the record has a text for keeps it, saved or typed: replacing one is *Refresh License*'s.
+    """A text with no ``url`` was written for this item alone: nothing at the store is its original.
 
     **Test steps:**
 
-    * give an asset document a text for the license, and drop a page whose result carries another for it
-    * verify the record still holds its own text, and one info line says so
+    * give an asset document a typed text for the license, and drop a page whose result carries another for it
+    * verify the record still holds its own text, its entry no hash, and one info line says so
     """
     doc_model = model("asset")
     own = LicenseTerms("Mine", None, date(2026, 1, 2), "Typed.")
@@ -83,7 +90,44 @@ def test_a_text_the_record_already_has_is_kept(
 
     assert doc_model.license_terms is not None
     assert doc_model.license_terms.get("fab-standard") == own
-    assert "The license fab-standard keeps the text it has." in caplog.text
+    assert doc_model.licenses == [AssetLicense("fab-standard", EULA_URL)]
+    assert "The license fab-standard keeps the text written for this item; not checked." in caplog.text
+
+
+@mark.parametrize(
+    ("original_hash", "changed", "expected"),
+    [
+        param("store-hash", False, AssetLicense("fab-standard", EULA_URL, "store-hash", False), id="the same text"),
+        param("old-hash", False, AssetLicense("fab-standard", EULA_URL, "old-hash", True), id="a changed text"),
+        param("store-hash", True, AssetLicense("fab-standard", EULA_URL, "store-hash", False), id="changed back"),
+        param(None, False, AssetLicense("fab-standard", EULA_URL, "store-hash", False), id="no hash yet"),
+    ],
+)
+def test_a_text_kept_from_the_store_is_checked_and_never_replaced(
+    qtbot: QtBot,
+    image_downloads: ImageDownloads,
+    original_hash: str | None,
+    changed: bool,
+    expected: AssetLicense,
+) -> None:
+    """A drop checks a kept text as a refresh does (#724): it flags one the store changed, clears the flag of one
+    changed back, and gives one kept before the hash was today's hash, unflagged.
+
+    **Test steps:**
+
+    * give an asset document the license with a store's text and a hash and flag
+    * drop a page whose result carries the store's text today
+    * verify the record keeps its text and its entry is as checked
+    """
+    doc_model = model("asset")
+    doc_model.licenses = [AssetLicense("fab-standard", EULA_URL, original_hash, changed)]
+    doc_model.license_terms = LicenseTermsSet().with_terms("fab-standard", SAVED)
+
+    resolve(qtbot, actions(doc_model, FakeScraper(result=result_with_text()), image_downloads), drop())
+
+    assert doc_model.licenses == [expected]
+    assert doc_model.license_terms is not None
+    assert doc_model.license_terms.get("fab-standard") == SAVED
 
 
 def test_a_text_for_a_license_the_record_does_not_hold_is_dropped(
@@ -109,14 +153,14 @@ def test_a_drop_only_adds_the_licenses_the_result_names(qtbot: QtBot, image_down
     **Test steps:**
 
     * give an asset document a license typed by hand, and drop a page whose result names another
-    * verify the record holds the typed one first and the named one after it
+    * verify the record holds the typed one first and the named one after it, with the hash of the text read for it
     """
     doc_model = model("asset")
     doc_model.licenses = [AssetLicense("mine")]
 
     resolve(qtbot, actions(doc_model, FakeScraper(result=result_with_text()), image_downloads), drop())
 
-    assert doc_model.licenses == [AssetLicense("mine"), AssetLicense("fab-standard", "https://www.fab.com/eula")]
+    assert doc_model.licenses == [AssetLicense("mine"), AssetLicense("fab-standard", EULA_URL, "store-hash", False)]
 
 
 def test_a_result_naming_no_license_leaves_the_held_ones(qtbot: QtBot, image_downloads: ImageDownloads) -> None:
@@ -196,15 +240,16 @@ def test_a_held_license_with_a_url_and_no_text_takes_the_text(qtbot: QtBot, imag
 
     * give an asset document the license with a url and no text
     * drop a page whose result names the license and carries its text
-    * verify the record holds the text
+    * verify the record holds the text, its entry the store's hash
     """
     doc_model = model("asset")
-    doc_model.licenses = [AssetLicense("fab-standard", "https://www.fab.com/eula")]
+    doc_model.licenses = [AssetLicense("fab-standard", EULA_URL)]
 
     resolve(qtbot, actions(doc_model, FakeScraper(result=result_with_text()), image_downloads), drop())
 
     assert doc_model.license_terms is not None
     assert doc_model.license_terms.get("fab-standard") is not None
+    assert doc_model.licenses == [AssetLicense("fab-standard", EULA_URL, "store-hash", False)]
 
 
 def test_a_held_license_keeps_its_own_url(qtbot: QtBot, image_downloads: ImageDownloads) -> None:

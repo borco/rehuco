@@ -1,5 +1,6 @@
-"""Tests for the reader of Fab's license texts (#688, [[assets#licenses]]): which address reads which text, the
-text with its lines ended alike, and the public JSON a refresh reads without the persona.
+"""Tests for the reader of Fab's license texts (#688, #724, [[assets#licenses]]): which address reads which text, the
+text with its lines ended alike, the hash of the store's own text, and the public JSON a refresh reads without the
+persona.
 
 The library session's own use of it -- through the persona, by Fab's path -- is tested with the session."""
 
@@ -18,6 +19,7 @@ from rehuco_agent.scraping.sites.fab_license_texts import (
     FabLicenseTexts,
     fetch_public_json,
 )
+from rehuco_core import AssetLicense
 
 STANDARD_URL: Final = "https://www.fab.com/eula"
 CC_PAGE: Final = "https://creativecommons.org/licenses/by/4.0/"
@@ -77,19 +79,57 @@ def test_the_standard_license_is_read_by_its_address_through_the_given_fetch() -
     """**Test steps:**
 
     * read the Standard License's address with a fetch that answers its JSON
-    * verify the fetch was asked for Fab's EULA, and the terms are the Standard License's, as Markdown
+    * verify the fetch was asked for Fab's EULA, the terms are the Standard License's, as Markdown, and the hash is of
+      the page's text content
     """
     get_json = Mock(return_value={"body": "<h1>Fab End User License Agreement</h1><p>Terms.</p>"})
 
-    terms = FabLicenseTexts(get_json).read_url(STANDARD_URL)
+    read = FabLicenseTexts(get_json).read_url(STANDARD_URL)
 
     get_json.assert_called_once_with(EULA_JSON_URL)
-    assert terms is not None
-    assert (terms.title, terms.url, terms.text) == (
+    assert read is not None
+    assert (read.terms.title, read.terms.url, read.terms.text) == (
         "Standard License",
         STANDARD_URL,
         "# Fab End User License Agreement\n\nTerms.",
     )
+    assert read.source_hash == AssetLicense.source_hash("Fab End User License Agreement Terms.")
+
+
+@mark.parametrize(
+    "body",
+    [
+        param("<h1>Fab EULA</h1>\n  <p>Use   it.</p>", id="whitespace"),
+        param('<div class="x"><h1>Fab EULA</h1><p><span>Use</span> it.</p></div>', id="markup"),
+        param("<h2>Fab EULA</h2><p>Use it.</p>", id="a heading's level"),
+    ],
+)
+def test_the_standard_license_s_hash_ignores_its_markup_and_whitespace(body: str) -> None:
+    """A store's new styling or layout is no change of its terms (#724).
+
+    **Test steps:**
+
+    * read the Standard License from a body whose text is another's but for markup and whitespace
+    * verify both hash alike
+    """
+    base = FabLicenseTexts(Mock(return_value={"body": "<h1>Fab EULA</h1><p>Use it.</p>"})).read_url(STANDARD_URL)
+    churned = FabLicenseTexts(Mock(return_value={"body": body})).read_url(STANDARD_URL)
+
+    assert base is not None and churned is not None
+    assert churned.source_hash == base.source_hash
+
+
+def test_the_standard_license_s_hash_changes_with_its_words() -> None:
+    """**Test steps:**
+
+    * read the Standard License from two bodies differing by a word
+    * verify they hash otherwise
+    """
+    first = FabLicenseTexts(Mock(return_value={"body": "<p>Use it.</p>"})).read_url(STANDARD_URL)
+    second = FabLicenseTexts(Mock(return_value={"body": "<p>Sell it.</p>"})).read_url(STANDARD_URL)
+
+    assert first is not None and second is not None
+    assert first.source_hash != second.source_hash
 
 
 def test_the_text_is_kept_with_lf_line_ends_whatever_the_server_sent(monkeypatch: MonkeyPatch) -> None:
@@ -98,16 +138,17 @@ def test_the_text_is_kept_with_lf_line_ends_whatever_the_server_sent(monkeypatch
     **Test steps:**
 
     * read the Creative Commons text from a page whose lines end in CRLF and CR
-    * verify the terms hold LF alone
+    * verify the terms hold LF alone, and hash as the text does
     """
     title, url = CC_TEXTS["license/cc/cc-by"]
     fetch = plain(monkeypatch, page("\r\nAttribution 4.0\r\nInternational\rEnd\r\n"))
 
-    terms = FabLicenseTexts(Mock()).read_url(CC_PAGE)
+    read = FabLicenseTexts(Mock()).read_url(CC_PAGE)
 
     fetch.assert_called_once_with(url)
-    assert terms is not None
-    assert (terms.title, terms.url, terms.text) == (title, url, "Attribution 4.0\nInternational\nEnd")
+    assert read is not None
+    assert (read.terms.title, read.terms.url, read.terms.text) == (title, url, "Attribution 4.0\nInternational\nEnd")
+    assert read.source_hash == AssetLicense.source_hash("Attribution 4.0 International End")
 
 
 def test_an_address_no_reader_knows_has_no_text_and_asks_for_none() -> None:

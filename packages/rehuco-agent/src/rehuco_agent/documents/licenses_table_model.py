@@ -37,10 +37,15 @@ class LicenseRow:
 
     :param license: the license's short id; empty while the row is being added.
     :param url: where the store states its terms; empty for none.
+    :param original_hash: the hash of its text as first read from the store, carried so an edit of the list never
+        drops it (#724); ``None`` for none.
+    :param changed_upstream: whether the store's text changed since.
     """
 
     license: str
     url: str = ""
+    original_hash: str | None = None
+    changed_upstream: bool = False
 
 
 # the count is `QAbstractTableModel`'s surface plus the two protocols `ItemListEditor` drives the model through, none
@@ -109,7 +114,11 @@ class LicensesTableModel(QAbstractTableModel):
     @property
     def entries(self) -> list[AssetLicense]:
         """The licenses, in row order, leaving out the rows that have no id yet."""
-        return [AssetLicense(row.license, row.url or None) for row in self.__rows if row.license]
+        return [
+            AssetLicense(row.license, row.url or None, row.original_hash, row.changed_upstream)
+            for row in self.__rows
+            if row.license
+        ]
 
     def set_entries(self, entries: Sequence[AssetLicense]) -> None:
         """Show ``entries``, resetting the rows only when they differ from what is shown -- so a row being added is
@@ -120,7 +129,9 @@ class LicensesTableModel(QAbstractTableModel):
         if list(entries) == self.entries:
             return
         self.beginResetModel()
-        self.__rows = [LicenseRow(entry.license, entry.url or "") for entry in entries]
+        self.__rows = [
+            LicenseRow(entry.license, entry.url or "", entry.original_hash, entry.changed_upstream) for entry in entries
+        ]
         self.endResetModel()
 
     def license_at(self, row: int) -> str | None:
@@ -391,10 +402,12 @@ class LicensesTableModel(QAbstractTableModel):
             url = PRESET_URLS[text]
         else:
             url = "" if old in PRESET_URLS else row.url
-        self.__rows[at] = LicenseRow(text, url)  # pylint: disable=unsupported-assignment-operation
+        keep_text = not preset and old not in PRESET_URLS
+        # the original's hash goes with the text, as the document keeps it (#724)
+        kept = replace(row, license=text, url=url) if keep_text else LicenseRow(text, url)
+        self.__rows[at] = kept  # pylint: disable=unsupported-assignment-operation
         self.dataChanged.emit(self.index(at, LICENSE_COLUMN), self.index(at, URL_COLUMN))
         if old:
-            keep_text = not preset and old not in PRESET_URLS
             self.__document.replace_license(old, AssetLicense(text, url or None), keep_text=keep_text)
         else:
             self.__write()

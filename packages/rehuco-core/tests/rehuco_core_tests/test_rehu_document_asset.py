@@ -341,6 +341,11 @@ MALFORMED_LICENSES: Final = (
     param([{"license": "fab-standard", "url": 404}], [], id="a-url-not-a-string"),
     param([{"license": "fab-standard", "url": None}], [0], id="a-null-url"),
     param([{"license": "fab-standard", "note": "x"}], [0], id="a-key-of-its-own"),
+    param([{"license": "fab-standard", "original_hash": "ab"}], [], id="a-hash-without-its-flag"),
+    param([{"license": "fab-standard", "changed_upstream": False}], [], id="a-flag-without-its-hash"),
+    param([{"license": "fab-standard", "original_hash": "", "changed_upstream": False}], [], id="an-empty-hash"),
+    param([{"license": "fab-standard", "original_hash": 7, "changed_upstream": False}], [], id="a-hash-not-a-string"),
+    param([{"license": "fab-standard", "original_hash": "ab", "changed_upstream": 1}], [], id="a-flag-not-a-bool"),
     param(["fab-standard"], [], id="an-entry-not-an-object"),
     param("fab-standard", [], id="not-a-list"),
     param(None, [], id="null"),
@@ -399,6 +404,89 @@ def test_a_licenses_list_read_past_reads_its_clean_entries_and_locks(stored: Any
     assert [(reason.kind, reason.message.split(" (")[0]) for reason in doc.lock_reasons] == [
         (LockReasonKind.INVALID_FIELD, "licenses: present but not a list of licenses, each with its own id")
     ]
+
+
+def test_a_license_holding_its_original_hash_reads_back_and_writes_both_keys() -> None:
+    """An entry whose text was read from a store keeps ``original_hash`` and ``changed_upstream`` together (#724), and
+    the setter writes both back as stored.
+
+    **Test steps:**
+
+    * build an asset whose license holds a hash and a set flag
+    * verify it reads back with both, without locking
+    * write it to an empty asset through the setter
+    * verify the block holds the entry as stored
+    """
+    stored = [
+        {
+            "license": "fab-standard",
+            "url": "https://www.fab.com/eula",
+            "original_hash": "ab12",
+            "changed_upstream": True,
+        }
+    ]
+    doc = asset_doc({"licenses": stored})
+
+    assert doc.licenses == [AssetLicense("fab-standard", "https://www.fab.com/eula", "ab12", changed_upstream=True)]
+    assert not doc.lock_reasons
+    written = asset_doc({})
+    written.licenses = doc.licenses
+    assert written.active_block["licenses"] == stored
+
+
+def test_a_source_hash_ignores_how_the_whitespace_runs() -> None:
+    """The hash of a store's text reads its words only: line breaks, indents and runs of spaces never read as a change
+    of terms, a changed word does (#724).
+
+    **Test steps:**
+
+    * hash one text, and the same words laid out otherwise
+    * verify the two hashes are one, and a 32-digit hex
+    * verify a text with one word changed hashes otherwise
+    """
+    one = AssetLicense.source_hash("You may use\nthe content.")
+    assert AssetLicense.source_hash("  You  may\tuse\r\n\n the content. ") == one
+    assert len(one) == 32 and int(one, 16) >= 0
+    assert AssetLicense.source_hash("You may sell the content.") != one
+
+
+@mark.parametrize(
+    ("entry", "read", "expected"),
+    [
+        param(AssetLicense("x"), "h1", AssetLicense("x", None, "h1"), id="no-hash-takes-the-one-read"),
+        param(AssetLicense("x", None, "h1"), "h1", AssetLicense("x", None, "h1"), id="a-match-stays-unflagged"),
+        param(AssetLicense("x", None, "h1"), "h2", AssetLicense("x", None, "h1", True), id="a-difference-is-flagged"),
+        param(AssetLicense("x", None, "h1", True), "h1", AssetLicense("x", None, "h1"), id="a-match-again-clears"),
+        param(AssetLicense("x", None, "h1", True), "h3", AssetLicense("x", None, "h1", True), id="still-different"),
+    ],
+)
+def test_a_license_checked_against_the_store_keeps_its_original(
+    entry: AssetLicense, read: str, expected: AssetLicense
+) -> None:
+    """Checking a license against the store's text never replaces its original hash: it only sets or clears the flag,
+    and an entry with no hash yet adopts the one read, unflagged (#724).
+
+    :param entry: the entry before the check.
+    :param read: the hash of the store's text read now.
+    :param expected: the entry after it.
+    """
+    assert entry.checked(read) == expected
+
+
+def test_a_license_with_and_without_its_original() -> None:
+    """``with_original`` holds a text just read as the original, unflagged; ``without_original`` drops both keys.
+
+    **Test steps:**
+
+    * give a flagged entry a new original
+    * verify its hash is the new one and the flag is clear
+    * take the original away
+    * verify the entry stores neither key
+    """
+    entry = AssetLicense("x", "u", "h1", changed_upstream=True).with_original("h2")
+
+    assert entry == AssetLicense("x", "u", "h2")
+    assert entry.without_original().to_data() == {"license": "x", "url": "u"}
 
 
 def test_license_ids_differing_by_case_are_two_licenses() -> None:

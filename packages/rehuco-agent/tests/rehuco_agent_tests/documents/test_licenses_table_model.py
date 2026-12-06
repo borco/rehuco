@@ -407,6 +407,26 @@ def test_each_move_gives_the_document_the_new_order(document: Mock) -> None:
     assert document.licenses == [SECOND, THIRD, FIRST]
 
 
+def test_an_edit_of_the_list_keeps_each_license_s_original_hash_and_flag(document: Mock) -> None:
+    """The list rebuilds the document's licenses from its rows, so the rows carry what the list does not show (#724).
+
+    **Test steps:**
+
+    * show a flagged license with a hash beside one with none
+    * move it down, then type a URL into the other
+    * verify the document was given the flagged license with its hash and flag each time
+    """
+    flagged = AssetLicense(FIRST.license, URL, "old-hash", True)
+    model = make(document, flagged, SECOND)
+
+    assert model.move_down(0) == 1
+    assert document.licenses == [SECOND, flagged]
+    assert model.setData(model.index(0, URL_COLUMN), "https://example.com/ref")
+
+    assert document.licenses == [AssetLicense(SECOND.license, "https://example.com/ref"), flagged]
+    assert model.entries == document.licenses
+
+
 @mark.parametrize(("row", "destination"), [(0, 0), (-1, 0), (0, 3), (0, -1)])
 def test_a_move_out_of_range_or_to_its_own_place_changes_nothing(document: Mock, row: int, destination: int) -> None:
     """**Test steps:**

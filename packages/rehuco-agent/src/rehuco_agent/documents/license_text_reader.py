@@ -6,10 +6,9 @@ import threading
 from typing import Final
 
 from PySide6.QtCore import QObject, Signal
-from rehuco_core import LicenseTerms
 
 from ..pool_relay import PoolRelay
-from ..scraping.library_site import StoreOfflineError
+from ..scraping.library_site import StoreLicenseText, StoreOfflineError
 from ..scraping.protocols import FetchError
 from ..scraping.sites.fab_license_texts import FabLicenseTexts, fetch_public_json
 
@@ -31,7 +30,8 @@ class LicenseTextReader(QObject):
 
     text_read = Signal(str, str, object)
     """A text was read: the license's id, the address it was read from, and its
-    :class:`~rehuco_core.LicenseTerms`. Emitted on the GUI thread."""
+    :class:`~rehuco_agent.scraping.library_site.StoreLicenseText`, the hash of the store's text with it. Emitted on the
+    GUI thread."""
 
     read_failed = Signal(str, str, str)
     """No text could be read: the license's id, the address asked, and why, as a sentence. Emitted on the GUI
@@ -55,7 +55,7 @@ class LicenseTextReader(QObject):
         :param url: where its terms are stated.
         """
         try:
-            terms = FabLicenseTexts(fetch_public_json).read_url(url)
+            read = FabLicenseTexts(fetch_public_json).read_url(url)
         except (StoreOfflineError, FetchError) as error:
             LOG.warning("The text of the license %s could not be read from %s: %s", license_id, url, error)
             relay.post(self, self.__fail, license_id, url, str(error))
@@ -65,20 +65,20 @@ class LicenseTextReader(QObject):
             LOG.exception("The text of the license %s could not be read from %s.", license_id, url)
             relay.post(self, self.__fail, license_id, url, f"The text could not be read from {url}: {error}")
             return
-        if terms is None:
+        if read is None:
             LOG.info("No text is known for the license %s at %s.", license_id, url)
             relay.post(self, self.__fail, license_id, url, f"No text is known at {url}.")
             return
-        relay.post(self, self.__deliver, license_id, url, terms)
+        relay.post(self, self.__deliver, license_id, url, read)
 
-    def __deliver(self, license_id: str, url: str, terms: LicenseTerms) -> None:
+    def __deliver(self, license_id: str, url: str, read: StoreLicenseText) -> None:
         """Emit :attr:`text_read` with a text read (GUI thread).
 
         :param license_id: the license's id.
         :param url: where it was read from.
-        :param terms: the text.
+        :param read: the text and its hash.
         """
-        self.text_read.emit(license_id, url, terms)
+        self.text_read.emit(license_id, url, read)
 
     def __fail(self, license_id: str, url: str, reason: str) -> None:
         """Emit :attr:`read_failed` for a text that could not be read (GUI thread).

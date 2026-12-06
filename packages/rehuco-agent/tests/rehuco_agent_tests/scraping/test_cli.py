@@ -91,9 +91,9 @@ def test_scrape_url_to_json_prints_the_license_texts(mocker: MockerFixture, caps
     **Test steps:**
 
     * scrape a URL whose scraper returns a license's text
-    * verify the printed JSON carries the text under its license id
+    * verify the printed JSON carries the text and its hash under its license id
     """
-    text = ScrapedLicenseText("Standard License", "https://www.fab.com/eula", "The terms.")
+    text = ScrapedLicenseText("Standard License", "https://www.fab.com/eula", "The terms.", "eula-hash")
     result = ScrapeResult(fields={"title": "T"}, description=None, images=(), license_terms={"fab-standard": text})
     _mock_registry(mocker, FakeScraper(result=result))
     mocker.patch(
@@ -103,7 +103,12 @@ def test_scrape_url_to_json_prints_the_license_texts(mocker: MockerFixture, caps
 
     assert scrape_url_to_json(URL, scrapers_folder=None, output=None) == 0
     assert json.loads(capsys.readouterr().out)["license_terms"] == {
-        "fab-standard": {"title": "Standard License", "url": "https://www.fab.com/eula", "text": "The terms."}
+        "fab-standard": {
+            "title": "Standard License",
+            "url": "https://www.fab.com/eula",
+            "text": "The terms.",
+            "source_hash": "eula-hash",
+        }
     }
 
 

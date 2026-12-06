@@ -39,6 +39,7 @@ from rehuco_agent.commands import shared_command_registry
 from rehuco_agent.dialogs import conversion_backups_dialog
 from rehuco_agent.fields.widgets.markdown_view import render_markdown
 from rehuco_agent.rehuco import browsers_dock, root_catalog, roots_panel
+from rehuco_agent.rehuco.license_update_relay import shared_license_update_relay
 from rehuco_agent.run_log import shared_run_log
 from rehuco_agent.scraping.registry import shared_scraper_registry
 from rehuco_agent.scraping.scraper_executor import ScraperExecutor, shared_scraper_executor
@@ -891,8 +892,8 @@ def isolate_shared_node_settings(mocker: MockerFixture) -> Iterator[None]:
 
 @fixture(autouse=True)
 def isolate_shared_log_bridge() -> Iterator[None]:
-    """Isolate every test from the process-wide `LogBridge` (#200), the link relay (#700) and the window's log
-    holder the strips outside a document keep their banners' records in (#709).
+    """Isolate every test from the process-wide `LogBridge` (#200), the link relay (#700), the window's log
+    holder the strips outside a document keep their banners' records in (#709) and the License Update relay (#724).
 
     Two reasons, and the second is the sharp one. The bridge subscribes to
     :func:`~rehuco_agent.settings.logs_settings.shared_logs_settings` for its limit, so a bridge built in
@@ -905,17 +906,16 @@ def isolate_shared_log_bridge() -> Iterator[None]:
     reference alone would leave the handler attached and `logging`'s own module-level handler list
     holding it.
     """
-    drop_shared(shared_log_bridge)
-    drop_shared(shared_log_link_relay)
-    drop_shared(shared_window_log)
+    shared = (shared_log_bridge, shared_log_link_relay, shared_window_log, shared_license_update_relay)
+    for each in shared:
+        drop_shared(each)
     yield
     root = logging.getLogger()
     for handler in [handler for handler in root.handlers if isinstance(handler, LogBridge)]:
         root.removeHandler(handler)
         handler.close()
-    drop_shared(shared_log_bridge)
-    drop_shared(shared_log_link_relay)
-    drop_shared(shared_window_log)
+    for each in shared:
+        drop_shared(each)
 
 
 @fixture(autouse=True)

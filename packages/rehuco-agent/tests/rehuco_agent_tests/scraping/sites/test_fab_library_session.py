@@ -24,7 +24,7 @@ from rehuco_agent.scraping.results import InvalidScrapeResultError, Page
 from rehuco_agent.scraping.sites import fab_library_session, fab_license_texts
 from rehuco_agent.scraping.sites.fab_library_session import FabLibrarySession
 from rehuco_agent.scraping.sites.fab_license_texts import CC_TEXTS, EULA_JSON_URL
-from rehuco_core import LibraryCursor
+from rehuco_core import AssetLicense, LibraryCursor
 
 SITE: Final = "https://www.fab.com"
 SEARCH: Final = f"{SITE}/i/library/search"
@@ -663,16 +663,17 @@ def test_the_standard_license_is_read_from_fabs_text(monkeypatch: MonkeyPatch) -
 
     * read the license of a Standard path
     * verify the request was Fab's EULA JSON, and the terms are titled and addressed as the Standard License, hold the
-      text as Markdown and the day it was read
+      text as Markdown and the day it was read, with the hash of Fab's text
     """
     session, fetcher = session_with(monkeypatch, standard_eula)
 
-    terms = session.read_license("license/standard/reference-plus-source")
+    read = session.read_license("license/standard/reference-plus-source")
 
     fetcher.fetch.assert_called_once_with(EULA_JSON_URL)
-    assert terms is not None
-    assert (terms.title, terms.url) == ("Standard License", f"{SITE}/eula")
-    assert terms.text == "# Fab End User License Agreement\n\nTerms."
+    assert read is not None
+    assert (read.terms.title, read.terms.url) == ("Standard License", f"{SITE}/eula")
+    assert read.terms.text == "# Fab End User License Agreement\n\nTerms."
+    assert read.source_hash == AssetLicense.source_hash("Fab End User License Agreement Terms.")
 
 
 @mark.parametrize("body", [param({"body": ""}, id="empty"), param({"text": "x"}, id="missing")])
@@ -696,18 +697,19 @@ def test_the_creative_commons_text_is_read_from_its_page(monkeypatch: MonkeyPatc
     **Test steps:**
 
     * read the license ``license/cc/cc-by`` with the plain fetch answering a text
-    * verify the terms are titled and addressed as that legal code, the text stripped
+    * verify the terms are titled and addressed as that legal code, the text stripped, with its hash
     """
     session, _ = session_with(monkeypatch, Mock())
     title, url = CC_TEXTS["license/cc/cc-by"]
     fetch = Mock(return_value=Page(url, url, "\nAttribution 4.0 International\n", 200))
     monkeypatch.setattr(fab_license_texts, "HttpPageFetcher", Mock(return_value=Mock(fetch=fetch)))
 
-    terms = session.read_license("license/cc/cc-by")
+    read = session.read_license("license/cc/cc-by")
 
     fetch.assert_called_once_with(url)
-    assert terms is not None
-    assert (terms.title, terms.url, terms.text) == (title, url, "Attribution 4.0 International")
+    assert read is not None
+    assert (read.terms.title, read.terms.url, read.terms.text) == (title, url, "Attribution 4.0 International")
+    assert read.source_hash == AssetLicense.source_hash("Attribution 4.0 International")
 
 
 @mark.parametrize(

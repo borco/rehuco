@@ -1,8 +1,9 @@
-"""Tests for the controller of *Refresh License* (#688, [[assets#licenses]]): that a refresh is a job on the queue, that
-the question is asked only when a record holds another text, and that only what is checked is replaced.
+"""Tests for the controller of *Refresh License* (#688, #724, [[assets#licenses]]): that a refresh is a job on the
+queue, and that one ending with records holding a text the store changed leaves one banner notice, whose *Update…*
+asks for the License Update and whose ``[x]`` sends it away.
 
 A real task queue and the Tasks dock's real model over it, real records under ``tmp_path``, and a stand-in for the
-store; the jobs themselves are tested with the scraping tests.
+store; the job itself is tested with the scraping tests.
 """
 
 from collections.abc import Generator
@@ -10,210 +11,198 @@ from pathlib import Path
 from typing import Final
 from unittest.mock import Mock
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QWidget
+from borco_pyside.widgets import MessageBannerSeverity
 from pytest import fixture, mark
 from pytestqt.qtbot import QtBot
-from rehuco_agent.dialogs.license_refresh_dialog import LicenseRefreshDialog
-from rehuco_agent.rehuco.license_refresh import LicenseRefresh
-from rehuco_agent.scraping.license_refresh_job import RefreshLicenseJob, ReplaceLicenseJob
+from rehuco_agent.rehuco.license_refresh import UPDATE_ACTION_TEXT, LicenseRefresh
+from rehuco_agent.scraping.license_refresh_job import RefreshLicenseJob
 from rehuco_agent.tasks import TaskQueueModel
 from rehuco_core import DEFAULT_RENAME_COORDINATOR, FINISHED_JOB_STATES, JobState, TaskQueue
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
-from rehuco_agent_tests.scraping.test_license_refresh_job import OLD, STORE, URL, asset, saved_text
+from rehuco_agent_tests.scraping.test_license_refresh_job import OLD, OLD_HASH, STORE_READ, URL, asset, saved_text
 
 pytestmark = mark.usefixtures("real_path_stat")
 
 TIMEOUT: Final = 10_000
 
 
-class Rig:
-    """A queue, its model, a window and the controller over them, as the main window builds them.
+class Rig:  # pylint: disable=too-few-public-methods  # a rig: its parts are what a test reads
+    """A queue, its model and the controller over them, as the main window builds them.
 
     :param delete_at_teardown: what deletes the Qt objects this makes.
-    :param qtbot: pytest-qt fixture.
     :param read_text: what stands for the store.
     """
 
-    def __init__(self, delete_at_teardown: DeleteAtTeardown, qtbot: QtBot, read_text: Mock) -> None:
+    def __init__(self, delete_at_teardown: DeleteAtTeardown, read_text: Mock) -> None:
         self.queue: Final = TaskQueue()
         self.rows: Final = delete_at_teardown(TaskQueueModel(self.queue))
         self.rows.attach_to()
-        self.window: Final = QWidget()
-        qtbot.addWidget(self.window)
         self.read_text: Final = read_text
-        self.refresh: Final = LicenseRefresh(self.queue, self.rows, read_text, self.window, DEFAULT_RENAME_COORDINATOR)
+        self.refresh: Final = delete_at_teardown(
+            LicenseRefresh(self.queue, self.rows, read_text, DEFAULT_RENAME_COORDINATOR)
+        )
 
-    def dialog(self, qtbot: QtBot) -> LicenseRefreshDialog:
-        """Wait for the question and give it.
-
-        :param qtbot: pytest-qt fixture.
-        :returns: the dialog.
-        """
-        qtbot.waitUntil(lambda: self.window.findChild(LicenseRefreshDialog) is not None, timeout=TIMEOUT)
-        dialog = self.window.findChild(LicenseRefreshDialog)
-        assert isinstance(dialog, LicenseRefreshDialog)
-        return dialog
-
-    def settle(self, qtbot: QtBot, kind: type[object]) -> None:
-        """Wait for every job of a kind to have ended.
+    def settle(self, qtbot: QtBot) -> None:
+        """Wait for every refresh to have ended, and the controller to have heard it.
 
         :param qtbot: pytest-qt fixture.
-        :param kind: the job class.
         """
         qtbot.waitUntil(
             lambda: (
-                any(isinstance(self.queue.job(status.serial), kind) for status in self.queue.jobs())
+                any(isinstance(self.queue.job(status.serial), RefreshLicenseJob) for status in self.queue.jobs())
                 and all(status.state in FINISHED_JOB_STATES for status in self.queue.jobs())
             ),
             timeout=TIMEOUT,
         )
+        qtbot.wait(100)
 
 
 @fixture(name="rig")
-def fixture_rig(qtbot: QtBot, delete_at_teardown: DeleteAtTeardown) -> Generator[Rig]:
-    """The rig over a store that answers :data:`STORE` for :data:`URL`.
+def fixture_rig(delete_at_teardown: DeleteAtTeardown) -> Generator[Rig]:
+    """The rig over a store that answers :data:`STORE_READ` for :data:`URL`.
 
-    :param qtbot: pytest-qt fixture.
     :param delete_at_teardown: what deletes the Qt objects the rig makes.
     :yields: the rig.
     """
-    rig = Rig(delete_at_teardown, qtbot, Mock(return_value=STORE))
+    rig = Rig(delete_at_teardown, Mock(return_value=STORE_READ))
     yield rig
     rig.queue.shutdown()
 
 
-def test_a_refresh_is_a_job_on_the_queue_that_writes_the_missing_texts_and_asks_nothing_when_nothing_differs(
+def test_a_refresh_is_a_job_on_the_queue_and_one_that_changed_nothing_says_nothing(
     qtbot: QtBot, rig: Rig, tmp_path: Path
 ) -> None:
     """**Test steps:**
 
-    * refresh a record with no saved text
-    * verify the job ran on the queue, the store was asked for its address, the text was written, and no question was
-      asked
+    * refresh a record with no text
+    * verify the job ran on the queue, the store was asked for its address, the text was written, and the banner has
+      nothing to say
     """
     record = asset(tmp_path, "a")
 
     rig.refresh.refresh((record,))
-    rig.settle(qtbot, RefreshLicenseJob)
-    qtbot.wait(100)
+    rig.settle(qtbot)
 
     rig.read_text.assert_called_once_with(URL)
-    assert saved_text(record) == STORE
-    assert rig.window.findChild(LicenseRefreshDialog) is None
+    assert saved_text(record) == STORE_READ.terms
+    assert rig.refresh.notices == []
 
 
-def test_a_record_holding_another_text_is_asked_about_and_replaced_only_when_checked(
+def test_a_refresh_that_found_changed_texts_leaves_one_notice_counting_its_records(
     qtbot: QtBot, rig: Rig, tmp_path: Path
 ) -> None:
-    """A text is replaced only on a yes: the question comes with nothing checked, and what is checked is replaced by a
-    second job.
-
-    **Test steps:**
-
-    * refresh a record holding an older text and one with none
-    * verify a dialog asks about the one license and the older text is still there
-    * check it and press the replace button
-    * verify a second job ran and the record holds the store's text
-    """
-    older, empty = asset(tmp_path, "a", terms=OLD), asset(tmp_path, "b")
-
-    rig.refresh.refresh((older, empty))
-    dialog = rig.dialog(qtbot)
-
-    assert dialog.chosen == ()
-    assert saved_text(older) == OLD
-    assert saved_text(empty) == STORE
-    dialog._LicenseRefreshDialog__ui.licenses_list.item(0).setCheckState(Qt.CheckState.Checked)  # type: ignore[attr-defined]  # pylint: disable=protected-access
-    dialog.replace_button.click()
-    rig.settle(qtbot, ReplaceLicenseJob)
-    qtbot.waitUntil(lambda: saved_text(older) == STORE, timeout=TIMEOUT)
-
-    assert any(isinstance(rig.queue.job(status.serial), ReplaceLicenseJob) for status in rig.queue.jobs())
-
-
-def test_keeping_every_text_replaces_nothing_and_enqueues_nothing(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
     """**Test steps:**
 
-    * refresh a record holding an older text and answer the question with *Keep All*
-    * verify the text is as it was and the queue holds the refresh alone
+    * refresh two records holding a text the store changed, and one with none
+    * verify the notices changed, and one warning counts the two records and offers *Update…*
     """
-    older = asset(tmp_path, "a", terms=OLD)
+    changed = [asset(tmp_path, name, terms=OLD, original_hash=OLD_HASH) for name in ("a", "b")]
 
-    rig.refresh.refresh((older,))
-    dialog = rig.dialog(qtbot)
-    dialog.reject()
-    qtbot.wait(100)
+    with qtbot.waitSignal(rig.refresh.notices_changed, timeout=TIMEOUT):
+        rig.refresh.refresh((*changed, asset(tmp_path, "c")))
 
-    assert saved_text(older) == OLD
-    assert [type(rig.queue.job(status.serial)) for status in rig.queue.jobs()] == [RefreshLicenseJob]
+    [notice] = rig.refresh.notices
+    assert notice.severity is MessageBannerSeverity.WARNING
+    assert notice.text == "Refresh License: 2 records hold licenses whose text changed at the store."
+    assert notice.action is not None and notice.action.text() == UPDATE_ACTION_TEXT
 
 
-def test_closing_the_question_with_nothing_checked_replaces_nothing(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
+def test_one_record_is_said_in_the_singular(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
     """**Test steps:**
 
-    * refresh a record holding an older text and accept the dialog with nothing checked
-    * verify nothing was enqueued
+    * refresh one record holding a text the store changed
+    * verify the notice speaks of one record
     """
-    older = asset(tmp_path, "a", terms=OLD)
+    with qtbot.waitSignal(rig.refresh.notices_changed, timeout=TIMEOUT):
+        rig.refresh.refresh((asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH),))
 
-    rig.refresh.refresh((older,))
-    dialog = rig.dialog(qtbot)
-    dialog.accept()
-    qtbot.wait(100)
-
-    assert [type(rig.queue.job(status.serial)) for status in rig.queue.jobs()] == [RefreshLicenseJob]
+    assert [notice.text for notice in rig.refresh.notices] == [
+        "Refresh License: 1 record holds licenses whose text changed at the store."
+    ]
 
 
-def test_a_refresh_that_failed_asks_nothing(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
+def test_the_notices_update_asks_for_the_license_update_and_its_dismissal_sends_it_away(
+    qtbot: QtBot, rig: Rig, tmp_path: Path
+) -> None:
+    """**Test steps:**
+
+    * refresh a record holding a text the store changed
+    * trigger the notice's *Update…* and verify the License Update was asked for
+    * dismiss the notice and verify the notices changed to none
+    """
+    with qtbot.waitSignal(rig.refresh.notices_changed, timeout=TIMEOUT):
+        rig.refresh.refresh((asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH),))
+    [notice] = rig.refresh.notices
+    assert notice.action is not None and notice.dismiss is not None
+
+    with qtbot.waitSignal(rig.refresh.update_requested, timeout=TIMEOUT):
+        notice.action.trigger()
+    with qtbot.waitSignal(rig.refresh.notices_changed, timeout=TIMEOUT):
+        notice.dismiss()
+
+    assert rig.refresh.notices == []
+
+
+def test_the_next_refresh_says_anew(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
+    """**Test steps:**
+
+    * refresh a record holding a text the store changed, then one whose text is current
+    * verify the second refresh's ending took the notice away
+    """
+    with qtbot.waitSignal(rig.refresh.notices_changed, timeout=TIMEOUT):
+        rig.refresh.refresh((asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH),))
+
+    with qtbot.waitSignal(rig.refresh.notices_changed, timeout=TIMEOUT):
+        rig.refresh.refresh((asset(tmp_path, "b"),))
+
+    assert rig.refresh.notices == []
+
+
+def test_a_refresh_that_failed_says_nothing(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
     """**Test steps:**
 
     * refresh with a store that fails unexpectedly
-    * verify the job failed and no question was asked
+    * verify the job failed and the banner has nothing to say
     """
     rig.read_text.side_effect = RuntimeError("boom")
-    record = asset(tmp_path, "a")
 
-    rig.refresh.refresh((record,))
+    rig.refresh.refresh((asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH),))
     qtbot.waitUntil(lambda: any(status.state is JobState.FAILED for status in rig.queue.jobs()), timeout=TIMEOUT)
     qtbot.wait(100)
 
-    assert rig.window.findChild(LicenseRefreshDialog) is None
+    assert rig.refresh.notices == []
 
 
-def test_a_refresh_retried_from_the_tasks_dock_is_asked_about_when_it_ends(
-    qtbot: QtBot, rig: Rig, tmp_path: Path
-) -> None:
-    """A row that failed and is retried runs again under its serial, and its differences are asked about then.
+def test_a_refresh_retried_from_the_tasks_dock_is_heard_when_it_ends(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
+    """A row that failed and is retried runs again under its serial, and its findings are said then.
 
     **Test steps:**
 
-    * refresh a record holding an older text with a store that fails, and wait for the failure
+    * refresh a record holding a text the store changed with a store that fails, and wait for the failure
     * let the store answer and retry the row
-    * verify the question is asked
+    * verify the notice is shown
     """
-    older = asset(tmp_path, "a", terms=OLD)
     rig.read_text.side_effect = RuntimeError("boom")
-    rig.refresh.refresh((older,))
+    rig.refresh.refresh((asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH),))
     qtbot.waitUntil(lambda: any(status.state is JobState.FAILED for status in rig.queue.jobs()), timeout=TIMEOUT)
     qtbot.wait(100)
 
     rig.read_text.side_effect = None
-    rig.queue.retry(rig.queue.jobs()[0].serial)
+    with qtbot.waitSignal(rig.refresh.notices_changed, timeout=TIMEOUT):
+        rig.queue.retry(rig.queue.jobs()[0].serial)
 
-    assert rig.dialog(qtbot).chosen == ()
+    assert len(rig.refresh.notices) == 1
 
 
 def test_a_refresh_removed_from_the_queue_is_forgotten(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
     """**Test steps:**
 
-    * refresh a record holding an older text, answer the question, and remove the row from the queue
+    * refresh a record, let it end, and remove the row from the queue
     * verify the controller follows no refresh any more
     """
-    older = asset(tmp_path, "a", terms=OLD)
-    rig.refresh.refresh((older,))
-    rig.dialog(qtbot).reject()
+    rig.refresh.refresh((asset(tmp_path, "a"),))
+    rig.settle(qtbot)
 
     rig.queue.remove(rig.queue.jobs()[0].serial)
     qtbot.waitUntil(lambda: not rig.refresh._LicenseRefresh__refreshes, timeout=TIMEOUT)  # type: ignore[attr-defined]  # pylint: disable=protected-access

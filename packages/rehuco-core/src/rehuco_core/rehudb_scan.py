@@ -45,6 +45,7 @@ from .rehu_document import SITE_ID_KEY, RehuDocument, author_name
 from .rehu_locks import coerced_str, coerced_str_list
 from .rehu_parse_limits import oversized_file_reason
 from .rehudb import (
+    CatalogLicenseCheck,
     CatalogRecord,
     CatalogRoot,
     RecordKind,
@@ -310,8 +311,9 @@ class CatalogRecordReader:  # pylint: disable=too-few-public-methods
     @staticmethod
     def __type_fields(document: RehuDocument) -> dict[str, Any]:
         """The type-specific fields the cache stores (:data:`~rehuco_core.rehudb.TYPE_FIELD_COLUMNS`, and an asset's
-        ``formats`` and ``licenses``) that the record's type declares -- so a stray key in another type's block, or a
-        type no plugin here claims, stays empty rather than showing in a column that is not its type's."""
+        ``formats`` and ``licenses``, with the licenses' checks) that the record's type declares -- so a stray key in
+        another type's block, or a type no plugin here claims, stays empty rather than showing in a column that is not
+        its type's."""
         values = {
             "advertised_duration": document.advertised_duration,
             "original_duration": document.original_duration,
@@ -333,7 +335,15 @@ class CatalogRecordReader:  # pylint: disable=too-few-public-methods
             "texture_size": document.texture_size,
             "acquired": document.acquired,
         }
-        return {name: values[name] for name in catalog_type_fields(document.type, document.plugins)}
+        fields = {name: values[name] for name in catalog_type_fields(document.type, document.plugins)}
+        if "licenses" in fields:
+            # mirrored apart from the browser's columns: what finds the records whose store text changed (#724)
+            fields["license_checks"] = tuple(
+                CatalogLicenseCheck(entry.license, entry.url, entry.original_hash, entry.changed_upstream)
+                for entry in document.licenses
+                if entry.original_hash is not None
+            )
+        return fields
 
     @staticmethod
     def __publishers(document: RehuDocument) -> tuple[str, ...]:

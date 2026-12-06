@@ -10,7 +10,7 @@
     <height>400</height>
    </rect>
   </property>
-  <layout class="QVBoxLayout" name="main_layout" stretch="0,0,1">
+  <layout class="QVBoxLayout" name="main_layout" stretch="0,0,0,1">
    <property name="spacing">
     <number>2</number>
    </property>
@@ -43,6 +43,58 @@
      <property name="wordWrap">
       <bool>true</bool>
      </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QWidget" name="changed_row" native="true">
+     <layout class="QHBoxLayout" name="changed_layout">
+      <property name="leftMargin">
+       <number>0</number>
+      </property>
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+      <property name="rightMargin">
+       <number>0</number>
+      </property>
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
+      <item>
+       <widget class="QLabel" name="changed_label">
+        <property name="text">
+         <string>License changed</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="compare_button">
+        <property name="toolTip">
+         <string>Show the store's current text beside the saved one.</string>
+        </property>
+        <property name="text">
+         <string>Compare</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="update_button">
+        <property name="toolTip">
+         <string>Choose which records' old texts of this license take the store's current one.</string>
+        </property>
+        <property name="text">
+         <string>Update</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <spacer name="changed_spacer">
+        <property name="orientation">
+         <enum>Qt::Orientation::Horizontal</enum>
+        </property>
+       </spacer>
+      </item>
+     </layout>
     </widget>
    </item>
    <item>

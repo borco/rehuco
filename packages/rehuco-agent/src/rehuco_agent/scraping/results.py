@@ -77,15 +77,18 @@ class ScrapedLicenseText:
     :param title: what the text is titled (``Standard License``).
     :param url: where it was read from, or `None` for terms with no address.
     :param text: the terms, as Markdown.
+    :param source_hash: the hash of the store's own text (:meth:`~rehuco_core.AssetLicense.source_hash`, #724): what
+        a record keeps as its original's, or checks it against.
     """
 
     title: str
     url: str | None
     text: str
+    source_hash: str
 
     def to_json(self) -> dict[str, object]:
         """This text's JSON-shaped mapping ([[acquisition-tooling#scraper-protocols]])."""
-        return {"title": self.title, "url": self.url, "text": self.text}
+        return {"title": self.title, "url": self.url, "text": self.text, "source_hash": self.source_hash}
 
     @staticmethod
     def from_mapping(mapping: Mapping[str, object]) -> ScrapedLicenseText:
@@ -100,6 +103,7 @@ class ScrapedLicenseText:
             title=cast(str, mapping["title"]),
             url=url if isinstance(url, str) else None,
             text=cast(str, mapping["text"]),
+            source_hash=cast(str, mapping["source_hash"]),
         )
 
 
@@ -220,7 +224,7 @@ class ScrapeResult:
         ``rehuco-agent --scrape`` prints.
 
         :returns: ``{"fields": {...}, "description": str|None, "images": [{"slot", "url", "referrer"}]}``, and
-            ``"license_terms": {id: {"title", "url", "text"}}`` when the result carries any.
+            ``"license_terms": {id: {"title", "url", "text", "source_hash"}}`` when the result carries any.
         """
         result: dict[str, object] = {
             "fields": dict(self.fields),

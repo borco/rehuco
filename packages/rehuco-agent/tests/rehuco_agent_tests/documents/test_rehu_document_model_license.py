@@ -1,6 +1,7 @@
-"""Tests for a document model holding a record's license texts (#688, #705, [[assets#licenses]]): shown as read,
-each license's edited as an edit of the record -- dirty, saved to the ``.rehuterms`` with the record, reverted with
-it -- never removed once saved but with its license, and carried or dropped when the license is replaced.
+"""Tests for a document model holding a record's license texts (#688, #705, #724, [[assets#licenses]]): shown as
+read, each license's edited as an edit of the record -- dirty, saved to the ``.rehuterms`` with the record, reverted
+with it -- never removed once saved but with its license, carried or dropped with its original's hash when the license
+is replaced, and checked against the store's text.
 
 Real records under ``tmp_path``, opened the way a holder does (:func:`~.test_rehu_document_model_conflict.opened`).
 """
@@ -380,21 +381,36 @@ def held_by(path: Path, *ids: str) -> Path:
     return path
 
 
+def hashed(path: Path, entry: AssetLicense) -> Path:
+    """Make a record hold one license entry, its hash and flag included.
+
+    :param path: the record.
+    :param entry: the entry.
+    :returns: the record's path.
+    """
+    document = RehuDocument.load(path)
+    document.set_active_field("licenses", [entry.to_data()])
+    document.save()
+    return path
+
+
 def test_a_license_replaced_keeping_its_text_carries_it_to_the_new_id(tmp_path: Path) -> None:
-    """A custom license renamed keeps the text its user wrote (#705).
+    """A custom license renamed keeps the text its user wrote (#705), and the hash and flag of its original with it
+    (#724).
 
     **Test steps:**
 
-    * open a record holding a license with a text, and replace it with another id, keeping the text
-    * verify the model holds the new license in its place and the text under its id, and is dirty
+    * open a record holding a flagged license with a text, and replace it with another id, keeping the text
+    * verify the model holds the new license in its place with the old one's hash and flag, the text under its id,
+      and is dirty
     * save and verify the sidecar holds the text under the new id alone
     """
-    path = held_by(record(tmp_path), ID)
+    path = hashed(record(tmp_path), AssetLicense(ID, None, "old-hash", True))
     model = opened(path)
 
     model.replace_license(ID, AssetLicense("mine", "https://example.com/mine"), keep_text=True)
 
-    assert model.licenses == [AssetLicense("mine", "https://example.com/mine")]
+    assert model.licenses == [AssetLicense("mine", "https://example.com/mine", "old-hash", True)]
     assert held(model, "mine") == TERMS
     assert model.dirty
     model.save()
@@ -407,13 +423,13 @@ def test_a_license_replaced_by_a_preset_drops_its_text(tmp_path: Path) -> None:
     **Test steps:**
 
     * open a record holding two licenses, a text saved for the first, and replace the first, dropping its text
-    * verify the new license is first and the record holds no text
+    * verify the new license is first with no hash, and the record holds no text
     * save and verify the sidecar holds none
     """
     path = held_by(record(tmp_path), ID, "fab-ue-only")
     model = opened(path)
 
-    model.replace_license(ID, AssetLicense("cc-by-4.0"), keep_text=False)
+    model.replace_license(ID, AssetLicense("cc-by-4.0", None, "stale-hash", True), keep_text=False)
 
     assert model.licenses == [AssetLicense("cc-by-4.0"), AssetLicense("fab-ue-only")]
     assert model.license_terms == LicenseTermsSet()
@@ -458,15 +474,33 @@ def test_a_text_read_for_a_license_is_held_as_read(tmp_path: Path) -> None:
 
     **Test steps:**
 
-    * open a record holding a license with no text, and hold a text read for it
-    * verify the model holds the text as read, and is dirty
+    * open a record holding a flagged license with no text, and hold a text read for it
+    * verify the model holds the text as read, its entry the store's hash as its original's, unflagged, and is dirty
     """
-    model = opened(held_by(record(tmp_path, None), ID))
+    model = opened(hashed(record(tmp_path, None), AssetLicense(ID, None, "old-hash", True)))
 
-    model.hold_license_text(ID, TERMS)
+    model.hold_license_text(ID, TERMS, "store-hash")
 
     assert held(model) == TERMS
+    assert model.licenses == [AssetLicense(ID, None, "store-hash", False)]
     assert model.dirty
+
+
+def test_a_text_read_and_emptied_again_before_a_save_takes_its_hash_with_it(tmp_path: Path) -> None:
+    """The hash is of the store's text the license held: with the text gone, it names nothing (#724).
+
+    **Test steps:**
+
+    * open a record holding a license with no text, hold a text read for it, then empty that text in the editor
+    * verify the license holds no text and no hash
+    """
+    model = opened(held_by(record(tmp_path, None), ID))
+    model.hold_license_text(ID, TERMS, "store-hash")
+
+    model.edit_license(ID, "")
+
+    assert held(model) is None
+    assert model.licenses == [AssetLicense(ID)]
 
 
 def test_a_text_read_for_a_license_no_longer_held_is_not_kept(tmp_path: Path) -> None:
@@ -477,7 +511,7 @@ def test_a_text_read_for_a_license_no_longer_held_is_not_kept(tmp_path: Path) ->
     """
     model = opened(record(tmp_path, None))
 
-    model.hold_license_text(ID, TERMS)
+    model.hold_license_text(ID, TERMS, "store-hash")
 
     assert model.license_terms is None
     assert not model.dirty
@@ -494,9 +528,55 @@ def test_a_text_read_for_a_document_locked_meanwhile_is_not_kept(tmp_path: Path)
     model = opened(held_by(record(tmp_path, None), ID))
     model.lock_reasons = [LockReason(LockReasonKind.INVALID_FIELD, "a field is wrong")]
 
-    model.hold_license_text(ID, TERMS)
+    model.hold_license_text(ID, TERMS, "store-hash")
 
     assert model.license_terms is None
+    assert not model.dirty
+
+
+@mark.parametrize(
+    ("before", "after"),
+    [
+        (AssetLicense(ID, None, "old-hash"), AssetLicense(ID, None, "old-hash", True)),
+        (AssetLicense(ID, None, "store-hash", True), AssetLicense(ID, None, "store-hash")),
+        (AssetLicense(ID), AssetLicense(ID, None, "store-hash")),
+    ],
+    ids=["changed-at-the-store", "changed-back", "no-hash-yet"],
+)
+def test_a_license_checked_against_the_store_s_text_is_flagged_as_it_differs(
+    tmp_path: Path, before: AssetLicense, after: AssetLicense
+) -> None:
+    """**Test steps:**
+
+    * open a record holding a license with a text, and check it against the store's text today
+    * verify its entry is as checked, its text kept, and the model dirty
+    """
+    model = opened(hashed(record(tmp_path), before))
+
+    model.check_license(ID, "store-hash")
+
+    assert model.licenses == [after]
+    assert held(model) == TERMS
+    assert model.dirty
+
+
+@mark.parametrize("locked", [False, True], ids=["unchanged", "locked"])
+def test_a_check_that_changes_nothing_or_meets_a_lock_is_no_edit(tmp_path: Path, locked: bool) -> None:
+    """**Test steps:**
+
+    * open a record holding a license whose hash is the store's, or a flagged one in a locked document
+    * check it, and a license the record does not hold
+    * verify the entry is as it was and the model clean
+    """
+    entry = AssetLicense(ID, None, "store-hash" if not locked else "old-hash")
+    model = opened(hashed(record(tmp_path), entry))
+    if locked:
+        model.lock_reasons = [LockReason(LockReasonKind.INVALID_FIELD, "a field is wrong")]
+
+    model.check_license(ID, "store-hash")
+    model.check_license("other", "store-hash")
+
+    assert model.licenses == [entry]
     assert not model.dirty
 
 

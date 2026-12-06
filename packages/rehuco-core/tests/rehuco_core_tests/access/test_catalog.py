@@ -26,6 +26,7 @@ from rehuco_core import (
     CatalogRoot,
     CatalogRow,
     CatalogUnreadable,
+    ChangedLicenseGroup,
     KeyRelocation,
     MappedRoot,
     RecordKind,
@@ -330,6 +331,25 @@ def test_a_record_is_found_by_its_stores_id_in_a_root_of_the_view(cache: MagicMo
     assert catalog.find_by_site_id("Fab", "missing", LIBRARY_ID) is None
 
 
+def test_the_changed_licenses_are_the_caches_groups_under_the_views_roots(cache: MagicMock) -> None:
+    """The groups of records whose store text changed are the cache's, asked under the view's roots and of the licenses
+    asked for (#724); a detached catalog asks nothing.
+
+    **Test steps:**
+
+    * make the cache answer one group, and ask a catalog of two roots for one license's
+    * verify the group, asked under both roots for that license
+    * ask a detached catalog, and verify it finds none
+    """
+    group = ChangedLicenseGroup("fab-standard", None, "h1", (ANCHOR / "library" / "a" / "info.rehu",))
+    cache.changed_license_groups.return_value = [group]
+    catalog = attached(LIBRARY, PACKS)
+
+    assert catalog.changed_license_groups({"fab-standard"}) == [group]
+    cache.changed_license_groups.assert_called_once_with({LIBRARY_ID, PACKS_ID}, {"fab-standard"})
+    assert not Catalog().changed_license_groups()
+
+
 def test_a_store_id_is_not_looked_up_where_the_view_lists_no_root(cache: MagicMock) -> None:
     """A detached catalog, and a root the view dropped, find nothing and open nothing.
 
@@ -342,6 +362,19 @@ def test_a_store_id_is_not_looked_up_where_the_view_lists_no_root(cache: MagicMo
     assert attached(LIBRARY).find_by_site_id("Fab", "abc", PACKS_ID) is None
 
     cache.find_by_site_id.assert_not_called()
+
+
+def test_a_changed_license_lookup_that_cannot_read_the_cache_raises(cache: MagicMock) -> None:
+    """**Test steps:**
+
+    * attach, then make the cache's lookup of the changed licenses raise a database error
+    * verify :class:`~rehuco_core.CatalogUnreadable` is raised
+    """
+    catalog = attached(LIBRARY)
+    cache.changed_license_groups.side_effect = sqlite3.OperationalError("locked")
+
+    with raises(CatalogUnreadable, match="Could not read the catalog .*locked"):
+        catalog.changed_license_groups()
 
 
 def test_a_store_id_lookup_that_cannot_read_the_cache_raises(cache: MagicMock) -> None:

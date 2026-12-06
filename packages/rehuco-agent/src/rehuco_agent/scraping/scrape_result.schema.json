@@ -80,12 +80,13 @@
       "propertyNames": { "minLength": 1 },
       "additionalProperties": {
         "type": "object",
-        "required": ["title", "text"],
+        "required": ["title", "text", "source_hash"],
         "additionalProperties": false,
         "properties": {
           "title": { "type": "string" },
           "url": { "type": ["string", "null"] },
-          "text": { "type": "string" }
+          "text": { "type": "string" },
+          "source_hash": { "type": "string", "minLength": 1 }
         }
       }
     },

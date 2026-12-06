@@ -68,10 +68,10 @@ for the buyer only if they can show they acquired under it and nothing since rep
 - **Two dates say which text is held and since when.** `acquired` is when the license was formed; `read` in the
   `.rehuterms` is the day each saved text was read ([[assets#licenses]]). A scan reads the terms on the day it
   runs, so for an item acquired years earlier the two differ, and nothing recovers the older text unless it was saved.
-- **A saved text is evidence, not a cache.** That is why a refresh never replaces it unasked: the text an item was
+- **A saved text is evidence, not a cache.** That is why a refresh never replaces it (#724): the text an item was
   acquired under may be the one that still applies, so it is not the tool's to overwrite.
-- **The step before downloading is a refresh.** *Refresh License* ([[assets#licenses]]) shows whether the terms changed
-  since the saved text, and the owner decides whether to replace it.
+- **The step before downloading is a refresh.** *Refresh License* ([[assets#licenses]]) flags the licenses whose terms
+  changed since the saved text was read, and the owner decides, in the License Update, whether to replace it.
 
 ## What Fab's AI tags mean
 
