@@ -10,6 +10,67 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
+### Added
+
+- **3D assets**: a new *Asset* record type, with its kind, formats, engine versions, size, triangles, texture size
+  and acquisition date in the editor, the browsers' columns and the filter line (`kind:`, `formats:`, `licenses:`)
+  (#674, #676, #678).
+- **Scan your Fab library**: *Tools* > *Scan Library…* files each item your Fab account owns as an asset record in a
+  root, skipping the ones already filed; a full rescan marks the items gone from the library offline (#682, #684,
+  #685).
+- **Licenses**: an asset lists the licenses your account owns, each with its text, saved beside the record in a
+  `.rehuterms` file; the License dock shows them, and adds, removes and reorders them in edit mode (#677, #688, #705).
+- **License texts are checked against the store's**: *Refresh License* on a browser's rows and every library scan
+  compare them, *Compare with Store* shows the differences line by line, and *License Update* replaces the old texts
+  you tick (#722, #724, #725).
+- **More pages to drop**: Fab, with the licenses the account owns and their texts, Gumroad, and The Gnomon Workshop
+  (#701, #702, #703, #723, #726, #727, #728).
+- **Crowded folders spread out**: `{buckets}` in a root's layout splits a level into folders named by the start of
+  its names once one holds too many, and *Tools* > *Balance Buckets…* splits and joins them to the limits on
+  *Settings* > *Files*. `{site}`, `{site_id}` and `{author_0}` join the placeholders (#680, #681, #707).
+- **Player**: a continuous-play button; each video's length in the `T` panel, each folder's total in the tree, and
+  the time watched and remaining under it (#693, #694, #696, #704).
+- **Open in Explorer** (Finder, file manager) and **Open in Web Browser** on the browsers' selected rows (#679, #720).
+- **Tasks that need a look** are counted in the status bar and filtered in the Tasks dock: a task that finished with
+  something left over reads *Done, needs a look* and can be retried, and a move's row opens its record, source and
+  destination (#633, #712).
+- **A move waits** when a share goes away mid-transfer, canceling or clearing it asks whether to keep its partial copy,
+  and its log names each step (#634, #713).
+- **Banners** show at most *Settings* > *Logs* > *Banner lines*, are written to the log and pinned there, a double-click
+  shows that record, and a result banner can be dismissed (#709).
+- **Links in the log**: a library scan's lines open their record and its page (#700).
+- **The Roots view's edit mode** changes a root's location and saves its root file elsewhere; *Map…* is on the
+  Location row (#717).
+- **Catalog caches**: *Settings* > *Roots* > *Catalog Caches* lists them, and *Tools* > *Manage Caches…* removes the
+  ones you tick (#731).
+- **A copied `.rehuco` is offered an id of its own** when opened, instead of sharing its original's cache (#730).
+
+### Changed
+
+- **Breaking: the app's files move to a `rehuco` folder without `borco` above it** (`%LOCALAPPDATA%\rehuco` on
+  Windows, `~/Library/Application Support/rehuco` on macOS, `rehuco` in the XDG folders on Linux), and are not moved
+  for you: with the app closed, move the old `borco/rehuco` folder up one level (#670).
+- **The catalog cache is upgraded in place**, and the next scan reads every record again (#675, #676, #724, #725).
+- **A restart keeps the document tabs' order** and the one in front; a document on a share waits, locked, until the
+  share answers (#698).
+- **The end of a video never closes the player** (#693).
+- **Clear is for finished tasks only**: *Clear All Jobs* is now *Clear All Finished Jobs* (#634).
+- **Videos settings** are three pages: Duration Probe, Extensions and Player (#692).
+- **Copy paths as JSON** gives objects, `path` and, for an asset with license texts, `license` (#688).
+
+### Fixed
+
+- **The player's speed** is kept for every video, docked or maximized, and across restarts (#697).
+- **A verified move removes a read-only original**, and the folders it leaves holding only files like `.DS_Store`
+  (#711, #714).
+- **A move that leaves many files behind** says how many, not each one (#708).
+- **The window no longer freezes** when a share dies as a move finishes (#635).
+- **Crashes** closing a document whose image viewer was open behind another tab, and when a dialog or catalog closed
+  while a background check answered; an error when the Tasks dock switched logs during a scan (#631, #718, #733).
+- **The Roots view** no longer shows a folder's row twice (#729).
+
 ## [0.4.0] - 2026-11-12
 
 ### Added
@@ -138,13 +199,15 @@ released becomes the body of the GitHub Release, so each entry is written to be 
   the right edge of its column -- matching, not matching, no checksum, and an old, faded one when the check has
   expired or was made at another location -- and a file that did not match has its name in red. The details pane
   shows the same icon beside the file's name, and a **Checksum** row with the verdict and a **Last check** row with
-  the date, how long ago -- or *expired*, or *at another location*. A file is read from its own record: `foo.checksum` for a
-  `foo.rehu`, otherwise the folder's `info.checksum`, whose subfolders are covered too. A picture of an image file
-  is now shown below the pane's buttons. A checksum file's default action is now **Verify old checksums**, which
-  leaves a valid check alone and records the files that have none; **Verify checksums** checks every file. A
-  screenshot no longer offers to create a rehu of its own. `Root Catalog` > **Automatically preview the current
-  rehu**, also a Root Catalog settings page, switches off the Roots view driving the Documents preview. A checksum file's verify entries no longer go dead after a verify or a Refresh relists its folder (the pane rebuilt its buttons while the listing was still being diffed in and found no rehu beside the file). **Verify checksums** from the Roots view reports what it found on its row in
-  the Tasks panel, in the document banner's words, and the rows update when it ends.
+  the date, how long ago -- or *expired*, or *at another location*. A file is read from its own record: `foo.checksum`
+  for a `foo.rehu`, otherwise the folder's `info.checksum`, whose subfolders are covered too. A picture of an image file
+  is now shown below the pane's buttons. A checksum file's default action is now **Verify old checksums**, which leaves
+  a valid check alone and records the files that have none; **Verify checksums** checks every file. A screenshot no
+  longer offers to create a rehu of its own. `Root Catalog` > **Automatically preview the current rehu**, also a Root
+  Catalog settings page, switches off the Roots view driving the Documents preview. A checksum file's verify entries no
+  longer go dead after a verify or a Refresh relists its folder (the pane rebuilt its buttons while the listing was
+  still being diffed in and found no rehu beside the file). **Verify checksums** from the Roots view reports what it
+  found on its row in the Tasks panel, in the document banner's words, and the rows update when it ends.
 - The Roots view's details pane shows **what a record says about its resource**: for a `.rehu` or `.tc` row, or a
   folder that has one, its **URL** (a link, elided to fit, opened in the system's browser) and its **description**,
   rendered as the Description dock renders it -- same engine, stylesheet, image-width cap and previews toggle, its
@@ -154,23 +217,23 @@ released becomes the body of the GitHub Release, so each entry is written to be 
   the pane is as current as the file and needs no scan.
 - The Root Catalog's **Roots view** is a column view: the first column lists the `.rehuco`'s roots and each further
   one a folder's contents, listed when you open it and never while it would block a rename. **Add Root** asks what
-  the folder lives on before the folder. The selected root's **name** and **storage** are edited in the pane beside the columns
-  — a local folder, a network share, a removable drive or a CD or DVD, each with its own icon. A root that cannot be
-  listed says so: a deleted local folder is struck through, and a share, drive or disc that is away keeps its icon
-  grayed out. Remove Root asks first and says how many cached entries go. A root's right-click menu has the folder filter and Open in file
-  explorer, then the moves, then Remove Root, and a root's row shows its folder under its name. A checksum file's menu
-  has **Verify checksums**. A folder's has **Show only rehu in this folder**, which filters the current browser.
-  `F5` lists the open columns again, a folder deleted outside the app disappears, and the selection falls back to
-  the nearest folder that is left. Roots are reordered by dragging the grip at the left of a root's row, as well as from its menu; the grip
-  only shows while the catalog can be saved and says *Drag to reorder* when hovered. A dragged root behaves as a
-  dragged location does: it leaves its place, and one shadow shows where it will land, the other roots closing up
-  around it. A rename the app makes shows in the columns without a reload. A pane beside
-  the columns shows the details of the selected row -- a root, a folder or a file, with a thumbnail for an image --
-  and a button for every entry of the row's right-click menu, which now also has **Open in file explorer** on a
-  root or folder. Double-clicking runs a row's default action, the bold first entry of its right-click menu:
-  a `.rehu` or `.tc` file or a folder with a rehu opens in Documents, any other file opens in its own application. A
-  folder's or file's menu says **Open associated rehu** or **Create info.rehu** (or **Create <name>.rehu**) by
-  whether it has one, and a double-click never creates.
+  the folder lives on before the folder. The selected root's **name** and **storage** are edited in the pane beside the
+  columns — a local folder, a network share, a removable drive or a CD or DVD, each with its own icon. A root that
+  cannot be listed says so: a deleted local folder is struck through, and a share, drive or disc that is away keeps its
+  icon grayed out. Remove Root asks first and says how many cached entries go. A root's right-click menu has the folder
+  filter and Open in file explorer, then the moves, then Remove Root, and a root's row shows its folder under its name.
+  A checksum file's menu has **Verify checksums**. A folder's has **Show only rehu in this folder**, which filters the
+  current browser. `F5` lists the open columns again, a folder deleted outside the app disappears, and the selection
+  falls back to the nearest folder that is left. Roots are reordered by dragging the grip at the left of a root's row,
+  as well as from its menu; the grip only shows while the catalog can be saved and says *Drag to reorder* when hovered.
+  A dragged root behaves as a dragged location does: it leaves its place, and one shadow shows where it will land, the
+  other roots closing up around it. A rename the app makes shows in the columns without a reload. A pane beside the
+  columns shows the details of the selected row -- a root, a folder or a file, with a thumbnail for an image -- and a
+  button for every entry of the row's right-click menu, which now also has **Open in file explorer** on a root or
+  folder. Double-clicking runs a row's default action, the bold first entry of its right-click menu: a `.rehu` or `.tc`
+  file or a folder with a rehu opens in Documents, any other file opens in its own application. A folder's or file's
+  menu says **Open associated rehu** or **Create info.rehu** (or **Create `<name>.rehu`**) by whether it has one, and a
+  double-click never creates.
 - A **Root Catalog** panel beside Documents, first on the action bar and closed until a `.rehuco` is opened, when
   it and the Browsers panel both show. Each has its own entry in `View`, and closing one leaves the other.
   `Root Catalog` > `New…`, `Open…` and `Open Recent` open one file at a time, as
@@ -211,9 +274,9 @@ released becomes the body of the GitHub Release, so each entry is written to be 
   typing, or at once on Enter. The status line under the table counts what is shown and adds up its sizes and, for
   reference packs, its image counts, saying how many rows each total leaves out as unmeasured and how many are
   legacy `.tc` files, and after them, for the rows selected, how many there are and their sums by the same rule; the
-  line shortens the selection first and holds the whole text as its tooltip; a `folder` token matches the root label ignoring ASCII case and the path beneath it as the
-  filesystem does. An unknown field is flagged with a warning icon on the line, and the rest of the line still
-  applies. Each browser remembers its line.
+  line shortens the selection first and holds the whole text as its tooltip; a `folder` token matches the root label
+  ignoring ASCII case and the path beneath it as the filesystem does. An unknown field is flagged with a warning icon on
+  the line, and the rest of the line still applies. Each browser remembers its line.
 - Author names in a document's viewer are links: clicking one brings the Root Catalog forward with
   `authors:"<name>"` set on its current browser, opening a browser if none is open. Right-clicking an **Authors**
   cell in a table browser offers the same for each of the row's authors, and offers to clear the filter by one the

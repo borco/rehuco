@@ -358,8 +358,8 @@ was enqueued in (below), so a failure while working on a document is readable in
 retryable — a verify that ran before its generate fails for a reason that stops being true, and the fix
 is to run it again — so dropping it would throw away exactly the row a reader came back for. `remove`
 is the only way out, and `retry` puts a finished job back to `queued`, clears its message and progress,
-and runs it **from the top**: clearing what the job kept is the whole difference between Retry and
-Resume.
+and calls the job's `reset`, which decides what the second run starts from: most jobs start from the top, while a
+move keeps the copy it wrote, and one done with leftovers removes only those (#634, #712).
 
 Re-entering a job blindly is safe because a job that changes anything guards its own re-entry — a
 conversion refuses to start over a leftover backup ([[acquisition-tooling#convert-mechanics]]) rather
@@ -369,7 +369,8 @@ than trust the caller not to ask twice.
 waiting job that is canceled or removed never runs again, so it has no run left to tidy up in. A job
 satisfying `AbandonableTaskJob` — a second protocol, like `ReportingTaskJob` — gets one call, `abandon()`,
 with the queue's lock held, and does its taking back elsewhere: a paused verified move removes the partial
-copy it left ([[mounts-and-storage#safe-move-rename]]). Every other job is untroubled, as before; the
+copy it left unless the dock was told to keep it, and one past its copy finishes removing the original
+([[mounts-and-storage#safe-move-rename]]). Every other job is untroubled, as before; the
 running job still hears through `cancel`.
 
 **What a job left part-way is asked about before it is given up** (#634). A job satisfying `PartialOutputJob` — a
@@ -713,8 +714,8 @@ a specific job now, move it to the top and resume it.
 and knows nothing about *how* any job resumes; that is the job class's own business (§3.2). A row that
 does not resume where it stopped says so on its tooltip and on the Pause action. Starting over is
 *wasteful, not wrong*, so there is no prompt: pausing destroys time, not data, and a modal on every pause
-of a cheap job would be worse than the thing it warns about. Cancel is the one action that prompts, and
-once per batch rather than once per row.
+of a cheap job would be worse than the thing it warns about. Cancel prompts, and so does a Clear over a
+row still holding a partial copy (#634), each once per batch rather than once per row.
 
 **Resume is offered for a paused job, and for a running job with a stop pending.** `resume_job` answers
 whether the stop was still retractable, so Cancel-then-Resume is a recoverable mis-click while the job

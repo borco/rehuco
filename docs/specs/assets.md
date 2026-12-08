@@ -23,10 +23,10 @@
 §19.1 says, kept in the catalog cache, one column each and `formats` in a link table of its own, shown and
 edited beside a record's other fields, and a column, a preset and a filter token of the browsers, with *Open
 in Web Browser* and *Refresh License* on their selection, and the license's text shown, edited and compared
-with the store's in a dock of its own, flagged when the store changes it and updated on the user's word. The rest is the design for this fourth resource type: something
-acquired from a store to be used in other work, such as a 3D model, a texture set, an animation pack, an
-audio pack, a Blender add-on or an Unreal plugin. It answers the *3D objects as a resource category* question
-[[appendices.open-questions#still-open]] left open.
+with the store's in a dock of its own, flagged when the store changes it and updated on the user's word. The rest is the
+design for this fourth resource type: something acquired from a store to be used in other work, such as a 3D model, a
+texture set, an animation pack, an audio pack, a Blender add-on or an Unreal plugin. It answers the *3D objects as a
+resource category* question [[appendices.open-questions#still-open]] left open.
 
 - **What it is for.** A store library of a few thousand items, most of them never downloaded, that has to answer three
   questions fast: *what do I own*, *can I use it in this project* (format, engine version, license) and *where is it*.
@@ -48,7 +48,7 @@ block does ([[plugins#plugin-blocks]]).
 
 | Key | Value type | Filled by | Meaning |
 | --- | --- | --- | --- |
-| `kind` | one of [[assets#kind]] | scan, or by hand | what the item is; `unknown` until something says |
+| `kind` | one of [[assets#kind]] | scan, or by hand | what the item is; absent when not known |
 | `licenses` | list of `{license, url, original_hash, changed_upstream}` | scan | each license the item is held under ([[assets#licenses]]): a short id (`fab-standard`, `cc-by-4.0`, `fab-ue-only`), unique in the list, where the store states its terms, if it does, the hash of the store's text as first read while the text kept is that one, and whether the text kept differs from the store's (written with a hash, and without one only when set) |
 | `formats` | string list | scan | file formats delivered: `fbx`, `glb`, `blend`, `uasset` |
 | `compatibility` | map, string to string | scan | what it works with and in which versions: `{"blender": ">=4,<5", "unreal": "5.1-5.6"}` |
@@ -150,7 +150,7 @@ One value from a closed list: `model`, `pack`, `character`, `animation`, `materi
 - A MetaHuman is a `character`. A Blender add-on or an Unreal code plugin is a `plugin`; a standalone program is a
   `tool`; a sample project is a `template`.
 - **`unknown` is a real value, not a missing one.** A scan that cannot classify an item writes `unknown`, so the items
-  nobody has sorted are one filter away. It is the one field of the block that is never left empty.
+  nobody has sorted are one filter away; a record made by hand may have no kind, which reads as not known.
 - A site's scan maps the store's own listing type to a kind where the store states one, and writes `unknown`
   otherwise. It does not infer a kind from a title.
 
@@ -236,7 +236,8 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   own page). *Standard License* links to `/eula`, whose full text is public JSON at `/i/eula/fab_eula`; the CC pages
   read logged out; *UE Marketplace* has no URL, so its entry has an id and no text. An item may hold several
   licenses (a Personal and a UEFN *reference only* tier; 241 of 4,250), and three delisted items hold none.
-- **A file with no `url` is terms written for that item alone.** It is typed in, and nothing ever refreshes it.
+- **A text with no `url` is terms written for that item alone**: typed in, never replaced or flagged, unless it reads
+  as the store's text at its license's `url`, which a check then adopts (#725, above).
 - **It is read and edited in a License subdock of its own** (#688, #705), as the description is, since the text can be
   long; the Main Editor shows no license. An asset's document has it, hidden by default. **At its top, a list of the
   record's licenses**, each its id and its `url`, growing with its rows and never scrolling; the first is selected when

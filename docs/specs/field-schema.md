@@ -97,7 +97,8 @@ disk scan (which in rehuco feed `current_duration` / `current_size` — see [[fi
 
 [[[field-schema#resource-types]]]
 
-`type` selects one of three resource types — or, for a grouping entity ([[plugins#grouping-entities]]), one of
+`type` selects one of three resource types — `tutorial`, `reference_images` and `asset` — or, for a grouping entity
+([[plugins#grouping-entities]]), one of
 three entity types, `creator`, `collection` and `learning_path`. Fields fall into tiers so "common" means
 *common to all types* only:
 
@@ -129,7 +130,8 @@ three entity types, `creator`, `collection` and `learning_path`. Fields fall int
   stats — see the Collection bullet below).
 - **Resource fields (Tutorial + ReferenceImages)** — `rating`, the boolean flags
   `complete`, `online`, `keep` and `favorite` ([[field-schema#boolean-flags]]), and the `collections` /
-  `learning_paths` memberships ([[field-schema#sources]]). A **Collection** declares none of these.
+  `learning_paths` memberships ([[field-schema#sources]]). An **Asset** takes `rating`, `online`, `favorite` and
+  `collections` of these (#674). A **Collection** declares none of these.
   `complete` belongs here rather than with the durations because it means *the item has all its parts* —
   every video of a tutorial, every image of a reference pack.
 - **Tutorial only** — `original_duration` / `current_duration` / `advertised_duration`,
@@ -142,6 +144,8 @@ three entity types, `creator`, `collection` and `learning_path`. Fields fall int
   and what counting its archived and loose images finds — [[data-model#resource-scoping]]); declares **no** duration
   ([[field-schema#duration-size]]), so the value
   that leaked as `720` in tc4 has nowhere to land.
+- **Asset only** — the block in [[assets#block]]: `kind`, `licenses`, `formats`, `compatibility`, the store's dates,
+  versions, size and advertised ranges, and the measured counts (#674, #705).
 - **Grouping entities** ([[plugins#grouping-entities]]) — metadata-only documents, the common core plus one own field
   each: **`urls`**, a list of http(s) URLs. Their name is the primary source's title, their prose the core
   `description`.
@@ -156,7 +160,7 @@ three entity types, `creator`, `collection` and `learning_path`. Fields fall int
     ([[field-schema#learning-path-ownership]]).
 
 **On disk:** the common core is nested in the reserved **`core` block**; every non-common field is nested under a
-**plugin block keyed by `type`** (`tutorial`, `reference_images`), each carrying its own `format_version`
+**plugin block keyed by `type`** (`tutorial`, `reference_images`, `asset`), each carrying its own `format_version`
 ([[data-model#rehu-format]], [[data-model#schema-version]], [[plugins#plugin-blocks]]), so the file already has the
 plugin shape and won't need restructuring when plugins land. A block `format_version` of **0 means "no plugin yet"** —
 the fields live there but no plugin owns them; **`1`** is the first defined block layout — per-user state nested under
@@ -269,13 +273,13 @@ sources:
   URL is flagged for the editor; nothing is deleted, merged or reordered automatically, a file holding
   duplicates opens clean, and a save writes what is there. An empty URL is never a duplicate.
 - **The Main Editor edits the sources as cards** — one per source, holding `Title`, `URL` and `Publisher`
-  line edits; the top card is the primary (nothing on the card marks it: moving a card must not make another look changed). `[+]` (on the Title row) inserts
-  a card after it and `[x]` (on the Publisher row) deletes it; a card is moved by its grip or Ctrl+arrows, and
-  the grip is hidden while there is a single source. Every source shows, always.
-  A card whose trimmed URL a card above already has is tinted pink and stays until the user deletes it. An
-  empty title, or a non-empty URL that is not `http(s)`, is flagged in the warning color with a tooltip and is
-  **never refused**; a card may be started from its URL. A link dropped on a URL edit replaces its text.
-  Editing merges into the source (keys the card does not show are kept; an emptied edit deletes its key).
+  line edits; the top card is the primary (nothing on the card marks it: moving a card must not make another look
+  changed). `[+]` (on the Title row) inserts a card after it and `[x]` (on the Publisher row) deletes it; a card is
+  moved by its grip or Ctrl+arrows, and the grip is hidden while there is a single source. Every source shows, always. A
+  card whose trimmed URL a card above already has is tinted pink and stays until the user deletes it. An empty title, or
+  a non-empty URL that is not `http(s)`, is flagged in the warning color with a tooltip and is **never refused**; a card
+  may be started from its URL. A link dropped on a URL edit replaces its text. Editing merges into the source (keys the
+  card does not show are kept; an emptied edit deletes its key).
 - **`authors` are not part of a source** — one shared list serves the resource. The same course
   under a slightly different name elsewhere is still the same course; a *different* author set
   means it is probably a *different* tutorial, not another source of this one.
@@ -604,8 +608,9 @@ read against:
   `viewed` means *watched to the end at least once* — the same word, and the same meaning, as the tutorial's own
   `viewed`. Neither drives the other: a rewatch moves `position` and leaves `viewed` alone, so reviewing a finished
   video still resumes where the review stopped. Reaching the end — scrubbed there or not, within a second of the
-  file's length, since a player stops a frame or two short — sets `viewed` **when a setting says so** (on by default); `viewed` is also a checkbox, so the user can set or clear it by hand. The common
-  path needs no hands; the setting and the checkbox are the flexibility.
+  file's length, since a player stops a frame or two short — sets `viewed` **when a setting says so** (on by default);
+  `viewed` is also a checkbox, so the user can set or clear it by hand. The common path needs no hands; the setting and
+  the checkbox are the flexibility.
 - **`last_video` is the video the player was last playing**, a key like the ones above, per user. Only the in-app
   player's own writes set it -- ticking *Viewed* by hand does not -- in the same write as the position, so the player
   opens on it ([[plugins#in-app-player]]). A video renamed or forgotten leaves it naming nothing, which reads as no
@@ -703,7 +708,9 @@ in the same sidecar:
 ```json
 "tutorial": { "users": { "admin": {
   "notes": "Markdown about the whole tutorial",
-  "video_notes": { "01 Basics/03 Brushes.mp4": "- [12:34](rehuco-video:01%20Basics/03%20Brushes.mp4#t=754) the smudge trick" },
+  "video_notes": {
+    "01 Basics/03 Brushes.mp4": "- [12:34](rehuco-video:01%20Basics/03%20Brushes.mp4#t=754) the smudge trick"
+  },
   "video_favorites": ["01 Basics/03 Brushes.mp4"],
   "video_sizes": { "01 Basics/03 Brushes.mp4": 183500800 }
 } } }
@@ -879,16 +886,15 @@ Field order, in the three groups the layout separates:
   (the `Videos` settings page is where one is selected, #225): **MediaInfo**, whose
   library is bundled with the app and is therefore the default, and **FFmpeg's ffprobe**, an executable the user
   sets up on the Tools page ([[packaging-deployment#external-tools]]). A backend that cannot run *reports that*
-  rather than measuring `0` — a silent zero is indistinguishable from a tutorial holding no video. The recognized video extensions are a list, not a
-  constant, defaulting to tc4's set.
+  rather than measuring `0` — a silent zero is indistinguishable from a tutorial holding no video. The recognized video
+  extensions are a list, not a constant, defaulting to tc4's set.
 - **Measuring runs off the GUI thread — resolved (#223)** — every measure row (both sizes, both
-  durations, and the content count) hands its measurement to a worker and is *busy* until it answers, so a multi-gigabyte tree on an
-  SMB mount cannot freeze the window and a scan already running cannot be started again or half-applied.
-  This is interim ownership: the task queue ([#201](https://github.com/borco/rehuco/issues/201)) and its
-  dock ([#202](https://github.com/borco/rehuco/issues/202)) are where these belong, as jobs that can be
-  watched, paused, resumed, canceled and reordered alongside the checksum runs
-  ([#204](https://github.com/borco/rehuco/issues/204)) — which also supersedes the single app-wide
-  "the disk is busy" flag tc4 carried.
+  durations, and the content count) hands its measurement to a worker and is *busy* until it answers, so a
+  multi-gigabyte tree on an SMB mount cannot freeze the window and a scan already running cannot be started again or
+  half-applied. This is interim ownership: the task queue ([#201](https://github.com/borco/rehuco/issues/201)) and its
+  dock ([#202](https://github.com/borco/rehuco/issues/202)) are where these belong, as jobs that can be watched, paused,
+  resumed, canceled and reordered alongside the checksum runs ([#204](https://github.com/borco/rehuco/issues/204)) —
+  which also supersedes the single app-wide "the disk is busy" flag tc4 carried.
 - **`created` / `updated` seeding — resolved** — both seed from the `.tc` file's **mtime** on import (ctime is
   unreliable cross-platform, and tc4 tracked no separate creation history) ([[field-schema#record-timestamps]]).
 - **Description image resolution** — confirm sibling-relative path handling matches [[data-model#image-meanings]]'s

@@ -271,7 +271,8 @@ most a few lines (a setting, *Banner lines shown before "… and N more"*, two b
 has — the log is where the rest is read.
 
 **A banner that is an outcome can be dismissed**: a failed rename or move, a checksum finding, the backups notice, a
-scrape's or an image acquisition's failure, and the player's failures. Its `[x]` asks its owner to clear what it was
+scrape's or an image acquisition's failure, the player's failures, the Roots panel's notice and the license refresh's
+count. Its `[x]` asks its owner to clear what it was
 built from; the record stays, unpinned. A **condition** — locked, conflict, changed on disk, gone, reading, saving —
 has no `[x]`: it goes when its cause goes, and dismissing a lock would hide why the document is locked.
 

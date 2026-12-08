@@ -116,8 +116,8 @@ but that user's other device.
   carried by a rename and a move as the sidecars are, and bookkeeping like them, never checksummed. **It is read and
   saved with the record** (#688): a record read for a document joins it into its payload under a reserved key
   (`license_terms`, never in a `.rehu`), a save writes it, and a change to it on disk is a change to the record, so the
-  signature a held document is compared by covers it. A reader that does not show or save the text -- a scan -- never
-  opens it.
+  signature a held document is compared by covers it. A reader that does not show or save the text -- a catalog scan --
+  never opens it.
 
 ## §4.4 Resource scoping: directory-scoped vs. file-scoped
 
@@ -873,6 +873,7 @@ The cache is the stdlib `sqlite3` module in rehuco-core, Qt-free, one connection
 | `resource_license_checks` | One row per license entry of an asset ([[assets#licenses]]): its id, its `url`, the hash (null for an edited text or one never checked) and whether the text differs from the store's, indexed on the flag and the license, so the License Update finds every record holding a changed text, and the library scan the records to check, in one query each (schema v13, #724, which mirrored only entries with a hash or a flag; v14, #725, every entry; each upgrade clears every stat signature, so the next scan fills it) |
 | `authors`, `tags`, `publishers` | Values plus their join tables to `resources`, so a filter on any of them reaches `resources` through an index. A value is one row per name, unique case-insensitively (ASCII, `NOCASE`); a token matches its indexed **folded** name whole and free text matches part of it (#647), both ignoring case and diacritics (schema v5, #475); the join row keeps the name **as its resource spells it**, which is what a browser shows, so a file that fixes a name's case shows the fix after its next scan (schema v2, #377) |
 | `formats` | An asset's file formats, kept as the three above are, with their join table and folded names (schema v10, #676); the `formats` token reads them, a free-text term never ([[assets#block]]) |
+| `licenses` | An asset's license ids, kept as `formats` is, with their join table (`resource_licenses`, in the record's order) and folded names (schema v12, #705, which dropped the `license` column); the `licenses` token reads them ([[assets#licenses]]) |
 | `collections`, `learning_paths` | *Designed, not built* ([[plugins#tag-browser]]): the same shape for membership titles, so the Tag Browser counts them and a filter or a rename finds their records through an index — a record's `collections[]` titles, and the title of every **owned** learning-path entry with the **scope** it sits in on the join row (an identity, or `public`), since which paths a user sees depends on who they are and the cache does not know |
 | `cache_meta` | Facts about the cache itself, one `key`/`value` row each (schema v6, #475). Today one: what a fixed probe string folds to under the `fold` that last wrote the folded columns, compared on open so a changed `fold` rewrites them |
 

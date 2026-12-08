@@ -9,6 +9,27 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
+### Added
+
+- Links in the log view: a record's `LogLink`s are underlined and clickable, `LogView.link_activated` and
+  `LogWidget.link_activated` say which (#700).
+- Pinned log records: `LogModel.pin` / `unpin`, `clear(skip_pinned=True)`, and `LogWidget.show_pin`, which shows a
+  pinned record with every filter lifted (#709).
+- `MessageBanner` rows capped at a number of lines (`LineCappedLabel`), with an optional dismiss button and live part
+  (#709).
+- `WaitingSpinner`, a port of QtWaitingSpinner (MIT) (#699).
+
+### Changed
+
+- `ElidedLabel` no longer shows its full text as a tooltip (#709).
+- `KeySequenceRecorder.cancelled` is `canceled` (breaking, American spelling) (#691).
+
+### Fixed
+
+- `LogBridge` no longer fails attaching a log surface while another thread logs (#718).
+
 ## [0.4.0] - 2026-11-12
 
 ### Added

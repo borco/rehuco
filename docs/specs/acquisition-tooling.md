@@ -231,8 +231,9 @@ what arrived beside what was there.
 
 A result is **validated as a whole** before anything is applied, against one checked-in JSON Schema, the
 **scrape-result schema** (draft-07, checked with `fastjsonschema`). It is the JSON shape of the three parts above:
-`{"fields": {...}, "description": str|null, "images": [{"slot", "url", "referrer"}]}`, with `description` and
-`images` optional. `fields` accepts only a key in `SCRAPED_FIELD_NAMES` and no other, and each field's value must
+`{"fields": {...}, "description": str|null, "images": [{"slot", "url", "referrer"}], "license_terms": {...}}`, with
+all but `fields` optional (`license_terms`, by license id, since #703). `fields` accepts only a key in
+`SCRAPED_FIELD_NAMES` and no other, and each field's value must
 pass the same type rules that lock a loaded document with a malformed field ([[data-model#write-integrity]]);
 `level` is further held to its fixed value set ([[field-schema#field-types]]), and an integral float where an
 integer belongs (`3600.0`, which JSON Schema's `integer` admits) is read as that integer rather than refused. A
@@ -507,8 +508,9 @@ and hand it to a small local model for **structured extraction into the scrape-r
   models do well. Pair with an explicit **"return null when a field isn't present"** instruction so the model leaves
   blanks rather than hallucinating a plausible-but-wrong value. With both, a constrained 7B is "right on common cases,
   never confidently wrong" — exactly the bar for an assistive tool the user reviews before saving.
-- **The harder half is fetching/rendering, not extraction.** JS-heavy course pages (Gumroad; Udemy's renders
-  server-side, #274) may still need a headless browser to render before extraction, and a readability/main-content
+- **The harder half is fetching/rendering, not extraction.** JS-heavy course pages (neither Gumroad's nor
+  Udemy's, which both render server-side, #274, #727) may still need a headless browser to render before extraction, and
+  a readability/main-content
   trim before the model keeps quality up on long pages. So per-site effort drops a lot but doesn't vanish — it moves
   from "parse this site's DOM" (brittle) to "render and trim this site's page" (more robust).
 - Implemented on the same `ScraperExecutor` pool a scraper runs on ([[acquisition-tooling#scrape-job]]), not the
@@ -843,7 +845,8 @@ buckets ([[mounts-and-storage#bucket-rebalance]], #681); neither waits behind th
   held under: each distinct license is read once per run, keyed by the store's license **path** (Fab:
   `license/cc/cc-by`), not by its `url`, since one license arrives under different URLs and the URL may be empty.
   Each license entry holds the hash of the store's text as its original's (#724). A known item's saved text is never
-  touched by a scan. The text of a Fab license is read by one class (`FabLicenseTexts`)
+  replaced by a scan: the check at the end of every run only flags it, and gives the store's text to a license whose
+  text is blank (#725). The text of a Fab license is read by one class (`FabLicenseTexts`)
   that the scan calls by path, through the persona, and the rest by the address a record's license states, over plain
   HTTP: *Refresh License* ([[assets#licenses]], #688), a preset picked in the License dock (#705), and the dock's
   *Compare with Store* (#722).
@@ -895,8 +898,10 @@ buckets ([[mounts-and-storage#bucket-rebalance]], #681); neither waits behind th
   store that starts challenging the persona costs more than the time saved.
 - **A full rescan is a separate choice** on the dialog. It starts from the oldest item again, which is the only way to
   notice an item that has left the account ([[assets#online-only]]): a record whose time the walk passes without the
-  listing naming it is marked `online: false`, saved against the version just read. That is the one change any scan
-  makes to an existing record, and it never deletes one. A rescan skips what is filed as a scan does, so a changed
+  listing naming it is marked `online: false`, saved against the version just read. Besides the license check at the end
+  of
+  every run (above), that is the one change a scan makes to an existing record, and it never deletes one. A rescan skips
+  what is filed as a scan does, so a changed
   listing is not noticed.
 
 **The records are the cursor.** On every entry to `run()`, a first run included, the job asks the cache how far this

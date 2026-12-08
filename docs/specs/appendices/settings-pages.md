@@ -89,7 +89,8 @@ and Tasks docks get.
 
 **Today the tree is a flat list, in alphabetical order, with four groups** (#277, #294, #298, #322, #637, #692):
 "Checksums" (`ChecksumsPage`, #242), "Descriptions" (`DescriptionsPage`), "Files" (`FilesPage`, #226, #291, #298),
-"Identity" (`IdentityPage`, #99), "Images" (a group, below), "Logs" (`LogsPage`, #200), "Roots" (a group, below),
+"Identity" (`IdentityPage`, #99), "Images" (a group, below), "Logs" (`LogsPage`, #200, with *Banner lines*, #709),
+"Roots" (a group, below),
 "Session" (`SessionPage`, #65), "Shortcuts" (`ShortcutsPage`, #344), "System Integration", "Tasks" (`TasksPage`, #202),
 "Tools" (`ToolsPage`, #521) and "Videos" (a group, below). "Images" nests three children: "Display"
 (`ImagesDisplayPage`), "Content Extensions" (`ImagesFilesPage`) and "Sidecar Names"
@@ -138,11 +139,11 @@ offers: one list for every type, a row being the Locations grammar plus `/` betw
 per-type pages -- the list above, *Try it* below. A row that does not parse or names an unknown placeholder is **kept
 and flagged** with its reason, and not offered; so is a `*` row, which the editor always offers already and so never
 offers twice. It ships empty. *Try it* is
-a sample record (title, publisher, authors, year, count and site id; `{site}` is the publisher) and, for each valid row, the path it gives it through the
-Location Replacements and the name sanitizing as a root's destination does, or why it would offer no place (an empty
-placeholder with no fallback, a level that renders to nothing). Stored as a list under `root_layout_templates/templates`
-and the sample, a key per field, under `root_layout_try_it`. A root keeps the template text it was given: editing the
-library changes no root.
+a sample record (title, publisher, authors, year, count and site id; `{site}` is the publisher) and, for each valid row,
+the path it gives it through the Location Replacements and the name sanitizing as a root's destination does, or why it
+would offer no place (an empty placeholder with no fallback, a level that renders to nothing). Stored as a list under
+`root_layout_templates/templates` and the sample, a key per field, under `root_layout_try_it`. A root keeps the template
+text it was given: editing the library changes no root.
 
 "System Integration" is one page, `SystemIntegrationPage`, on every platform (#508). It declares the tray
 and local node blocks every platform has, and takes the platform's own blocks as frames inserted ahead of
@@ -163,13 +164,12 @@ broad page plus a set of specific ones names the broad one "General" and registe
 its title would sort — "Scrapers/General" before "Scrapers/ArtStation", were Scrapers ever to split. No
 group has a "General" page today; the rule is written down so the first one does not reinvent it.
 
-**"Images" was the first group in use** (#294; "Locations", #322, and "Roots", #637, followed) — the `group=` machinery kept dormant since #277 for "the
-next tree that wants a tier" finally has one. Until #277 the four pages a resource type owns —
-Descriptions, Files, Images, Videos — nested under a **Plugins** group row. What that bought
-was a word the reader has to know before they can look under it: "Videos" is findable by its own name,
-and "Plugins" only hides it behind an implementation term. So they were promoted to top-level rows —
-all but Images, which #294 puts back under a group of its own, because unlike "Plugins", "Images" is
-already the word the reader has.
+**"Images" was the first group in use** (#294; "Locations", #322, and "Roots", #637, followed) — the `group=` machinery
+kept dormant since #277 for "the next tree that wants a tier" finally has one. Until #277 the four pages a resource type
+owns — Descriptions, Files, Images, Videos — nested under a **Plugins** group row. What that bought was a word the
+reader has to know before they can look under it: "Videos" is findable by its own name, and "Plugins" only hides it
+behind an implementation term. So they were promoted to top-level rows — all but Images, which #294 puts back under a
+group of its own, because unlike "Plugins", "Images" is already the word the reader has.
 
 The test a top-level row passes is that a reader looking for it has no plugin name to guess. Checksums
 govern every resource type and the sweep that reads them is reached from `File` rather than from a
@@ -181,21 +181,20 @@ type, and the import wizard that reads them is reached from `File` as well.
 had two questions worth asking separately (#294). "Images/Display" answers how an image is *shown*:
 the viewer surface and thumbnail strips, the Content Images dock's row-height clamp, its *Show banners* box and
 the box hiding a top folder named like its zip (#392)
-and whether a maximized image shows its info overlay, on what backdrop, whether a double-click closes it and whether its close selects the image back in the dock (#221) — all `ImageViewerSettings` — and the
-width cap on an image embedded in a description (`MarkdownRenderingSettings`). "Images/Content Extensions" says which files
-count as a resource's content images, inside its archives and loose in its folder (`ReferenceImagesSettings`, #222; it was
-"Sidecar Extensions" until #650, though the list never governed the sidecars). "Images/Sidecar Names"
-(`ScreenshotPatternsPage`, #53, #287) describes a resource's **sidecar images** — the image files kept beside it,
-which its thumbnail strip curates from and its description references with `![]()` — by how their names are
-recognized. The width cap and the
-extension list both arrived from elsewhere — the cap was a block on Descriptions, the extension list a
-"Reference Images" page holding nothing but that list — filed where the *code* owned them, so finding
-either meant knowing which plugin or settings object to look under, when what the reader had was the
-word "images". A page whose one block is a list is also a tree row that costs a click to learn it holds
-one thing. "Files"/"Screenshots" and "File Extensions"/"File Names" were tried for the two sidecar
-pages and dropped: the first pair read as every file, or the screenshots themselves; the second lost
-that they are about images at all. "Sidecar" is the specs' own word, kept over a plainer one because it
-says where these images live.
+and whether a maximized image shows its info overlay, on what backdrop, whether a double-click closes it and whether its
+close selects the image back in the dock (#221) — all `ImageViewerSettings` — and the width cap on an image embedded in
+a description (`MarkdownRenderingSettings`). "Images/Content Extensions" says which files count as a resource's content
+images, inside its archives and loose in its folder (`ReferenceImagesSettings`, #222; it was "Sidecar Extensions"
+until #650, though the list never governed the sidecars). "Images/Sidecar Names" (`ScreenshotPatternsPage`, #53, #287)
+describes a resource's **sidecar images** — the image files kept beside it, which its thumbnail strip curates from and
+its description references with `![]()` — by how their names are recognized. The width cap and the extension list both
+arrived from elsewhere — the cap was a block on Descriptions, the extension list a "Reference Images" page holding
+nothing but that list — filed where the *code* owned them, so finding either meant knowing which plugin or settings
+object to look under, when what the reader had was the word "images". A page whose one block is a list is also a tree
+row that costs a click to learn it holds one thing. "Files"/"Screenshots" and "File Extensions"/"File Names" were tried
+for the two sidecar pages and dropped: the first pair read as every file, or the screenshots themselves; the second lost
+that they are about images at all. "Sidecar" is the specs' own word, kept over a plainer one because it says where these
+images live.
 
 **"Files" is a flat top-level page, not a group, holding three settings objects that share no subject
 but "a file on disk"** (#226, #291, #298, #312, #579): how a deleted file is deleted and whether that is asked
@@ -205,27 +204,24 @@ The deletion policy is three boxes -- *Move deleted files to the Recycle Bin, if
 *Clear backups without asking* and *Delete images without asking* under a caption saying a permanent
 delete is confirmed unless -- and nothing else gates a user-facing delete (#312). The order is the
 dependency: the bin box decides when a delete is permanent, and only a permanent one is ever asked
-about, so the two boxes under the caption matter only once the first has made one. A question is only ever asked for a **permanent** delete: with the bin on and reachable for the
-file, it goes there with no question at all; a permanent delete, whether from the start (bin off) or as
-the fallback when no bin was reachable (the once-per-operation question `AskingDeleter` asks, #301), is
-confirmed unless the *without asking* box for that kind of file -- `.orig` conversion backups, or a
-screenshot -- says not to. That replaced #301's own "delete permanently without asking when the Recycle
-Bin is not available" knob and the bulk dialog's per-batch copy of it: one box per kind of file now
-silences both the up-front confirmation and the no-bin one. Every such confirmation **carries its kind's
-box** (#313), worded verbatim as it is on this page -- ticked and answered Yes, it writes the same
-setting, so the reset is unticking it here; ticked and answered No, nothing is written, since a No with
-"don't ask" would mean *never delete*, which the flag cannot express. One gate, `confirm_delete`
-(`delete_confirmation.py`), answers for every surface, and `AskingDeleter` puts its refusal-point
-question through the same box. The bulk backups dialog is the one surface whose delete runs with no
-window to ask from: on Windows, where a drive's bin is exact and cheap to query, it asks the no-bin
-question once per batch *before* enqueueing, naming a mixed selection's split; elsewhere the refused
-row's message names the box instead. The Recycle Bin choice used to be a block on
-Images/Content Extensions, back when `RehuDocumentImageOrganizer`'s screenshot delete was its only
-consumer (#291) -- but once a `.tc` conversion's discarded backup and a discarded conversion-backups set
-started reading it too (#298), a name under "Images" was the wrong subject for a choice that no longer
-has anything to do with images. It moved to "Files" instead, its frame first on the page, above the
-excluded-file-patterns editor (formerly the standalone "Excluded Files" page, #226) it shares that page
-with now.
+about, so the two boxes under the caption matter only once the first has made one. A question is only ever asked for a
+**permanent** delete: with the bin on and reachable for the file, it goes there with no question at all; a permanent
+delete, whether from the start (bin off) or as the fallback when no bin was reachable (the once-per-operation question
+`AskingDeleter` asks, #301), is confirmed unless the *without asking* box for that kind of file -- `.orig` conversion
+backups, or a screenshot -- says not to. That replaced #301's own "delete permanently without asking when the Recycle
+Bin is not available" knob and the bulk dialog's per-batch copy of it: one box per kind of file now silences both the
+up-front confirmation and the no-bin one. Every such confirmation **carries its kind's box** (#313), worded verbatim as
+it is on this page -- ticked and answered Yes, it writes the same setting, so the reset is unticking it here; ticked and
+answered No, nothing is written, since a No with "don't ask" would mean *never delete*, which the flag cannot express.
+One gate, `confirm_delete` (`delete_confirmation.py`), answers for every surface, and `AskingDeleter` puts its
+refusal-point question through the same box. The bulk backups dialog is the one surface whose delete runs with no window
+to ask from: on Windows, where a drive's bin is exact and cheap to query, it asks the no-bin question once per batch
+*before* enqueueing, naming a mixed selection's split; elsewhere the refused row's message names the box instead. The
+Recycle Bin choice used to be a block on Images/Content Extensions, back when `RehuDocumentImageOrganizer`'s screenshot
+delete was its only consumer (#291) -- but once a `.tc` conversion's discarded backup and a discarded conversion-backups
+set started reading it too (#298), a name under "Images" was the wrong subject for a choice that no longer has anything
+to do with images. It moved to "Files" instead, its frame first on the page, above the excluded-file-patterns editor
+(formerly the standalone "Excluded Files" page, #226) it shares that page with now.
 
 **Moving records**, the page's second frame (`MoveSettings`, #579, #339), holds *Remove the left-behind folders up
 to the root, only while each is empty*, off by default. It is read when a record lands at the place a root's layout
@@ -387,12 +383,11 @@ follow for a new staged-edit page:
 3. `settings.save(persistent_settings())` writes the now-current values to the on-disk `QSettings`
    ini.
 
-`FilesPage`'s excluded-patterns block adds a fourth step to that flow, because saving can *change* what it saved: blank and
-duplicate patterns are dropped, and an emptied list resolves back to the shipped defaults
-([[data-model#checksums]]). It therefore reloads itself from the saved set afterward — a page still
-showing what was typed would disagree with what every scan actually reads, which is the same
-one-predicate discipline the field locks follow. A page whose `save_changes()` normalizes owes the user
-the normalized result on screen.
+`FilesPage`'s excluded-patterns block adds a fourth step to that flow, because saving can *change* what it saved: blank
+and duplicate patterns are dropped, and an emptied list resolves back to the shipped defaults
+([[data-model#checksums]]). It therefore reloads itself from the saved set afterward — a page still showing what was
+typed would disagree with what every scan actually reads, which is the same one-predicate discipline the field locks
+follow. A page whose `save_changes()` normalizes owes the user the normalized result on screen.
 
 `ImagesFilesPage`'s extension block does the same, over the same `StringListEditor`, and the two are worth
 reading side by side because **what each of them normalizes is different**: a *pattern* is matched

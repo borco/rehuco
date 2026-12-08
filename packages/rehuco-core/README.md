@@ -22,7 +22,8 @@ editor needs to read and write a resource's `.rehu` sidecar, with no Qt dependen
 
 It provides:
 
-- **Data models** — the `.rehu` document, its common fields, and per-type plugin blocks
+- **Data models** — the `.rehu` document, its common fields, and per-type plugin blocks: tutorials, reference
+  packs and 3D assets
 - **File I/O** — atomic read and write, with unknown fields preserved verbatim
 - **Format versioning** — a per-file version, migrations applied on load, and read-only handling of a
   file written by a newer version
@@ -31,14 +32,17 @@ It provides:
 - **Content checksums** — a `.checksum` record beside the `.rehu` holding, per content file, its hash,
   when it was last verified and what the answer was; generate and verify read it, and can re-check just
   one file or skip whatever was checked recently
+- **License texts** — an asset's licenses, each with its text, in a `.rehuterms` sidecar beside the `.rehu`
 - **Content enumeration** — which files a resource covers, the images inside a reference pack's
   archives, and measured size on disk and video duration
 - **A catalog** — the `.rehuco` file listing folder roots, each a `.rehuroot` file of its own that catalogs share, a
   root's path layouts rendered per record, and the `.rehudb` SQLite cache of the records found under them: an
   incremental scan, targeted updates after a save or rename, and filtered reads
+- **Record moves** — a rename on one volume or a checksum-verified, resumable copy across volumes, to the place a
+  root's layout gives a record, with crowded folders split into prefix buckets and balanced again
 - **Staged images** — an image taken out of a resource, written unchanged under a name that traces it back
-- **A task queue** — one long job at a time, pausable, cancelable, reorderable, optionally persisted
-  across restarts
+- **A task queue** — jobs run one at a time per chain and chains side by side, pausable, cancelable,
+  reorderable, waiting out an offline share, optionally persisted across restarts
 - **Legacy `.tc` conversion** — parsing the predecessor format and converting it to `.rehu`, one file or
   a whole folder tree, with backups and rollback
 

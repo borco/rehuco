@@ -101,10 +101,10 @@ renaming a `.rehuco` keeps it, and a machine that is renamed loses nothing, sinc
   share is mounted or the folder shared, and replaces a skip. A root a machine cannot reach by nature (another box's
   local disk, not shared) sits there the same way.
 - **The `.rehuco` changes only when the roots do** — one added, removed or moved; a relabel writes the root's
-  `.rehuroot` instead — so two machines rarely save it at once, and mapping a root never writes it. The save goes through the same lock as a `.rehu`
-  ([[sync#overview]]) and then compares the file with what this machine last read or wrote: if another machine changed
-  it since, nothing is written, the catalog is read again and the user is told to repeat the edit. There is no merge of
-  structural edits.
+  `.rehuroot` instead — so two machines rarely save it at once, and mapping a root never writes it. The save goes
+  through the same lock as a `.rehu` ([[sync#overview]]) and then compares the file with what this machine last read or
+  wrote: if another machine changed it since, nothing is written, the catalog is read again and the user is told to
+  repeat the edit. There is no merge of structural edits.
 - **Format 2** (plain paths and a user-declared storage) is not migrated: a root's location is computed on the machine
   that finds the folder, so the file is made again by adding its roots to a new catalog. Opening one says so.
 
@@ -185,8 +185,8 @@ references** to such files and nothing more about a root: its role is to aggrega
   names. **Root files and root folders compare case-folded on
   every platform** (#629), since a `.rehuroot` can land on NTFS, APFS or a share, all of which fold case: a new root
   file for `//nas/data/blender` beside a `NAS--data--Blender.rehuroot` is `nas--data--blender (2).rehuroot`, spelled as
-  its source, and a folder in another case is the same root. A resource's key and the cache's path keys keep the platform's own rule
-  ([[nodes#access-seam]]).
+  its source, and a folder in another case is the same root. A resource's key and the cache's path keys keep the
+  platform's own rule ([[nodes#access-seam]]).
 - **Editing where a root is, and where its file is** (#717) are two edits of the Roots view's edit mode, each refused
   with a message that changes nothing. *Browse…* points a root this machine maps at another folder, after asking: the
   location is rewritten in its `.rehuroot`, this machine's mapping follows, the root's cached entries are cleared (its
@@ -507,7 +507,7 @@ The system chooses *how* to perform a move/rename rather than assuming:
   dock to show. What the move says of them is short whatever the count (#708): up to three are named with the
   system's reason, more are counted by kind and grouped by reason, with the first three named and a pointer to the
   log, which holds one WARNING per item. A named item's path starts at the folder the record was in, which the
-  removal's line and the row's *Show Source* give; a WARNING carries the whole path. The task row, the log line and
+  removal's line and the row's *Show Move Source* give; a WARNING carries the whole path. The task row, the log line and
   the banner read the same text.
 - **A read-only original is removed too** (#711). Archives carry the modes and attributes of what they stored.
   Windows refuses to remove a file or folder whose read-only attribute is set; POSIX asks the folder holding it, so a
@@ -616,18 +616,18 @@ all layouts the owner uses:
   rename suggestion rendering one is not offered, and a typed rename to one is refused. That keeps every name clear of
   the marker and the temporary buckets; a name a record already has is never refused.
 
-**The split is a move's last step.** The path row ([[plugins#tutorial-plugin]]) draws a bucketed place with its buckets as
-the disk has them now (`Fab: fab/0/01/01abc`, #681), disabled with the lock when something is there already, as any place
-is; one whose buckets cannot be read is drawn with a `…` for them and left to its move. It counts the record as already
-there, with nothing read, when its folders are the place's with any chain of its buckets. A click always queues a move
-([[mounts-and-storage#safe-move-rename]]), even an unverified rename: the move reads the buckets itself as it starts
-moving and keeps them once it has files there, so a stopped copy goes on into the same folder; once the record landed, a
-kept *split* phase settles each bucketed level the place went into, innermost first, since an outer split moves the inner
-levels' folders whole -- so a record whose arrival splits its folder ends a level deeper than the row said. **A rename
-where the record's own name is bucketed is such a move**: `ab/ab123` renamed to `ac123` lands in `ac/ac123`, never
-`ab/ac123`, its title edited first or not, and is shown as taken when `ac` holds it. A record whose other path fields
-were edited too, so that no template's place fits where it lies, is told by the disk: lying in the buckets of its name
-under a split folder, it moves to the new name's bucket under that same folder.
+**The split is a move's last step.** The path row ([[plugins#tutorial-plugin]]) draws a bucketed place with its buckets
+as the disk has them now (`Fab: fab/0/01/01abc`, #681), disabled with the lock when something is there already, as any
+place is; one whose buckets cannot be read is drawn with a `…` for them and left to its move. It counts the record as
+already there, with nothing read, when its folders are the place's with any chain of its buckets. A click always queues
+a move ([[mounts-and-storage#safe-move-rename]]), even an unverified rename: the move reads the buckets itself as it
+starts moving and keeps them once it has files there, so a stopped copy goes on into the same folder; once the record
+landed, a kept *split* phase settles each bucketed level the place went into, innermost first, since an outer split
+moves the inner levels' folders whole -- so a record whose arrival splits its folder ends a level deeper than the row
+said. **A rename where the record's own name is bucketed is such a move**: `ab/ab123` renamed to `ac123` lands in
+`ac/ac123`, never `ab/ac123`, its title edited first or not, and is shown as taken when `ac` holds it. A record whose
+other path fields were edited too, so that no template's place fits where it lies, is told by the disk: lying in the
+buckets of its name under a split folder, it moves to the new name's bucket under that same folder.
 
 **A path that leads into a split folder its layout does not bucket is locked** (#681) -- its `{buckets}` rule was removed,
 or another template or type's rule buckets it. A folder record put there would lie beside the buckets, and a name of a

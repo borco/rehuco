@@ -28,8 +28,8 @@ Currently provides:
   `DockableDialogFrame`, `DockableDialogManager`.
 - **`borco_pyside.file_browser`** — `reveal_in_file_browser`, showing a path in Explorer, Finder or the
   Linux file manager.
-- **`borco_pyside.logging`** — logging for a GUI app: `LogBridge`, `LogModel`, `LogWidget`, `LogView`, plus
-  console setup via `setup_console_logging`.
+- **`borco_pyside.logging`** — logging for a GUI app: `LogBridge`, `LogModel`, `LogWidget`, `LogView`, with
+  clickable links and pinned records, plus console setup via `setup_console_logging`.
 - **`borco_pyside.platforms`** — platform-specific modules, each imported only on its own platform (e.g.
   `platforms.windows.window_activation`).
 - **`borco_pyside.qtads`** — generic helpers for `pyside6-qtads` (QtAds): `QtAdsFocusTracker` (which dock
@@ -45,8 +45,9 @@ Currently provides:
 - **`borco_pyside.theming`** — theme switching, SVG recoloring, and themed action icons: `ThemeManager`,
   `ThemeMenu`, `ThemeModel`, `ActionIconThemeHandler`.
 - **`borco_pyside.widgets`** — reusable widgets: `CardListEditor` (items edited as draggable cards),
-  `ItemListEditor`, `MessageBanner`, `Rating`,
-  `RichTextView`, `RowBandDelegate`, `StringListEditor`, `UnboundedSpinBox`, and other small building blocks.
+  `ItemListEditor`, `LineCappedLabel`, `MessageBanner`, `Rating`,
+  `RichTextView`, `RowBandDelegate`, `StringListEditor`, `UnboundedSpinBox`, `WaitingSpinner`, and other small
+  building blocks.
 
 ## Installation
 

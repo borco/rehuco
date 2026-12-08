@@ -9,6 +9,46 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
+### Added
+
+- **The asset type** (`ASSET_PLUGIN`, `ASSET_FIELD_NAMES`, `ASSET_KINDS`): a block of store and measured fields, and
+  `licenses`, a list of `AssetLicense` entries (#674, #705).
+- **License texts**: `<stem>.rehuterms` beside a record holds one text per license id (`LicenseTermsSet`,
+  `read_license_terms`, `write_license_terms`), written by a record's save and kept out of its checksummed content
+  (#677, #688, #705, #724).
+- **A source's `site_id`**, and `CatalogCache.find_by_site_id` to find a record by its store and id (#675).
+- **Prefix buckets**: the `{buckets}` placeholder, the split a move runs (`prefix_buckets`) and `RebalanceBucketsJob`;
+  `{site}`, `{site_id}` and `{author_0}` join the placeholders (#680, #681, #707).
+- **`inspect_checksums`**, a check of a `.checksum` record that writes nothing (#715).
+- **Task queue**: `JobFailed` for a known failure logged in one line, `JobPaused(reason)`, `PartialOutputJob` for a
+  job that can keep its partial output, and `JobStatus.clean` for a job done with something left over (#634, #682,
+  #712, #719).
+- **Moves**: a move waits when an end goes offline and logs each step (`CopyTally`, `LeftoversRemoved`); a folder left
+  holding only excluded files is removed (#634, #713, #714).
+- **Catalog**: `ClearCatalogRootJob`, `RehucoFile.split_copy` for a copied `.rehuco`, `count_unreachable_roots`
+  (#717, #730, #731).
+- `ValueRange`, an inclusive range of whole numbers written as text, for the advertised triangles and texture size
+  (#701).
+
+### Changed
+
+- **`app_folders()` ends in `rehuco`**, with no `borco` folder above it; `ORGANIZATION_FOLDER_NAME` is removed
+  (breaking) (#670).
+- **American spelling** (breaking): `JobCancelled` is `JobCanceled`, `JobState.CANCELED` is stored as `"canceled"`
+  (#691).
+- **`.rehudb` schema v14**: asset columns, sources' site ids, formats and licenses in value tables, license checks;
+  upgraded in place, with every row read again at the next scan (#675, #676, #678, #705, #724, #725).
+- `UNKNOWN_PLACEHOLDER_PROBLEM` is `UNKNOWN_PLACEHOLDER_PROBLEM_TEMPLATE`, naming the unknown placeholder (#690).
+- `MoveMode`, `MovePhase`, `MoveCleanup` and the record move host moved to modules of their own; the package's exports
+  are unchanged (#634, #680, #712).
+
+### Fixed
+
+- A verified move removes a read-only original, on POSIX too (#711).
+- The last step of a record's move runs off the GUI thread, and a save made meanwhile follows the move (#635).
+
 ## [0.4.0] - 2026-11-12
 
 ### Added

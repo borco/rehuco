@@ -14,7 +14,7 @@ between releases, sometimes with no migration, so keep backups of anything you p
 
 ## Install
 
-The desktop app, `rehuco-agent`, is the only program here. Either:
+The desktop app is `rehuco-agent`. Either:
 
 - **Download an installer** from the [latest release](https://github.com/borco/rehuco/releases/latest): a
   Windows `.msi`, a macOS `.dmg` or a Linux `.AppImage`. They are not code-signed yet, so Windows SmartScreen and
@@ -25,7 +25,7 @@ The desktop app, `rehuco-agent`, is the only program here. Either:
 ## What it is
 
 A personal media catalog for the things you collect to learn from and work with — video tutorials,
-online courses, archives of reference images. Today it is a desktop editor
+online courses, archives of reference images, 3D assets. Today it is a desktop editor
 for a resource's **details**, a browser over the folders that hold them, and a player for a tutorial's videos.
 
 Those details live in a small JSON file — a `.rehu` — sitting in the folder next to the resource it
@@ -40,36 +40,64 @@ the rules that keep it trustworthy, the app's panels, and what isn't built.
 
 ## What it does
 
-- **Edits a resource's details.** Open a `.rehu` from the file manager or from the app: title,
-  authors, publisher, release date, URL, durations, sizes, rating, level, tags, flags, and a Markdown
-  description.
-- **Fills those fields from a dropped page.** Drop a URL — ArtStation, Udemy, Fab, Gumroad, The Gnomon Workshop, or a user's
-  own scraper script — on the editor to scrape it, and review the result as an ordinary edit before saving.
-- **Shows its screenshots.** A thumbnail strip beside the fields — double-click one to fill the window,
-  arrow keys or the wheel to move through the set, and pick which of them the strip shows. A reference
-  pack also shows its own images, inside its archives and loose in its folders.
-- **Plays a tutorial's videos.** Double-click a video in a tutorial's Files panel and it plays in a dock of its
-  own: a seek bar, a speed choice, the keyboard, and previous and next through the whole tutorial. Opening the dock
-  loads the video you watched last, paused where you left it; it marks a video watched when it ends, and says so
-  when a video will not show well here — AV1 on a machine with nothing to decode it, or interlaced footage. With
-  VLC installed, a Settings choice has that same dock decode with VLC's own library instead, which plays both.
-- **Checks its files.** Generates and verifies checksums for one resource or a whole folder, remembering
-  when each file was last checked so a re-run skips what is still fresh.
-- **Works in the background.** Checksums, imports and scrapes run on a task queue you can pause,
-  reorder and cancel, with a log beside it.
+### Catalogs what you collect
+
+- **Keeps each resource's details beside it.** Title, authors, publisher, release date, sources, sizes, rating, tags,
+  flags and a Markdown description, plus each type's own fields: a tutorial's durations and level, a reference pack's
+  image count, a 3D asset's kind, formats and licenses. Open a `.rehu` from the file manager or from the app.
+- **Fills them from a dropped page.** Drop a URL — ArtStation, Udemy, Fab, Gumroad, The Gnomon Workshop, or a user's
+  own scraper script — on the editor, and review the result as an ordinary edit before saving.
 - **Catalogs your folders.** A `.rehuco` file names the folders to catalog; a scan records every `.rehu` under them in
   a rebuildable cache, and filterable tables list the result. A column view of the folders shows each record's
   details and checksum state, and selecting anything previews it beside the table.
-- **Follows the disk.** A record added or edited outside the app is read into the catalog when its folder is
-  listed or its document reloaded, with no Scan needed, and an open document says when its file changed.
-- **Hands images to other apps.** Drag an image out of the app, or press Ctrl+C on it, and Explorer, Finder,
-  PureRef, GIMP, Krita, Blender, a browser or a chat app takes it, the copy named after the resource it came from.
-- **Doesn't damage what it doesn't understand.** Unrecognized fields survive a save untouched, and a
-  file written by a newer version of the format opens read-only rather than being rewritten.
-- **Keeps your workspace.** Atomic saves, and each file's panel layout remembered between sessions.
-- **Rebinds its shortcuts.** A Shortcuts page in Settings lists every command: search by name,
-  description or key, press a key to record it, give a command several keys, and choose where they reach.
-  A key another command already uses is offered to reassign.
+- **Follows the disk.** Each cataloged folder is watched while its catalog is open: a record saved, renamed or deleted
+  anywhere — in the app, on another machine, in a text editor — reaches its row and an open document a moment later,
+  with no Scan.
+- **Files records where they belong.** A cataloged folder's layouts say where a type of record lives, built from its details;
+  a record is moved there by a rename on the same disk, or by a copy checked against its checksums before the original
+  goes. A crowded folder can spread over folders named by the start of its names.
+
+### Tutorials: watch them and track your progress
+
+- **Plays a tutorial's videos.** Double-click a video in the Files panel and it plays in a dock of its own, or
+  maximized over the window: a seek bar that previews frames, a speed choice, the keyboard, and continuous play through
+  the whole tutorial. It says when a video will not show well — AV1 with nothing to decode it, or interlaced footage —
+  and with VLC installed, a Settings choice has the same dock decode with VLC's library, which plays both and
+  picks subtitles.
+- **Tracks where you are.** Your place in each video is saved as you watch, with no Save asked for, and the player
+  opens there next time. The Files panel shows how much of each video and folder you have watched, and the video tree
+  each folder's length and the time watched and remaining.
+- **Takes notes.** Markdown notes per video with timestamp bookmarks that seek the player, and favorite videos.
+
+### Reference images
+
+- **Views them.** A resource's screenshots as a thumbnail strip beside its details, and a reference pack's own images
+  — inside its archives and loose in its folders — in a grid grouped by folder. Double-click one to fill the window,
+  then arrow keys or the wheel move through the set.
+- **Hands them to other apps.** Drag an image out, or press Ctrl+C on it, and Explorer, Finder, PureRef, GIMP, Krita,
+  Blender, a browser or a chat app takes it, the copy named after the resource it came from.
+
+### 3D assets
+
+- **Files your Fab library.** *Tools* > *Scan Library…* files each item your Fab account owns as an asset record: its
+  kind, formats, engine versions and size, the licenses you own and their texts. A scan run again adds only what you
+  acquired since.
+- **Keeps each license's text** beside the record and checks it against the store's: a changed text is flagged,
+  compared line by line, and replaced only when you say so.
+
+### Keeps your files safe
+
+- **Checks its files.** Generates and verifies checksums for one resource or a whole folder, remembering when each
+  file was last checked so a re-run skips what is still fresh. `rehuco-verify-checksums` checks them from a terminal,
+  writing nothing, so it can run on the NAS beside its disks.
+- **Doesn't damage what it doesn't understand.** Unrecognized fields survive a save untouched, and a file written by a
+  newer version of the format opens read-only. Saves are atomic, and one that finds the record changed on disk merges
+  the two, listing any clashing details to pick from.
+- **Works in the background.** Saves, scans, checksums, moves and scrapes run on a task queue you can pause, reorder
+  and cancel, with a log beside it; a save or a move whose share goes away waits for it to come back.
+
+It also remembers your workspace — each file's panel layout and the documents open when you quit — and every keyboard
+shortcut can be rebound in Settings.
 
 Self-describing by design: because the details sit next to the content, reading a resource needs
 nothing but the folder it's in — no index to build first, no server, no account.
@@ -119,9 +147,12 @@ so it can run on the box that holds the disks.
 | Extension | Purpose | Status |
 | --- | --- | --- |
 | `.rehu` | Per-resource sidecar (JSON). Source of truth. | implemented |
-| `.rehuco` | The folders a catalog covers, each with a label and a storage kind. | implemented |
-| `.rehudb` | SQLite catalog cache. Derived; rebuildable. | implemented |
 | `.rehuser` | One user's state for one resource, beside its `.rehu` (JSON): ratings, flags, learning paths, watch progress. | implemented |
+| `.rehuterms` | An asset's license texts, one per license, beside its `.rehu` (JSON). | implemented |
+| `.checksum` | When each of a resource's files was last checked, and the answer, beside its `.rehu` (JSON). | implemented |
+| `.rehuco` | A catalog: the roots it covers, in order. | implemented |
+| `.rehuroot` | One root: its location, label and layouts, shareable between catalogs. | implemented |
+| `.rehudb` | SQLite catalog cache. Derived; rebuildable. | implemented |
 
 `.tc`, the format of the [tutcatalog](#history) predecessors, is read for conversion only — rehuco
 never writes it.
@@ -141,7 +172,7 @@ never writes it.
 | [daz3d-personal-database-2](https://gitlab.com/iborco-software/daz3d/daz3d-personal-database-2) | GitLab | 2023/05/10 | 2023/09/16 | 1053 | 4 months | Python | Qt6 |
 | [tutcatalog5](https://gitlab.com/iborco-software/tutcatalog/tutcatalog5) | GitLab | 2024/12/22 | 2025/04/15 | 408 | 4 months | Python | Qt6 |
 | [resource-hub](https://gitlab.com/iborco-software/tutcatalog/resource-hub) | GitLab | 2026/04/27 | 2026/06 | 449 | 2 months | Python | Qt6 |
-| **rehuco** | GitHub | 2026/06/29 | present | 1060 | 3 months | Python | Qt6 |
+| **rehuco** | GitHub | 2026/06/29 | present | 1770 | 5 months | Python | Qt6 |
 
 GitHub mirrors:
 [tutcatalog (v3)](https://github.com/borco/tutcatalog) ·

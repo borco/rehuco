@@ -28,8 +28,9 @@ Currently provides:
   attribute) or sits in a read-only folder of the caller's own (POSIX), every mode given back when it still refuses.
 - **`borco_core.retry_refused`** — trying again, a bounded number of times, a filesystem call Windows refuses while
   another process briefly holds the file.
-- **`borco_core.logging`** — `LogScope`, nested scopes carried on log records, and
-  `SharedRotatingFileHandler`, a rotating log file several processes can append to.
+- **`borco_core.logging`** — `LogScope`, nested scopes carried on log records; `LogLink` and `LogPin`, links and
+  pins a record carries for a log view; and `SharedRotatingFileHandler`, a rotating log file several processes can
+  append to.
 - **`borco_core.shared_read`** — `shared_read_open`, reading a file without blocking its rename on Windows.
 - **`borco_core.file_holders`** — which processes hold a file open (Windows Restart Manager).
 - **`borco_core.folder_holders`** — which processes hold a folder or anything under it open, a shell standing in

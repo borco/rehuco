@@ -9,6 +9,19 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
+### Added
+
+- **`rehuco-verify-checksums`** (`rvc` for short) checks `.checksum` records from a terminal and writes nothing, so it
+  runs on a read-only disk or beside the NAS's disks: `uvx --from rehuco-node rehuco-verify-checksums PATH` (#715,
+  #732).
+
+### Changed
+
+- **Breaking: the heartbeat and log move with the agent's files** to a `rehuco` folder without `borco` above it
+  (#670).
+
 ## [0.4.0] - 2026-11-12
 
 The first release with code: the 0.0.x versions on PyPI only held the name.

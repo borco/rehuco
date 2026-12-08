@@ -6,9 +6,9 @@ pages below include those files verbatim; the copy in the repository stays the o
 
 | Package | What it is | Released |
 | --- | --- | --- |
-| [rehuco-agent](rehuco-agent.md) | The desktop editor — the only runnable program here | [![PyPI](https://img.shields.io/pypi/v/rehuco-agent)](https://pypi.org/project/rehuco-agent/) |
-| [rehuco-core](rehuco-core.md) | Shared library: models, `.rehu` I/O, legacy `.tc` reading | [![PyPI](https://img.shields.io/pypi/v/rehuco-core)](https://pypi.org/project/rehuco-core/) |
-| [rehuco-node](rehuco-node.md) | A reserved name; no service written yet | [![PyPI](https://img.shields.io/pypi/v/rehuco-node)](https://pypi.org/project/rehuco-node/) |
+| [rehuco-agent](rehuco-agent.md) | The desktop app: the editor, the catalog browser and the video player | [![PyPI](https://img.shields.io/pypi/v/rehuco-agent)](https://pypi.org/project/rehuco-agent/) |
+| [rehuco-core](rehuco-core.md) | Shared library: models, `.rehu` I/O, checksums, a catalog cache, a task queue | [![PyPI](https://img.shields.io/pypi/v/rehuco-core)](https://pypi.org/project/rehuco-core/) |
+| [rehuco-node](rehuco-node.md) | The local node the agent runs beside itself, and `rehuco-verify-checksums`, a read-only check of `.checksum` records | [![PyPI](https://img.shields.io/pypi/v/rehuco-node)](https://pypi.org/project/rehuco-node/) |
 | [borco-core](borco-core.md) | Generic reusable classes with no GUI dependency | [![PyPI](https://img.shields.io/pypi/v/borco-core)](https://pypi.org/project/borco-core/) |
 | [borco-pyside](borco-pyside.md) | Generic reusable PySide6/Qt classes and widgets | [![PyPI](https://img.shields.io/pypi/v/borco-pyside)](https://pypi.org/project/borco-pyside/) |
 

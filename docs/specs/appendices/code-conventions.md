@@ -149,8 +149,9 @@ docstring of `borco_core.path_presence` — read it there, where the code is.
   per-run child stays on its parent until the parent goes — a leak in an app that runs for days, on a node for
   weeks — and deleting each after it relayed proved fragile. `ScrapeJob.Relay` carries every job's outcome with the
   job as its first argument; a page reuses one `PersonaAction`; a measurement's runner is its row's child.
-- **A daemon thread holds no Qt object and delivers nothing after `stop()`.** Its callback runs on its own thread and
-  only emits a signal, which Qt queues to the GUI thread; the owner stops it first thing when the window closes.
+- **A daemon thread holds no Qt object and delivers nothing after `stop()`.** Its answer goes through `PoolRelay`, as
+  every worker's does (above, #733), never by emitting on its owner; the owner stops it first thing when the window
+  closes.
 - **Building many objects on a worker pauses the cyclic collector** (#455, #500) — and only for that build, never
   `gc.freeze()`.
 - First users: the task queue's worker ([[appendices.task-queue#teardown]], daemon for the same reason) and

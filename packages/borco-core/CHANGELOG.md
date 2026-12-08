@@ -9,6 +9,15 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-08
+
+### Added
+
+- `read_only_removal`: `remove_file` and `remove_folder` remove what is read-only, on POSIX a path in a read-only folder
+  of the caller's own too, giving every mode back when it still refuses (#711).
+- `LogLink` and `LogPin` (`borco_core.logging`): the links a log record carries, and the notice that pins it, for a log
+  view to draw (#700, #709).
+
 ## [0.4.0] - 2026-11-12
 
 ### Added

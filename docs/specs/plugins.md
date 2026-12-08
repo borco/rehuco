@@ -58,8 +58,8 @@ is what reserves the name `core`: the registry already refuses two declarations 
 cannot call itself `core` without a rule being written for it.
 
 **Plugins span a spectrum from declarative to code.** Two earlier ideas — a code-plugin model, and a TutCatalog5
-experiment where a user-editable TOML/JSON file *declared* each type's fields and editor/viewer pages from a fixed toolkit — are unified by layering rather than
-choosing:
+experiment where a user-editable TOML/JSON file *declared* each type's fields and editor/viewer pages from a fixed
+toolkit — are unified by layering rather than choosing:
 
 - **Declarative type** — a type defined purely as a *field list* over the shared field toolkit
   (text/switch/tag/date/rating/…), no code. Cheap to add (config, not programming), safe (zero code execution), but
@@ -407,20 +407,21 @@ an opinion formed in the GUI: a *current* glyph means exactly *a verify would sk
 exactly *it would not*. A claim moved in from another record — a hash with no date and no verdict — is stale and *not
 yet verified at this location*, never a mismatch (#467). The last is an entry resting at `malformed` (#303), its own
 glyph with no stale pair: this build has made **no claim** about the bytes — drawing it as a mismatch would assert a
-check that never happened, and drawing it as missing would invite a generate that overwrites a neighbor's entry. **The mapping from an entry to a glyph is one function** the checksum dock (#244) reads too, so a
-file's verdict looks the same in both. One `.checksum` read per refresh, whatever the folder holds.
+check that never happened, and drawing it as missing would invite a generate that overwrites a neighbor's entry. **The
+mapping from an entry to a glyph is one function** the checksum dock (#244) reads too, so a file's verdict looks the
+same in both. One `.checksum` read per refresh, whatever the folder holds.
 
 It **refreshes when shown and on demand** — `F5` and a refresh button, each refreshing only this sub-dock — plus
 whenever the app itself changes something beneath the resource's folder: a rename, a save, a conversion, a screenshot
 moved or deleted, a checksum run finishing ([[mounts-and-storage#out-of-band]]). Never in between. Each read is
 applied **in place**, so a selection and the scroll position survive it, and a rename or convert keeps the reader in
-the same subfolder rather than sending them back to the top. Deliberately **not `QFileSystemModel`**: that model installs a file-system watcher that holds handles open on
-Windows, and a held handle is exactly what makes a rename or a delete of the resource's own files fail — the app would
-be locking what it is about to move. The same reasoning already keeps a watcher out of the node
-([[mounts-and-storage#out-of-band]]). A plain listing costs one `scandir` per refresh and holds nothing between them,
-and it runs off the GUI thread: neither that nor the record read is slow, and either blocks for the share timeout when
-the mount is away ([[mounts-and-storage#offline-mounts]]) — an unreachable folder says so rather than drawing an empty
-table over it (#245).
+the same subfolder rather than sending them back to the top. Deliberately **not `QFileSystemModel`**: that model
+installs a file-system watcher that holds handles open on Windows, and a held handle is exactly what makes a rename or a
+delete of the resource's own files fail — the app would be locking what it is about to move. The same reasoning already
+keeps a watcher out of the node ([[mounts-and-storage#out-of-band]]). A plain listing costs one `scandir` per refresh
+and holds nothing between them, and it runs off the GUI thread: neither that nor the record read is slow, and either
+blocks for the share timeout when the mount is away ([[mounts-and-storage#offline-mounts]]) — an unreachable folder says
+so rather than drawing an empty table over it (#245).
 
 ### §13.2.6 Session restore
 
@@ -546,9 +547,9 @@ it.
 
 **Safety net:** because making a block active arms its deletion-on-abandon (a user might switch to a type merely to
 preview it), a save that drops a previously-foreign claimed block records the discard in the log — "reference_images
-block discarded on date X" — so the *fact* of the drop is traceable even though the values are gone, consistent with the document's "never silently lose reasoning" principle. The editor **visually
-distinguishes** "former-identity, will drop on save" from "foreign, will carry" blocks (one of the four provenance
-flags it labels, [[plugins#fallback-editor]]).
+block discarded on date X" — so the *fact* of the drop is traceable even though the values are gone, consistent with the
+document's "never silently lose reasoning" principle. The editor **visually distinguishes** "former-identity, will drop
+on save" from "foreign, will carry" blocks (one of the four provenance flags it labels, [[plugins#fallback-editor]]).
 
 ## §13.4 Generic fallback editor for inactive / unknown blocks
 
@@ -599,10 +600,10 @@ catalog* ([[data-model#local-file-trio]], #377, #461): the **Root Catalog** dock
 **Browsers** dock its browsers, each named as its menu is, each with its own `View` toggle, and both revealed when a
 catalog is opened. The word *collection* is not used for it: that is a resource type ([[plugins#grouping-entities]]).
 **Neither dock has a toolbar.** The Root Catalog dock's title bar holds *Refresh* and the Browsers dock's *New Table
-Browser*; *Scan all roots*, *Add Roots* and *Remove Root* are entries of `Root Catalog` and *Rename Browser* of `Browsers`, the
-rare actions being the menu's ([[appendices.code-conventions#command-surfaces]]). **One object owns the open file
-and its cache** — the catalog — and both docks read it and hear from it when it changed; neither holds the file. A
-third, the **Tag Browser**, lists the values its records share ([[plugins#tag-browser]]).
+Browser*; *Scan all roots*, *Add Roots* and *Remove Root* are entries of `Root Catalog` and *Rename Browser* of
+`Browsers`, the rare actions being the menu's ([[appendices.code-conventions#command-surfaces]]). **One object owns the
+open file and its cache** — the catalog — and both docks read it and hear from it when it changed; neither holds the
+file. A third, the **Tag Browser**, lists the values its records share ([[plugins#tag-browser]]).
 
 - **The Root Catalog dock** (#378) — a column view: the first column is the `.rehuco`'s roots by label
   ([[mounts-and-storage#rehuco-scope]]), each further column one folder's listing, drawn like the files sub-dock
@@ -617,109 +618,106 @@ third, the **Tag Browser**, lists the values its records share ([[plugins#tag-br
   the empty part of the roots column offers too, with Refresh, enabled alike — the roots can fill the column and leave
   none (#543). **Refresh sits under Open in file explorer on every row's menu**, F5 working in every column (#644).
   A root row is two lines, its name and under it its folder,
-  smaller and fainter and elided to fit, with its storage glyph centered beside both. Its details pane has no move buttons, the grip being the way to move one.
-  A folder's menu holds the folder filter and the folder's rehu: **Open associated rehu** when its `info.rehu` (or `info.tc`) is there, **Create rehu**
-  — a new unsaved record, opened in Documents — when it is not ([[data-model#resource-scoping]]). A checksum file's menu
-  also offers **Verify checksums**, which queues a verify of the `.rehu` that shares its name — the same job the
-  Checksums dock queues — and is off while there is no such `.rehu`. A file's menu
-  offers **Open in external app** and the same pair for the `.rehu` that shares its name, and a `.rehu` or `.tc`
-  file's offers **Open**. **An image, and a zip the cache knows as reference images** (#456) — a record of that type
-  manages it, its own `foo.rehu` or its folder's `info.rehu`; a record not scanned yet makes it no pack until Scan runs,
-  and the pane says so — have **Open** first, which shows the images in the lightbox with no document in the way: a zip's
-  images in pack order from its central directory, an image with the images beside it in the column's order, starting
-  on it. The surface follows the image-viewer settings, with Shift, Ctrl and Ctrl+Shift picking another as in a
-  document; **Ctrl+Alt+double-click** hands the image or zip to the system's application instead, which **Open in
-  external app** also does. A zip under an `info.rehu` has no associated-rehu entry of its own, being that same record.
-  The first entry of a menu is the row's **default action**, drawn bold: what a double-click
-  runs. A rehu is never created by a double-click, so a folder with none has no default. A **details pane** beside
-  the columns shows the current row, whatever it is: name, type, size, when it changed, how much a folder holds and
-  where it is (elided to fit), from what the listing already read, and a thumbnail for an image read off the GUI
+  smaller and fainter and elided to fit, with its storage glyph centered beside both. Its details pane has no move
+  buttons, the grip being the way to move one. A folder's menu holds the folder filter and the folder's rehu: **Open
+  associated rehu** when its `info.rehu` (or `info.tc`) is there, **Create rehu** — a new unsaved record, opened in
+  Documents — when it is not ([[data-model#resource-scoping]]). A checksum file's menu also offers **Verify checksums**,
+  which queues a verify of the `.rehu` that shares its name — the same job the Checksums dock queues — and is off while
+  there is no such `.rehu`. A file's menu offers **Open in external app** and the same pair for the `.rehu` that shares
+  its name, and a `.rehu` or `.tc` file's offers **Open**. **An image, and a zip the cache knows as reference images**
+  (#456) — a record of that type manages it, its own `foo.rehu` or its folder's `info.rehu`; a record not scanned yet
+  makes it no pack until Scan runs, and the pane says so — have **Open** first, which shows the images in the lightbox
+  with no document in the way: a zip's images in pack order from its central directory, an image with the images beside
+  it in the column's order, starting on it. The surface follows the image-viewer settings, with Shift, Ctrl and
+  Ctrl+Shift picking another as in a document; **Ctrl+Alt+double-click** hands the image or zip to the system's
+  application instead, which **Open in external app** also does. A zip under an `info.rehu` has no associated-rehu entry
+  of its own, being that same record. The first entry of a menu is the row's **default action**, drawn bold: what a
+  double-click runs. A rehu is never created by a double-click, so a folder with none has no default. A **details pane**
+  beside the columns shows the current row, whatever it is: name, type, size, when it changed, how much a folder holds
+  and where it is (elided to fit), from what the listing already read, and a thumbnail for an image read off the GUI
   thread; **for a zip, what it is made of** (#456), from its central directory without inflating a member: how many
   files and how many are images, the size unpacked and packed, the compression method — stored, deflated or mixed, with
-  a warning for one slow to read (bzip2, LZMA) or one `zipfile` cannot read (deflate64, encryption) — and whether it is a
-  reference pack. **Below the details is a button for every entry of the row's context menu**, in its order, the default in
-  bold; **below the buttons, for a `.rehu` or `.tc` row or a folder that has one, what the record says**: its URL as
-  a link (elided, opened in the system's browser) and its description, rendered as the Description dock renders it
-  and scrolling in the height the pane has left, under a line — read from the file off the GUI thread on each
-  selection, never from the cache, and dropped if the row has changed by the time it lands; a field the record
-  lacks is left out, a record with neither shows no line; a folder's menu and buttons also hold **Open in file explorer**, and its create entry is named for what it
-  would start, `Create info.rehu`. `QColumnView`'s own preview column is collapsed. A root can also be
-  **dragged to another place** by the grip band of dots at the left of its row — the same handle a card list has, with
-  its open-hand cursor and its *Drag to reorder* tooltip — and only by it, so a click anywhere else on the row just
-  selects. It is dragged as a card of a card list is, by the same shared code: the root leaves its place, which
-  becomes a shadow; the one shadow follows the pointer to where the root would land, the other roots closing up around
-  it; leaving the list puts it back at the root's place. The drop is saved at once, like a move. The root
-  edits act only while a root row is current, and **Remove Root asks first**, saying the files stay
-  on disk and how many cached entries go. **Add Roots** (#578) adds many roots at once, folders and existing
-  `.rehuroot` files ([[mounts-and-storage#rehuroot]]) alike, from one dialog with no dialog over it. **On the left, a
-  file browser** opening in the `.rehuco`'s folder shows folders and `.rehuroot` files, many selectable with Ctrl and
-  Shift; the row under the pointer, and the current one, show a **`+`**, which stages that row -- or, when it is
-  selected, every selected row in the tree's order -- and a path already staged is passed over without a word. **On
-  the right, the staging list**, planned again off the GUI thread at every change (*Checking…* until it is, OK waiting
-  for it): a **`.rehuroot`** shows its file, its label and location, its layouts, and the folder this machine finds it
-  at -- or that it joins unmapped, to be mapped later; a **folder** shows its editors, always open: its **Label** (the
-  folder's name as the placeholder), its **Root file** (the one planned beside the `.rehuco`, named after the folder's
-  location (`ryzen-5600--d--__DOWNLOADS--TUTORIALS.rehuroot`), unique-suffixed, as the placeholder, whatever the
-  label, while left empty; typed or browsed to, it may go anywhere both catalogs reach, such as the NAS) and its **Layout**, a combo of the default root layouts kept in the settings
-  ([[appendices.settings-pages#category-groups]]) whose last entry, *New layout…*, asks for a preset and saves it with
-  the others at once. Each row has an **×** that takes it out. A folder that a staged `.rehuroot` is the root of is
-  shown only as the file, whichever came first. **A row that cannot be added says why** in the warning color -- a
-  root file unreadable or already listed, a location already a root, a folder inside or around a root or a row above
-  it (through links too), a root file already there -- and is left out; **OK adds the rest** in order with one save,
-  maps each one this machine reaches, its storage detected, never asked, makes the first current, and, with *Scan
-  after adding* on (by default, remembered however the dialog closes), scans each one (#542). A line the file refuses
-  by the time OK is pressed adds none of them, says why, and leaves the file as it is on disk.
-  When a **root** is current the details pane shows, in place of a type line, its **Name**, its **Storage** as
-  detected — a local folder, a network share, a removable drive or a CD or DVD, each with its own glyph — its
-  location, its **Root file** (the `.rehuroot`'s path) and its **Layouts** and **Fallbacks**, one `type → template`
-  line each, all read-only, above an **Edit** button. **Edit** (also `F2`, from anywhere in the Roots view, the
-  pane's tables included) turns the **edit mode** on and off (#578): the name, the layouts and the fallbacks become
-  editors, the location and the root file each get a button that changes it (#717, [[mounts-and-storage#rehuroot]]),
-  and the mode **stays on** from one root to the next, each shown in the editors, until it is turned off.
-  The **Name** is the label, which nothing on disk follows: saved as typed when the field is left, even empty -- the
-  column then shows where the root is -- and shown in the column while it is typed; a button beside the field gives
-  the root its default name, the one it was added with, which is also the empty field's placeholder. The
-  **Layouts** and **Fallbacks** are two tables (#637); each edit is written to the root's file at once. In **Layouts**
-  the type is picked from `*` and the installed types or typed, a type may repeat (#638) and **the order of the rows is
-  the order the path row offers them in**, which the table's move up / down buttons change, and a row with no type, no
-  template, or alike in type and template to an earlier row, is flagged and left out; the **Path template** is an editable drop-down of `*` and the Root Layout Templates of the
-  settings ([[appendices.settings-pages#category-groups]]) that the row's type accepts -- `*` standing for any type,
-  so only the placeholders every type has, and `{buckets}` ([[mounts-and-storage#buckets]]), which any type's may
-  name -- or typed. A template the row's type cannot use is shown in the
-  warning color with the reason as its tooltip, and saved as typed; the file keeps the template's text, so editing
-  the library later changes no root. **Fallbacks** is a fixed table, one row for each placeholder naming a field
-  -- `title`, `publisher`, `authors`, `author_0`, `year`, `count`, `site`, `site_id`; `{buckets}` names none --
-  only *When empty* editable, no row
-  added, duplicated or removed, an empty one not written, and with no buttons, the full width. The same editor serves the
-  New Root Presets page and the Add Roots dialog's *New layout…*.
-  A root whose file cannot be read, or a catalog open read-only, offers no edit. **A root this machine has not mapped**
-  is listed in its place, grayed, with one row saying so, never read; the Location row of its edit mode, which opens
-  for it on a read-only catalog too, has a **Map…** button that asks for the folder, and the *Map roots* question
-  opens with the catalog for the roots nobody has
-  answered for ([[mounts-and-storage#rehuco-scope]]). `F5` re-lists the visible columns: a
-  folder deleted outside the app disappears, and the selection falls back to its nearest surviving ancestor. The
-  cache follows what the columns show (#645): a cached record a listed folder no longer leads to loses its row, even
-  one deleted while the app was closed, and a folder that appeared is walked for records
-  ([[data-model#cache-schema]]). A root
-  that cannot be listed says so by what it lives on: a **local** folder that is gone is struck through, a share, a
-  drive or a disc that is merely away keeps its glyph grayed out, and either way its column holds one row saying
-  what is wrong. The model lists off the GUI thread, holds no handle between listings and never uses
-  `QFileSystemModel` — the files sub-dock's reasons, plus that browsing must never block a rename
-  ([[mounts-and-storage#out-of-band]]). A node is root, folder, file, loading or unreachable, so an offline root is
-  a state the model already has ([[mounts-and-storage#offline-mounts]]). Every folder is read through one function
-  keyed by root id and relative path, which is what Release 0.4.0 swaps for another node's listing.
+  a warning for one slow to read (bzip2, LZMA) or one `zipfile` cannot read (deflate64, encryption) — and whether it is
+  a reference pack. **Below the details is a button for every entry of the row's context menu**, in its order, the
+  default in bold; **below the buttons, for a `.rehu` or `.tc` row or a folder that has one, what the record says**: its
+  URL as a link (elided, opened in the system's browser) and its description, rendered as the Description dock renders
+  it and scrolling in the height the pane has left, under a line — read from the file off the GUI thread on each
+  selection, never from the cache, and dropped if the row has changed by the time it lands; a field the record lacks is
+  left out, a record with neither shows no line; a folder's menu and buttons also hold **Open in file explorer**, and
+  its create entry is named for what it would start, `Create info.rehu`. `QColumnView`'s own preview column is
+  collapsed. A root can also be **dragged to another place** by the grip band of dots at the left of its row — the same
+  handle a card list has, with its open-hand cursor and its *Drag to reorder* tooltip — and only by it, so a click
+  anywhere else on the row just selects. It is dragged as a card of a card list is, by the same shared code: the root
+  leaves its place, which becomes a shadow; the one shadow follows the pointer to where the root would land, the other
+  roots closing up around it; leaving the list puts it back at the root's place. The drop is saved at once, like a move.
+  The root edits act only while a root row is current, and **Remove Root asks first**, saying the files stay on disk and
+  how many cached entries go. **Add Roots** (#578) adds many roots at once, folders and existing `.rehuroot` files
+  ([[mounts-and-storage#rehuroot]]) alike, from one dialog with no dialog over it. **On the left, a file browser**
+  opening in the `.rehuco`'s folder shows folders and `.rehuroot` files, many selectable with Ctrl and Shift; the row
+  under the pointer, and the current one, show a **`+`**, which stages that row -- or, when it is selected, every
+  selected row in the tree's order -- and a path already staged is passed over without a word. **On the right, the
+  staging list**, planned again off the GUI thread at every change (*Checking…* until it is, OK waiting for it): a
+  **`.rehuroot`** shows its file, its label and location, its layouts, and the folder this machine finds it at -- or
+  that it joins unmapped, to be mapped later; a **folder** shows its editors, always open: its **Label** (the folder's
+  name as the placeholder), its **Root file** (the one planned beside the `.rehuco`, named after the folder's location
+  (`ryzen-5600--d--__DOWNLOADS--TUTORIALS.rehuroot`), unique-suffixed, as the placeholder, whatever the label, while
+  left empty; typed or browsed to, it may go anywhere both catalogs reach, such as the NAS) and its **Layout**, a combo
+  of the default root layouts kept in the settings ([[appendices.settings-pages#category-groups]]) whose last entry,
+  *New layout…*, asks for a preset and saves it with the others at once. Each row has an **×** that takes it out. A
+  folder that a staged `.rehuroot` is the root of is shown only as the file, whichever came first. **A row that cannot
+  be added says why** in the warning color -- a root file unreadable or already listed, a location already a root, a
+  folder inside or around a root or a row above it (through links too), a root file already there -- and is left out;
+  **OK adds the rest** in order with one save, maps each one this machine reaches, its storage detected, never asked,
+  makes the first current, and, with *Scan after adding* on (by default, remembered however the dialog closes), scans
+  each one (#542). A line the file refuses by the time OK is pressed adds none of them, says why, and leaves the file as
+  it is on disk. When a **root** is current the details pane shows, in place of a type line, its **Name**, its
+  **Storage** as detected — a local folder, a network share, a removable drive or a CD or DVD, each with its own glyph —
+  its location, its **Root file** (the `.rehuroot`'s path) and its **Layouts** and **Fallbacks**, one `type → template`
+  line each, all read-only, above an **Edit** button. **Edit** (also `F2`, from anywhere in the Roots view, the pane's
+  tables included) turns the **edit mode** on and off (#578): the name, the layouts and the fallbacks become editors,
+  the location and the root file each get a button that changes it (#717, [[mounts-and-storage#rehuroot]]), and the mode
+  **stays on** from one root to the next, each shown in the editors, until it is turned off. The **Name** is the label,
+  which nothing on disk follows: saved as typed when the field is left, even empty -- the column then shows where the
+  root is -- and shown in the column while it is typed; a button beside the field gives the root its default name, the
+  one it was added with, which is also the empty field's placeholder. The **Layouts** and **Fallbacks** are two tables
+  (#637); each edit is written to the root's file at once. In **Layouts** the type is picked from `*` and the installed
+  types or typed, a type may repeat (#638) and **the order of the rows is the order the path row offers them in**, which
+  the table's move up / down buttons change, and a row with no type, no template, or alike in type and template to an
+  earlier row, is flagged and left out; the **Path template** is an editable drop-down of `*` and the Root Layout
+  Templates of the settings ([[appendices.settings-pages#category-groups]]) that the row's type accepts -- `*` standing
+  for any type, so only the placeholders every type has, and `{buckets}` ([[mounts-and-storage#buckets]]), which any
+  type's may name -- or typed. A template the row's type cannot use is shown in the warning color with the reason as its
+  tooltip, and saved as typed; the file keeps the template's text, so editing the library later changes no root.
+  **Fallbacks** is a fixed table, one row for each placeholder naming a field -- `title`, `publisher`, `authors`,
+  `author_0`, `year`, `count`, `site`, `site_id`; `{buckets}` names none -- only *When empty* editable, no row added,
+  duplicated or removed, an empty one not written, and with no buttons, the full width. The same editor serves the New
+  Root Presets page and the Add Roots dialog's *New layout…*. A root whose file cannot be read, or a catalog open
+  read-only, offers no edit. **A root this machine has not mapped** is listed in its place, grayed, with one row saying
+  so, never read; the Location row of its edit mode, which opens for it on a read-only catalog too, has a **Map…**
+  button that asks for the folder, and the *Map roots* question opens with the catalog for the roots nobody has answered
+  for ([[mounts-and-storage#rehuco-scope]]). `F5` re-lists the visible columns: a folder deleted outside the app
+  disappears, and the selection falls back to its nearest surviving ancestor. The cache follows what the columns show
+  (#645): a cached record a listed folder no longer leads to loses its row, even one deleted while the app was closed,
+  and a folder that appeared is walked for records ([[data-model#cache-schema]]). A root that cannot be listed says so
+  by what it lives on: a **local** folder that is gone is struck through, a share, a drive or a disc that is merely away
+  keeps its glyph grayed out, and either way its column holds one row saying what is wrong. The model lists off the GUI
+  thread, holds no handle between listings and never uses `QFileSystemModel` — the files sub-dock's reasons, plus that
+  browsing must never block a rename ([[mounts-and-storage#out-of-band]]). A node is root, folder, file, loading or
+  unreachable, so an offline root is a state the model already has ([[mounts-and-storage#offline-mounts]]). Every folder
+  is read through one function keyed by root id and relative path, which is what Release 0.4.0 swaps for another node's
+  listing.
 - **The Browsers dock** (#396, #379) — a nested dock manager whose every sub-dock is a browser, closable, and the
   first kind is the **table browser**: the generic
   resource browser above as a table over the cache ([[data-model#cache-schema]]), every `.rehu` under the roots and
   every `.tc` no `.rehu` covers. A browser has a name, a filter and a set of visible columns, and several browsers
   exist at once, each with its own filter. The shell is written for more than one kind: the image browser (#403) is a
   second. **Rename and Clone** are on the browser's title bar and its tab's context menu, above QtAds' own *Detach*;
-  the `Browsers` menu's *Rename Browser* acts on the current one. Clone asks for a name and starts with the same filter and
-  columns. The browser's [x] **deletes** it, without asking — a browser is only a view. **Browsers are the
-  agent's, not the catalog's**: each is remembered with where the browsers' sub-docks sit, per catalog on this machine, in a
-  file of its own named by the rehuco id (so a moved `.rehuco` keeps them) — never in the `.rehuco`, which
-  `rehuco-core` reads and which would carry view state to boxes that have no use for it. They are written when the
-  catalog is closed, replaced, or the app quits. A catalog with none remembered opens with one default table browser.
+  the `Browsers` menu's *Rename Browser* acts on the current one. Clone asks for a name and starts with the same filter
+  and columns. The browser's [x] **deletes** it, without asking — a browser is only a view. **Browsers are the agent's,
+  not the catalog's**: each is remembered with where the browsers' sub-docks sit, per catalog on this machine, in a file
+  of its own named by the rehuco id (so a moved `.rehuco` keeps them) — never in the `.rehuco`, which `rehuco-core`
+  reads and which would carry view state to boxes that have no use for it. They are written when the catalog is closed,
+  replaced, or the app quits. A catalog with none remembered opens with one default table browser.
   - **Columns** (#379). Every column the cache can show exists on every view, and the header's context menu lists
     them all, checked where visible — **the only control over columns**: the filter line never names one. The choice
     is kept in the browser's header state with the widths, order and sort, and a clone copies it. A plain browser
@@ -727,7 +725,7 @@ third, the **Tag Browser**, lists the values its records share ([[plugins#tag-br
     type-specific columns — a tutorial's durations and level, a reference pack's image counts, the fields the cache
     stores that the type's plugin declares ([[data-model#cache-schema]], #399) — start hidden, for a preset to show.
     An asset's thirteen (#678) are appended after the others, so a header state saved before them is unchanged: kind,
-    license, formats, compatibility, the two dates, the two versions, the advertised size and ranges, and the measured
+    licenses, formats, compatibility, the two dates, the two versions, the advertised size and ranges, and the measured
     counts. A preset shows only the one the library is sorted by, *Acquired*; the rest are ticked in the header menu.
     A header state saved before a column existed shows that column at its default. **A cell holds its value** (a size
     in bytes, a duration in seconds) and a delegate says how it reads, so two sizes that read alike still sort apart;
@@ -761,60 +759,58 @@ third, the **Tag Browser**, lists the values its records share ([[plugins#tag-br
     opened, a standalone record's `.rehu` selected in its folder (`resource_path`, as *Copy paths*). A row whose
     place this machine does not reach — its root gone from the file, or offline, or the record and its folder gone
     from the disk — opens nothing and is named in the log at INFO; the entry is disabled while every selected row is
-    under an offline root. More than ten places asks "Open N places in Explorer?" first, Cancel the default, as *Open in Web
-    Browser* does.
+    under an offline root. More than ten places asks "Open N places in Explorer?" first, Cancel the default, as *Open in
+    Web Browser* does.
   - **Open in Web Browser** (#679, [[assets#install]]). With rows selected, the entry above the copies opens each
     selected record's primary source URL in the system's browser, from the cache alone, so an offline root does not
-    matter: the table's order, an address shared by several records once, and only `http` and `https` addresses naming a host
-    (`web_pages.is_web_page`, the rule of the Roots preview's link). It is disabled when no selected record has one.
-    More than ten pages asks "Open N pages in the web browser?" first, Cancel the default.
+    matter: the table's order, an address shared by several records once, and only `http` and `https` addresses naming a
+    host (`web_pages.is_web_page`, the rule of the Roots preview's link). It is disabled when no selected record has
+    one. More than ten pages asks "Open N pages in the web browser?" first, Cancel the default.
   - **The filter line** (#398) is GitHub-style: free text plus `field:value` or `field:"quoted value"` tokens
-    (`folder`, `authors`, `tags`, `publishers`, `type`, and an asset's `kind`, `licenses` and `formats`), all ANDed. Free text is **one term per word**, each found in a
-    title, a path, or part of any author, publisher or tag name (any one of them), so `foo bar` finds "bar then foo"; a
-    `"quoted run"` is one term, the phrase (#475). **`in:` says where free text looks** (#647), as GitHub's search
-    does: a comma list of `title`, `path`, `authors`, `publishers`, `tags` (`ann in:authors,publishers`), several
-    `in:` words adding up, an unknown place reported like an unknown field. There is no `title:` token: `in:title` is
-    how a search is kept to titles. Field tokens stay exact — `authors:ann` finds an author named Ann, never Annette.
-    A repeated field must match both values. **An asset's two advertised ranges are compared** (#678) with `<`, `<=`, `>`
-    and `>=`, written with no space: `advertised_triangles<15`, `advertised_texture_size>=2048`. A range matches when
-    any value of it does ([[assets#ranges]]). `kind:unknown` finds an asset with that kind or none, `kind:""` one with none
-    ([[assets#kind]]). It picks the rows **by query, not by proxy**: as the text
-    settles (or on Enter) it is compiled to a `CatalogQuery` and the browser is handed the rows that match, so the
-    table and its status line only ever hold what matches. **The rows are read off the GUI thread and filtered in
-    memory** (#455): a read costs about 21 µs per row it returns (#407), so every row is read once per change — an
-    open, a scan's end, a rename or a write (just the rows it touched) — on a worker, one read at a time, and keyed
-    there into a `CatalogSnapshot`; each browser then filters that snapshot, at once, per keystroke (6–17 ms at 100k
-    rows; a three-word search over every place, about 30 ms, since each row's title, path and names are joined into
-    one text to search once). The in-memory matcher is the cache's `WHERE` implemented twice, and a contract test runs both. The cyclic
-    collector is paused while a read builds its rows, since it otherwise walks them all holding the GIL; what a refresh
-    does with the rows — a status total, a sort, whose keys a model works out once per row — must not call back into
-    Qt once per row. **Case and diacritics:** free
-    text and `authors`, `tags`, `publishers` values ignore both, either way round — "jose" finds "José" and "José"
-    finds "Jose" — through one `fold` (`borco_core`: NFKD, casefold, combining marks dropped; `ß` is `ss`), applied to
-    the terms and to the text searched. The cache stores the folded title, path and value names (schema v5, written
-    again whenever `fold` changes), since
+    (`folder`, `authors`, `tags`, `publishers`, `type`, and an asset's `kind`, `licenses` and `formats`), all ANDed.
+    Free text is **one term per word**, each found in a title, a path, or part of any author, publisher or tag name (any
+    one of them), so `foo bar` finds "bar then foo"; a `"quoted run"` is one term, the phrase (#475). **`in:` says where
+    free text looks** (#647), as GitHub's search does: a comma list of `title`, `path`, `authors`, `publishers`, `tags`
+    (`ann in:authors,publishers`), several `in:` words adding up, an unknown place reported like an unknown field. There
+    is no `title:` token: `in:title` is how a search is kept to titles. Field tokens stay exact — `authors:ann` finds an
+    author named Ann, never Annette. A repeated field must match both values. **An asset's two advertised ranges are
+    compared** (#678) with `<`, `<=`, `>` and `>=`, written with no space: `advertised_triangles<15`,
+    `advertised_texture_size>=2048`. A range matches when any value of it does ([[assets#ranges]]). `kind:unknown` finds
+    an asset with that kind or none, `kind:""` one with none ([[assets#kind]]). It picks the rows **by query, not by
+    proxy**: as the text settles (or on Enter) it is compiled to a `CatalogQuery` and the browser is handed the rows
+    that match, so the table and its status line only ever hold what matches. **The rows are read off the GUI thread and
+    filtered in memory** (#455): a read costs about 21 µs per row it returns (#407), so every row is read once per
+    change — an open, a scan's end, a rename or a write (just the rows it touched) — on a worker, one read at a time,
+    and keyed there into a `CatalogSnapshot`; each browser then filters that snapshot, at once, per keystroke (6–17 ms
+    at 100k rows; a three-word search over every place, about 30 ms, since each row's title, path and names are joined
+    into one text to search once). The in-memory matcher is the cache's `WHERE` implemented twice, and a contract test
+    runs both. The cyclic collector is paused while a read builds its rows, since it otherwise walks them all holding
+    the GIL; what a refresh does with the rows — a status total, a sort, whose keys a model works out once per row —
+    must not call back into Qt once per row. **Case and diacritics:** free text and `authors`, `tags`, `publishers`
+    values ignore both, either way round — "jose" finds "José" and "José" finds "Jose" — through one `fold`
+    (`borco_core`: NFKD, casefold, combining marks dropped; `ß` is `ss`), applied to the terms and to the text searched.
+    The cache stores the folded title, path and value names (schema v5, written again whenever `fold` changes), since
     folding every row in a Python SQL function per read measured 10–30× slower (a rare word at 30k resources: 864 ms
-    against 44 ms).
-    `type` and a `folder`'s root label fold ASCII only (SQLite's `NOCASE`); the path beneath the root
+    against 44 ms). `type` and a `folder`'s root label fold ASCII only (SQLite's `NOCASE`); the path beneath the root
     folds as the filesystem does (`os.path.normcase`), the rule Roots navigates by — so `folder:lib/FÖLDER` finds
     `Földer` on Windows and not on Linux, where `folder:lib/G03` does not find `g03`. The **status line** totals what
     the model holds, never what a row's `None` hides: the size and the image count each say how many rows they leave
-    out, and cover the `.rehu` rows only: a legacy `.tc`'s size and image count are old claims, often a literal `0`,
-    so those rows are counted apart (`1,240 resources / 188 legacy .tc / 1.2T (37 unmeasured) / 18,400 images (3
-    unmeasured)`). The image total is shown only where a `.rehu` row has a count or is of a type that declares one.
-    **The selection** follows it after ` — `: how many rows are selected and their sums by the same rule
-    (`CatalogTableModel.totals_of`, one pass over the selected rows, so Ctrl+A costs no call per cell), e.g. `— 3 selected /
-    4.1G / 120 images`; nothing selected shows nothing. The line is an elided label: the selection part shortens first,
-    then the totals, and the whole line is its tooltip (#462).
-    An unknown field is reported on the line, never silently dropped, and the rest of the line still applies. The
-    text is the browser's remembered filter; a `columns:` word an earlier build saved in it is dropped as it loads. A
-    folder's context menu in Roots — *Show only rehu in this folder* — sets `folder:"<root label>/<relative path>"`
-    on the current browser, click-to-filter links set the same tokens on it ([[plugins#filter-urls]]), and an
-    **Authors** cell's context menu (#460) offers *Filter by \<author\>* for each author of its row, read from the
-    record rather than split from the cell, or *Clear the filter by \<author\>* for one the line already names; each
-    **replaces** that field's token and keeps the rest of the line. The current browser is the focused one, else the
-    one focused last, and a link with no browser open opens a default one to carry it. Roots and the browsers are
-    otherwise independent.
+    out, and cover the `.rehu` rows only: a legacy `.tc`'s size and image count are old claims, often a literal `0`, so
+    those rows are counted apart
+    (`1,240 resources / 188 legacy .tc / 1.2T (37 unmeasured) / 18,400 images (3 unmeasured)`). The image total is shown
+    only where a `.rehu` row has a count or is of a type that declares one. **The selection** follows it after ` — `:
+    how many rows are selected and their sums by the same rule (`CatalogTableModel.totals_of`, one pass over the
+    selected rows, so Ctrl+A costs no call per cell), e.g. `— 3 selected / 4.1G / 120 images`; nothing selected shows
+    nothing. The line is an elided label: the selection part shortens first, then the totals, and the whole line is its
+    tooltip (#462). An unknown field is reported on the line, never silently dropped, and the rest of the line still
+    applies. The text is the browser's remembered filter; a `columns:` word an earlier build saved in it is dropped as
+    it loads. A folder's context menu in Roots — *Show only rehu in this folder* — sets
+    `folder:"<root label>/<relative path>"` on the current browser, click-to-filter links set the same tokens on it
+    ([[plugins#filter-urls]]), and an **Authors** cell's context menu (#460) offers *Filter by \<author\>* for each
+    author of its row, read from the record rather than split from the cell, or *Clear the filter by \<author\>* for one
+    the line already names; each **replaces** that field's token and keeps the rest of the line. The current browser is
+    the focused one, else the one focused last, and a link with no browser open opens a default one to carry it. Roots
+    and the browsers are otherwise independent.
   - **A saved search** narrows a browser beside its line: a dropdown under the filter line names one, and the rows are
     those matching both ([[plugins#saved-searches]]). The Tag Browser sets the line as a link does
     ([[plugins#tag-browser]]).
@@ -877,9 +873,9 @@ third, the **Tag Browser**, lists the values its records share ([[plugins#tag-br
 `File` and `Browsers` are twins — the verbs that open or create, the verbs on the open set, then the open list,
 A–Z, with the focused one checked; `File` ends with Settings and Quit. `Root Catalog` is the same shape without a list,
 there being one catalog: New, Open, Open Recent, then Scan all roots, Add Roots and Remove Root, which are the dock's own
-actions and so are enabled as the dock enables them. `Browsers` leads with *New Table Browser* and *Save Search…* ([[plugins#saved-searches]]); the image
-browser (#403) adds its own entry and kind icon when it lands. `View` is what is visible — themes and the dock
-toggles — and `Tools` holds the catalog-wide maintenance operations.
+actions and so are enabled as the dock enables them. `Browsers` leads with *New Table Browser* and *Save Search…*
+([[plugins#saved-searches]]); the image browser (#403) adds its own entry and kind icon when it lands. `View` is what is
+visible — themes and the dock toggles — and `Tools` holds the catalog-wide maintenance operations.
 
 Every browser here updates in place when the app moves or changes files — rows and nodes are renamed, moved, inserted
 or removed, never reset — by the in-process announcements of [[mounts-and-storage#out-of-band]].
@@ -907,14 +903,13 @@ filter://publishers?name=Example%20Publisher
   them ([[data-model#cache-schema]]).
   `advertised_tags` and `extra_tags` share the single `tags` domain: clicking a tag filters on the tag regardless of
   which list it came from; the two-list split is an editing-side concept, not a filtering one.
-- **Authors first** (#398), **then tags and publishers.** Each author name in the viewer is a `filter://` anchor, beside the external `http(s)` link
-  an author entry's URL adds ([[field-schema#authors]]). Every tag, of either list, and the viewer's Publisher row
-  are linked the same way, and a **Tags** or **Publisher** cell's context menu offers what an Authors cell's does
-  (#460). Link handling never
-  enables the label's own external-link opening: one handler dispatches on scheme — `filter://` internally,
-  validated `http(s)` to the system browser — so a `filter://` link can never leak to the OS, and no other scheme is
-  ever followed. A clicked link travels up to the window like a field's status message, and the window brings the
-  Root Catalog forward; with no catalog open, its status bar says so.
+- **Authors first** (#398), **then tags and publishers.** Each author name in the viewer is a `filter://` anchor, beside
+  the external `http(s)` link an author entry's URL adds ([[field-schema#authors]]). Every tag, of either list, and the
+  viewer's Publisher row are linked the same way, and a **Tags** or **Publisher** cell's context menu offers what an
+  Authors cell's does (#460). Link handling never enables the label's own external-link opening: one handler dispatches
+  on scheme — `filter://` internally, validated `http(s)` to the system browser — so a `filter://` link can never leak
+  to the OS, and no other scheme is ever followed. A clicked link travels up to the window like a field's status
+  message, and the window brings the Root Catalog forward; with no catalog open, its status bar says so.
 - **A link is a filter-line token.** Dispatching `filter://authors?name=Foo%20Bar` sets `authors:"Foo Bar"` on the
   current browser's filter line in the Browsers dock ([[plugins#rehuco-dock]]) — one filter grammar, reached by
   typing or by clicking.
@@ -1156,55 +1151,52 @@ The tutorial type's four surfaces, composed over the shared field toolkit ([[plu
   rendered into a name, a rename within the record's folder as above. Then, under a separator, **the roots' places**
   ([[mounts-and-storage#rehuroot]]): where each root's layout puts the record, labeled by the root's name and the
   rendered path — one place for each of its templates for the type that renders, in the table's row order, a place two
-  templates render offered once (#638); the root holding the record first, then every other root this machine maps and reaches, in the
-  catalog's order. A record under no root (opened from outside every root) is offered every root's place, which is how
-  a stray record joins the catalog. Choosing a place on the record's own volume is a **move by rename** — the
-  destination's missing parents made, the folder or the file set moved in one plan — through the same coordinator and
-  with the same collision check and rollback, the folders it made removed again if it fails; it runs at once unless the
-  Files page asks for it to be verified, when it is a task that verifies before and after. A place on another volume
-  is the checksum-gated **verified move**, always a task ([[mounts-and-storage#safe-move-rename]]: verify, copy,
-  verify at the target, delete); its failure reaches the document's banner as a rename's does. **A bucketed place**
-  ([[mounts-and-storage#buckets]], #680) is drawn with its buckets as the disk has them now, and shown occupied by what
-  is there (#681); the record is there when its folders are the place's with any chain of its buckets; and choosing it is
-  always a task, which reads the buckets and splits what it crowds. A name chosen for a record whose own name is bucketed
-  is such a move too, into the new name's bucket, where it is asked whether it is taken. A place whose path leads into a
-  split folder its layout does not bucket is shown as an occupied one is, with the reason, and so is every name offered a
-  record lying in one. A name starting with a dot is
-  never offered, and a typed one is refused (#680). **Only a place that can
-  be built is shown**: none for a root this machine does not map or cannot reach now, a layout naming neither the
-  record's type nor `*`, or one needing a placeholder the record leaves empty with no fallback on the root — and none at
-  all for a record whose own root cannot be reached. A host with no task queue offers only the record's own root's
-  place. A place something already occupies shows disabled with the same blocked icon as an occupied name below, and the
-  place the record already sits at disabled and plain, as the current name is: under its own root it is a row of its
-  own, first, whenever the layout puts the record somewhere else or cannot place it (a `*` layout puts it at the
-  root's top, #643); when the layout's place is where it sits there is one row. Hovering a place shows the path
-  rendered for the record, then grayed the full path it would land at (the root's folder on this machine, joined with
-  it) and the path template that produced it, `*` included (#639). **A place that can be chosen carries icons after its
-  text** (#649), each saying what choosing it involves, in this order, and the tooltip adds a line for each: *network*
-  when the record's folder or the place is on a share, so the move is slow, a move from a share to a local disk and
-  one inside a share alike; *copy* when the place is on another volume, so the record is copied rather than renamed;
-  *verified* when the move verifies the record's checksums — a copy always, a rename when the Files page's box for the
-  storage it lands on is ticked, so the icon follows an Apply at once. The place the record is at and an occupied one
-  show none of these. The folders a move leaves empty stay,
-  unless the Files page's *Remove the left-behind folders* says otherwise ([[appendices.settings-pages]]); a record
-  under no root has no root to stop at, and its folders always stay. **A record that is its root's folder**
-  (`<root>/info.rehu`, #641) is neither moved nor renamed from here, under every layout: its own root is the one place
-  shown, by the root's label alone, disabled and plain; no other root offers a place, since a move would put a whole
-  root inside another; and no name is suggested or marked as the wrong one, since a rename would rename the root's
-  folder.
-  A candidate **something already occupies** — another folder for a directory-scoped resource, another `.rehu` for a
-  file-scoped one — is offered *disabled, with a trailing blocked icon* rather than as a click that could only fail. An
-  icon rather than a color: the disabled palette fights a hue, and a colorblind reader may not separate one. It is an
-  icon, never a Unicode character, whose glyph depends on the platform's font fallback. The editor
-  holds no path and reads no directory: it asks its owner through a predicate, the same
-  field-decides-*that*-never-*what* rule the rest of the toolkit follows. The check is one existence test on the
-  resource's own destination, not the whole plan — it is re-asked per keystroke behind a live suggestion list, and
+  templates render offered once (#638); the root holding the record first, then every other root this machine maps and
+  reaches, in the catalog's order. A record under no root (opened from outside every root) is offered every root's
+  place, which is how a stray record joins the catalog. Choosing a place on the record's own volume is a **move by
+  rename** — the destination's missing parents made, the folder or the file set moved in one plan — through the same
+  coordinator and with the same collision check and rollback, the folders it made removed again if it fails; it runs at
+  once unless the Files page asks for it to be verified, when it is a task that verifies before and after. A place on
+  another volume is the checksum-gated **verified move**, always a task ([[mounts-and-storage#safe-move-rename]]:
+  verify, copy, verify at the target, delete); its failure reaches the document's banner as a rename's does. **A
+  bucketed place** ([[mounts-and-storage#buckets]], #680) is drawn with its buckets as the disk has them now, and shown
+  occupied by what is there (#681); the record is there when its folders are the place's with any chain of its buckets;
+  and choosing it is always a task, which reads the buckets and splits what it crowds. A name chosen for a record whose
+  own name is bucketed is such a move too, into the new name's bucket, where it is asked whether it is taken. A place
+  whose path leads into a split folder its layout does not bucket is shown as an occupied one is, with the reason, and
+  so is every name offered a record lying in one. A name starting with a dot is never offered, and a typed one is
+  refused (#680). **Only a place that can be built is shown**: none for a root this machine does not map or cannot reach
+  now, a layout naming neither the record's type nor `*`, or one needing a placeholder the record leaves empty with no
+  fallback on the root — and none at all for a record whose own root cannot be reached. A host with no task queue offers
+  only the record's own root's place. A place something already occupies shows disabled with the same blocked icon as an
+  occupied name below, and the place the record already sits at disabled and plain, as the current name is: under its
+  own root it is a row of its own, first, whenever the layout puts the record somewhere else or cannot place it (a `*`
+  layout puts it at the root's top, #643); when the layout's place is where it sits there is one row. Hovering a place
+  shows the path rendered for the record, then grayed the full path it would land at (the root's folder on this machine,
+  joined with it) and the path template that produced it, `*` included (#639). **A place that can be chosen carries
+  icons after its text** (#649), each saying what choosing it involves, in this order, and the tooltip adds a line for
+  each: *network* when the record's folder or the place is on a share, so the move is slow, a move from a share to a
+  local disk and one inside a share alike; *copy* when the place is on another volume, so the record is copied rather
+  than renamed; *verified* when the move verifies the record's checksums — a copy always, a rename when the Files page's
+  box for the storage it lands on is ticked, so the icon follows an Apply at once. The place the record is at and an
+  occupied one show none of these. The folders a move leaves empty stay, unless the Files page's *Remove the left-behind
+  folders* says otherwise ([[appendices.settings-pages]]); a record under no root has no root to stop at, and its
+  folders always stay. **A record that is its root's folder** (`<root>/info.rehu`, #641) is neither moved nor renamed
+  from here, under every layout: its own root is the one place shown, by the root's label alone, disabled and plain; no
+  other root offers a place, since a move would put a whole root inside another; and no name is suggested or marked as
+  the wrong one, since a rename would rename the root's folder. A candidate **something already occupies** — another
+  folder for a directory-scoped resource, another `.rehu` for a file-scoped one — is offered *disabled, with a trailing
+  blocked icon* rather than as a click that could only fail. An icon rather than a color: the disabled palette fights a
+  hue, and a colorblind reader may not separate one. It is an icon, never a Unicode character, whose glyph depends on
+  the platform's font fallback. The editor holds no path and reads no directory: it asks its owner through a predicate,
+  the same field-decides-*that*-never-*what* rule the rest of the toolkit follows. The check is one existence test on
+  the resource's own destination, not the whole plan — it is re-asked per keystroke behind a live suggestion list, and
   measured at ~15 µs against ~24 ms for a sibling sweep. It is deliberately **uncached**: a memo table would go stale
   under the app's own rename, under a new document's first save, and under anything done in a file manager while the
-  editor sits open, and the OS attribute cache already supplies the speed with invalidation this layer cannot see.
-  A rename that fails anyway — a collision on a sibling the cheap check does not cover, or any other refusal — reports
-  as an inline banner row on the document, not a modal: the resource is untouched and the candidate list that produced
-  the name is still on screen.
+  editor sits open, and the OS attribute cache already supplies the speed with invalidation this layer cannot see. A
+  rename that fails anyway — a collision on a sibling the cheap check does not cover, or any other refusal — reports as
+  an inline banner row on the document, not a modal: the resource is untouched and the candidate list that produced the
+  name is still on screen.
 - **Follow** (a distinct mode from viewer/editor): sequential playback of the tutorial's files, recording watch progress
   and duration ([[plugins#in-app-player]]); the tutorial's videos as a tree with their progress and favorites
   ([[plugins#video-tree]]); notes per video and for the tutorial, with timestamped lines as the bookmarks
@@ -1325,12 +1317,13 @@ PySide6 bundles, read from its own DLL names, never a version written into the c
 
 **The dock as built** (#317). It is the tutorial's own sub-dock ([[plugins#dock-shell]]), hidden by default like the
 inspection set, and opens when a video is double-clicked in the Files sub-dock ([[plugins#files-subdock]]) or its
-toggle is pressed. **One player per document**: a `QMediaPlayer` and its `QAudioOutput` drawing into a `QVideoWidget`, built on the first
-video, so opening a tutorial never loads FFmpeg. Its transport bar is previous, back, play/pause, forward, next, a
-seek slider that follows the position and seeks on a click or a drag, and a speed combo from 0.5 to 2. Its keys are
-commands in the catalog, armed while focus is anywhere inside the player and nowhere else — Space plays and pauses,
-Left and Right jump five seconds, Ctrl+Left and Ctrl+Right load the previous and next video, Ctrl+Home plays from the
-start and Ctrl+End goes to the end -- which finishes the video and loads the next paused -- Up and Down change the volume, and Ctrl+Up and Ctrl+Down, or `]` and `[`, change the speed — and the slider, the combo and the buttons take
+toggle is pressed. **One player per document**: a `QMediaPlayer` and its `QAudioOutput` drawing into a `QVideoWidget`,
+built on the first video, so opening a tutorial never loads FFmpeg. Its transport bar is previous, back, play/pause,
+forward, next, a seek slider that follows the position and seeks on a click or a drag, and a speed combo from 0.5 to 2.
+Its keys are commands in the catalog, armed while focus is anywhere inside the player and nowhere else — Space plays and
+pauses, Left and Right jump five seconds, Ctrl+Left and Ctrl+Right load the previous and next video, Ctrl+Home plays
+from the start and Ctrl+End goes to the end -- which finishes the video and loads the next paused -- Up and Down change
+the volume, and Ctrl+Up and Ctrl+Down, or `]` and `[`, change the speed — and the slider, the combo and the buttons take
 no focus, so an arrow is never theirs.
 
 **The speed is the document's** (#697): one for all its videos, whether one is chosen, double-clicked, stepped to or
@@ -1444,10 +1437,11 @@ a ready video counts as a picture.
 not from Qt: its codec and scan type are read through MediaInfo off the GUI thread (`rehuco_core.read_video_format`,
 kept out of the `videos` map, since they are about the file as it is now). An **interlaced** video is noted at once;
 an **AV1** one when it has played for a second and a half and shown no frame, since whether the hardware decodes it
-cannot be asked beforehand. A banner in the dock carries the notice, and an error from the player. Where the FFmpeg libraries can be set up
-(Windows) and this run is not using them (#580), the AV1 notice adds that an external FFmpeg's libraries with dav1d
-would play it, and carries a *Set up in Tools* button, which travels the document's usual hops up to the window
-that opens the Tools page. Neither notice is made under libvlc, which deinterlaces and decodes AV1 in software.
+cannot be asked beforehand. A banner in the dock carries the notice, and an error from the player. Where the FFmpeg
+libraries can be set up (Windows) and this run is not using them (#580), the AV1 notice adds that an external FFmpeg's
+libraries with dav1d would play it, and carries a *Set up in Tools* button, which travels the document's usual hops up
+to the window that opens the Tools page. Neither notice is made under libvlc, which deinterlaces and decodes AV1 in
+software.
 
 **Under libvlc** ([[appendices.vlc#python-vlc-events]]) the same rules hold with the engine's means: libvlc's events
 arrive on threads of its own and cross to the GUI thread through a queued signal, never a blocking one, since
@@ -1505,10 +1499,10 @@ measured; one with no known length reads nothing. The Files sub-dock shows no le
 
 **A line under the tree** (#694) reads the whole tutorial's watched and remaining time as a player's clock does,
 `3:20:15 / -5:05:40` (owner), with the seconds every other time in the player shows (one formatter, `clock_text`),
-short enough for the narrow `T` panel. Its tooltip says the same in words. The sums are the folder rows' own (the `""` entry of `watch_totals`), redrawn with every
-refresh of the model, so it follows the progress the player writes. A video of unknown length is in neither time, and
-the tooltip says how many there are. It shows nothing while the videos on disk are not known or there are none. The
-view is one, so the player's `T` panel carries the line too.
+short enough for the narrow `T` panel. Its tooltip says the same in words. The sums are the folder rows' own (the `""`
+entry of `watch_totals`), redrawn with every refresh of the model, so it follows the progress the player writes. A video
+of unknown length is in neither time, and the tooltip says how many there are. It shows nothing while the videos on disk
+are not known or there are none. The view is one, so the player's `T` panel carries the line too.
 
 **A video's bookmarks are its children**, sorted by time ([[field-schema#video-notes]]): one row per line of its note
 that carries a time, with the markup taken off — `- [12:34](rehuco-video:…#t=754) the smudge trick` reads

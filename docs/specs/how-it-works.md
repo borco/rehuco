@@ -10,7 +10,8 @@ useful once you want depth on one topic, misleading as an answer to "what is thi
 ## The one idea
 
 A **resource** is something you collected to learn from or work with: a video tutorial, an online
-course, an archive of reference images. rehuco does not store your resources, and moves them only when asked. It
+course, an archive of reference images, a 3D asset. rehuco does not store your resources, and moves them only when
+asked. It
 stores **what you know about them**, in a small JSON file that lives in the same folder as the resource
 itself:
 
@@ -74,7 +75,8 @@ these files existed still carries its users' state inside; its next save moves i
 the rest are old spellings accepted on read and rewritten on save. Four are built in — `tutorial`,
 `reference_images`, `collection` and `asset`, each declaring a badge color for its type chip. An asset's own fields
 are read, checked, cached, edited beside a record's other fields and shown in the browser's columns like any other
-type's. A `type` naming a
+type's; its license texts, one per license it holds, sit beside it in `info.rehuterms`, out of its checksummed content.
+A `type` naming a
 plugin that isn't installed still opens: the common fields render normally and the unknown block is
 shown as-is, because a missing plugin must never cost you access to a file.
 
@@ -103,7 +105,7 @@ Four invariants do most of the explaining, and each one exists to keep the file 
 
 ## What the app is made of
 
-One program is runnable: **rehuco-agent**, a PySide6 desktop app. Open a `.rehu` — by double-clicking it
+The app is **rehuco-agent**, a PySide6 desktop app. Open a `.rehu` — by double-clicking it
 or from the app — and it appears as a set of dockable panels you can rearrange, tear off, and stack:
 
 | Panel | What it shows |
@@ -115,7 +117,9 @@ or from the app — and it appears as a set of dockable panels you can rearrange
 | **Images** | Which screenshots the strip shows: every sibling image, checkable, beside a preview; screenshots can be moved, deleted (to the Recycle Bin) or converted to the numbered naming from here. |
 | **Files** | The resource's own folder as a file browser, with Reveal in the system's file manager. On a tutorial each video's row ends with how much of it you have watched and each folder's with the share of the videos beneath it; a video is ticked *viewed*, or a gone video's progress forgotten, from the row's context menu or the toolbar. |
 | **Checksums** | Each content file's last check, its date and result, with generate and verify. |
-| **Player** | On a tutorial only, hidden by default: a video double-clicked in **Files** plays here, one player per document, with a seek bar, a speed choice, the keyboard, and previous and next through the whole tutorial's videos. Shown, it loads the video you watched last, paused where you stopped; previous and next load their video paused too. It holds a video's file open only while that video plays, so an open dock never blocks a rename. It records your position every few seconds in your own `.rehuser` with no save asked for, and marks the video *viewed* when it ends. A video Qt shows badly — AV1 on a machine with nothing to decode it, interlaced footage — gets a notice saying why. |
+| **Player** | On a tutorial only, hidden by default: a video double-clicked in **Files** plays here, one player per document, with a seek bar, a speed choice, the keyboard, and previous and next through the whole tutorial's videos. Shown, it loads the video you watched last, paused where you stopped; previous and next load their video paused too. It holds a video's file open only while that video plays, so an open dock never blocks a rename. It records your position every few seconds in your own `.rehuser` with no save asked for, and marks the video *viewed* when it ends; the end of a video never closes the player, and with continuous play on, the next one starts. A video Qt shows badly — AV1 on a machine with nothing to decode it, interlaced footage — gets a notice saying why. |
+| **Tree** / **Notes** | On a tutorial only, hidden by default: the whole tutorial's videos with their progress, favorites and lengths, each folder's total and the time watched and remaining beneath; and the current video's Markdown notes, whose timestamp bookmarks seek the player. |
+| **License** | On an asset only, hidden by default: the licenses it holds and each one's text, edited with the record and saved by its Save; a text can be compared with the store's current one. |
 | **Log** | The app's log, narrowed to this resource. |
 | **Save Preview** / **On Disk** | Hidden by default: exactly what a save would write, and the file as it is on disk right now. The pair is how you see a migration or a preserved unknown field with your own eyes. |
 | **Content Images** | On a reference pack only, hidden by default: the pack's own images — inside its archives and loose in its folders — in rows justified to the panel's width and in natural order, each folder of images — loose, or inside an archive — opening with a banner naming its path under the pack (`/`, `foo/`, `foo.zip/`, `foo.zip/bar/`) and counting its images; a banner click folds its group away, and the banner of the group being scrolled through stays pinned at the top. Read-only — those images are checksummed content and the app never touches them. A click selects one and a status line names it; a double-click fills the window with it, like a screenshot, where `I` shows its name, pixel size and file size. Dragging an image out, or Ctrl+C, hands another app an unchanged copy named after the resource and the image's path in it, along with its pixels — from the grid and from any image filling the window. |
@@ -148,12 +152,15 @@ quitting. Checksums, `.tc` imports and saves run on it. A document stays editabl
 whose share does not answer or whose record another writer holds waits in the queue and tries again, and a save made
 on closing a document or on quitting is waited for. Until it lands, a save is the record's saved state on this
 machine: Revert goes back to it and opening the record shows it, and only dropping it returns to the file. An
-app-wide **Tasks** panel shows the queue, with a filter for the saves not yet landed, beside an app-wide **Log**.
+app-wide **Tasks** panel shows the queue, with filters for the saves not yet landed and for the tasks that need a look
+(failed, or done with something left to act on), which the status bar counts whether or not the document that started
+them is open, beside an app-wide **Log**.
 
 A **root catalog** is a `.rehuco` file listing, in order, the folders to catalog — its **roots**. Each root is a
 `.rehuroot` file of its own, by default beside the `.rehuco`, made when the root is added, holding its id, its label, a
 location that reads the same on every machine (`//nas/data/Tutorials`), and where each type of record lives under it
-(its layouts and fallbacks, edited in the Roots view's edit mode), so two catalogs listing one root file share the root.
+(its layouts and fallbacks; the Roots view's edit mode changes these, its label, its location and where its root file
+lives), so two catalogs listing one root file share the root.
 `Add Roots…` adds many at once: folders, which become new root files with a layout preset from the settings, and root
 files another catalog made, picked from a file browser in one dialog. Where a machine finds a root is that machine's own
 mapping, kept in its data folder under the root's id, not in either file: opening a catalog maps the roots whose share
@@ -194,8 +201,9 @@ with edits it says the file changed. The folder of a document opened from outsid
 way. A root that cannot be reached keeps its rows, grayed, and they do not open; it is watched again when it is back.
 
 Selecting a row in a table, or a record in the Roots view, shows that resource in a preview panel in Documents, without
-creating anything; a double-click on a table row opens it for real. `Root Catalog` > **Automatically preview the current rehu**, also
-on the Roots › Root Catalog settings page, turns off the Roots view driving that preview. The tables always do.
+creating anything; a double-click on a table row opens it for real. `Root Catalog` > **Automatically preview the current
+rehu**, also on the Roots › Root Catalog settings page, turns off the Roots view driving that preview. The tables always
+do.
 
 The biggest user is **checksums**. Beside each resource sits a `.checksum` record of *when each of its
 files was last checked and what the answer was* — not a manifest for an external tool, which is what lets
@@ -208,18 +216,24 @@ app, `rehuco-verify-checksums` (shipped with `rehuco-node`, `rvc` for short) che
 nothing — no date, no lock — so it runs on a read-only disk, or on the NAS beside its disks.
 
 Details can also be **scraped** instead of typed: drop a page's URL on the editor and a scraper — built in
-for ArtStation, Udemy, Fab, Gumroad and The Gnomon Workshop, or a script of your own — fills the fields and fetches the screenshots, as an
-ordinary edit you read before saving. The toolbar's **Search the Web** button goes the other way: it opens
-your browser on a search for the words of the resource's location name, through an engine chosen (or added, as a name and a URL
-template) on the Scrapers settings page.
+for ArtStation, Udemy, Fab, Gumroad and The Gnomon Workshop, or a script of your own — fills the fields and fetches the
+screenshots, as an ordinary edit you read before saving. The toolbar's **Search the Web** button goes the other way: it
+opens your browser on a search for the words of the resource's location name, through an engine chosen (or added, as a
+name and a URL template) on the Scrapers settings page.
+
+A store's whole library can be filed at once: `Tools` > `Scan Library…` reads the Fab account the app's own browser is
+logged in to and files each item it owns as an asset record in a root, with the licenses owned and their texts; a scan
+run again adds only what was acquired since, and every scan checks the saved license texts against the store's. A
+changed text is flagged, and `Refresh License`, `Compare with Store` and the License Update check, show and replace it
+on your word.
 
 ## Where the pieces live
 
 ```text
 packages/
-├── rehuco-core/     the .rehu document, the .rehuco file and .rehudb cache, migrations, .tc conversion, checksums, the task queue — no GUI
+├── rehuco-core/     the .rehu document and its sidecars, the catalog and its cache, checksums, the task queue — no GUI
 ├── rehuco-agent/    the desktop app: the field toolkit, the panels, the settings
-├── rehuco-node/     the local node: a heartbeat process the agent runs beside itself, and the read-only checksum command — no GUI
+├── rehuco-node/     the local node the agent runs beside itself, and the read-only checksum command — no GUI
 ├── borco-core/      generic non-GUI utilities, on their way out of this repo
 └── borco-pyside/    generic Qt widgets, likewise
 ```
@@ -245,11 +259,12 @@ record change or go but finds a new one only at the next scan, which re-reads ju
 or size changed. The other recursive walks — the checksum sweep and the legacy import, over a folder you hand them — act
 as they go and remember nothing about what they found.
 
-**No network beyond fetching a page you drop.** The **local node** runs: the agent starts `rehuco-node` a few
-seconds after its window is up, as the same user, keeps it running for as long as it runs itself — in the tray
-included — and stops it when it quits; the node writes a heartbeat file and a log in the folder the two share,
-*Settings* > *System Integration* turns it on or off, and the status bar's right end says whether it runs. That is
-all the process does (the checksum command it ships beside it is a separate program): no REST API, no discovery,
+**No network beyond the stores.** The app fetches a page you drop, a Fab library you scan and a license's terms.
+The **local node** runs: the agent starts `rehuco-node` a few seconds after its window is up, as the same user,
+keeps it running for as long as it runs itself — in the tray included — and stops it when it quits; the node writes a
+heartbeat file and a log in the folder the two share, *Settings* > *System Integration* turns it on or off, and the
+status bar's right end says whether it runs. That is all the process does (the checksum command it ships beside it is a
+separate program): no REST API, no discovery,
 no sync between machines, no accounts or access rules, no web or tablet interface.
 
 **One player, two engines.** A tutorial's videos play in the app's own player dock: with Qt Multimedia, or, chosen on
