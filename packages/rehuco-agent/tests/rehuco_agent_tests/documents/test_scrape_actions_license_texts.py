@@ -36,6 +36,9 @@ SCRAPED: Final = ScrapedLicenseText("Standard License", EULA_URL, "The terms.", 
 SAVED: Final = LicenseTerms("Standard License", EULA_URL, date(2026, 1, 2), "Older terms.")
 """A text the record kept from the store."""
 
+STORE_TEXT_KEPT: Final = LicenseTerms("Standard License", EULA_URL, date(2026, 1, 2), "The  terms.")
+"""A saved text that reads as :data:`SCRAPED`'s, but for its whitespace."""
+
 
 def result_with_text(fields: dict[str, object] | None = None) -> ScrapeResult:
     """A result naming :data:`LICENSES` and carrying a text for the one of them.
@@ -95,23 +98,28 @@ def test_a_text_typed_for_the_item_is_kept_and_never_checked(
 
 
 @mark.parametrize(
-    ("original_hash", "changed", "expected"),
+    ("original_hash", "changed", "kept", "expected"),
     [
-        param("store-hash", False, AssetLicense("fab-standard", EULA_URL, "store-hash", False), id="the same text"),
-        param("old-hash", False, AssetLicense("fab-standard", EULA_URL, "old-hash", True), id="a changed text"),
-        param("store-hash", True, AssetLicense("fab-standard", EULA_URL, "store-hash", False), id="changed back"),
-        param(None, False, AssetLicense("fab-standard", EULA_URL, "store-hash", False), id="no hash yet"),
+        param("store-hash", False, SAVED, AssetLicense("fab-standard", EULA_URL, "store-hash"), id="the same text"),
+        param("old-hash", False, SAVED, AssetLicense("fab-standard", EULA_URL, "old-hash", True), id="a changed text"),
+        param("store-hash", True, SAVED, AssetLicense("fab-standard", EULA_URL, "store-hash"), id="changed back"),
+        param(None, False, SAVED, AssetLicense("fab-standard", EULA_URL, None, True), id="no hash, another text"),
+        param(
+            None, True, STORE_TEXT_KEPT, AssetLicense("fab-standard", EULA_URL, "store-hash"), id="no hash, the store's"
+        ),
     ],
 )
-def test_a_text_kept_from_the_store_is_checked_and_never_replaced(
+def test_a_text_kept_from_the_store_is_checked_and_never_replaced(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     qtbot: QtBot,
     image_downloads: ImageDownloads,
     original_hash: str | None,
     changed: bool,
+    kept: LicenseTerms,
     expected: AssetLicense,
 ) -> None:
-    """A drop checks a kept text as a refresh does (#724): it flags one the store changed, clears the flag of one
-    changed back, and gives one kept before the hash was today's hash, unflagged.
+    """A drop checks a kept text as a refresh does (#724): it flags one the store changed, and clears the flag of one
+    changed back. One with no hash -- edited, or kept before the hash was -- is checked by its text: today's hash,
+    unflagged, when it reads as the store's, flagged otherwise.
 
     **Test steps:**
 
@@ -121,13 +129,13 @@ def test_a_text_kept_from_the_store_is_checked_and_never_replaced(
     """
     doc_model = model("asset")
     doc_model.licenses = [AssetLicense("fab-standard", EULA_URL, original_hash, changed)]
-    doc_model.license_terms = LicenseTermsSet().with_terms("fab-standard", SAVED)
+    doc_model.license_terms = LicenseTermsSet().with_terms("fab-standard", kept)
 
     resolve(qtbot, actions(doc_model, FakeScraper(result=result_with_text()), image_downloads), drop())
 
     assert doc_model.licenses == [expected]
     assert doc_model.license_terms is not None
-    assert doc_model.license_terms.get("fab-standard") == SAVED
+    assert doc_model.license_terms.get("fab-standard") == kept
 
 
 def test_a_text_for_a_license_the_record_does_not_hold_is_dropped(

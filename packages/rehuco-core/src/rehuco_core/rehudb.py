@@ -152,36 +152,37 @@ class CatalogTextField(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class CatalogLicenseCheck:
-    """One license a record holds with the hash of its text as first read (#724, [[assets#licenses]]): its entry of
-    ``licenses`` as the cache mirrors it, so the records holding a text the store changed are found without reading
-    any.
+    """One license a record holds with the hash of its text as first read, or flagged without one (#724,
+    [[assets#licenses]]): its entry of ``licenses`` as the cache mirrors it, so the records holding a text the store
+    changed are found without reading any.
 
     :param license: the license's short id.
     :param url: where the store states its terms, or ``None``.
-    :param original_hash: the hash of the store's text as first read.
+    :param original_hash: the hash of the store's text as first read; ``None`` for an edited text.
     :param changed_upstream: whether the store's text read since differs.
     """
 
     license: str
     url: str | None
-    original_hash: str
+    original_hash: str | None
     changed_upstream: bool
 
 
 @dataclass(frozen=True)
 class ChangedLicenseGroup:
     """The records holding one license whose store text changed since they read it, all of one original text
-    (#724).
+    (#724) -- or, with no hash, every record holding an edited text of it that differs from the store's, whose texts
+    only their files tell apart.
 
     :param license: the license's short id.
     :param url: where the store states its terms, or ``None``.
-    :param original_hash: the hash the records' original text has.
+    :param original_hash: the hash the records' original text has; ``None`` for edited texts.
     :param records: each record's absolute path, in the cache's order.
     """
 
     license: str
     url: str | None
-    original_hash: str
+    original_hash: str | None
     records: tuple[Path, ...]
 
 
@@ -1288,7 +1289,7 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             "JOIN resources r ON r.id = c.resource_id JOIN roots ON roots.id = r.root_id WHERE c.changed_upstream = 1 "
             "ORDER BY c.license, c.url, c.original_hash, roots.position, r.path_key"
         )
-        groups: dict[tuple[str, str | None, str], list[Path]] = {}
+        groups: dict[tuple[str, str | None, str | None], list[Path]] = {}
         for license_id, url, original_hash, root_id, path in cursor:
             root = roots.get(UUID(root_id))
             if root is None or (licenses is not None and license_id not in licenses):

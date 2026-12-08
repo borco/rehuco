@@ -13,7 +13,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, override
 
-from rehuco_core import DEFAULT_RENAME_COORDINATOR, AssetLicense, JobControl, LicenseTermsSet, RenameCoordinator
+from rehuco_core import (
+    DEFAULT_RENAME_COORDINATOR,
+    AssetLicense,
+    Catalog,
+    JobControl,
+    LicenseTermsSet,
+    RenameCoordinator,
+)
 
 from .library_site import StoreLicenseText, StoreOfflineError
 from .license_refresh_job import (
@@ -33,13 +40,13 @@ class LicenseInstance:
 
     :param license: the license's short id.
     :param url: where the store states its terms.
-    :param original_hash: the hash of the old text the records hold.
+    :param original_hash: the hash of the old text the records hold; ``None`` for edited texts.
     :param records: each record's ``.rehu``.
     """
 
     license: str
     url: str
-    original_hash: str
+    original_hash: str | None
     records: tuple[Path, ...]
 
 
@@ -50,6 +57,7 @@ class UpdateLicenseJob(LicenseRecordsJobBase):
     :param read_text: what reads the text a license's ``url`` names.
     :param username: whose identity the records are read and locked under.
     :param coordinator: the rename barrier the records' files are read and written inside.
+    :param catalog: the open catalog, whose cache each record written is read into; ``None`` for none.
     """
 
     def __init__(
@@ -59,8 +67,9 @@ class UpdateLicenseJob(LicenseRecordsJobBase):
         *,
         username: str,
         coordinator: RenameCoordinator = DEFAULT_RENAME_COORDINATOR,
+        catalog: Catalog | None = None,
     ) -> None:
-        super().__init__(username, coordinator)
+        super().__init__(username, coordinator, catalog)
         self.__instances: Final = tuple(instances)
         self.__read_text: Final = read_text
         count = sum(len(instance.records) for instance in self.__instances)

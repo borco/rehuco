@@ -389,7 +389,7 @@ V13_STATEMENTS: Final = (
         resource_id INTEGER NOT NULL REFERENCES resources (id) ON DELETE CASCADE,
         license TEXT NOT NULL,
         url TEXT,
-        original_hash TEXT NOT NULL,
+        original_hash TEXT,
         changed_upstream INTEGER NOT NULL,
         PRIMARY KEY (resource_id, license)
     )

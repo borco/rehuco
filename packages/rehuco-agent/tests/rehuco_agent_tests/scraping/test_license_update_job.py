@@ -15,7 +15,7 @@ from rehuco_agent.scraping.library_site import StoreOfflineError
 from rehuco_agent.scraping.license_refresh_job import LicenseRefreshResult
 from rehuco_agent.scraping.license_update_job import LicenseInstance, UpdateLicenseJob
 from rehuco_agent.scraping.protocols import FetchError
-from rehuco_core import AssetLicense, JobCanceled, JobControl, LicenseTerms, RecordLockedError
+from rehuco_core import AssetLicense, Catalog, JobCanceled, JobControl, LicenseTerms, RecordLockedError
 
 from rehuco_agent_tests.scraping.test_license_refresh_job import (
     JOB_MODULE,
@@ -61,6 +61,26 @@ def update(records: tuple[Path, ...], read_text: Mock | None = None) -> UpdateLi
     return job
 
 
+def test_each_record_updated_is_read_into_the_catalog_and_a_skipped_one_is_not(tmp_path: Path) -> None:
+    """**Test steps:**
+
+    * update a flagged record and one no longer flagged, over a stand-in catalog
+    * verify the catalog read only the updated one, and the job keeps its row
+    """
+    updated = flagged(tmp_path, "a")
+    skipped = asset(tmp_path, "b", terms=OLD, original_hash=OLD_HASH)
+    catalog = Mock(spec=Catalog)
+    catalog.reread.return_value = {3}
+    job = UpdateLicenseJob(
+        [LicenseInstance(LICENSE_ID, URL, OLD_HASH, (updated, skipped))], reader(), username=USER, catalog=catalog
+    )
+
+    job.run(Mock(spec=JobControl))
+
+    catalog.reread.assert_called_once_with([updated])
+    assert job.touched_rows == {3}
+
+
 def test_each_chosen_record_takes_the_stores_text_and_hash_unflagged(tmp_path: Path) -> None:
     """**Test steps:**
 
@@ -77,6 +97,29 @@ def test_each_chosen_record_takes_the_stores_text_and_hash_unflagged(tmp_path: P
     assert entry(first) == entry(second) == AssetLicense(LICENSE_ID, URL, NEW_HASH, False)
     assert job.outcome is not None
     assert (job.outcome.summary, job.outcome.clean) == ("2 updated", True)
+
+
+def test_an_edited_text_flagged_takes_the_stores_and_one_edited_again_since_is_left(tmp_path: Path) -> None:
+    """An edited text holds no hash, so it is still the one shown while it is flagged; an edit since drops the flag
+    (#724).
+
+    **Test steps:**
+
+    * update two records holding an edited text with no hash, one flagged, one no longer flagged
+    * verify the flagged one keeps the store's text now, its entry the store's hash unflagged
+    * verify the other is as it was, counted changed meanwhile
+    """
+    edited = asset(tmp_path, "a", terms=OLD, changed=True)
+    since = asset(tmp_path, "b", terms=OLD)
+    before = files(since)
+
+    job = UpdateLicenseJob([LicenseInstance(LICENSE_ID, URL, None, (edited, since))], reader(), username=USER)
+    job.run(Mock(spec=JobControl))
+
+    assert saved_text(edited) == STORE
+    assert entry(edited) == AssetLicense(LICENSE_ID, URL, NEW_HASH, False)
+    assert files(since) == before
+    assert job.results[LicenseRefreshResult.CHANGED] == 1
 
 
 def test_two_old_texts_of_one_license_read_its_store_once(tmp_path: Path) -> None:

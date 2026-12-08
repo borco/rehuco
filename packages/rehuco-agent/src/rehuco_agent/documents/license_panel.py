@@ -62,7 +62,8 @@ class LicensePanel(QWidget):
     **A license whose store text changed since it was read** (#724) shows *License changed* under the line saying when
     it was read, with **Compare**, as above, and **Update**, which asks the window for the License Update over every
     record holding an old text of that license (:class:`~rehuco_agent.rehuco.license_update_relay.LicenseUpdateRelay`):
-    the text kept is never replaced here.
+    the text kept is never replaced here. **Update waits for the record to be saved**: the update reads and writes the
+    files on disk, so it would miss a flag not saved yet and write under unsaved edits.
 
     A link in the terms opens in the system's browser when it is a web page, and does nothing otherwise: the text is
     outside input. Images are never loaded.
@@ -110,6 +111,8 @@ class LicensePanel(QWidget):
             model.reloaded,
         ):
             signal.connect(self.__show)
+        for signal in (model.dirty_changed, model.pending_save_changed):  # type: ignore[attr-defined]
+            signal.connect(self.__update_compare)
         self.__show()
 
     def detach(self) -> None:
@@ -125,6 +128,8 @@ class LicensePanel(QWidget):
             model.reloaded,
         ):
             signal.disconnect(self.__show)
+        for signal in (model.dirty_changed, model.pending_save_changed):  # type: ignore[attr-defined]
+            signal.disconnect(self.__update_compare)
         self.__settings.clear()
 
     @property
@@ -263,16 +268,22 @@ class LicensePanel(QWidget):
         url = None if entry is None else entry.url
         return url if url and FabLicenseTexts.path_of_url(url) is not None else None
 
-    def __update_compare(self) -> None:
+    def __update_compare(self, *_args: object) -> None:
         """Offer *Compare with Store* while the selected license has a text and an address a reader knows (#722), and
-        show *License changed* while the store's text of it changed since it was read (#724)."""
+        show *License changed* while the store's text of it changed since it was read (#724), its Update only while
+        the record is saved.
+
+        :param _args: whichever signal's arguments arrived; unused.
+        """
         comparable = self.__terms() is not None and self.__store_url() is not None
         self.__ui.compare_action.setEnabled(comparable)
         self.__ui.compare_button.setEnabled(comparable)
         entry = self.__entry()
         changed = entry is not None and entry.changed_upstream and not self.__model.license_unreadable
         self.__ui.changed_row.setVisible(changed)
-        self.__ui.update_button.setEnabled(changed and self.__model.path is not None)
+        model = self.__model
+        saved = not (model.dirty or model.pending_save)
+        self.__ui.update_button.setEnabled(changed and saved and model.path is not None)
 
     def __show_title(self, terms: LicenseTerms | None) -> None:
         """Show the selected license's title above its rendered terms; none while editing, where the list holds it.
@@ -388,10 +399,10 @@ class LicensePanel(QWidget):
         LicenseCompareDialog(self.__selected, url, terms, self.window()).show()
 
     def __request_update(self) -> None:
-        """Ask the window for the License Update of the selected license, whose store text changed (#724)."""
+        """Ask the window for the License Update of the selected license, whose text differs from the store's (#724)."""
         entry = self.__entry()
         path = self.__model.path
-        if entry is None or entry.url is None or entry.original_hash is None or path is None:
+        if entry is None or entry.url is None or not entry.changed_upstream or path is None:
             return
         shared_license_update_relay().requested.emit(
             LicenseUpdateRequest(entry.license, entry.url, entry.original_hash, path)

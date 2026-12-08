@@ -535,25 +535,28 @@ def test_a_text_read_for_a_document_locked_meanwhile_is_not_kept(tmp_path: Path)
 
 
 @mark.parametrize(
-    ("before", "after"),
+    ("before", "store", "after"),
     [
-        (AssetLicense(ID, None, "old-hash"), AssetLicense(ID, None, "old-hash", True)),
-        (AssetLicense(ID, None, "store-hash", True), AssetLicense(ID, None, "store-hash")),
-        (AssetLicense(ID), AssetLicense(ID, None, "store-hash")),
+        (AssetLicense(ID, None, "old-hash"), TERMS.text, AssetLicense(ID, None, "old-hash", True)),
+        (AssetLicense(ID, None, "store-hash", True), "Other terms.", AssetLicense(ID, None, "store-hash")),
+        (AssetLicense(ID), "#  Terms", AssetLicense(ID, None, "store-hash")),
+        (AssetLicense(ID), "# Other terms", AssetLicense(ID, None, None, True)),
     ],
-    ids=["changed-at-the-store", "changed-back", "no-hash-yet"],
+    ids=["changed-at-the-store", "changed-back", "no-hash-reads-as-the-store-s", "no-hash-differs"],
 )
 def test_a_license_checked_against_the_store_s_text_is_flagged_as_it_differs(
-    tmp_path: Path, before: AssetLicense, after: AssetLicense
+    tmp_path: Path, before: AssetLicense, store: str, after: AssetLicense
 ) -> None:
-    """**Test steps:**
+    """A license with a hash is checked by it; one with none by its text (#724).
+
+    **Test steps:**
 
     * open a record holding a license with a text, and check it against the store's text today
     * verify its entry is as checked, its text kept, and the model dirty
     """
     model = opened(hashed(record(tmp_path), before))
 
-    model.check_license(ID, "store-hash")
+    model.check_license(ID, "store-hash", store)
 
     assert model.licenses == [after]
     assert held(model) == TERMS
@@ -573,11 +576,50 @@ def test_a_check_that_changes_nothing_or_meets_a_lock_is_no_edit(tmp_path: Path,
     if locked:
         model.lock_reasons = [LockReason(LockReasonKind.INVALID_FIELD, "a field is wrong")]
 
-    model.check_license(ID, "store-hash")
-    model.check_license("other", "store-hash")
+    model.check_license(ID, "store-hash", TERMS.text)
+    model.check_license("other", "store-hash", TERMS.text)
 
     assert model.licenses == [entry]
     assert not model.dirty
+
+
+def test_a_license_holding_no_text_is_not_checked(tmp_path: Path) -> None:
+    """**Test steps:**
+
+    * open a record holding a license with no text, and check it against the store's
+    * verify its entry is as it was and the model clean
+    """
+    model = opened(hashed(record(tmp_path, None), AssetLicense(ID)))
+
+    model.check_license(ID, "store-hash", TERMS.text)
+
+    assert model.licenses == [AssetLicense(ID)]
+    assert not model.dirty
+
+
+@mark.parametrize("before", [AssetLicense(ID, None, "store-hash"), AssetLicense(ID, None, "old-hash", True)])
+def test_an_edited_text_drops_its_hash_and_takes_it_back_once_it_reads_as_the_store_s(
+    tmp_path: Path, before: AssetLicense
+) -> None:
+    """An edited text is no longer the store's, so no hash names it; one edited back is the store's again, which the
+    next check sees by its text (#724).
+
+    **Test steps:**
+
+    * open a record holding a license read from the store, flagged or not
+    * type a word into its text, and verify its entry holds no hash and no flag
+    * take the word out again, and verify it still holds none
+    * check it against the store's text, which is the record's again, and verify it holds the store's hash, unflagged
+    """
+    model = opened(hashed(record(tmp_path), before))
+
+    model.edit_license(ID, TERMS.text + "foo")
+    assert model.licenses == [AssetLicense(ID)]
+    model.edit_license(ID, TERMS.text)
+    assert model.licenses == [AssetLicense(ID)]
+    model.check_license(ID, "store-hash", TERMS.text)
+
+    assert model.licenses == [AssetLicense(ID, None, "store-hash")]
 
 
 def test_removing_a_license_takes_its_saved_text_out_of_the_file(tmp_path: Path) -> None:

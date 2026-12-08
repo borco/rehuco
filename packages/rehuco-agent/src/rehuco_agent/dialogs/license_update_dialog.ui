@@ -17,7 +17,7 @@
    <item>
     <widget class="QLabel" name="message_label">
      <property name="text">
-      <string>These licenses changed at the store. Update their old instances?</string>
+      <string>These license texts differ from the store's. Update them to the store's?</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>

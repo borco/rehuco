@@ -125,6 +125,7 @@ def test_a_detached_catalog_answers_nothing_and_changes_nothing(cache: MagicMock
     catalog.mark_reachable(LIBRARY_ID, False)
     assert not catalog.plan_verify([key])
     assert catalog.apply_verify([]) == (set(), set())
+    assert catalog.reread([key.path]) == set()
     assert not cache.mock_calls
 
 
@@ -677,6 +678,30 @@ def test_verify_on_access_plans_from_the_cache_and_applies_what_the_disk_showed(
     assert changed == {key.path}
 
 
+def test_records_a_job_wrote_are_read_into_their_rows(mocker: MockerFixture, cache: MagicMock) -> None:
+    """A job's writes reach the cache as a scan's do (#724): each record read into its row by the updater, answered
+    with the rows' ids.
+
+    **Test steps:**
+
+    * mock the updater, and the cache's ids of the records
+    * reread two records, then none
+    * verify the updater was built over the cache with the coordinator and read each, the answer is the cache's ids,
+      and none asks nothing
+    """
+    updater_class = mocker.patch("rehuco_core.access.catalog.CatalogRecordUpdater")
+    cache.resource_ids.return_value = {1, 2}
+    paths = [LIBRARY.path / "a" / "info.rehu", LIBRARY.path / "b" / "info.rehu"]
+    catalog = attached(LIBRARY)
+
+    assert catalog.reread(paths) == {1, 2}
+    assert catalog.reread([]) == set()
+
+    updater_class.assert_called_once_with(cache, coordinator=DEFAULT_RENAME_COORDINATOR)
+    assert updater_class.return_value.upsert.call_args_list == [((path,),) for path in paths]
+    cache.resource_ids.assert_called_once_with(paths)
+
+
 def test_upkeep_that_cannot_reach_the_cache_is_logged_and_answers_nothing(
     mocker: MockerFixture, cache: MagicMock, caplog: LogCaptureFixture
 ) -> None:
@@ -709,6 +734,7 @@ def test_upkeep_that_cannot_reach_the_cache_is_logged_and_answers_nothing(
         catalog.mark_reachable(LIBRARY_ID, False)
         assert not catalog.plan_verify([key])
         assert catalog.apply_verify([finding]) == (set(), set())
+        assert catalog.reread([key.path]) == set()
 
     assert "Could not follow a rename in the cache" in caplog.text
     assert "Could not update the cache" in caplog.text

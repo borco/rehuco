@@ -20,6 +20,7 @@ from rehuco_agent.scraping.license_refresh_job import LicenseRefreshResult, Refr
 from rehuco_agent.scraping.protocols import FetchError
 from rehuco_core import (
     AssetLicense,
+    Catalog,
     JobCanceled,
     JobControl,
     LicenseTerms,
@@ -272,22 +273,45 @@ def test_a_store_text_back_to_the_original_clears_the_flag(tmp_path: Path) -> No
     assert count(job, LicenseRefreshResult.UNCHANGED) == 1
 
 
-def test_a_text_kept_before_the_hash_was_adopts_the_stores_unflagged(tmp_path: Path) -> None:
-    """Nothing says what such a text's original hashed to, so the first check takes today's.
+def test_a_text_holding_no_hash_that_reads_as_the_store_s_takes_its_hash(tmp_path: Path) -> None:
+    """An edited text, or one kept before the hash was, is checked by its text: one that reads as the store's but for
+    its whitespace is the store's, as if never edited (#724).
 
     **Test steps:**
 
-    * refresh a record keeping a text whose entry holds no hash
-    * verify the text is kept, the entry holds the store's hash unflagged, and it is counted checked the first time
+    * refresh a record keeping the store's text, laid out otherwise, whose entry holds no hash and a flag
+    * verify the text is kept, the entry holds the store's hash unflagged, counted as matching, and left out of the
+      records holding a changed text
+    """
+    kept = LicenseTerms("Standard License", URL, OLD_DAY, "# Terms\n\n\nUse   freely.\n")
+    record = asset(tmp_path, "a", terms=kept, changed=True)
+
+    job = refresh([record])
+
+    assert saved_text(record) == kept
+    assert entry(record) == AssetLicense(LICENSE_ID, URL, NEW_HASH, False)
+    assert count(job, LicenseRefreshResult.MATCHED) == 1
+    assert not job.changed_records
+
+
+def test_a_text_holding_no_hash_that_differs_from_the_store_s_is_flagged_without_one(tmp_path: Path) -> None:
+    """No hash can name an edited text, so a differing one is flagged with none, for the License Update to offer as
+    a text of its own (#724).
+
+    **Test steps:**
+
+    * refresh a record keeping a text unlike the store's, whose entry holds no hash
+    * verify the text is kept, the entry flagged with no hash, counted as edited, and the record among those holding a
+      changed text
     """
     record = asset(tmp_path, "a", terms=OLD)
 
     job = refresh([record])
 
     assert saved_text(record) == OLD
-    assert entry(record) == AssetLicense(LICENSE_ID, URL, NEW_HASH, False)
-    assert count(job, LicenseRefreshResult.FIRST) == 1
-    assert not job.changed_records
+    assert entry(record) == AssetLicense(LICENSE_ID, URL, None, True)
+    assert count(job, LicenseRefreshResult.EDITED) == 1
+    assert job.changed_records == (record,)
 
 
 def test_terms_with_no_address_are_the_items_own_and_never_checked(tmp_path: Path) -> None:
@@ -594,7 +618,7 @@ def test_a_text_written_while_the_store_was_read_is_checked_not_written_over(tmp
     **Test steps:**
 
     * have the store's reader write a text for the record while it answers
-    * verify the record keeps the other writer's text, adopting the store's hash as its first check
+    * verify the record keeps the other writer's text, checked by its text: flagged with no hash, as it differs
     """
     record = asset(tmp_path, "a")
 
@@ -606,7 +630,8 @@ def test_a_text_written_while_the_store_was_read_is_checked_not_written_over(tmp
     job = refresh([record], read)
 
     assert saved_text(record) == OLD
-    assert count(job, LicenseRefreshResult.FIRST) == 1
+    assert entry(record) == AssetLicense(LICENSE_ID, URL, None, True)
+    assert count(job, LicenseRefreshResult.EDITED) == 1
 
 
 def test_a_text_typed_while_the_store_was_read_is_never_checked(tmp_path: Path) -> None:
@@ -745,18 +770,45 @@ def test_the_label_counts_the_records(tmp_path: Path, records: int, label: str) 
     assert RefreshLicenseJob(paths, reader(), username=USER).label == label
 
 
+def test_each_record_written_is_read_into_the_catalog_and_its_row_kept(tmp_path: Path) -> None:
+    """What the License Update finds through the cache is current once the refresh ends, not once the file notifier
+    catches up (#724).
+
+    **Test steps:**
+
+    * refresh three records over a stand-in catalog: one written, one flagged, one already current
+    * verify the catalog read the two written, each right after its save, and the job keeps their rows
+    """
+    written, flagged = asset(tmp_path, "a"), asset(tmp_path, "b", terms=OLD, original_hash=OLD_HASH)
+    current = asset(tmp_path, "c", terms=OLD, original_hash=NEW_HASH)
+    catalog = Mock(spec=Catalog)
+    catalog.reread.side_effect = lambda paths: {{written: 1, flagged: 2}[paths[0]]}
+    job = RefreshLicenseJob([written, flagged, current], reader(), username=USER, catalog=catalog)
+
+    job.run(Mock(spec=JobControl))
+
+    assert catalog.reread.call_args_list == [(([written],),), (([flagged],),)]
+    assert job.touched_rows == {1, 2}
+
+
 def test_a_reset_forgets_what_the_last_run_found(tmp_path: Path) -> None:
     """**Test steps:**
 
-    * run a job that finds a changed text, then reset it
-    * verify nothing is left of its changed records or its counts
+    * run a job over a stand-in catalog that finds a changed text, then reset it
+    * verify nothing is left of its changed records, its rows or its counts
     """
-    job = refresh([asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH)])
-    assert job.changed_records
+    catalog = Mock(spec=Catalog)
+    catalog.reread.return_value = {1}
+    job = RefreshLicenseJob(
+        [asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH)], reader(), username=USER, catalog=catalog
+    )
+    job.run(Mock(spec=JobControl))
+    assert job.changed_records and job.touched_rows
 
     job.reset()
 
     assert not job.changed_records
+    assert not job.touched_rows
     assert job.outcome is None
 
 

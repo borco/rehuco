@@ -37,8 +37,8 @@ class LicenseRow:
 
     :param license: the license's short id; empty while the row is being added.
     :param url: where the store states its terms; empty for none.
-    :param original_hash: the hash of its text as first read from the store, carried so an edit of the list never
-        drops it (#724); ``None`` for none.
+    :param original_hash: the hash of its text as first read from the store, carried so an edit of the list keeps it
+        (#724) -- but a URL typed, which the hash no longer names the text of, drops it; ``None`` for none.
     :param changed_upstream: whether the store's text changed since.
     """
 
@@ -378,7 +378,9 @@ class LicensesTableModel(QAbstractTableModel):
         row = self.__rows[at]
         if text == row.url:
             return False
-        self.__rows[at] = replace(row, url=text)  # pylint: disable=unsupported-assignment-operation
+        # the hash names the old address's text, so it goes, and the next check by text decides (#724)
+        moved = replace(row, url=text, original_hash=None, changed_upstream=False)
+        self.__rows[at] = moved  # pylint: disable=unsupported-assignment-operation
         index = self.index(at, URL_COLUMN)
         self.dataChanged.emit(index, index)
         if row.license:

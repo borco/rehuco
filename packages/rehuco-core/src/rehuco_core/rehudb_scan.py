@@ -341,7 +341,7 @@ class CatalogRecordReader:  # pylint: disable=too-few-public-methods
             fields["license_checks"] = tuple(
                 CatalogLicenseCheck(entry.license, entry.url, entry.original_hash, entry.changed_upstream)
                 for entry in document.licenses
-                if entry.original_hash is not None
+                if entry.original_hash is not None or entry.changed_upstream
             )
         return fields
 

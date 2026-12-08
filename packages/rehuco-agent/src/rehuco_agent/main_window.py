@@ -552,12 +552,19 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # [Update] open (#724)
         read_license_url = FabLicenseTexts(fetch_public_json).read_url
         self.__license_refresh: Final = LicenseRefresh(
-            self.__task_queue, self.__task_queue_widget.model, read_license_url, self.__rename_coordinator, self
+            self.__task_queue,
+            self.__task_queue_widget.model,
+            read_license_url,
+            self.__rename_coordinator,
+            self.__catalog,
+            self,
         )
         self.__browsers_dock.refresh_license_requested.connect(self.__license_refresh.refresh)
         self.__license_refresh.notices_changed.connect(self.__show_window_banners)
+        # the rows a license job wrote are read again as a scan's are
+        self.__license_refresh.rows_touched.connect(self.__root_catalog.rows_changed)
         self.__license_update: Final = LicenseUpdate(
-            self.__catalog, self.__task_queue, read_license_url, self, self.__rename_coordinator
+            self.__catalog, self.__license_refresh.enqueue, read_license_url, self, self.__rename_coordinator
         )
         self.__license_refresh.update_requested.connect(self.__license_update.open)
         shared_license_update_relay().requested.connect(self.__license_update.open)

@@ -49,7 +49,7 @@ block does ([[plugins#plugin-blocks]]).
 | Key | Value type | Filled by | Meaning |
 | --- | --- | --- | --- |
 | `kind` | one of [[assets#kind]] | scan, or by hand | what the item is; `unknown` until something says |
-| `licenses` | list of `{license, url, original_hash, changed_upstream}` | scan | each license the item is held under ([[assets#licenses]]): a short id (`fab-standard`, `cc-by-4.0`, `fab-ue-only`), unique in the list, where the store states its terms, if it does, and, for a text read from the store, the hash of the store's text as first read and whether the store's text has changed since (both or neither) |
+| `licenses` | list of `{license, url, original_hash, changed_upstream}` | scan | each license the item is held under ([[assets#licenses]]): a short id (`fab-standard`, `cc-by-4.0`, `fab-ue-only`), unique in the list, where the store states its terms, if it does, the hash of the store's text as first read while the text kept is that one, and whether the text kept differs from the store's (written with a hash, and without one only when set) |
 | `formats` | string list | scan | file formats delivered: `fbx`, `glb`, `blend`, `uasset` |
 | `compatibility` | map, string to string | scan | what it works with and in which versions: `{"blender": ">=4,<5", "unreal": "5.1-5.6"}` |
 | `source_updated` | partial-precision date | scan | when the store last changed the item |
@@ -180,14 +180,19 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
 - **The text kept is the one first read, and the store's later text only flags it** (#724). It is the one closest to
   when the item was got, and likely the most favorable. Each `licenses` entry whose text was read from a store holds
   `original_hash`, the hash of **the store's own text** as first read, and `changed_upstream`, whether the store's text
-  read since differs; the two are written together or not at all, and an entry with one alone is unreadable, which
-  locks the record. The hash is `xxh3_128` of the text content with its whitespace collapsed -- the Standard License's
+  read since differs. The hash is `xxh3_128` of the text content with its whitespace collapsed -- the Standard License's
   HTML read as text, CC BY's plain text -- never of our Markdown, so neither the store's markup nor our converter reads
-  as a change of terms; it detects a change, not tampering. **A check** -- a drop, a refresh -- sets the flag when the
-  store's text hashes otherwise and clears it when it matches again; an entry with a text and no hash yet, as every
-  record filed before the hash was, takes the hash read at its first check, unflagged. The store's current text is
-  never kept: only the flag says it differs. A text with no `url`, written for the item, is never checked. The cache
-  keeps each entry's hash and flag ([[data-model#cache-schema]]), which is how the License Update finds the records.
+  as a change of terms; it detects a change, not tampering. **An edited text holds no hash**: it is no longer the
+  store's, so no store text can match it by hash, and an edit of the text in the License dock drops the hash and the
+  flag, as a `url` typed there does. `changed_upstream` is written with a hash, and without one only when set; an entry
+  with a hash and no flag, or a cleared flag and no hash, is unreadable, which locks the record. **A check** -- a drop,
+  a refresh -- sets the flag of an entry holding a hash when the store's text hashes otherwise, and clears it when it
+  matches again. **An entry holding no hash is checked by its text**: the record's Markdown against the store's text as
+  it would be kept, whitespace collapsed. One that reads as the store's takes the store's hash, unflagged, as if never
+  edited -- a word typed and taken out again, or a record filed before the hash was; one that does not is flagged, with
+  no hash, and the License Update offers it as a text of its own. The store's current text is never kept: only the flag
+  says it differs. A text with no `url`, written for the item, is never checked. The cache keeps each entry's hash and
+  flag ([[data-model#cache-schema]]), which is how the License Update finds the records.
 - **It belongs to the record as its screenshots and its `.rehuser` do.** A rename, a move and a delete carry it, and a
   record moved by hand takes it along with the rest of its files. A root that is offline takes nothing from another
   root's records, and a store that has gone leaves every text where it was.
@@ -198,19 +203,19 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   `read` shows the gap, and nothing recovers the older text.
 - **An item owned under several tiers holds every one** (#684, #705): each is an entry of `licenses` with its text,
   broadest first -- Professional, Personal, *CC BY*, *UE Marketplace*, *UEFN - Reference only*, a tier no list names
-  coming after under its own group and slug, with no `url` -- and an id met twice is kept once, its text read from
-  the first tier of it. The tiers are the library entry's, never the public listing's, which offers all of them. A
-  Fab URL dropped on a record reads them from the account's own state of that listing, when the persona browser is
-  logged in to Fab, by the same rule (#702), and **reads the text of each** (#703): a license the record has no text for
-  holds the one read, with its hash, as a preset picked in the dock does, and the record's next Save writes it; a text
-  the record already has, saved or typed, is kept, and one read from the store is checked against the store's (#724),
-  an edit of the document only when the entry's flag or hash changes. **A drop only adds** (#723): when the state cannot be read it edits no license
-  and no text, and the one tier a listing offers is never a license, since it says what is for sale, not what the
-  account owns. A license the record holds keeps its place, its `url` and its text, and only the License dock's Delete
-  or a hand edit removes one, so no text is orphaned in the `.rehuterms`; the one exception is a held license with no
-  `url`, which takes the owned one's when the text read there matches the record's saved text (Markdown, whitespace
-  normalized), and is left alone when the record has no saved text: it takes neither the `url` nor the text read, which
-  would fill the `url` at the next drop.
+  coming after under its own group and slug, with no `url` -- and an id met twice is kept once, its text read from the
+  first tier of it. The tiers are the library entry's, never the public listing's, which offers all of them. A Fab URL
+  dropped on a record reads them from the account's own state of that listing, when the persona browser is logged in to
+  Fab, by the same rule (#702), and **reads the text of each** (#703): a license the record has no text for holds the
+  one read, with its hash, as a preset picked in the dock does, and the record's next Save writes it; a text the record
+  already has, saved or typed, is kept, and one read from the store is checked against the store's (#724), an edit of
+  the document only when the entry's flag or hash changes. **A drop only adds** (#723): when the state cannot be read it
+  edits no license and no text, and the one tier a listing offers is never a license, since it says what is for sale,
+  not what the account owns. A license the record holds keeps its place, its `url` and its text, and only the License
+  dock's Delete or a hand edit removes one, so no text is orphaned in the `.rehuterms`; the one exception is a held
+  license with no `url`, which takes the owned one's when the text read there matches the record's saved text (Markdown,
+  whitespace normalized), and is left alone when the record has no saved text: it takes neither the `url` nor the text
+  read, which would fill the `url` at the next drop.
 - **What Fab gives** (#686): each owned item names its license(s) as a `group` (`name`, `slug`, `url`) and a `path`
   (`license/standard/reference-plus-source`, `license/cc/cc-by`, `license/legacy/uem`). **The `path` is the stable
   identifier** and the short id is derived from it; the label is not (*Creative Commons* and *Creative Commons
@@ -219,33 +224,34 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   read logged out; *UE Marketplace* has no URL, so its entry has an id and no text. An item may hold several
   licenses (a Personal and a UEFN *reference only* tier; 241 of 4,250), and three delisted items hold none.
 - **A file with no `url` is terms written for that item alone.** It is typed in, and nothing ever refreshes it.
-- **It is read and edited in a License subdock of its own** (#688, #705), as the description is, since the text can
-  be long; the Main Editor shows no license. An asset's document has it, hidden by default. **At its top, a list of
-  the record's licenses**, each its id and its `url`, growing with its rows and never scrolling; the first is selected
-  when the record is shown, and the one selected is kept while the record still holds it, under a new id too. Below
-  it, the selected license's terms **rendered as Markdown** under their title, with a line of the address they were
-  read from and their day, `<url> (<day>)`, or the day alone for terms written for the item, its tooltip saying which
-  (#724). **While the store's text of the selected license changed since it was read, a row says *License changed***
-  with a [Compare], the comparison below, and an [Update], which opens the License Update for that license. **F2** or the dock's *Edit* action makes the list editable and swaps the rendered terms
-  for **an editor** of the text: the list shows an add and a delete button beside it and a grip at each row's left
-  that drags the row to another place, as the Roots view's do. **The id is picked from a list**: *Custom* first, then
-  the presets a scan writes, a preset another row holds shown but not to be picked. **A preset is its `url` and its
-  text**: picking one sets the row's `url` and reads its text in the background over plain HTTP, as *Refresh License*
-  does, the text landing when it arrives (none for `fab-ue-only`, which has no terms page; a text that cannot be read
-  is logged, and a refresh fills it in later). **Picking *Custom* leaves that name in the cell, selected**, to be
-  typed over or kept as it is, with no `url` or text of a preset's -- many records can hold a license so named, each
-  with its own text; a custom license renamed keeps the `url` and text its user gave it. The `url` cell is typed
-  into. An id is never emptied or given twice. **A row added stays while the dock edits**, wherever the focus
-  goes, and is a license once it has an id; the rows still without one go when the editing stops or the record is
-  saved. Deleting a license takes its text out of the file. Reading, the list shows neither buttons nor grips and
-  takes no edit. A license with no text shows nothing but its row, the empty view saying so. The text's day, and its
-  `url` where it was read, are shown and never edited. Typing into a license with none makes terms written for that
-  item alone, titled by the license's id, with no `url` and today for the day; terms typed and emptied again before a
-  save are gone, and a saved text is never removed by
-  typing, only emptied. **A double-click on the record's
-  `.rehuterms` row in the Files list shows the dock** in its reading mode; for a type with no such dock, as in the
-  Roots view, the system's app opens the file. A file that cannot be read is named in the dock and left alone until it
-  is fixed, and a document that cannot be written shows the terms and cannot edit them.
+- **It is read and edited in a License subdock of its own** (#688, #705), as the description is, since the text can be
+  long; the Main Editor shows no license. An asset's document has it, hidden by default. **At its top, a list of the
+  record's licenses**, each its id and its `url`, growing with its rows and never scrolling; the first is selected when
+  the record is shown, and the one selected is kept while the record still holds it, under a new id too. Below it, the
+  selected license's terms **rendered as Markdown** under their title, with a line of the address they were read from
+  and their day, `<url> (<day>)`, or the day alone for terms written for the item, its tooltip saying which (#724).
+  **While the store's text of the selected license changed since it was read, a row says *License changed*** with a
+  [Compare], the comparison below, and an [Update], which opens the License Update for that license -- offered only
+  while the record is saved, since the update reads and writes the files on disk and would miss a flag a drop set and
+  not saved yet, or write under unsaved edits. **F2** or the dock's *Edit* action makes the list editable and swaps the
+  rendered terms for **an editor** of the text: the list shows an add and a delete button beside it and a grip at each
+  row's left that drags the row to another place, as the Roots view's do. **The id is picked from a list**: *Custom*
+  first, then the presets a scan writes, a preset another row holds shown but not to be picked. **A preset is its `url`
+  and its text**: picking one sets the row's `url` and reads its text in the background over plain HTTP, as *Refresh
+  License* does, the text landing when it arrives (none for `fab-ue-only`, which has no terms page; a text that cannot
+  be read is logged, and a refresh fills it in later). **Picking *Custom* leaves that name in the cell, selected**, to
+  be typed over or kept as it is, with no `url` or text of a preset's -- many records can hold a license so named, each
+  with its own text; a custom license renamed keeps the `url` and text its user gave it. The `url` cell is typed into.
+  An id is never emptied or given twice. **A row added stays while the dock edits**, wherever the focus goes, and is a
+  license once it has an id; the rows still without one go when the editing stops or the record is saved. Deleting a
+  license takes its text out of the file. Reading, the list shows neither buttons nor grips and takes no edit. A license
+  with no text shows nothing but its row, the empty view saying so. The text's day, and its `url` where it was read, are
+  shown and never edited. Typing into a license with none makes terms written for that item alone, titled by the
+  license's id, with no `url` and today for the day; terms typed and emptied again before a save are gone, and a saved
+  text is never removed by typing, only emptied. **A double-click on the record's `.rehuterms` row in the Files list
+  shows the dock** in its reading mode; for a type with no such dock, as in the Roots view, the system's app opens the
+  file. A file that cannot be read is named in the dock and left alone until it is fixed, and a document that cannot be
+  written shows the terms and cannot edit them.
 - **The dock's *Compare with Store* shows what the store says now beside what the record keeps** (#722), for a license
   with a text whose `url` a reader knows. It reads the store's text in the background, as a refresh does, into a window
   that does not block the app: the text the dock shows, unsaved edits and all, on the left, the store's on the right,
@@ -267,33 +273,38 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   the browser dock's selection: each distinct `url` among the selected records' licenses is read once and each record's
   license checked against it. A saved text changes only through the License Update, on the user's word.
 - **A refresh never replaces a text** (#724). A license with none gets the store's, with its hash; one with a text is
-  checked and its flag set or cleared. The text an item was got under may be the one that still applies to it, so it is
-  not the tool's to overwrite.
+  checked, by its hash or, with none, by its text, and its flag set or cleared. The text an item was got under may be
+  the one that still applies to it, so it is not the tool's to overwrite.
 - **How a refresh runs** (#688, #724). It is a job on the task queue, off the GUI thread, unchained and not kept across
-  a quit.
-  It reads each record for its type, its licenses and its saved texts, then each distinct `url` once, then reads each
-  record again and **settles each license on its own**. **A record is written once, and only when something
-  changed**: its text and its entries are saved together, against the version read, under its lock and inside the
-  rename barrier, so a record written meanwhile is counted and left as it is. A text with no `url` is never checked,
+  a quit. It reads each record for its type, its licenses and its saved texts, then each distinct `url` once, then reads
+  each record again and **settles each license on its own**. **A record is written once, and only when something
+  changed**: its text and its entries are saved together, against the version read, under its lock and inside the rename
+  barrier, so a record written meanwhile is counted and left as it is. **Each record written is read into the catalog's
+  cache at once**, as a scan reads the records it writes, and the browsers read its row again once the job ends: what
+  the License Update finds there is current, not waiting for the file notifier. A text with no `url` is never checked,
   whatever its license's `url` says, and a record that is not an asset, a license that states no address and one that
-  states an address no reader knows are left as they are. The texts Fab's listings point at are read over plain HTTP, with no login: the Standard License
-  from its public JSON and Creative Commons BY from its plain legal code (an address is matched to its reader whatever
-  its case or closing slash, since the record's is the license's page and not where its text is read from); a text is
-  kept with its lines ended in LF whatever the server sent. A store that does not answer costs the records of that
-  license, counted as such, and no other; a record that is unreadable, locked, on a share that does not answer or gone
-  is counted, logged and left as it was, and the rest go on. The row of the Tasks dock says what the run counted, and
-  its log has a line for each record whose store text changed. **A refresh that leaves records holding a changed text
-  says how many on the window's banner**, with an *Update…* button opening the License Update for every changed license,
-  and an `[x]` sending it away; the next refresh's says it anew.
+  states an address no reader knows are left as they are. The texts Fab's listings point at are read over plain HTTP,
+  with no login: the Standard License from its public JSON and Creative Commons BY from its plain legal code (an address
+  is matched to its reader whatever its case or closing slash, since the record's is the license's page and not where
+  its text is read from); a text is kept with its lines ended in LF whatever the server sent. A store that does not
+  answer costs the records of that license, counted as such, and no other; a record that is unreadable, locked, on a
+  share that does not answer or gone is counted, logged and left as it was, and the rest go on. The row of the Tasks
+  dock says what the run counted, and its log has a line for each record whose store text changed or whose edited text
+  differs from the store's. **A refresh that leaves records holding a text unlike the store's says how many on the
+  window's banner**, with an *Update…* button opening the License Update for every changed license, and an `[x]` sending
+  it away; the next refresh's says it anew.
 - **The License Update replaces old texts on the user's word** (#724). One window, not blocking the app, lists every
   changed license -- or the one a License dock's [Update] names -- each under a row spanning the table with its id and
   its address as a link, then **a row for each old text of it**: every record of the open catalog holding that license
-  at that address with that original hash, flagged, found through the cache. Each row says how many records hold it,
-  the day one of them read it, and has a [Compare] of that record's text beside the store's; **every row starts
-  checked**, and *Cancel* changes nothing. *Update* enqueues one job: it reads each license's store text once and gives
-  each chosen record that text with its hash as the new original, unflagged, **only while the record still holds the
-  original it was shown, flagged**, saved as a refresh saves it. It writes the records on disk, so an open document
-  reloads, or is told the record changed if it has edits, and Revert does not undo it.
+  at that address with that original hash, flagged, found through the cache. Edited texts, which hold no hash, are each
+  their own, but the records whose texts are the same, whitespace collapsed, share a row, their files read when the
+  window opens; each is still updated on its own. Each row says how many records hold it, the day one of them read it,
+  and has a [Compare] of that record's text beside the store's; **every row starts checked**, and *Cancel* changes
+  nothing. *Update* enqueues one job: it reads each license's store text once and gives each chosen record that text
+  with its hash as the new original, unflagged, **only while the record still holds the original it was shown, flagged**
+  -- for an edited text, while it is still flagged, which an edit since clears -- saved and read into the cache as a
+  refresh's are. It writes the records on disk, so an open document reloads, or is told the record changed if it has
+  edits, and Revert does not undo it.
 - **A restriction is a different license, never a note.** Content a store limits to one engine gets an id of its own
   (`fab-ue-only`; Fab's UEFN *reference only* tier, `fab-uefn-reference-only`) so the limit is a filter, not a
   sentence in a description.

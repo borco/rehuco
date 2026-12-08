@@ -1,6 +1,7 @@
 """Tests for the controller of *Refresh License* (#688, #724, [[assets#licenses]]): that a refresh is a job on the
 queue, and that one ending with records holding a text the store changed leaves one banner notice, whose *Update…*
-asks for the License Update and whose ``[x]`` sends it away.
+asks for the License Update and whose ``[x]`` sends it away; and that every license job it enqueues says the rows it
+wrote once it ends.
 
 A real task queue and the Tasks dock's real model over it, real records under ``tmp_path``, and a stand-in for the
 store; the job itself is tested with the scraping tests.
@@ -16,8 +17,9 @@ from pytest import fixture, mark
 from pytestqt.qtbot import QtBot
 from rehuco_agent.rehuco.license_refresh import UPDATE_ACTION_TEXT, LicenseRefresh
 from rehuco_agent.scraping.license_refresh_job import RefreshLicenseJob
+from rehuco_agent.scraping.license_update_job import LicenseInstance, UpdateLicenseJob
 from rehuco_agent.tasks import TaskQueueModel
-from rehuco_core import DEFAULT_RENAME_COORDINATOR, FINISHED_JOB_STATES, JobState, TaskQueue
+from rehuco_core import DEFAULT_RENAME_COORDINATOR, FINISHED_JOB_STATES, Catalog, JobState, TaskQueue
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 from rehuco_agent_tests.scraping.test_license_refresh_job import OLD, OLD_HASH, STORE_READ, URL, asset, saved_text
@@ -39,8 +41,10 @@ class Rig:  # pylint: disable=too-few-public-methods  # a rig: its parts are wha
         self.rows: Final = delete_at_teardown(TaskQueueModel(self.queue))
         self.rows.attach_to()
         self.read_text: Final = read_text
+        self.catalog: Final = Mock(spec=Catalog)
+        self.catalog.reread.return_value = {7}
         self.refresh: Final = delete_at_teardown(
-            LicenseRefresh(self.queue, self.rows, read_text, DEFAULT_RENAME_COORDINATOR)
+            LicenseRefresh(self.queue, self.rows, read_text, DEFAULT_RENAME_COORDINATOR, self.catalog)
         )
 
     def settle(self, qtbot: QtBot) -> None:
@@ -68,6 +72,57 @@ def fixture_rig(delete_at_teardown: DeleteAtTeardown) -> Generator[Rig]:
     rig = Rig(delete_at_teardown, Mock(return_value=STORE_READ))
     yield rig
     rig.queue.shutdown()
+
+
+def test_a_refresh_that_wrote_records_says_their_rows_once_it_ends(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
+    """**Test steps:**
+
+    * refresh a record with no text
+    * verify the record written was read into the catalog, and its row was said when the job ended
+    """
+    record = asset(tmp_path, "a")
+
+    with qtbot.waitSignal(rig.refresh.rows_touched, timeout=TIMEOUT) as said:
+        rig.refresh.refresh((record,))
+
+    rig.catalog.reread.assert_called_once_with([record])
+    assert said.args == [{7}]
+
+
+def test_an_update_enqueued_here_says_its_rows_and_leaves_the_banner_alone(
+    qtbot: QtBot, rig: Rig, tmp_path: Path
+) -> None:
+    """**Test steps:**
+
+    * enqueue an update of a flagged record through the controller
+    * verify its row was said when it ended, and the banner has nothing to say
+    """
+    record = asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH, changed=True)
+    job = UpdateLicenseJob(
+        [LicenseInstance("fab-standard", URL, OLD_HASH, (record,))],
+        rig.read_text,
+        username="admin",
+        catalog=rig.catalog,
+    )
+
+    with qtbot.waitSignal(rig.refresh.rows_touched, timeout=TIMEOUT) as said:
+        rig.refresh.enqueue(job)
+
+    assert said.args == [{7}]
+    assert rig.refresh.notices == []
+
+
+def test_a_job_that_wrote_nothing_says_no_rows(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
+    """**Test steps:**
+
+    * refresh a record whose text is current
+    * verify no row was said
+    """
+    record = asset(tmp_path, "a", terms=OLD, original_hash=STORE_READ.source_hash)
+
+    with qtbot.assertNotEmitted(rig.refresh.rows_touched):
+        rig.refresh.refresh((record,))
+        rig.settle(qtbot)
 
 
 def test_a_refresh_is_a_job_on_the_queue_and_one_that_changed_nothing_says_nothing(
@@ -104,7 +159,7 @@ def test_a_refresh_that_found_changed_texts_leaves_one_notice_counting_its_recor
 
     [notice] = rig.refresh.notices
     assert notice.severity is MessageBannerSeverity.WARNING
-    assert notice.text == "Refresh License: 2 records hold licenses whose text changed at the store."
+    assert notice.text == "Refresh License: 2 records hold licenses whose text differs from the store's."
     assert notice.action is not None and notice.action.text() == UPDATE_ACTION_TEXT
 
 
@@ -118,7 +173,7 @@ def test_one_record_is_said_in_the_singular(qtbot: QtBot, rig: Rig, tmp_path: Pa
         rig.refresh.refresh((asset(tmp_path, "a", terms=OLD, original_hash=OLD_HASH),))
 
     assert [notice.text for notice in rig.refresh.notices] == [
-        "Refresh License: 1 record holds licenses whose text changed at the store."
+        "Refresh License: 1 record holds licenses whose text differs from the store's."
     ]
 
 
@@ -205,6 +260,6 @@ def test_a_refresh_removed_from_the_queue_is_forgotten(qtbot: QtBot, rig: Rig, t
     rig.settle(qtbot)
 
     rig.queue.remove(rig.queue.jobs()[0].serial)
-    qtbot.waitUntil(lambda: not rig.refresh._LicenseRefresh__refreshes, timeout=TIMEOUT)  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    qtbot.waitUntil(lambda: not rig.refresh._LicenseRefresh__jobs, timeout=TIMEOUT)  # type: ignore[attr-defined]  # pylint: disable=protected-access
 
     assert rig.queue.jobs() == ()

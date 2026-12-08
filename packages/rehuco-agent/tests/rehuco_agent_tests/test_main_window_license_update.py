@@ -77,7 +77,7 @@ def test_the_banner_says_what_a_refresh_found_after_the_overlaps_and_update_open
     warning = MessageBannerSeverity.WARNING.value
     assert banner_rows(banner) == [
         (warning, "Roots overlap."),
-        (warning, "Refresh License: 2 records hold licenses whose text changed at the store."),
+        (warning, "Refresh License: 2 records hold licenses whose text differs from the store's."),
     ]
     qtbot.wait(10)
     [update] = [
@@ -111,6 +111,22 @@ def test_dismissing_the_refresh_s_warning_keeps_the_overlaps(
     QTest.mouseClick(row.dismiss_button, Qt.MouseButton.LeftButton)
 
     assert banner_rows(banner) == [(MessageBannerSeverity.WARNING.value, "Roots overlap.")]
+
+
+def test_the_rows_a_license_job_wrote_are_read_again_by_the_browsers(qtbot: QtBot, mocker: MockerFixture) -> None:
+    """**Test steps:**
+
+    * build a window, and have its refresh say the rows a license job wrote
+    * verify the Root Catalog said them as rows changed, which the browsers read again
+    """
+    window, _ = window_with_open_patched(qtbot, mocker)
+    refresh = window._MainWindow__license_refresh  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    root_catalog = window._MainWindow__root_catalog  # type: ignore[attr-defined]  # pylint: disable=protected-access
+
+    with qtbot.waitSignal(root_catalog.rows_changed, timeout=1000) as said:
+        refresh.rows_touched.emit({4, 5})
+
+    assert said.args == [{4, 5}]
 
 
 def test_a_license_dock_s_update_opens_the_license_update_for_its_license(

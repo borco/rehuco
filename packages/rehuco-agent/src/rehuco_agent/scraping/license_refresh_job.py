@@ -3,13 +3,16 @@ the store once, and checks every selected record's against it.
 
 **The text a record keeps is the one first read, and a refresh never replaces it** (#724). A license with no text gets
 the store's, with the hash of the store's text as its original's. One with a text is checked: its entry's
-``changed_upstream`` is set when the store's text hashes otherwise than the original, and cleared when it matches again;
-an entry with no hash yet -- a text kept before the hash was -- takes the one read, unflagged. A text with no ``url`` is
-terms written for that item alone, and is never checked, whatever its license's ``url`` says. Replacing an old text is
-the License Update's (:mod:`~.license_update_job`), on the user's word.
+``changed_upstream`` is set when the store's text hashes otherwise than the original, and cleared when it matches again.
+An entry with no hash -- an edited text, or one kept before the hash was -- is checked by its text: one that reads as
+the store's takes the store's hash, unflagged, and one that does not is flagged, with none
+(:meth:`~rehuco_core.AssetLicense.checked`). A text with no ``url`` is terms written for that item alone, and is never
+checked, whatever its license's ``url`` says. Replacing an old text is the License Update's
+(:mod:`~.license_update_job`), on the user's word.
 
 **A record is written once, and only when something changed**: its texts and its entries are saved together, against the
-version read, under its lock and inside the rename barrier (:meth:`~rehuco_core.Records.save`). What no reader knows,
+version read, under its lock and inside the rename barrier (:meth:`~rehuco_core.Records.save`), then read into the open
+catalog's cache, so what the License Update finds there is current once the job ends. What no reader knows,
 what cannot be read, and what is locked, on a share that does not answer or written meanwhile is counted and logged, and
 never stops the rest.
 """
@@ -28,6 +31,7 @@ from rehuco_core import (
     DEFAULT_RENAME_COORDINATOR,
     PROGRESS_UNIT_RESOURCES,
     AssetLicense,
+    Catalog,
     JobControl,
     JobOutcome,
     LicenseTermsSet,
@@ -62,7 +66,8 @@ class LicenseRefreshResult(Enum):
     UPDATED = "updated"
     DIFFERENT = "changed at the store"
     UNCHANGED = "unchanged"
-    FIRST = "checked for the first time"
+    MATCHED = "matching the store's text"
+    EDITED = "edited, unlike the store's"
     OWN = "with terms of their own"
     NO_TEXT = "with no text to read"
     NOT_ASSET = "not assets"
@@ -77,6 +82,7 @@ class LicenseRefreshResult(Enum):
 NEEDS_A_LOOK: Final = frozenset(
     {
         LicenseRefreshResult.DIFFERENT,
+        LicenseRefreshResult.EDITED,
         LicenseRefreshResult.UNREADABLE,
         LicenseRefreshResult.UNANSWERED,
         LicenseRefreshResult.LOCKED,
@@ -85,8 +91,11 @@ NEEDS_A_LOOK: Final = frozenset(
         LicenseRefreshResult.CHANGED,
     }
 )
-"""The results a user has something to do about: a text the store changed, or a record left as it was for a reason
+"""The results a user has something to do about: a text unlike the store's, or a record left as it was for a reason
 that may pass."""
+
+FLAGGED: Final = frozenset({LicenseRefreshResult.DIFFERENT, LicenseRefreshResult.EDITED})
+"""The results that leave a license flagged: a text the License Update offers to replace with the store's."""
 
 
 @dataclass
@@ -108,24 +117,35 @@ class LicenseRecordsJobBase(TaskJobBase):  # pylint: disable=abstract-method  # 
     **Unchained and not kept in the saved queue**: each reads a store, so it takes turns with no disk, and one cut off
     by a quit is asked for again, which costs nothing it did not already do.
 
+    **Each record written is read into the catalog's cache at once** (:meth:`~rehuco_core.Catalog.reread`), as a scan
+    reads the records it writes, and its row is kept for the browsers (:attr:`touched_rows`).
+
     :param username: whose identity the records are read and locked under.
     :param coordinator: the rename barrier every read and write of a record's files is made inside.
+    :param catalog: the open catalog, whose cache each record written is read into; ``None`` for none.
     """
 
     chain = None
     progress_unit = PROGRESS_UNIT_RESOURCES
 
-    def __init__(self, username: str, coordinator: RenameCoordinator) -> None:
+    def __init__(self, username: str, coordinator: RenameCoordinator, catalog: Catalog | None) -> None:
         super().__init__()
         self._username: Final = username
         self._coordinator: Final = coordinator
+        self.__catalog: Final = catalog
         self._results = Counter[LicenseRefreshResult]()
+        self.__touched: set[int] = set()
 
     @property
     def results(self) -> Counter[LicenseRefreshResult]:
         """How many licenses of records -- or whole records, for one left out -- each result happened to in the last
         run."""
         return self._results
+
+    @property
+    def touched_rows(self) -> set[int]:
+        """The ids of the cache rows of the records written so far, for the browsers to read again once it ends."""
+        return self.__touched
 
     @property
     def outcome(self) -> JobOutcome | None:
@@ -143,6 +163,7 @@ class LicenseRecordsJobBase(TaskJobBase):  # pylint: disable=abstract-method  # 
         """Forget what the last run counted."""
         super().reset()
         self._results.clear()
+        self.__touched = set()
 
     def _open(self, record: Path) -> tuple[RehuDocument, RecordVersion] | None:
         """Read a record with its license texts, and the version a save of it is checked against.
@@ -250,6 +271,8 @@ class LicenseRecordsJobBase(TaskJobBase):  # pylint: disable=abstract-method  # 
         except OSError as error:
             self._unreachable(record, error)
             return False
+        if self.__catalog is not None:
+            self.__touched |= self.__catalog.reread([record])
         return True
 
 
@@ -272,6 +295,7 @@ class RefreshLicenseJob(LicenseRecordsJobBase):
     :param read_text: what reads the text a license's ``url`` names.
     :param username: whose identity the records are read and locked under.
     :param coordinator: the rename barrier the records' files are read and written inside.
+    :param catalog: the open catalog, whose cache each record written is read into; ``None`` for none.
     """
 
     def __init__(
@@ -281,8 +305,9 @@ class RefreshLicenseJob(LicenseRecordsJobBase):
         *,
         username: str,
         coordinator: RenameCoordinator = DEFAULT_RENAME_COORDINATOR,
+        catalog: Catalog | None = None,
     ) -> None:
-        super().__init__(username, coordinator)
+        super().__init__(username, coordinator, catalog)
         self.__records: Final = tuple(dict.fromkeys(records))
         self.__read_text: Final = read_text
         self.__changed: tuple[Path, ...] = ()
@@ -387,7 +412,7 @@ class RefreshLicenseJob(LicenseRecordsJobBase):
 
         :param found: the record, and the address of each license to check.
         :param texts: the store's text at each address; ``None`` for one already counted as unread.
-        :returns: whether the record holds a license whose store text changed once it is settled.
+        :returns: whether the record holds a text unlike the store's once it is settled, the License Update's to offer.
         """
         wanted = {license_id: read for license_id, url in found.urls.items() if (read := texts[url]) is not None}
         if not wanted:
@@ -400,7 +425,7 @@ class RefreshLicenseJob(LicenseRecordsJobBase):
         for license_id, read in wanted.items():
             settlement.results.append(self.__check_license(found, document, license_id, read, settlement))
         settled = self._settle(found.record, document, version, settlement)
-        return settled and LicenseRefreshResult.DIFFERENT in settlement.results
+        return settled and not FLAGGED.isdisjoint(settlement.results)
 
     def __check_license(
         self,
@@ -431,12 +456,12 @@ class RefreshLicenseJob(LicenseRecordsJobBase):
             return LicenseRefreshResult.WRITTEN
         if held.url is None:
             return LicenseRefreshResult.OWN
-        checked = entry.checked(read.source_hash)
+        checked = entry.checked(read.source_hash, held.text, read.terms.text)
         if checked != entry:
             self._put(document, checked)
             settlement.changed = True
         if entry.original_hash is None:
-            return LicenseRefreshResult.FIRST
+            return RefreshLicenseJob.__by_text(found.record, license_id, checked)
         if checked.changed_upstream:
             LOG.info(
                 "%s: the store's text of %s changed since it was read (%s).",
@@ -446,3 +471,18 @@ class RefreshLicenseJob(LicenseRecordsJobBase):
             )
             return LicenseRefreshResult.DIFFERENT
         return LicenseRefreshResult.UNCHANGED
+
+    @staticmethod
+    def __by_text(record: Path, license_id: str, checked: AssetLicense) -> LicenseRefreshResult:
+        """What checking a license that held no hash by its text made of it.
+
+        :param record: the record, for the log.
+        :param license_id: the license.
+        :param checked: its entry once checked (:meth:`~rehuco_core.AssetLicense.checked`): holding the store's hash
+            when its text reads as the store's, flagged otherwise.
+        :returns: :attr:`~LicenseRefreshResult.MATCHED` or :attr:`~LicenseRefreshResult.EDITED`.
+        """
+        if checked.original_hash is not None:
+            return LicenseRefreshResult.MATCHED
+        LOG.info("%s: its text of %s differs from the store's.", record, license_id)
+        return LicenseRefreshResult.EDITED

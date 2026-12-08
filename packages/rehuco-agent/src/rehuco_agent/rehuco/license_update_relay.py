@@ -9,17 +9,17 @@ from PySide6.QtCore import QObject, Signal
 
 @dataclass(frozen=True)
 class LicenseUpdateRequest:
-    """A License dock's [Update]: one license of the record it shows, whose store text changed.
+    """A License dock's [Update]: one license of the record it shows, whose text differs from the store's.
 
     :param license: the license's short id -- the only license the dialog offers.
     :param url: where the store states its terms.
-    :param original_hash: the hash of the old text the record holds.
+    :param original_hash: the hash of the old text the record holds; ``None`` for an edited text.
     :param record: the record's ``.rehu``, offered whether or not the catalog lists it.
     """
 
     license: str
     url: str
-    original_hash: str
+    original_hash: str | None
     record: Path
 
 

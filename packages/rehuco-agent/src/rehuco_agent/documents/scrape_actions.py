@@ -491,4 +491,4 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
             elif terms.url is None:
                 LOG.info("The license %s keeps the text written for this item; not checked.", license_id)
             else:
-                model.check_license(license_id, scraped.source_hash)
+                model.check_license(license_id, scraped.source_hash, scraped.text)

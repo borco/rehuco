@@ -75,7 +75,7 @@ class Rig:  # pylint: disable=too-few-public-methods  # a rig: its parts are wha
         self.window: Final = QWidget()
         qtbot.addWidget(self.window)
         self.update: Final = delete_at_teardown(
-            LicenseUpdate(self.catalog, self.queue, self.read_text, self.window, DEFAULT_RENAME_COORDINATOR)
+            LicenseUpdate(self.catalog, self.queue.enqueue, self.read_text, self.window, DEFAULT_RENAME_COORDINATOR)
         )
 
     def open(self, qtbot: QtBot, request: object = None) -> LicenseUpdateDialog:
@@ -179,6 +179,7 @@ def test_update_enqueues_one_job_for_what_is_checked(
         rig.read_text,
         username=ANY,
         coordinator=DEFAULT_RENAME_COORDINATOR,
+        catalog=rig.catalog,
     )
     rig.queue.enqueue.assert_called_once_with(job.return_value)
 
@@ -200,11 +201,11 @@ def test_cancel_enqueues_nothing(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None
     rig.queue.enqueue.assert_not_called()
 
 
-def request(path: Path, original_hash: str = "old-hash") -> LicenseUpdateRequest:
+def request(path: Path, original_hash: str | None = "old-hash") -> LicenseUpdateRequest:
     """A License dock's request for the Standard License of a record.
 
     :param path: the record.
-    :param original_hash: the hash of the old text it holds.
+    :param original_hash: the hash of the old text it holds; ``None`` for an edited text.
     :returns: the request.
     """
     return LicenseUpdateRequest("fab-standard", EULA, original_hash, path)
@@ -267,6 +268,57 @@ def test_a_catalog_that_cannot_be_read_lists_the_dock_s_record_alone_and_is_logg
 
     assert [chosen.records for chosen in dialog.chosen] == [(mine,)]
     assert "could not be found: locked" in caplog.text
+
+
+def test_edited_texts_share_a_row_only_with_the_same_text(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
+    """No hash tells edited texts apart, so their records are split by text: the same words, laid out otherwise, share
+    a row; each other text, and the records whose text cannot be read, have one of their own (#724).
+
+    **Test steps:**
+
+    * have the catalog find one group of edited texts -- two of one text, one of another, one keeping none -- and a
+      group of an original text
+    * open the dialog
+    * verify the edited texts are three rows, in the order their texts first appear, and the original's group is kept
+    """
+    day = datetime.date(2026, 5, 1)
+    one = record(tmp_path, "one", LicenseTerms("Standard License", EULA, day, "Mine."))
+    two = record(tmp_path, "two", LicenseTerms("Standard License", EULA, day, "  Mine. "))
+    other = record(tmp_path, "other", LicenseTerms("Standard License", EULA, day, "Theirs."))
+    none = record(tmp_path, "none", None)
+    original = record(tmp_path, "original")
+    rig.catalog.changed_license_groups.return_value = [
+        ChangedLicenseGroup("fab-standard", EULA, None, (one, other, none, two)),
+        ChangedLicenseGroup("fab-standard", EULA, "old-hash", (original,)),
+    ]
+
+    dialog = rig.open(qtbot)
+
+    assert [(chosen.original_hash, chosen.records) for chosen in dialog.chosen] == [
+        (None, (one, two)),
+        (None, (other,)),
+        (None, (none,)),
+        ("old-hash", (original,)),
+    ]
+
+
+def test_a_dock_s_update_of_an_edited_text_lists_its_record_by_its_text(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:
+    """**Test steps:**
+
+    * have the catalog find another record of the same edited text, and one of another, while the dock asks for its own
+      record's edited text, which the catalog does not list yet
+    * open the dialog as the dock's [Update] does
+    * verify the dock's record shares a row with the record of the same text, and the other text has its own
+    """
+    day = datetime.date(2026, 5, 1)
+    mine = record(tmp_path, "mine", LicenseTerms("Standard License", EULA, day, "Mine."))
+    same = record(tmp_path, "same", LicenseTerms("Standard License", EULA, day, "Mine."))
+    other = record(tmp_path, "other", LicenseTerms("Standard License", EULA, day, "Theirs."))
+    rig.catalog.changed_license_groups.return_value = [ChangedLicenseGroup("fab-standard", EULA, None, (same, other))]
+
+    dialog = rig.open(qtbot, request(mine, None))
+
+    assert [chosen.records for chosen in dialog.chosen] == [(mine, same), (other,)]
 
 
 def test_a_record_keeping_no_text_shows_no_day(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:

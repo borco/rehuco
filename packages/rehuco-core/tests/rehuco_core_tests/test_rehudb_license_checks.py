@@ -25,11 +25,11 @@ EULA = "https://www.fab.com/eula"
 """The address the Standard License states."""
 
 
-def check(license_id: str, original_hash: str, changed: bool, url: str | None = EULA) -> CatalogLicenseCheck:
+def check(license_id: str, original_hash: str | None, changed: bool, url: str | None = EULA) -> CatalogLicenseCheck:
     """A license check as the cache mirrors it.
 
     :param license_id: the license's id.
-    :param original_hash: its original text's hash.
+    :param original_hash: its original text's hash; ``None`` for an edited text.
     :param changed: whether the store's text changed since.
     :param url: where the store states its terms.
     :returns: the check.
@@ -39,7 +39,8 @@ def check(license_id: str, original_hash: str, changed: bool, url: str | None = 
 
 def filled(cache: CatalogCache) -> tuple[MappedRoot, MappedRoot]:
     """Fill a cache's two roots with assets holding checked licenses: two of one original text changed, one of another
-    changed, one unchanged, one changed of another license, one with no check, and one changed in the second root.
+    changed, one unchanged, one changed of another license, one with no check, two edited texts that differ from the
+    store's, and one changed in the second root.
 
     :param cache: the cache.
     :returns: its two roots.
@@ -55,6 +56,8 @@ def filled(cache: CatalogCache) -> tuple[MappedRoot, MappedRoot]:
             record("d/info.rehu", type="asset", license_checks=(check("fab-standard", "h3", False),)),
             record("e/info.rehu", type="asset", license_checks=(check("cc-by-4.0", "h4", True, "https://cc"),)),
             record("f/info.rehu", type="asset", licenses=("fab-standard",)),
+            record("i/info.rehu", type="asset", license_checks=(check("fab-standard", None, True),)),
+            record("h/info.rehu", type="asset", license_checks=(check("fab-standard", None, True),)),
         ],
     )
     cache.apply_root_scan(
@@ -92,13 +95,14 @@ def test_a_records_license_checks_read_back_in_order(cache: CatalogCache) -> Non
 
 def test_the_changed_licenses_are_grouped_by_license_address_and_original(cache: CatalogCache) -> None:
     """The groups hold only records whose store text changed, one group per license, address and original hash, each
-    group's records in root order and then by path, as absolute paths under their root.
+    group's records in root order and then by path, as absolute paths under their root. The edited texts, which hold
+    no hash, share one group, first of their license's.
 
     **Test steps:**
 
-    * fill both roots with changed, unchanged and unchecked licenses
+    * fill both roots with changed, unchanged, unchecked and edited licenses
     * ask for the groups under both roots
-    * verify the three groups of changed records, in license and hash order, with their paths
+    * verify the four groups of changed records, in license and hash order, with their paths
     """
     first, second = filled(cache)
     library, packs = first.path, second.path
@@ -107,6 +111,7 @@ def test_the_changed_licenses_are_grouped_by_license_address_and_original(cache:
 
     assert groups == [
         ChangedLicenseGroup("cc-by-4.0", "https://cc", "h4", (library / "e" / "info.rehu",)),
+        ChangedLicenseGroup("fab-standard", EULA, None, (library / "h" / "info.rehu", library / "i" / "info.rehu")),
         ChangedLicenseGroup(
             "fab-standard",
             EULA,
@@ -132,6 +137,7 @@ def test_the_changed_licenses_are_looked_for_under_the_roots_and_licenses_asked(
     groups = cache.changed_license_groups({first.root_id}, {"fab-standard"})
 
     assert [(group.original_hash, group.records) for group in groups] == [
+        (None, (library / "h" / "info.rehu", library / "i" / "info.rehu")),
         ("h1", (library / "a" / "info.rehu", library / "b" / "info.rehu")),
         ("h2", (library / "c" / "info.rehu",)),
     ]

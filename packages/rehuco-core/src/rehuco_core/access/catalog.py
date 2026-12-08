@@ -298,6 +298,28 @@ class Catalog:
             return set(), set()
         return affected, changed
 
+    def reread(self, paths: Sequence[Path]) -> set[int]:
+        """Read records a job of this app just wrote into their rows, on the job's thread, as a scan reads the records
+        it writes (#724): what is found through the cache is current once the job ends, not once the file notifier
+        catches up.
+
+        :param paths: the records' absolute paths; one under no root is passed over.
+        :returns: the ids of the rows read, for the browsers to read again; empty when the cache cannot be written --
+            logged, and the notifier's change brings it in line.
+        """
+        session = self.__session
+        if session is None or not paths:
+            return set()
+        try:
+            with CatalogCache.open(session.cache_path) as cache:
+                updater = CatalogRecordUpdater(cache, coordinator=self.__coordinator)
+                for path in paths:
+                    updater.upsert(path)
+                return cache.resource_ids(paths)
+        except (OSError, sqlite3.Error) as error:
+            LOG.error("Could not update the cache %s: %s", session.cache_path, error)
+            return set()
+
     def record_paths(self, keys: Iterable[ResourceKey]) -> list[Path]:
         """The records the cache holds at or beneath each key -- a changed record itself, or what a folder deleted or
         replaced outside the app held -- for :meth:`plan_verify` to check (#511).
