@@ -118,6 +118,10 @@ but that user's other device.
   (`license_terms`, never in a `.rehu`), a save writes it, and a change to it on disk is a change to the record, so the
   signature a held document is compared by covers it. A reader that does not show or save the text -- a catalog scan --
   never opens it.
+- **A `.rehumove` is a move's, never a record's** ([[mounts-and-storage#staged-move]]): it says who holds a reserved
+  place or a staged copy. It is never checksummed, never carried by a rename or a move, and never left in a record. A
+  bare `.rehumove` makes the folder holding it a folder record's reserved place, not a record or an empty folder; a
+  `<stem>.rehumove`, told by its stem, reserves a file record's name in its folder, alone there or not.
 
 ## §4.4 Resource scoping: directory-scoped vs. file-scoped
 
@@ -794,6 +798,11 @@ Scanning is load-bearing ([[architecture-design#why-distributed]], [[mounts-and-
   changed outside the app ([[mounts-and-storage#out-of-band]]), and it is reintegrated on the spot — re-read, its
   row replaced — instead of waiting for a scan. "Just reopen the file" is thus enough to bring a change the
   notifier missed into the cache; the incremental scan remains the catch-all for files never touched again.
+- **A root's temporary folder is never scanned** ([[mounts-and-storage#rehuroot]], #734). A copying move stages its
+  copy there, `.rehu` included, before promoting it ([[mounts-and-storage#staged-move]]), so the catalog walk, the
+  cache scan, the targeted updates between scans, the file notifier's events and the checksum sweep all pass it over:
+  a folder seen by one and skipped by another would be a record listed twice, or a staged copy taken for a moved
+  record. A reserved place -- a folder holding a bare `.rehumove`, or a `<stem>.rehumove` -- is no record either.
 
 **The scan descends everywhere (#373; replaces tc4's stop-at-first-sidecar).** No record's type ends the walk. An
 earlier design note had a *tutorial* declare itself a **scan boundary**, so the scanner would skip its nested folders
@@ -1076,7 +1085,7 @@ A document opens read-only for a **named cause**, never a bare "locked" bool —
 kind, and so `save()` can refuse exactly the kinds that would clobber recoverable data. Each cause pairs a **kind** with
 a human-readable **message** naming the specifics (the offending key, the parser's line/column) for the persistent
 non-modal notice (#94). The vocabulary is what several layers speak — the core produces it, the agent's view-model
-mirrors it, the inline notice renders it — so it lives apart from the document itself. The six kinds:
+mirrors it, the inline notice renders it — so it lives apart from the document itself. The seven kinds:
 
 | kind | what it means | remedy |
 | --- | --- | --- |
@@ -1086,10 +1095,12 @@ mirrors it, the inline notice renders it — so it lives apart from the document
 | `invalid_field` | an owned field is **present but fails coercion** — reading coerces it for display, but a save must not write the coerced default over the malformed original | fix the named key in a text editor, then revert/reopen |
 | `invalid_file` | the file exists but cannot be parsed at all (`RehuFormatError`, or a non-missing `OSError`); opens as an **empty** view bound to the path | fix the file by hand (the message carries the parser's own line/column) |
 | `missing` | the file is gone (`FileNotFoundError`) — deleted between sessions, an unmounted share; same empty locked view as `invalid_file` | restore or remount the file, or close the dock |
+| `in_transit` | the file is a move's staged copy, opened from inside a root's temporary folder ([[mounts-and-storage#staged-move]], #734); never the record being moved, which stays editable and whose edits the move copies over | edit the original, or wait for the move and open the record where it lands |
 
-**Which kinds block save is a split, not a severity ranking.** Three — `invalid_field`, `invalid_file`, `missing` — make
-`save()` itself **refuse** (a frozen set the save path consults), because writing would overwrite a
-malformed-but-recoverable field or an absent/broken file with coerced defaults or an empty document. The other three —
+**Which kinds block save is a split, not a severity ranking.** Four — `invalid_field`, `invalid_file`, `missing`,
+`in_transit` — make `save()` itself **refuse** (a frozen set the save path consults), because writing would overwrite a
+malformed-but-recoverable field or an absent/broken file with coerced defaults or an empty document, or edit a copy
+about to be promoted or removed. The other three —
 `legacy_tc`, `newer_format`, `newer_block_format` — **do not** touch `save()`: a `.tc` saves *through conversion*, and a
 newer file or block is *carried verbatim, never downgraded* ([[data-model#schema-version]]). They are gated at the UI
 (the edit affordances are disabled) rather than by refusing the write, keeping the two mechanisms — what `save()` refuses

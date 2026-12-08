@@ -121,6 +121,13 @@ cannot tell the two apart, so it must either refuse every retraction or risk tel
 mid-rollback to carry on. Moving the state into the job makes the question answerable by the only
 party that knows: `resume()` returns whether it was in time.
 
+**A job may stop being cancelable** (#738), for the same reason: only the job knows when a cancel can
+take nothing back. A move past its point of no return -- its copy promoted and its original detached
+([[mounts-and-storage#staged-move]]) -- has nothing left to undo, and finishing is the only safe way
+out. It says so on its status, `JobStatus.cancelable`, and `cancel()` refuses from there; a surface
+reads the bit and offers no Cancel (§8). A pause stays allowed, and a quit's teardown still asks the
+job to stop at its next checkpoint, from which it resumes (§7).
+
 > [!NOTE]
 > Three methods are therefore called **on a different thread from `run()`**, and only ever on the one
 > job that is running. A job that keeps mutable stop state owns its own locking — which is why
@@ -368,9 +375,10 @@ than trust the caller not to ask twice.
 **A job given up on while it is not running is told so, when it asked to be** (#339). A queued, paused or
 waiting job that is canceled or removed never runs again, so it has no run left to tidy up in. A job
 satisfying `AbandonableTaskJob` — a second protocol, like `ReportingTaskJob` — gets one call, `abandon()`,
-with the queue's lock held, and does its taking back elsewhere: a paused verified move removes the partial
-copy it left unless the dock was told to keep it, and one past its copy finishes removing the original
-([[mounts-and-storage#safe-move-rename]]). Every other job is untroubled, as before; the
+with the queue's lock held, and does its taking back elsewhere: a queued, waiting or paused verified move
+removes its staged copy and gives its reservation back, unless the dock was told to keep the copy, which
+keeps both, and one past its point of no return finishes removing the original ([[mounts-and-storage#safe-move-rename]],
+[[mounts-and-storage#staged-move]]). Every other job is untroubled, as before; the
 running job still hears through `cancel`.
 
 **What a job left part-way is asked about before it is given up** (#634). A job satisfying `PartialOutputJob` — a
@@ -439,7 +447,10 @@ kind, which is what the classmethod would have saved.
 
 `capture_state()` is specified as **called only when the job is not running**, so it never reads state
 that is mutating on the worker thread. The engine keeps the last state it captured, so a queue written
-*while* a job runs still holds that job — as of the last moment it could safely be asked.
+*while* a job runs still holds that job — as of the last moment it could safely be asked. **The one other
+moment is the job's own checkpoint** (#736): a running job may hand its state over from its worker thread,
+between two of its phases, where nothing in it is changing because the thread that changes it is the one
+asking; the engine keeps that state and writes the queue (§6.2).
 
 **`kind` is a stable string, not a class path.** A class path bakes today's module layout into the
 user's saved queue, and this repo has already moved its packages once (#157). `TaskJobRegistry` is the
@@ -475,11 +486,20 @@ about to reset would be a lie with a witness. Note that nothing here asks *how* 
 whether it says it does.
 
 **Written on structural change, never on progress.** Enqueue, remove, reorder, retry, state transitions,
-shutdown — O(jobs), not O(work units), so a five thousand file checksum sweep writes about twice rather
-than five thousand times. What is being avoided is **`fsync` latency on the worker thread**, not SSD
-wear: the file is tens of KB and endurance is a non-issue, but an atomic write is a durability barrier
-by design (~0.1–1 ms on SSD, 5–15 ms on spinning disk, worse on an SMB mount) and the page cache cannot
-absorb it.
+a running job's checkpoint (below), shutdown — O(jobs), not O(work units), so a five thousand file
+checksum sweep writes about twice rather than five thousand times. What is being avoided is **`fsync`
+latency on the worker thread**, not SSD wear: the file is tens of KB and endurance is a non-issue, but an
+atomic write is a durability barrier by design (~0.1–1 ms on SSD, 5–15 ms on spinning disk, worse on an
+SMB mount) and the page cache cannot absorb it.
+
+**A running job's checkpoint is a structural change too** (#736). Until it, a job was captured before it
+ran and not again, so after a crash in the middle of a copy the file held the phase and journal from
+before the copy began: the move resumed, met its own partial copy, did not find it in its journal and
+refused it as *already exists*. A persistable job now hands its state over at **every phase change**,
+and a move also **before it makes anything it will later claim as its own** -- its reservation, its
+staged folder ([[mounts-and-storage#staged-move]]) -- so whatever is on disk is in the file first, and a
+move resumed after a crash adopts it and goes on. That is a handful of writes per job, still O(phases),
+never O(work units).
 
 The file is **JSON in the app's own config folder** — `task-queue.json` in `rehuco-agent/` beside the
 settings file, not loose in the organization folder every borco app shares (#361), written
@@ -654,6 +674,13 @@ four, which is why the column is not called that; *Notes* was the alternative an
 user wrote, where this is machine-reported. A unit no renderer is registered for falls back to the bare
 `done/total`, because a job declaring one this build never heard of still has honest figures.
 
+**A move's Info cell names its step, its speed and the time left** (#738, #742): *Copying, 12.4 MB/s,
+3 min left* beside the bar, from three fields its status carries -- the step (checking the original,
+copying, checking the copy, removing the original), a smoothed rate and an estimate, each restarted
+per step, so the two checks get them as well as the copy. The rate counts bytes actually read or
+written: a file skipped on resume advances the bar and not the speed. The path row's task-state icon
+shows the same line as its tooltip ([[plugins#tutorial-plugin]]).
+
 **Two things draw an empty cell, and a zero is neither of them.** A job that declares no unit never had
 a figure to show; and a job that *counted nothing and had nothing to count* — a verify whose files were
 all checked recently, a sweep over a folder holding no resources — reports `(0, 0)` honestly, where
@@ -723,7 +750,8 @@ has not yet looked at the request. A `False` answer is not shown as a failure �
 to its real outcome, no prompt and no optimistic redraw. It is offered for a waiting job too, and reads **Try Now**
 when everything it would act on is waiting: a waiting job was never held, so *resuming* it would read as undoing a
 pause nobody asked for. Pause and Cancel are offered for a waiting job as for a queued one; pausing it is how a reader
-stops a save retrying by itself.
+stops a save retrying by itself. **Cancel is disabled on a row whose job is not cancelable** (`JobStatus.cancelable`,
+§3, #742), a move past its point of no return, and a multi-selection's Cancel skips such a row.
 
 **Saves have a filter and two actions of their own** (#497, [[sync#pending-saves]]). The **Pending Saves** toggle
 narrows the table to the save rows — picked out by `JobStatus.kind` (§6.1) — that are neither done nor canceled, and a

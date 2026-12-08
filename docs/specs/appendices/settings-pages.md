@@ -126,13 +126,18 @@ list for the entry selected with the same two tables the Roots view's edit mode 
 combo and can add to them from the dialog, which saves at once, so the page is rebased as it is by the menu's preview
 toggle ([[mounts-and-storage#rehuroot]]). Stored in the `.ini` as an array under `root_catalog/default_layouts`, each
 entry's maps as JSON text (a type's templates a list, a plain string read as one, #638). **Roots › Root Catalog** keeps
-the *Roots view* frame, the *Automatically preview the current rehu* checkbox. **Roots › Catalog Caches** (#731) holds
-no setting and has nothing to apply: its *Catalog caches* frame is the cache folder as a link, a table of every
-`.rehudb` in it -- the catalog, size, last use, the `.rehuco` it was last opened from and what became of that file --
-and a *Manage Caches…* button, the one `Tools ▸ Manage Caches…` opens, where the caches are ticked and removed. The
-table is read on a daemon thread each time the page is shown, since a catalog on a share that is off must not hold up
-the window ([[data-model#local-file-trio]]). The per-type Locations pages keep their single-name templates: those are
-in-place renames, a root's layout is where a record lives.
+the *Roots view* frame, the *Automatically preview the current rehu* checkbox, and gains a *Temporary folder* frame
+(#739): the default name of a root's temporary folder, `__TMP`, where a copying move stages its copy
+([[mounts-and-storage#staged-move]]). It is given to a new root, and written into a root without one by the first move
+that stages there; a root's own name is edited in the Roots view, never here. A name that is not one legal folder
+name on every platform, or starts with a dot, is refused with the reason, as the `.rehuroot`'s own is. Stored under
+`root_catalog/temporary_folder`. **Roots › Catalog Caches** (#731) holds no setting and has nothing to apply: its
+*Catalog caches* frame is the cache folder as a link, a table of every `.rehudb` in it -- the catalog, size, last use,
+the `.rehuco` it was last opened from and what became of that file -- and a *Manage Caches…* button, the one
+`Tools ▸ Manage Caches…` opens, where the caches are ticked and removed. The table is read on a daemon thread each
+time the page is shown, since a catalog on a share that is off must not hold up the window
+([[data-model#local-file-trio]]). The per-type Locations pages keep their single-name templates: those are in-place
+renames, a root's layout is where a record lives.
 
 **Locations › Root Layout Templates** (#637) is the library of path templates the root editor's *Path template* cell
 offers: one list for every type, a row being the Locations grammar plus `/` between folder levels, shaped like the

@@ -672,14 +672,20 @@ file. A third, the **Tag Browser**, lists the values its records share ([[plugin
   each one (#542). A line the file refuses by the time OK is pressed adds none of them, says why, and leaves the file as
   it is on disk. When a **root** is current the details pane shows, in place of a type line, its **Name**, its
   **Storage** as detected — a local folder, a network share, a removable drive or a CD or DVD, each with its own glyph —
-  its location, its **Root file** (the `.rehuroot`'s path) and its **Layouts** and **Fallbacks**, one `type → template`
-  line each, all read-only, above an **Edit** button. **Edit** (also `F2`, from anywhere in the Roots view, the pane's
-  tables included) turns the **edit mode** on and off (#578): the name, the layouts and the fallbacks become editors,
+  its location, its **Root file** (the `.rehuroot`'s path), its **Temporary folder** (#739) and its **Layouts** and
+  **Fallbacks**, one `type → template` line each, all read-only, above an **Edit** button. **Edit** (also `F2`, from
+  anywhere in the Roots view, the pane's tables included) turns the **edit mode** on and off (#578): the name, the
+  temporary folder, the layouts and the fallbacks become editors,
   the location and the root file each get a button that changes it (#717, [[mounts-and-storage#rehuroot]]), and the mode
   **stays on** from one root to the next, each shown in the editors, until it is turned off. The **Name** is the label,
   which nothing on disk follows: saved as typed when the field is left, even empty -- the column then shows where the
   root is -- and shown in the column while it is typed; a button beside the field gives the root its default name, the
-  one it was added with, which is also the empty field's placeholder. The **Layouts** and **Fallbacks** are two tables
+  one it was added with, which is also the empty field's placeholder. The **Temporary folder** is the folder at the
+  root's top where a copying move stages its copy ([[mounts-and-storage#staged-move]]), its name written to the root's
+  file when the field is left: an invalid name is refused with the reason; the field is grayed while the folder is not
+  empty, its tooltip saying it holds a copy in transit; and a change renames the folder when it exists, or is refused,
+  changing nothing ([[mounts-and-storage#rehuroot]]). The folder shows in the root's column with what it holds, as
+  files and folders, never as records; a `.rehu` in it opens read-only. The **Layouts** and **Fallbacks** are two tables
   (#637); each edit is written to the root's file at once. In **Layouts** the type is picked from `*` and the installed
   types or typed, a type may repeat (#638) and **the order of the rows is the order the path row offers them in**, which
   the table's move up / down buttons change, and a row with no type, no template, or alike in type and template to an
@@ -1179,21 +1185,36 @@ The tutorial type's four surfaces, composed over the shared field toolkit ([[plu
   local disk and one inside a share alike; *copy* when the place is on another volume, so the record is copied rather
   than renamed; *verified* when the move verifies the record's checksums — a copy always, a rename when the Files page's
   box for the storage it lands on is ticked, so the icon follows an Apply at once. The place the record is at and an
-  occupied one show none of these. The folders a move leaves empty stay, unless the Files page's *Remove the left-behind
+  occupied one show none of these. **A record with a move pending shows it** (#741, [[mounts-and-storage#staged-move]]):
+  the move's destination is disabled and marked as its target, with a tooltip of its own, and stays visible when the
+  field is collapsed. One **task-state icon** sits in the field's middle column, level with that row, only while the
+  record has a move -- the Tasks dock's state glyphs and colors: scheduled, running, paused, waiting, failed -- its
+  tooltip the move's step, speed and time left ([[appendices.task-queue#dock]]); a click shows the Tasks dock with the
+  job selected and scrolled into view, whatever the dock's filters. Both follow the job as its state changes, and go
+  when its row does. The names offered above stay enabled: a rename in place is allowed while a move is pending, and
+  the copy lands under the name the move was queued with. Another place chosen replaces a move that has copied
+  nothing, keeps the copy of one that has when the place is on the copy's volume, and asks first, with the move's
+  progress live, when it is not (#740, #743, #742); a move that failed because its place was taken at its last step
+  keeps the other places on that volume enabled, and choosing one sends the checked copy there. **A place another
+  move reserved** -- a folder holding a `.rehumove`, or a file record's `<stem>.rehumove` -- is disabled as an occupied
+  one is, its tooltip naming who holds it: the record, the machine and user, and when the move was queued, in place of
+  *Something is already there*. The folders a move leaves empty stay, unless the Files page's *Remove the left-behind
   folders* says otherwise ([[appendices.settings-pages]]); a record under no root has no root to stop at, and its
   folders always stay. **A record that is its root's folder** (`<root>/info.rehu`, #641) is neither moved nor renamed
   from here, under every layout: its own root is the one place shown, by the root's label alone, disabled and plain; no
   other root offers a place, since a move would put a whole root inside another; and no name is suggested or marked as
   the wrong one, since a rename would rename the root's folder. A candidate **something already occupies** — another
-  folder for a directory-scoped resource, another `.rehu` for a file-scoped one — is offered *disabled, with a trailing
+  folder for a directory-scoped resource, another `.rehu` or a move's `<stem>.rehumove` for a file-scoped one
+  ([[mounts-and-storage#staged-move]]) — is offered *disabled, with a trailing
   blocked icon* rather than as a click that could only fail. An icon rather than a color: the disabled palette fights a
   hue, and a colorblind reader may not separate one. It is an icon, never a Unicode character, whose glyph depends on
   the platform's font fallback. The editor holds no path and reads no directory: it asks its owner through a predicate,
   the same field-decides-*that*-never-*what* rule the rest of the toolkit follows. The check is one existence test on
-  the resource's own destination, not the whole plan — it is re-asked per keystroke behind a live suggestion list, and
-  measured at ~15 µs against ~24 ms for a sibling sweep. It is deliberately **uncached**: a memo table would go stale
-  under the app's own rename, under a new document's first save, and under anything done in a file manager while the
-  editor sits open, and the OS attribute cache already supplies the speed with invalidation this layer cannot see. A
+  the resource's own destination (two for a file-scoped one: its `.rehu` and its `<stem>.rehumove`), not the whole
+  plan — it is re-asked per keystroke behind a live suggestion list, and measured at ~15 µs against ~24 ms for a
+  sibling sweep. It is deliberately **uncached**: a memo table would go stale under the app's own rename, under a new
+  document's first save, and under anything done in a file manager while the editor sits open, and the OS attribute
+  cache already supplies the speed with invalidation this layer cannot see. A
   rename that fails anyway — a collision on a sibling the cheap check does not cover, or any other refusal — reports as
   an inline banner row on the document, not a modal: the resource is untouched and the candidate list that produced the
   name is still on screen.
