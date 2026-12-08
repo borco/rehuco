@@ -12,7 +12,7 @@ from borco_core import Presence
 from pytest import mark, raises
 from pytest_mock import MockerFixture
 from rehuco_agent.scraping.library_site import StoreOfflineError
-from rehuco_agent.scraping.license_refresh_job import LicenseRefreshResult
+from rehuco_agent.scraping.license_refresh_job import LicenseRecords, LicenseRefreshResult
 from rehuco_agent.scraping.license_update_job import LicenseInstance, UpdateLicenseJob
 from rehuco_agent.scraping.protocols import FetchError
 from rehuco_core import AssetLicense, Catalog, JobCanceled, JobControl, LicenseTerms, RecordLockedError
@@ -260,15 +260,15 @@ def test_a_record_out_of_reach_is_counted_offline_or_gone(tmp_path: Path, mocker
     gone.unlink()
     offline = flagged(tmp_path, "b")
     mocker.patch(f"{JOB_MODULE}.presence_of", return_value=Presence.OFFLINE)
-    real_open = UpdateLicenseJob._open  # pylint: disable=protected-access
+    real_open = LicenseRecords.open
 
-    def unreachable(self: UpdateLicenseJob, record: Path) -> object:
+    def unreachable(self: LicenseRecords, record: Path) -> object:
         if record == offline:
-            self._unreachable(record, OSError("the network name is gone"))  # pylint: disable=protected-access
+            self.unreachable(record, OSError("the network name is gone"))
             return None
         return real_open(self, record)
 
-    mocker.patch.object(UpdateLicenseJob, "_open", autospec=True, side_effect=unreachable)
+    mocker.patch.object(LicenseRecords, "open", autospec=True, side_effect=unreachable)
 
     job = update((gone, offline))
 

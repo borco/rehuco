@@ -132,6 +132,14 @@ class LibrarySession(Protocol):
             Marketplace*).
         """
 
+    def license_path(self, url: str) -> str | None:  # pyright: ignore[reportReturnType]
+        """The store's id for the license a record's ``url`` states, to read its text by :meth:`read_license` when a
+        scan checks the records it holds (#725).
+
+        :param url: the address a record's license entry states.
+        :returns: the id; ``None`` for an address the store knows no text for.
+        """
+
 
 @runtime_checkable
 class LibrarySite(Protocol):

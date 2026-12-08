@@ -164,6 +164,8 @@ def fixture_store(mocker: MockerFixture, tmp_path: Path) -> Store:
     cache.library_cursor.return_value = LibraryCursor(OLD.acquired, frozenset({OLD.site_id}))
     cache.find_by_site_id.side_effect = lambda _site, site_id, _root: [row(FILED)] if site_id == FILED.site_id else []
     cache.library_rows.return_value = []
+    cache.license_urls.return_value = []
+    cache.due_license_checks.return_value = {}
     cache.roots.return_value = (LISTED_ROOT,)
     mocker.patch.object(CatalogCache, "open", return_value=context(cache))
     writer = mocker.patch.object(job_module, "LibraryRecordWriter").return_value

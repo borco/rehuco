@@ -152,9 +152,9 @@ class CatalogTextField(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class CatalogLicenseCheck:
-    """One license a record holds with the hash of its text as first read, or flagged without one (#724,
-    [[assets#licenses]]): its entry of ``licenses`` as the cache mirrors it, so the records holding a text the store
-    changed are found without reading any.
+    """One license a record holds, with the hash of its text as first read where it has one and whether the store's
+    text changed since (#724, [[assets#licenses]]): its entry of ``licenses`` as the cache mirrors it, so the records
+    holding a text the store changed -- or never checked -- are found without reading any (#725).
 
     :param license: the license's short id.
     :param url: where the store states its terms, or ``None``.
@@ -232,7 +232,7 @@ class CatalogRecord:  # pylint: disable=too-many-instance-attributes
         order is time order -- or ``None``.
     :param formats: the file formats delivered, in order.
     :param licenses: the short id of each license the item is held under, in order ([[assets#licenses]], #705).
-    :param license_checks: each of those licenses that holds the hash of its original text, in order (#724); kept
+    :param license_checks: each of those licenses with its original text's hash and flag, in order (#724, #725); kept
         apart from the browser's columns.
     :param format_version: the file's own ``format_version`` as it is on disk (``0`` for an unstamped ``.rehu``), or
         ``None``: always for a legacy ``.tc``, which has no version of its own, and for a ``.rehu`` that could not be
@@ -1195,7 +1195,7 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             :data:`RESOURCE_COLUMNS`.
         :param values: each value table's names, by resource id (:meth:`__values`).
         :param site_ids: the sources' ids, by resource id (:meth:`__site_ids`).
-        :param license_checks: the licenses holding an original hash, by resource id (:meth:`__license_checks`).
+        :param license_checks: the license checks, by resource id (:meth:`__license_checks`).
         :returns: the rows, in the statement's order.
         """
         rows: list[CatalogRow] = []
@@ -1300,6 +1300,48 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             groups.setdefault((license_id, url, original_hash), []).append(root.joinpath(*path.split("/")))
         return [ChangedLicenseGroup(*key, tuple(records)) for key, records in groups.items()]
 
+    def license_urls(self, root_id: UUID) -> list[str]:
+        """The distinct addresses of the licenses of a root a library scan may have to write (#725): those stating one,
+        holding a hash or never checked. One flagged without a hash is the License Update's, never the scan's.
+
+        :param root_id: the root.
+        :returns: the addresses, sorted.
+        """
+        cursor = self.__connection.execute(
+            "SELECT DISTINCT c.url FROM resource_license_checks c JOIN resources r ON r.id = c.resource_id "
+            "WHERE r.root_id = ? AND c.url IS NOT NULL AND (c.original_hash IS NOT NULL OR c.changed_upstream = 0) "
+            "ORDER BY c.url",
+            (str(root_id),),
+        )
+        return [url for (url,) in cursor]
+
+    def due_license_checks(self, root_id: UUID, hashes: Mapping[str, str]) -> dict[str, dict[str, str]]:
+        """The licenses of a root whose flag must change, or that were never checked, given the hash of the store's text
+        at each address (#725): a hash that differs from the original and a flag not set, a hash that matches and a
+        flag set, or no hash and no flag.
+
+        :param root_id: the root.
+        :param hashes: the hash of the store's text read now, by address; a license at another address is left out.
+        :returns: the address of each due license by its id, by the record's root-relative path, in path order.
+        """
+        if not hashes:
+            return {}
+        fresh = ", ".join("(?, ?)" for _ in hashes)
+        cursor = self.__connection.execute(
+            f"WITH fresh (url, hash) AS (VALUES {fresh}) "
+            "SELECT r.path, c.license, c.url FROM resource_license_checks c "
+            "JOIN resources r ON r.id = c.resource_id JOIN fresh f ON f.url = c.url "
+            "WHERE r.root_id = ? AND ("
+            "(c.original_hash IS NOT NULL AND (c.original_hash <> f.hash) <> c.changed_upstream) "
+            "OR (c.original_hash IS NULL AND c.changed_upstream = 0)) "
+            "ORDER BY r.path_key, c.rowid",  # nosec  # B608: fixed fragments, values are parameters
+            (*(part for pair in hashes.items() for part in pair), str(root_id)),
+        )
+        due: dict[str, dict[str, str]] = {}
+        for path, license_id, url in cursor:
+            due.setdefault(path, {})[license_id] = url
+        return due
+
     @classmethod
     def __record_read(
         cls,
@@ -1316,7 +1358,7 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         :param fields: its columns, in :data:`RESOURCE_COLUMNS` order.
         :param values: each value table's names, by resource id (:meth:`__values`).
         :param site_ids: its ``(site, site_id)`` pairs, in order (:meth:`__site_ids`).
-        :param license_checks: its licenses holding an original hash, in order (:meth:`__license_checks`).
+        :param license_checks: its licenses' checks, in order (:meth:`__license_checks`).
         :returns: the record.
         """
         columns_read: dict[str, Any] = dict(zip(RESOURCE_COLUMNS, fields, strict=True))
@@ -1888,7 +1930,7 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         return {resource_id: tuple(found) for resource_id, found in pairs.items()}
 
     def __license_checks(self, where: str, parameters: Sequence[object]) -> dict[int, tuple[CatalogLicenseCheck, ...]]:
-        """Every matching resource's licenses holding an original hash, in each resource's own order (#724).
+        """Every matching resource's license checks, in each resource's own order (#724).
 
         :returns: the checks, keyed by resource id; a resource with none is absent.
         """

@@ -19,6 +19,10 @@ that challenges the persona or forgets its login ends the run paused with the re
 the page; a store, a root or a disk that does not answer waits, or pauses for what only the user can fix. Resume runs
 it again, and its first question is whether what stopped it is gone (`~.library_site.LibrarySession.check`).
 
+**Every run ends by checking the license texts of the records the root holds** (#725): each distinct license is read
+once, and the cache names the records whose flag must change, so only those are opened and written
+(:mod:`~.library_license_check`).
+
 **Every scan takes turns on one chain** (`~rehuco_core.LIBRARY_CHAIN`, #681), which the rebalance of a root's buckets
 runs on too, so the two never move files at the same time; neither waits behind this machine's disks (#563).
 """
@@ -26,8 +30,9 @@ runs on too, so the two never move files at the same time; neither waits behind 
 import logging
 import random
 import time
+from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, override
 from uuid import UUID
@@ -35,6 +40,7 @@ from uuid import UUID
 from borco_core.logging import LOG_LINKS_ATTRIBUTE, LogLink
 from rehuco_core import (
     DEFAULT_RECORD_MOVE_HOST,
+    DEFAULT_RENAME_COORDINATOR,
     LIBRARY_CHAIN,
     PROGRESS_UNIT_RESOURCES,
     CatalogCache,
@@ -54,6 +60,7 @@ from rehuco_core import (
 from ..settings.identity_settings import shared_identity_settings
 from ..settings.scrapers_settings import shared_scrapers_settings
 from .browser_fetcher import PersonaLease, shared_persona_browser
+from .library_license_check import check_library_licenses
 from .library_record_link import LibraryRecordLink
 from .library_record_writer import LOCKED_RETRY_SECONDS, LibraryRecordWriter
 from .library_rescan import LibraryRescan
@@ -65,6 +72,7 @@ from .library_site import (
     StoreOfflineError,
     StorePausedError,
 )
+from .license_refresh_job import LicenseRecords, LicenseRefreshResult
 from .protocols import FetchError
 
 LOG: Final = logging.getLogger(__name__)
@@ -162,18 +170,21 @@ class LibraryScanTarget:
 
 @dataclass
 class LibraryScanCounts:
-    """What a scan's runs counted: the items added, those already there, and the records a rescan found gone.
+    """What a scan's runs counted: the items added, those already there, the records a rescan found gone, and what
+    checking the license texts of the records held did (#725).
 
     Kept in the scan's state, so the row's bar and its outcome read the same after a restart.
 
     :param added: the items written.
     :param present: the items the root already held a record of.
     :param gone: the records a full rescan marked offline.
+    :param licenses: what the license check made of each license it settled, by result.
     """
 
     added: int = 0
     present: int = 0
     gone: int = 0
+    licenses: Counter[LicenseRefreshResult] = field(default_factory=Counter[LicenseRefreshResult])
 
     @property
     def walked(self) -> int:
@@ -189,17 +200,27 @@ class LibraryScanCounts:
         :param full_rescan: whether the scan is a full rescan, which also says what it found gone.
         :returns: the line; ``None`` before anything was counted.
         """
-        if not (self.added or self.present or self.gone):
+        if not (self.added or self.present or self.gone or self.licenses):
             return None
         summary = f"{self.added} added, {self.present} already there"
-        return f"{summary}, {self.gone} no longer in the account" if full_rescan else summary
+        if full_rescan:
+            summary += f", {self.gone} no longer in the account"
+        checked = ", ".join(
+            f"{self.licenses[result]} {result.value}" for result in LicenseRefreshResult if self.licenses[result]
+        )
+        return f"{summary}; licenses: {checked}" if checked else summary
 
-    def to_state(self) -> dict[str, int]:
+    def to_state(self) -> dict[str, Any]:
         """These counts as JSON primitives.
 
         :returns: the state.
         """
-        return {"added": self.added, "present": self.present, "gone": self.gone}
+        return {
+            "added": self.added,
+            "present": self.present,
+            "gone": self.gone,
+            "licenses": {result.name: count for result, count in self.licenses.items() if count},
+        }
 
     @staticmethod
     def from_state(state: object) -> LibraryScanCounts:
@@ -216,7 +237,27 @@ class LibraryScanCounts:
         values = [state.get(name, 0) for name in ("added", "present", "gone")]
         if not all(isinstance(value, int) and not isinstance(value, bool) for value in values):
             raise ValueError("A library scan's counts are whole numbers")
-        return LibraryScanCounts(*values)
+        added, present, gone = values
+        return LibraryScanCounts(added, present, gone, LibraryScanCounts.__licenses_from_state(state.get("licenses")))
+
+    @staticmethod
+    def __licenses_from_state(state: object) -> Counter[LicenseRefreshResult]:
+        """The license counts :meth:`to_state` wrote; none when the state names none.
+
+        :param state: the state, as read back.
+        :returns: the counts.
+        :raises ValueError: the state is not whole numbers under the names of results.
+        """
+        if state is None:
+            return Counter[LicenseRefreshResult]()
+        if not isinstance(state, dict):
+            raise ValueError("A library scan's license counts are a mapping")
+        counts = Counter[LicenseRefreshResult]()
+        for name, count in state.items():
+            if name not in LicenseRefreshResult.__members__ or not isinstance(count, int) or isinstance(count, bool):
+                raise ValueError("A library scan's license counts are whole numbers by the name of a result")
+            counts[LicenseRefreshResult[name]] = count
+        return counts
 
 
 class LibraryScanJob(TaskJobBase):
@@ -375,6 +416,81 @@ class LibraryScanJob(TaskJobBase):
                 control.report(self.__counts.walked)
             if rescan is not None:
                 self.__mark_gone(cache, site, target, writer, rescan.finished())
+            self.__check_licenses(cache, session, target=target, writer=writer, lease=lease)
+
+    def __check_licenses(
+        self,
+        cache: CatalogCache,
+        session: LibrarySession,
+        *,
+        target: LibraryScanTarget,
+        writer: LibraryRecordWriter,
+        lease: PersonaLease,
+    ) -> None:
+        """Check the license texts of the records the root holds against the store's, writing only the records whose
+        flag changes (#725).
+
+        **Between two records the pass is a walk between two items**: it may be stopped, it gives the persona up to a
+        drop waiting for it, it pauses once the catalog no longer lists its root, and it waits for a root that stopped
+        answering rather than count every record left as out of reach.
+
+        :param cache: the catalog's cache.
+        :param session: the store's library, open.
+        :param target: what is scanned.
+        :param writer: what knows the root's folder, and whether it answers.
+        :param lease: the scan's hold on the persona.
+        :raises JobPaused: asked to, or the root was removed from the catalog.
+        :raises JobWaiting: the root stopped answering.
+        """
+        offline = self.__counts.licenses[LicenseRefreshResult.OFFLINE]
+
+        def reached() -> None:
+            nonlocal offline
+            if self.__counts.licenses[LicenseRefreshResult.OFFLINE] != offline:
+                offline = self.__counts.licenses[LicenseRefreshResult.OFFLINE]
+                writer.root_folder()
+
+        def between() -> None:
+            self.checkpoint()
+            lease.yield_if_wanted()
+            self.__require_listed(cache, target)
+            reached()
+
+        records = LicenseRecords(
+            shared_identity_settings().current_username,
+            DEFAULT_RENAME_COORDINATOR,
+            self.__counts.licenses,
+            lambda record: self.__enter(cache, record),
+        )
+        check_library_licenses(
+            cache,
+            target.root_id,
+            writer.root_folder(),
+            records=records,
+            read_text=lambda url: self.__license_at(session, url),
+            checkpoint=between,
+        )
+        reached()
+
+    @staticmethod
+    def __enter(cache: CatalogCache, record: Path) -> None:
+        """Enter a record the check wrote in the cache.
+
+        :param cache: the catalog's cache.
+        :param record: the ``.rehu``.
+        """
+        if not CatalogRecordUpdater(cache).upsert(record):
+            LOG.warning(UNLISTED_LINE, record)
+
+    def __license_at(self, session: LibrarySession, url: str) -> StoreLicenseText | None:
+        """The text a record's license address names, read once per run.
+
+        :param session: the store's library, open.
+        :param url: the address.
+        :returns: the terms with the hash of the store's text; ``None`` for an address the store knows no text for.
+        """
+        path = session.license_path(url)
+        return None if path is None else self.__license(session, path)
 
     def __take(  # pylint: disable=too-many-arguments  # one item, and everything a run holds open for it
         self,

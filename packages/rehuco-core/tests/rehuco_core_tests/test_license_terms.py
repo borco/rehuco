@@ -238,6 +238,28 @@ def test_one_license_text_is_set_in_its_place_added_last_and_removed() -> None:
     assert SET.get("nothing") is None
 
 
+def test_a_blank_text_states_nothing() -> None:
+    """Terms emptied, or of whitespace alone, are no text to a check, though the set still keeps them (#725).
+
+    **Test steps:**
+
+    * keep a text, an empty one and one of whitespace alone under three licenses
+    * verify the first is stated, the other two and an unknown license state nothing, and all three are still kept
+    """
+    day = datetime.date(2026, 1, 2)
+    said = LicenseTerms("A", None, day, "Terms.")
+    texts = (
+        LicenseTermsSet()
+        .with_terms("a", said)
+        .with_terms("b", LicenseTerms("B", None, day, ""))
+        .with_terms("c", LicenseTerms("C", "https://c", day, " \n\t "))
+    )
+
+    assert texts.stated("a") == said
+    assert (texts.stated("b"), texts.stated("c"), texts.stated("d")) == (None, None, None)
+    assert texts.get("b") is not None and texts.get("c") is not None
+
+
 def test_a_text_kept_under_another_id_keeps_its_place() -> None:
     """``renamed`` moves a text to a new id where it was, drops a text the new id already had, and gives the set back
     for an id with no text or a rename to itself.

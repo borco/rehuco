@@ -676,6 +676,39 @@ def test_the_standard_license_is_read_from_fabs_text(monkeypatch: MonkeyPatch) -
     assert read.source_hash == AssetLicense.source_hash("Fab End User License Agreement Terms.")
 
 
+def test_the_standard_license_is_read_once_whatever_names_it(monkeypatch: MonkeyPatch) -> None:
+    """Two tiers of the Standard License and the address a record states for it are one text, asked of Fab once for the
+    session's run (#725): what a scan's walk read is what its check of the records it holds compares.
+
+    **Test steps:**
+
+    * read the license of two Standard paths, then of the path the Standard License's address names
+    * verify Fab was asked once, and each read answered the same text
+    """
+    session, fetcher = session_with(monkeypatch, standard_eula)
+
+    first = session.read_license("license/standard/personal")
+    second = session.read_license("license/standard/professional")
+    by_address = session.read_license(session.license_path(f"{SITE}/eula") or "")
+
+    fetcher.fetch.assert_called_once_with(EULA_JSON_URL)
+    assert first is not None and first is second is by_address
+
+
+def test_a_license_address_is_read_through_the_path_fab_knows_it_by(monkeypatch: MonkeyPatch) -> None:
+    """A record's license address names the path its text is read through; one Fab states no text for names none.
+
+    **Test steps:**
+
+    * ask the session for the path of the Standard License's address, and of an address nothing is known for
+    * verify the first is a Standard License path and the second is none
+    """
+    session, _ = session_with(monkeypatch, Mock())
+
+    assert (session.license_path(f"{SITE}/eula") or "").startswith("license/standard/")
+    assert session.license_path("https://example.com/terms") is None
+
+
 @mark.parametrize("body", [param({"body": ""}, id="empty"), param({"text": "x"}, id="missing")])
 def test_a_standard_license_with_no_text_is_a_failure(monkeypatch: MonkeyPatch, body: dict[str, Any]) -> None:
     """A license saved with no text would be saved for good, so it is not saved.

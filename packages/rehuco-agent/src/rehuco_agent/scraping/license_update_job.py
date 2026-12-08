@@ -143,16 +143,18 @@ class UpdateLicenseJob(LicenseRecordsJobBase):
         :param instance: the old text the record was shown holding.
         :param read: the store's text.
         """
-        opened = self._open(record)
+        opened = self._records.open(record)
         if opened is None:
             return
         document, version = opened
-        entry = self._entry(document, instance.license)
+        entry = self._records.entry(document, instance.license)
         held = (document.license_terms or LicenseTermsSet()).get(instance.license)
         if entry is None or held is None or held.url is None or not UpdateLicenseJob.__shown(entry, held, instance):
             self._results[LicenseRefreshResult.CHANGED] += 1
             LOG.info("%s: its text of %s changed meanwhile; left as it is.", record, instance.license)
             return
-        self._put(document, entry.with_original(read.source_hash), read)
-        if self._settle(record, document, version, RecordSettlement([LicenseRefreshResult.UPDATED], changed=True)):
+        self._records.put(document, entry.with_original(read.source_hash), read)
+        if self._records.settle(
+            record, document, version, RecordSettlement([LicenseRefreshResult.UPDATED], changed=True)
+        ):
             LOG.info("%s: its text of %s was updated to the store's.", record, instance.license)

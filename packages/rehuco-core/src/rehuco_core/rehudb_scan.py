@@ -337,11 +337,13 @@ class CatalogRecordReader:  # pylint: disable=too-few-public-methods
         }
         fields = {name: values[name] for name in catalog_type_fields(document.type, document.plugins)}
         if "licenses" in fields:
-            # mirrored apart from the browser's columns: what finds the records whose store text changed (#724)
+            # mirrored apart from the browser's columns: what finds the records whose store text changed (#724), and
+            # those a library scan checks without reading any (#725)
             fields["license_checks"] = tuple(
-                CatalogLicenseCheck(entry.license, entry.url, entry.original_hash, entry.changed_upstream)
+                CatalogLicenseCheck(
+                    entry.license, (entry.url or "").strip() or None, entry.original_hash, entry.changed_upstream
+                )
                 for entry in document.licenses
-                if entry.original_hash is not None or entry.changed_upstream
             )
         return fields
 

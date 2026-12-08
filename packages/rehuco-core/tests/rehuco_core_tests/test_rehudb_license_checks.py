@@ -188,3 +188,117 @@ def test_a_group_names_its_records_by_absolute_path(cache: CatalogCache) -> None
     (group,) = cache.changed_license_groups({second.root_id})
 
     assert group.records == (Path(second.path, "g", "info.rehu"),)
+
+
+def test_a_version_13_cache_upgrades_with_its_signatures_cleared(
+    memory: Callable[[], MemoryDatabase], mocker: MockerFixture
+) -> None:
+    """The version-14 step has every row read again, so the licenses a version-13 scan left out are mirrored.
+
+    **Test steps:**
+
+    * build a version-13 cache holding one scanned record and reopen it with the full chain
+    * verify the row is kept and its signature is cleared
+    """
+    row = upgraded_one_record(memory, mocker, 13)
+
+    assert row.record.title == "T"
+    assert (row.record.mtime_ns, row.record.content_hash) == (0, "")
+
+
+def test_the_urls_a_scan_may_write_are_the_distinct_ones_hashed_or_never_checked(cache: CatalogCache) -> None:
+    """An address is asked for when a license of the root stating it holds a hash or was never checked; one only
+    flagged without a hash, one stating no address, and one of another root are not.
+
+    **Test steps:**
+
+    * fill both roots, and add a license stating another address that is flagged without a hash, one stating none, and
+      one never checked
+    * ask for the first root's addresses
+    * verify the Standard License's address and the never-checked one's, each once, and no other
+    """
+    first, _ = filled(cache)
+    cache.apply_root_scan(
+        first.root_id,
+        [
+            record("a/info.rehu", type="asset", license_checks=(check("fab-standard", "h1", True),)),
+            record("b/info.rehu", type="asset", license_checks=(check("fab-standard", None, True, "https://edited"),)),
+            record("c/info.rehu", type="asset", license_checks=(check("fab-ue-only", None, False, None),)),
+            record("d/info.rehu", type="asset", license_checks=(check("cc-by-4.0", None, False, "https://never"),)),
+        ],
+    )
+
+    assert cache.license_urls(first.root_id) == ["https://never", EULA]
+
+
+def test_a_license_is_due_when_its_flag_does_not_say_what_the_hashes_do(cache: CatalogCache) -> None:
+    """A hashed license is due when the store's hash differs and it is not flagged, or matches and it is flagged; an
+    unhashed one is due only while it was never checked.
+
+    **Test steps:**
+
+    * scan records holding each of those cases, and ones that are not due
+    * ask which are due, the store's hash at the address being ``new``
+    * verify only the due ones are named, each with its address
+    """
+    first, _ = filled(cache)
+    cache.apply_root_scan(
+        first.root_id,
+        [
+            record("1-differs/info.rehu", type="asset", license_checks=(check("fab-standard", "old", False),)),
+            record("2-flagged-again/info.rehu", type="asset", license_checks=(check("fab-standard", "old", True),)),
+            record("3-matches-flagged/info.rehu", type="asset", license_checks=(check("fab-standard", "new", True),)),
+            record("4-matches/info.rehu", type="asset", license_checks=(check("fab-standard", "new", False),)),
+            record("5-never/info.rehu", type="asset", license_checks=(check("fab-standard", None, False),)),
+            record("6-edited/info.rehu", type="asset", license_checks=(check("fab-standard", None, True),)),
+            record(
+                "7-other-address/info.rehu", type="asset", license_checks=(check("fab-standard", "old", False, "u"),)
+            ),
+            record(
+                "8-two/info.rehu",
+                type="asset",
+                license_checks=(check("fab-standard", "old", False), check("cc-by-4.0", "new", True, "https://cc")),
+            ),
+        ],
+    )
+
+    due = cache.due_license_checks(first.root_id, {EULA: "new"})
+
+    assert due == {
+        "1-differs/info.rehu": {"fab-standard": EULA},
+        "3-matches-flagged/info.rehu": {"fab-standard": EULA},
+        "5-never/info.rehu": {"fab-standard": EULA},
+        "8-two/info.rehu": {"fab-standard": EULA},
+    }
+    assert list(due) == sorted(due)
+
+
+def test_the_licenses_of_another_root_are_never_due(cache: CatalogCache) -> None:
+    """A root's due licenses are its own: the second root holds one that would be due, and is not named.
+
+    **Test steps:**
+
+    * fill both roots, the second holding a hashed license the store's hash differs from
+    * ask which are due under the first root
+    * verify the second root's record is not among them
+    """
+    first, _ = filled(cache)
+
+    due = cache.due_license_checks(first.root_id, {EULA: "other"})
+
+    assert "g/info.rehu" not in due
+    assert "d/info.rehu" in due
+
+
+def test_nothing_is_due_when_no_hash_was_read(cache: CatalogCache) -> None:
+    """With no store hash to compare, nothing is asked of the cache and nothing is due.
+
+    **Test steps:**
+
+    * fill both roots
+    * ask which are due, having read no hash
+    * verify none
+    """
+    first, _ = filled(cache)
+
+    assert cache.due_license_checks(first.root_id, {}) == {}

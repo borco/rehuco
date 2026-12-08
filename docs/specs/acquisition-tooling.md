@@ -867,6 +867,18 @@ buckets ([[mounts-and-storage#bucket-rebalance]], #681); neither waits behind th
   ([[assets#site-id]]), is neither read again nor written over (owner, 2026-11-22). The record is the user's from the
   moment it is written, so a scan run again and again only adds what was acquired since, and keeps no copy of what it
   wrote to compare an edit against.
+- **The license texts of the records it holds are checked at the end of every run** (#725), the one thing a scan does
+  to a record it skips: each distinct license address the root's records state is read once -- by the walk's own
+  reader, so a text read for a new item is not read again -- and the cache names the records whose flag must change,
+  with no record opened ([[assets#licenses]]). Only those are checked and written, as *Refresh License* checks them,
+  each under its lock: a change of Fab's EULA writes each record holding it once, and a quiet run writes nothing. A
+  record locked, unreadable or written meanwhile is counted and logged, and the next run names it again. A store that
+  does not answer waits the scan as it does in the walk. **Between two records the pass is a walk between two
+  items**: it can be paused, it gives the persona up to a drop, it pauses once the catalog no longer lists the root,
+  and a record out of reach has it ask the root, waiting for one that stopped answering. Fab's session reads each
+  text once for the run, whichever tier or address names it. The outcome says what it did after the items, in the
+  refresh's words (*3 changed at the store*), and only when it did something. A pause, or a walk that waits, ends the
+  run before the check: the next run does it, from the cache.
 - **Every item is logged**, in the job's own log scope ([[appendices.logging#scopes]]): one line with its title, the
   URL read, and whether the record was added or already there. **Both are links** (#700,
   [[appendices.logging#surfaces]]): the URL opens the page in the user's browser, the title opens the record in the

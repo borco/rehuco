@@ -54,6 +54,7 @@ class FabLibrarySession:
 
     def __init__(self, lease: PersonaLease) -> None:
         self.__fetcher: Final = FabSessionFetcher(lease)
+        self.__texts: dict[str, StoreLicenseText | None] = {}
 
     def __enter__(self) -> FabLibrarySession:
         """Open the library for a ``with`` block.
@@ -139,7 +140,9 @@ class FabLibrarySession:
 
     def read_license(self, path: str) -> StoreLicenseText | None:
         """Read a license's text, through the persona for Fab's own and plainly for the Creative Commons page
-        (:class:`~.fab_license_texts.FabLicenseTexts`).
+        (:class:`~.fab_license_texts.FabLicenseTexts`). **Each text is read once for the session's run** (#725): the
+        tiers of the Standard License name one text, and so does the address a record states for it
+        (:meth:`license_path`), so a scan's walk and its check of the records it holds share one read.
 
         :param path: Fab's stable id for the license (``license/cc/cc-by``).
         :returns: the terms with the hash of Fab's text; ``None`` for a license Fab states no text for, the
@@ -148,7 +151,18 @@ class FabLibrarySession:
         :raises StoreOfflineError: Fab, or the page holding a Creative Commons text, does not answer.
         :raises FetchError: Fab's text is not the JSON it should be.
         """
-        return FabLicenseTexts(self.__get_json).read(path)
+        key = FabLicenseTexts.text_key(path)
+        if key not in self.__texts:
+            self.__texts[key] = FabLicenseTexts(self.__get_json).read(path)
+        return self.__texts[key]
+
+    def license_path(self, url: str) -> str | None:
+        """The path a record's license ``url`` is read through (:meth:`read_license`).
+
+        :param url: the address a record states for a license.
+        :returns: the path; ``None`` for an address no text is known for.
+        """
+        return FabLicenseTexts.path_of_url(url)
 
     def __get_json(self, url: str) -> dict[str, Any]:
         """One request to Fab, its answer read as a JSON object.

@@ -192,9 +192,20 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   its text**: the record's Markdown against the store's text as it would be kept, whitespace collapsed. One that reads
   as the store's takes the store's hash, unflagged, as if never edited -- a word typed and taken out again, or a record
   filed before the hash was; one that does not is flagged, with no hash, and the License Update offers it as a text of
-  its own. The store's current text is never kept: only the flag says it differs. A text with no `url`, written for the
-  item, is never checked. The cache keeps each entry's hash and flag ([[data-model#cache-schema]]), which is how the
-  License Update finds the records.
+  its own. The store's current text is never kept: only the flag says it differs. **A text that is empty, or whitespace
+  alone, is no text** (#725): a check gives its license the store's, as it does one that never had any. **A text with no
+  `url`, written for the item, is the item's own** and is never flagged; but one that reads as the store's at its
+  license's `url`, whitespace collapsed, is the store's (#725): a check keeps it as read from the store, with its
+  address and the store's hash, a license like any other from then on. A drop does so only when the license states the
+  address the store's text was read at. The cache keeps every entry's address, hash and flag
+  ([[data-model#cache-schema]]), which is how the License Update and the library scan find the records. **The library
+  scan checks the records it holds** (#725, [[acquisition-tooling#library-scan-job]]): its last pass reads each distinct
+  address once and has the cache name the records to write -- a hash unlike the store's with no flag, a flag with a hash
+  that matches again, or an entry never checked, with no hash and no flag -- so a quiet run opens no record. An entry
+  flagged without a hash is left to the License Update: a scan never reads the texts of thousands of records to find
+  them still unlike the store's. A text of the item's own, unlike the store's, under a license stating a `url`, stays
+  never checked, so every run opens its record and leaves it: the cache, which opens no `.rehuterms`, cannot tell it
+  from a text not yet checked.
 - **It belongs to the record as its screenshots and its `.rehuser` do.** A rename, a move and a delete carry it, and a
   record moved by hand takes it along with the rest of its files. A root that is offline takes nothing from another
   root's records, and a store that has gone leaves every text where it was.
@@ -283,13 +294,13 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   changed**: its text and its entries are saved together, against the version read, under its lock and inside the rename
   barrier, so a record written meanwhile is counted and left as it is. **Each record written is read into the catalog's
   cache at once**, as a scan reads the records it writes, and the browsers read its row again once the job ends: what
-  the License Update finds there is current, not waiting for the file notifier. A text with no `url` is never checked,
-  whatever its license's `url` says, and a record that is not an asset, a license that states no address and one that
-  states an address no reader knows are left as they are. The texts Fab's listings point at are read over plain HTTP,
-  with no login: the Standard License from its public JSON and Creative Commons BY from its plain legal code (an address
-  is matched to its reader whatever its case or closing slash, since the record's is the license's page and not where
-  its text is read from); a text is kept with its lines ended in LF whatever the server sent. A store that does not
-  answer costs the records of that license, counted as such, and no other; a record that is unreadable, locked, on a
+  the License Update finds there is current, not waiting for the file notifier. A text with no `url` is left as it is
+  unless it reads as the store's (above), and a record that is not an asset, a license that states no address and one
+  that states an address no reader knows are left as they are. The texts Fab's listings point at are read over plain
+  HTTP, with no login: the Standard License from its public JSON and Creative Commons BY from its plain legal code (an
+  address is matched to its reader whatever its case or closing slash, since the record's is the license's page and not
+  where its text is read from); a text is kept with its lines ended in LF whatever the server sent. A store that does
+  not answer costs the records of that license, counted as such, and no other; a record that is unreadable, locked, on a
   share that does not answer or gone is counted, logged and left as it was, and the rest go on. The row of the Tasks
   dock says what the run counted, and its log has a line for each record whose store text changed or whose edited text
   differs from the store's. **A refresh that leaves records holding a text unlike the store's says how many on the

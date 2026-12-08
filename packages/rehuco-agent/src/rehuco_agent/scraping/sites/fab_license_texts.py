@@ -78,6 +78,16 @@ class FabLicenseTexts:
         """
         return LICENSE_URL_PATHS.get(url.strip().rstrip("/").casefold())
 
+    @staticmethod
+    def text_key(path: str) -> str:
+        """What tells one text from another among the paths :meth:`read` accepts: every Standard License tier names the
+        same text, so a run that reads by this key asks Fab for it once (#725).
+
+        :param path: Fab's stable id for the license.
+        :returns: the key: one for every Standard License tier, the path itself for any other.
+        """
+        return STANDARD_PATH_PREFIX if path.startswith(STANDARD_PATH_PREFIX) else path
+
     def read(self, path: str) -> StoreLicenseText | None:
         """Read a license's text.
 
