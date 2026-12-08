@@ -174,10 +174,16 @@ references** to such files and nothing more about a root: its role is to aggrega
   ([[mounts-and-storage#staged-move]], #734): one path segment, a legal folder name on every platform, never starting
   with a dot. It lives in the `.rehuroot` so every machine mapping the root agrees on it. A new root is given the
   Settings default, `__TMP` ([[appendices.settings-pages#category-groups]]); a root without the key reads that default
-  too, and **the first move that stages into it writes the name it used** into the `.rehuroot`, under the lock as a
-  relabel is, so from then on no machine's own default decides. **A move reads the name as it starts**, and again
-  every time it resumes, never captured at enqueue: a name changed while the move waited is the one it uses, and a
-  queued move holds nothing in the folder, since its reservation is made at its destination.
+  too, and **the first copying move queued into it writes that name** into the `.rehuroot`, under the lock as a relabel
+  is, at enqueue, right after its place is reserved and long before the folder is made: no other machine ever scans a
+  folder its own default does not name, and from then on no machine's own default decides. **A move that cannot write it
+  fails there and then, in the Tasks dock, with the reason** -- the `.rehuroot` read-only, its lock refused, its share
+  not answering -- and keeps its reservation, so no other machine takes the place while the cause is fixed. A Retry
+  writes the name and goes on from there with the same reservation; clearing the job gives the place back. Nothing is
+  ever staged under a name no other machine can learn. A queued rename that falls back to a copy reserves and writes the
+  name at that moment, and fails the same way. **A move reads the name as it starts**, and again every time it resumes,
+  never captured at enqueue: a name changed while the move waited is the one it uses, and a queued move holds nothing in
+  the folder, since its reservation is made at its destination.
   - **The folder is no part of the root's catalog.** It is never scanned ([[data-model#scan-and-staleness]]), never a
     bucket entry ([[mounts-and-storage#buckets]]), never a destination: a layout level or a rename that renders to its
     name is refused, as a dot-name is, and the path row offers no place in it. The Roots view shows it and what it
@@ -606,11 +612,13 @@ copy is **staged**: its place is reserved when it is queued, it is copied into t
 record. This is `COPY` mode, a rename's fallback to a copy (`EXDEV`) included; a rename on one volume is unchanged.
 
 1. **Reserve**, when the move is **queued**, not when it starts, so the place is held on disk for as long as the job
-   waits, the way a checkout holds a file. The reservation is written into the job's state, and the state saved,
-   before it is made, off the GUI thread, with the folders it makes on the way (a layout level, a bucket). A move
-   whose place cannot be reserved -- taken, or its root not answering -- is not queued: the job written down first is
-   taken out again, and the reason is reported. A queued move that is removed, canceled or replaced gives it back;
-   one restored after a restart still holds it; one that starts and finds it gone fails without copying. A queued
+   waits, the way a checkout holds a file. The reservation is written into the job's state, and the state saved, before
+   it is made, off the GUI thread, with the folders it makes on the way (a layout level, a bucket). A move whose place
+   cannot be reserved -- taken, or its root not answering -- is not queued: the job written down first is taken out
+   again, and the reason is reported. **A root with no `temporary_folder` key is written one next**, still at enqueue
+   ([[mounts-and-storage#rehuroot]]): a move that cannot write it stays in the queue as failed, its reservation kept,
+   and a Retry writes the key and goes on. A queued move that is removed, canceled or replaced gives its reservation
+   back; one restored after a restart still holds it; one that starts and finds it gone fails without copying. A queued
    rename that falls back to a copy reserves at that moment, and fails without copying when it cannot. Giving a
    reservation back removes the folders it made too, each only while empty.
 2. **Check the original**, as before.
@@ -621,7 +629,8 @@ record. This is `COPY` mode, a rename's fallback to a copy (`EXDEV`) included; a
 4. **Check the staged copy** and reconcile the original into it, as the target check and the byte comparison did:
    whatever changed on the original since it was copied -- its `.rehu` saved, a screenshot added or renumbered, a
    sidecar written -- is copied again, what was added is copied, what was removed is removed from the copy, and the
-   comparison runs again until the two agree.
+   comparison runs again until the two agree. The staged folder's own `.rehumove` is no part of either: the check
+   that adopts nothing passes it over, and the reconcile never removes it.
 5. **Promote and detach**, one step inside the rename barrier: the reservation is given back (found again by name
    first, since a split may have carried it deeper), the staged copy's `.rehumove` goes, the staged copy is renamed
    into its place, then the original's `.rehu` and `.checksum` go. A promote that fails writes the staged
@@ -854,8 +863,9 @@ before its marker leaves, which a split finishes as a split and a rebalance as a
 **What keeps a folder split** is asked of every bucket beneath before the first move, so nothing is half joined:
 
 - **a file that belongs to no record**, in the folder's buckets: the folder is left whole, and the job's outcome and the
-  log name the file. **Junk** -- what the Files page's excluded patterns name -- is deleted instead, as the app deletes
-  anything (its Recycle Bin choice included); one that cannot be deleted keeps the folder split too;
+  log name the file. A move's `<stem>.rehumove` is not one: it is an entry, moved as a record of that stem would be.
+  **Junk** -- what the Files page's excluded patterns name -- is deleted instead, as the app deletes anything (its
+  Recycle Bin choice included); one that cannot be deleted keeps the folder split too;
 - **two entries of one name**, one of them put there by hand: told as a stray file is. A split leaves such an entry where
   it is, told too, and moves the rest;
 - **a bucket beneath marked never split**, by a folder named `.rehubuckets`: the owner's choice, said nowhere.

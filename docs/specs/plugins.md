@@ -1144,7 +1144,9 @@ The tutorial type's four surfaces, composed over the shared field toolkit ([[plu
   different name that merely starts alike, so `foobar.zip` is left to whoever it belongs to. Two further exclusions:
   **directories** (a file-scoped `.rehu` describes files) and anything owned by a **sibling record** whose stem
   extends this one's — with `foo.rehu` and `foo2.rehu` side by side, the digit rule would otherwise sweep `foo2`'s
-  whole set into `foo`'s rename.
+  whole set into `foo`'s rename. A move's reservation counts as such a sibling
+  ([[mounts-and-storage#staged-move]]): `foo.v2.rehumove` beside `foo.rehu` holds the place of a record `foo.v2`, and
+  is neither renamed with `foo` nor listed as its content.
   A resource whose `.rehu` is **not on disk** is refused outright: a missing record's remedy is a re-read
   ([[data-model#write-integrity]]), and with the record gone there is nothing left to establish what its set was.
   Names compare case-folded on every platform (#629), so `FOO.zip` beside `foo.rehu` is one set, and a
