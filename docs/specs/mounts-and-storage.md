@@ -137,7 +137,8 @@ references** to such files and nothing more about a root: its role is to aggrega
   "label": "Tutorials",
   "location": "//nas/data/Tutorials",
   "layouts": { "*": ["*"] },
-  "fallbacks": { "authors": "Unknown" }
+  "fallbacks": { "authors": "Unknown" },
+  "temporary_folder": "__TMP"
 }
 ```
 
@@ -169,6 +170,27 @@ references** to such files and nothing more about a root: its role is to aggrega
   only**: a group whose placeholder is empty drops out, a fallback for it notwithstanding. An empty placeholder
   outside an optional group with no fallback **forbids** the root for that record, and the renderer says why; the
   path row offers no place in that root ([[plugins#tutorial-plugin]]). A field's own `/` opens no level.
+- **`temporary_folder`** names the folder at the root's top where a copying move stages its copy
+  ([[mounts-and-storage#staged-move]], #734): one path segment, a legal folder name on every platform, never starting
+  with a dot. It lives in the `.rehuroot` so every machine mapping the root agrees on it. A new root is given the
+  Settings default, `__TMP` ([[appendices.settings-pages#category-groups]]); a root without the key reads that default
+  too, and **the first move that stages into it writes the name it used** into the `.rehuroot`, under the lock as a
+  relabel is, so from then on no machine's own default decides. **A move reads the name as it starts**, and again
+  every time it resumes, never captured at enqueue: a name changed while the move waited is the one it uses, and a
+  queued move holds nothing in the folder, since its reservation is made at its destination.
+  - **The folder is no part of the root's catalog.** It is never scanned ([[data-model#scan-and-staleness]]), never a
+    bucket entry ([[mounts-and-storage#buckets]]), never a destination: a layout level or a rename that renders to its
+    name is refused, as a dot-name is, and the path row offers no place in it. The Roots view shows it and what it
+    holds ([[plugins#rehuco-dock]]), and a record opened inside it is read-only, `in_transit`
+    ([[data-model#lock-vocabulary]]): it is a copy about to be promoted or removed.
+  - **Its name is edited in the Roots view's edit mode, and only while the folder is empty**: the field is grayed
+    otherwise, its tooltip saying the folder holds a copy in transit, the emptiness read off the GUI thread. **An edit
+    renames the folder** when it exists -- one rename through the rename barrier, then the `.rehuroot` save, whose
+    refusal (another machine changed the file) renames the folder back -- and a move making its staged folder asks
+    for the name under the same guard, so the two never cross on one machine. The edit is refused, changing nothing,
+    when the new name is taken at the root's top, the folder is no longer empty, or the root's share does not answer.
+    A move on another machine that finds the folder gone reads the `.rehuroot` again before it makes its staged
+    folder.
 - **A reference whose `.rehuroot` is missing or unreadable** — a file on a share that is offline, one deleted by hand —
   does not refuse the catalog: the root is listed grayed under its file's name, with one row saying its file cannot be
   read and the reason as the tooltip, offering neither a folder to map nor a name to edit; the reference survives a
@@ -446,23 +468,26 @@ The system chooses *how* to perform a move/rename rather than assuming:
   the source's own bytes. With *check the original before copying* on (the default), the source is verified in full
   before anything is copied.
 - **Cross-filesystem moves are checksum-gated (hard rule):** verify the source against its checksum record → copy →
-  verify the checksum on the *target* → delete the source **only if verification passes**. An interrupted move leaves
-  the source untouched and the partial target resumable, so it never loses data. The target check adopts nothing: a
-  file there the record does not list fails it. Files no checksum covers (the `.rehu`, screenshots) are compared byte
-  for byte before the source goes.
+  verify the checksum on the *target* → delete the source **only if verification passes**. The copy is **staged** in
+  the destination root's temporary folder and put in its place only once it verified
+  ([[mounts-and-storage#staged-move]]). An interrupted move leaves the source untouched and the partial target
+  resumable, so it never loses data. The target check adopts nothing: a file there the record does not list fails it.
+  Files no checksum covers (the `.rehu`, screenshots) are compared byte for byte before the source goes.
 - **The copy is resumable, per file.** A verified copy that stops — the NAS switched off, the laptop closed, a quit —
   picks up where it was: a target file whose hash already matches the record is not copied again, and a partial one is
-  copied whole. The `.rehu` is written last, so the target is a record only once complete. Resuming *inside* one file
-  from the bytes already on the target, which is what rsync would have bought and the one thing it would have
-  ([[appendices.post-mortem#architecture]]), is #632's.
+  copied whole. The `.rehu` is written last, so the staged copy is a record only once complete, and it is at its
+  destination only once promoted: until then the place holds a reservation and nothing a scan reads as a record.
+  Resuming *inside* one file from the bytes already on the target, which is what rsync would have bought and the one
+  thing it would have ([[appendices.post-mortem#architecture]]), is #632's.
 - **The source stops being a record inside the rename barrier**, on the job's own thread like every other step (#635),
   so a share that dies there no longer freezes the window by itself: only a rename asked in the window at that moment,
   or a save it makes inline, waits for the step. A video playing from it lets go first (the player is asked on the GUI
   thread, a wait no longer than a rename's for its readers), and every holder of its paths — the open document, a
-  queued save, the cache's rows — follows the announced move to the copy; a Save pressed before the document heard of
-  it is carried there too. Only the quick part runs there, the
+  queued save, the cache's rows — follows the announced move to the copy's final place, never the staged one; a Save
+  pressed before the document heard of it is carried there too. Only the quick part runs there, the
   record's lock held throughout: the source is listed once and must be exactly as the job last compared it (the same
-  files, sizes and dates), then its `.rehu` and `.checksum` go. A save made meanwhile waits at the barrier and writes
+  files, sizes and dates), the staged copy is promoted into its place, then the source's `.rehu` and `.checksum` go.
+  That step is the move's **point of no return**. A save made meanwhile waits at the barrier and writes
   at the copy; one from another machine waits on the lock. The slow parts come around it — before, comparing the files
   no checksum covers and copying again what changed; after, a kept *cleanup* phase removing the rest, so a quit in
   between still removes it. A source found changed is compared again; a reader that does not let go in time, a save
@@ -479,7 +504,7 @@ The system chooses *how* to perform a move/rename rather than assuming:
   carries on by itself.
 - **Each step says it ended** (#713), in one INFO line led by the move's label, with its count and its place --
   counts only, never a line per file: the checksums verified before copying, the files copied (what this run wrote and
-  its size, and apart what an earlier run had written) to the destination folder, the checksums verified after, the
+  its size, and apart what an earlier run had written) to the staged folder, the checksums verified after, the
   files no checksum covers compared byte for byte, and the files and folders of the original that are gone from its
   folder -- the whole original, whichever step or earlier run took each -- with how many files and folders could not
   be removed. A rename says *renamed* with its two places, and its two verifies when the Files page asks for them. A
@@ -487,20 +512,31 @@ The system chooses *how* to perform a move/rename rather than assuming:
   *canceled*, with where its copy stays when it was kept, and a copy taken back says what was removed. A wait and a
   pause with a reason are the queue's own lines.
 - **The document stays editable** while its move runs, and the record may be renamed: the copy holds its record and
-  every file as tracked locations, so its reads follow the rename.
-- A **cancel** removes what the copy wrote and the folders it made, and nothing that was there before, for as long as
-  the source is whole — whether the job runs or sits paused, when the queue tells it so
-  ([[appendices.task-queue#kept]]). **The Tasks dock asks first** (#634): Cancel offers removing the partial copy
-  (the default) or keeping it, for a Retry to go on from; clearing a failed or canceled move that still holds one
-  asks the same, since a copy left behind blocks a new move to the same place. A copy whose destination does not
-  answer is never removed through it: the question says it stays, for the owner to remove by hand. A retried move
-  starts over from its source check with its copy kept, and is asked about there too.
+  every file as tracked locations, so its reads follow the rename. **Every edit is made on the original**, and
+  nothing is blocked until the promote ([[mounts-and-storage#staged-move]]): the `.rehu` saved, screenshots added,
+  renumbered or deleted, sidecars written. The reconcile before the promote copies what changed into the staged copy,
+  and the promote's own listing catches a change that landed after it, which sends the move back to compare again.
+  Only the promote's short step makes a save wait at the barrier, and that save then writes at the final place. The
+  staged copy itself is never edited: it is the move's, and is opened read-only ([[data-model#lock-vocabulary]]).
+- A **cancel** removes the staged copy and gives the reservation back ([[mounts-and-storage#staged-move]]), and
+  nothing that was there before, for as long as the source is whole — whether the job runs or sits paused, when the
+  queue tells it so ([[appendices.task-queue#kept]]). **The Tasks dock asks first** (#634): Cancel offers removing the
+  partial copy (the default) or keeping it, for a Retry to go on from; clearing a failed or canceled move that still
+  holds one asks the same, since a kept copy keeps its reservation too (one whose promote found its place taken has
+  none left, [[mounts-and-storage#staged-move]]), which blocks a new move to the same place. A
+  copy whose destination does not answer is never removed through it: the question says it stays, for the owner to
+  remove by hand. **A copy whose original is gone** -- deleted, not offline -- is never removed without asking, and the
+  question says the original is gone: the copy may be the only one left. A retried move starts over from its source
+  check with its copy kept, and is asked about there too.
   **A refusal always takes the copy back**: a copy that did not match its record, a source that did not verify or
   changed under the copy — nothing unverified is left at the destination. A copy stopped by anything else (an end
-  gone, a pause, a quit, a failure) is kept, to resume from. What the copy wrote is kept relative to the folder the
-  record lands in, so it is still found after the destination root is mapped elsewhere.
+  gone, a pause, a quit, a failure) is kept, to resume from. What the copy wrote is kept relative to its staged
+  folder, which the job names by its root and the folder's name, so it is still found after the destination root is
+  mapped elsewhere.
 - **Once the source stopped being a record, the cleanup always runs.** The copy verified, so a cancel past that
-  point takes nothing back: a job given up on in its cleanup phase finishes removing the source instead.
+  point takes nothing back: from the promote on the move says it is **not cancelable**, the Tasks dock disables its
+  Cancel ([[appendices.task-queue#dock]]) and a cancel asked anyway is refused (#738); a job removed from the queue
+  in its cleanup phase finishes removing the source instead.
 - **A cleanup that could not remove everything keeps its listing** (#712), and the move ends done but not clean. Retry
   then runs that cleanup again and nothing else — no check, no copy — and ends clean once all of it went, or not clean
   again with what is still there. The listing is saved with the queue, and so is where the record was, for the Tasks
@@ -525,7 +561,8 @@ The system chooses *how* to perform a move/rename rather than assuming:
   path found gone once refused is gone, not refused. The copy itself is written afresh and its folders made, so it is
   never read-only, whatever the source was: its `.rehu` and sidecars stay writable for a later save, rename or delete.
 - **A record holding a symbolic link or a junction is not copied.** A copy neither follows a link nor carries one,
-  so the move is refused naming the link, and anything already transferred is removed. A rename on one volume moves
+  so the move is refused naming the link, anything already transferred is removed and the reservation given back. A
+  rename on one volume moves
   the folder whole and is not affected.
 
 **One verified copy, three uses** (#339). The sequence is built as a reusable **verified copy**, and the moves and
@@ -544,6 +581,122 @@ outside every root), which has no root to be named by and is recorded by its abs
 
 A file record's checksum entries are its files' own names, so renaming it — in place, by a move, or into its copy —
 renames its entries with its files (#339); a folder record's are relative to its folder and never change.
+
+### §9.13.1 The staged copying move
+
+[[[mounts-and-storage#staged-move]]]
+
+- [#734: docs: spec the staged copying move, a root's temporary folder and the pending move in the location field](https://github.com/borco/rehuco/issues/734)
+- [#735: feat(core): a root's temporary folder — named in the .rehuroot, never scanned, never a destination](https://github.com/borco/rehuco/issues/735)
+- [#736: fix(core): a running job's state is saved at every phase change, so a crash resumes from where it was](https://github.com/borco/rehuco/issues/736)
+- [#744: feat(core): a move's destination is reserved when it is queued, with a .rehumove saying who holds it](https://github.com/borco/rehuco/issues/744)
+- [#737: feat(core): a copying move stages its copy in the root's temporary folder and promotes it in one step](https://github.com/borco/rehuco/issues/737)
+- [#738: feat(core): a move reports its step, transfer speed and remaining time, and stops being cancelable once the original is detached](https://github.com/borco/rehuco/issues/738)
+- [#739: feat(agent): the temporary folder in Settings and the Roots view; a record inside it opens read-only](https://github.com/borco/rehuco/issues/739)
+- [#740: feat(agent): one move per record — a new destination replaces a move that has copied nothing](https://github.com/borco/rehuco/issues/740)
+- [#741: feat(agent): the location field shows the pending move — destination disabled, task-state icon, click reveals the job in Tasks](https://github.com/borco/rehuco/issues/741)
+- [#743: feat(core): a staged move's destination can be changed by a rename, keeping the copy](https://github.com/borco/rehuco/issues/743)
+- [#742: feat(agent): changing destination mid-copy asks first, with live progress; Cancel disabled past the point of no return](https://github.com/borco/rehuco/issues/742)
+
+A copying move used to write straight into the record's final place, its `.rehu` last, so through the whole target
+check the record was there twice, both complete-looking, and an original was deleted by hand while its transfer still
+ran (#734). Nothing at the destination said a move was coming, and nothing held the place while the job waited. So a
+copy is **staged**: its place is reserved when it is queued, it is copied into the destination root's temporary folder
+([[mounts-and-storage#rehuroot]]), and it reaches its place in the one step that makes the original stop being a
+record. This is `COPY` mode, a rename's fallback to a copy (`EXDEV`) included; a rename on one volume is unchanged.
+
+1. **Reserve**, when the move is **queued**, not when it starts, so the place is held on disk for as long as the job
+   waits, the way a checkout holds a file. The reservation is written into the job's state, and the state saved,
+   before it is made, off the GUI thread, with the folders it makes on the way (a layout level, a bucket). A move
+   whose place cannot be reserved -- taken, or its root not answering -- is not queued: the job written down first is
+   taken out again, and the reason is reported. A queued move that is removed, canceled or replaced gives it back;
+   one restored after a restart still holds it; one that starts and finds it gone fails without copying. A queued
+   rename that falls back to a copy reserves at that moment, and fails without copying when it cannot. Giving a
+   reservation back removes the folders it made too, each only while empty.
+2. **Check the original**, as before.
+3. **Copy** into `<root>/<temporary folder>/<name>_<token>` -- `__TMP/Blender Basics_3f9a…c2` -- seeded by the
+   name the move was queued with (a folder record's folder name, a file record's stem) and suffixed with the job's
+   token: fixed at enqueue and saved, so a reader of the folder sees whose copy it is, two moves of records named
+   alike never meet, and the job owns its folder by name. A rename of the record while it moves changes nothing here.
+4. **Check the staged copy** and reconcile the original into it, as the target check and the byte comparison did:
+   whatever changed on the original since it was copied -- its `.rehu` saved, a screenshot added or renumbered, a
+   sidecar written -- is copied again, what was added is copied, what was removed is removed from the copy, and the
+   comparison runs again until the two agree.
+5. **Promote and detach**, one step inside the rename barrier: the reservation is given back (found again by name
+   first, since a split may have carried it deeper), the staged copy's `.rehumove` goes, the staged copy is renamed
+   into its place, then the original's `.rehu` and `.checksum` go. A promote that fails writes the staged
+   `.rehumove` back, so the copy left in the temporary folder still says whose it is; its reservation is not made
+   again, since what took the place holds it, and the copy waits for a new place (below). A promote that succeeded is
+   the **point of no return**: from here the move is not cancelable.
+6. **Remove the original's files**, as before. The bucket split stays the last step, run only for a move that
+   succeeded.
+
+**A folder record and a file record reserve and promote differently**, since only a folder record has a folder of its
+own at its place; a file record's place is a folder it shares with other records, a bucket of a store library most
+often:
+
+| | Folder record | File record |
+| --- | --- | --- |
+| Reservation | the empty destination folder, holding a `.rehumove` | a `<stem>.rehumove` file in the destination folder, which makes the stem's place read as taken |
+| Staged copy | `<temporary folder>/<name>_<token>/`, the record's own folder, holding a `.rehumove` | `<temporary folder>/<stem>_<token>/`, holding the file set and a `.rehumove` |
+| Promote | the staged folder renamed into the place; refused when a folder holding anything is there | the staged files moved into the folder as one plan, with the file-set rename's collision check and rollback ([[plugins#tutorial-plugin]]), then the emptied staged folder removed; refused when any of the plan's names is taken |
+
+**The `.rehumove` file says whose a place is.** A small JSON file, written as a reservation is made and into the
+staged folder: the record's id, the original's machine-independent location (its root and root-relative path), the
+machine and user that queued the move, when, the staged folder's name and the job's token. It is how a job knows
+its own reservation, by the token and never by *an empty folder of that name*; how another machine says who holds a
+place (the path row's tooltip); and how an orphan is told from an ordinary empty folder. It is never content: never
+checksummed, never carried by a move, never left in a record.
+
+**A reservation is given back by its token, and nothing else is removed with it.** Wherever one is removed, the job
+reads the `.rehumove` at that path and goes on only if the token is its own; it then removes that file, and a reserved
+folder by a plain removal that fails on anything else inside. A path that now holds something else -- another move's
+reservation, a record that landed there, a folder made by hand -- is left exactly as found, and the job notes that its
+reservation was gone. Nothing in a move removes a destination folder recursively. **The promote never replaces what
+landed in the gap**: a place taken, as the table says for each kind of record, makes the promote fail; the job does
+not clear it to try again, and fails with its checked copy whole in the temporary folder, to be sent elsewhere
+(below).
+
+**Everything follows the record at step 5, to its final place.** The relocation goes from the original to the final
+place in that one step and never names the staged path: the open document and its dock, the cache row, the table
+browsers, the Roots view's record rows and the job's row read the new place, with no moment of zero entries or two.
+The staged copy is never a record to any of them: the cache holds no row for it, and the Roots view shows its files
+only as what the temporary folder holds.
+
+**An original found gone** -- deleted, not offline -- fails the job and keeps the staged copy, which may be the only one
+left; the job says so, and where its files are. A refusal before step 5 removes the staged folder and gives the
+reservation back, and so does a cancel unless the Tasks dock was told to keep the copy
+([[mounts-and-storage#safe-move-rename]]); the original is untouched either way.
+
+**The job's state is saved at every phase change** ([[appendices.task-queue#lifetime]], #736), and before it makes
+anything it will claim as its own -- the reservation, the staged folder -- so a move resumed after a crash adopts its
+own files and goes on with the per-file resume. **Its progress names the step** -- checking the original, copying,
+checking the copy, removing the original -- with the bytes done, a transfer speed and a remaining time, restarted per
+step; the speed counts bytes read or written, never a file skipped on resume (#738).
+
+**One move per record** (#740). A new destination chosen for a record whose move has copied nothing -- queued, or still
+checking the original -- replaces it with no question: the old job goes, its reservation with it, and the new one is
+queued. The same destination again does nothing. Once the copy has started:
+
+- **A place the staged folder can be renamed into** -- the same root, or another root on the same volume -- **keeps
+  the copy** and asks nothing (#743). The new place is reserved first -- written into the state and saved before it
+  is made, as in step 1 -- then the old one given back by the token rule, then the state saved again; a running job
+  takes the new place between two checkpoints, and what it copied and checked still counts. This holds in any state
+  before the point of no return, failed included: a move that failed at the promote because its place was taken goes
+  on from the promote at its new place, its copy not checked again unless the staged folder changed. A bucketed new
+  place is resolved as a reservation is, the split still the last step. A new place that cannot be reserved changes
+  nothing, and says why; past the point of no return the change is refused, as a cancel is.
+- **A place on another volume asks first** (#742), in a dialog showing the move's progress live: cancel the move and
+  remove its copy, the new move queued behind it, or leave it running. It says so when the original is gone. Past the
+  point of no return there is nothing to cancel: the dialog says the move is finishing, and the new place is refused
+  until it has.
+
+**A local rename** stays allowed while a move is queued or running, and asks nothing: the copy lands under the name the
+move was queued with. The path row shows the pending move ([[plugins#tutorial-plugin]], #741).
+
+**Orphans stay, for now.** A reservation or a staged copy whose queue was lost -- a profile deleted, a machine retired
+-- stays behind, and one may as well be another machine's live move, which only its holder can say. They show in the
+Roots view and are removed by hand, until #745 asks the holder.
 
 ## §9.14 Prefix buckets: many small records in one root
 
@@ -604,7 +757,14 @@ all layouts the owner uses:
   more of its characters, made when it is missing; a bucket being built is landed in under its temporary name. Nothing
   is looked up and nothing is stored about where an entry went.
 - **A folder record is never a bucket**, however it is named: one put by hand where a bucket of its name would be is an
-  entry, and the next split puts it into that bucket. Nor is a system's folder (a Recycle Bin) an entry.
+  entry, and the next split puts it into that bucket. Nor is a system's folder (a Recycle Bin) an entry, nor a root's
+  temporary folder ([[mounts-and-storage#rehuroot]]): a listing passes it over and a split or a join never moves it.
+- **A move's reservation is an entry** ([[mounts-and-storage#staged-move]]): a reserved folder moves whole, as a
+  folder record does, and a file record's `<stem>.rehumove` moves with its stem's set. **Reserving never splits a
+  folder**: the bucket is resolved at enqueue, under the buckets guard, and the reservation made there, while the
+  split stays the move's last step. A split of another record's may carry the reservation deeper while the job waits,
+  so the job finds it again from its name and the folders there are, at its start and at its promote, never from the
+  path it stored.
 - **Names compare case-folded**, as root folders do. A prefix no folder may be named by -- one ending in a dot or a
   space, or one the sanitize step would change -- makes no bucket: its entries stay where they are.
 - **The limits are on the Files page**, under *Moving records*: a folder splits **above** 200 entries by default,
@@ -614,14 +774,16 @@ all layouts the owner uses:
   it was started with.
 - **No location starts with a dot**, buckets or not: a level rendering one refuses the layout for that record, a
   rename suggestion rendering one is not offered, and a typed rename to one is refused. That keeps every name clear of
-  the marker and the temporary buckets; a name a record already has is never refused.
+  the marker and the temporary buckets; a name a record already has is never refused. A level rendering the root's
+  temporary folder's name is refused the same way.
 
 **The split is a move's last step.** The path row ([[plugins#tutorial-plugin]]) draws a bucketed place with its buckets
 as the disk has them now (`Fab: fab/0/01/01abc`, #681), disabled with the lock when something is there already, as any
 place is; one whose buckets cannot be read is drawn with a `…` for them and left to its move. It counts the record as
 already there, with nothing read, when its folders are the place's with any chain of its buckets. A click always queues
-a move ([[mounts-and-storage#safe-move-rename]]), even an unverified rename: the move reads the buckets itself as it
-starts moving and keeps them once it has files there, so a stopped copy goes on into the same folder; once the record
+a move ([[mounts-and-storage#safe-move-rename]]), even an unverified rename: a rename reads the buckets itself as it
+starts moving, and a copy as it is queued, where it reserves its place ([[mounts-and-storage#staged-move]]), finding
+the reservation again by name if a split carried it deeper; once the record
 landed, a kept *split* phase settles each bucketed level the place went into, innermost first, since an outer split
 moves the inner levels' folders whole -- so a record whose arrival splits its folder ends a level deeper than the row
 said. **A rename where the record's own name is bucketed is such a move**: `ab/ab123` renamed to `ac123` lands in
@@ -705,12 +867,15 @@ A bucket that gains something while it is joined stays, and its folder with it, 
 the user pauses the scan: a paused job has returned ([[appendices.task-queue#cursor]]), so the rebalance runs, and the
 scan carries on after it.
 
-**A record's move runs on another chain, so a rebalance waits for it**, naming it: before every step it asks for a move
-into a bucketed place of its root that has read its buckets and not ended -- running, waiting or paused -- or that stopped
-with part of its copy there, and for one out of its root about to remove what is left of the original. It would otherwise
-move a half-copied record, the bucket a waiting rename is to land in, or the leftovers away from their removal. The asking
-and the step are one, as a move's reading of its buckets and its saying so are (`BUCKETS_GUARD`). **A move that failed
-before it wrote anything reads its buckets again** when it is retried, since a rebalance may have joined them.
+**A record's move runs on another chain, so a rebalance waits for it**, naming it: before every step it asks for a
+rename into a bucketed place of its root that has read its buckets and not ended -- running, waiting or paused -- and
+for a move out of its root about to remove what is left of the original. It would otherwise move the bucket a waiting
+rename is to land in, or the leftovers away from their removal. The asking and the step are one, as a move's reading
+of its buckets and its saying so are (`BUCKETS_GUARD`). **A rename that failed before it moved anything reads its
+buckets again** when it is retried, since a rebalance may have joined them. **A copy is not waited for**
+([[mounts-and-storage#staged-move]]): it is in the temporary folder until its promote, and its reservation is an entry
+the rebalance moves like any other, which the move finds again by name, under the same guard, at its start and as it
+promotes.
 
 **The scan therefore reads the limit, and the folders, before every record it creates**, never once at its start: the
 limit may have changed while it ran or sat paused, and the tree may have been rebuilt under it. It keeps neither in
