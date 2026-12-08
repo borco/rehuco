@@ -18,6 +18,7 @@ from rehuco_core import (
     AssetLicense,
     Catalog,
     JobControl,
+    LicenseTerms,
     LicenseTermsSet,
     RenameCoordinator,
 )
@@ -42,12 +43,15 @@ class LicenseInstance:
     :param url: where the store states its terms.
     :param original_hash: the hash of the old text the records hold; ``None`` for edited texts.
     :param records: each record's ``.rehu``.
+    :param text: for edited texts, which no hash tells apart: the text the records were shown holding, its whitespace
+        collapsed; ``None`` when none could be read.
     """
 
     license: str
     url: str
     original_hash: str | None
     records: tuple[Path, ...]
+    text: str | None = None
 
 
 class UpdateLicenseJob(LicenseRecordsJobBase):
@@ -115,10 +119,13 @@ class UpdateLicenseJob(LicenseRecordsJobBase):
         return read
 
     @staticmethod
-    def __shown(entry: AssetLicense, instance: LicenseInstance) -> bool:
-        """Whether a record's license entry is still the one the user was shown: its address, its original, flagged.
+    def __shown(entry: AssetLicense, held: LicenseTerms, instance: LicenseInstance) -> bool:
+        """Whether a record's license is still the one the user was shown: its address, its original, flagged -- and,
+        for an edited text, which holds no hash, its text, since one edited again and flagged again by a refresh
+        meanwhile is another text.
 
         :param entry: the entry as the record holds it now.
+        :param held: the text the record holds now.
         :param instance: the old text the record was shown holding.
         :returns: whether it is.
         """
@@ -126,6 +133,7 @@ class UpdateLicenseJob(LicenseRecordsJobBase):
             (entry.url or "").strip() == instance.url
             and entry.original_hash == instance.original_hash
             and entry.changed_upstream
+            and (instance.original_hash is not None or " ".join(held.text.split()) == instance.text)
         )
 
     def __update(self, record: Path, instance: LicenseInstance, read: StoreLicenseText) -> None:
@@ -141,7 +149,7 @@ class UpdateLicenseJob(LicenseRecordsJobBase):
         document, version = opened
         entry = self._entry(document, instance.license)
         held = (document.license_terms or LicenseTermsSet()).get(instance.license)
-        if entry is None or held is None or held.url is None or not UpdateLicenseJob.__shown(entry, instance):
+        if entry is None or held is None or held.url is None or not UpdateLicenseJob.__shown(entry, held, instance):
             self._results[LicenseRefreshResult.CHANGED] += 1
             LOG.info("%s: its text of %s changed meanwhile; left as it is.", record, instance.license)
             return

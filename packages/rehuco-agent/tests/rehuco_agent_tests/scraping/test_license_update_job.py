@@ -99,27 +99,33 @@ def test_each_chosen_record_takes_the_stores_text_and_hash_unflagged(tmp_path: P
     assert (job.outcome.summary, job.outcome.clean) == ("2 updated", True)
 
 
-def test_an_edited_text_flagged_takes_the_stores_and_one_edited_again_since_is_left(tmp_path: Path) -> None:
-    """An edited text holds no hash, so it is still the one shown while it is flagged; an edit since drops the flag
-    (#724).
+def test_an_edited_text_takes_the_stores_only_while_it_is_the_text_shown_flagged(tmp_path: Path) -> None:
+    """An edited text holds no hash, so it is told by its text: one edited again since is another text, whether the
+    edit left it unflagged or a refresh flagged it again meanwhile (#724).
 
     **Test steps:**
 
-    * update two records holding an edited text with no hash, one flagged, one no longer flagged
-    * verify the flagged one keeps the store's text now, its entry the store's hash unflagged
-    * verify the other is as it was, counted changed meanwhile
+    * update three records shown holding one edited text with no hash: one still holding it, flagged; one edited
+      since, no longer flagged; one edited since and flagged again
+    * verify the first keeps the store's text now, its entry the store's hash unflagged
+    * verify the other two are as they were, counted changed meanwhile
     """
+    again = LicenseTerms("Standard License", URL, OLD_DAY, "Edited once more.")
     edited = asset(tmp_path, "a", terms=OLD, changed=True)
     since = asset(tmp_path, "b", terms=OLD)
-    before = files(since)
+    flagged_again = asset(tmp_path, "c", terms=again, changed=True)
+    before = files(since), files(flagged_again)
+    shown = " ".join(OLD.text.split())
 
-    job = UpdateLicenseJob([LicenseInstance(LICENSE_ID, URL, None, (edited, since))], reader(), username=USER)
+    job = UpdateLicenseJob(
+        [LicenseInstance(LICENSE_ID, URL, None, (edited, since, flagged_again), shown)], reader(), username=USER
+    )
     job.run(Mock(spec=JobControl))
 
     assert saved_text(edited) == STORE
     assert entry(edited) == AssetLicense(LICENSE_ID, URL, NEW_HASH, False)
-    assert files(since) == before
-    assert job.results[LicenseRefreshResult.CHANGED] == 1
+    assert (files(since), files(flagged_again)) == before
+    assert job.results[LicenseRefreshResult.CHANGED] == 2
 
 
 def test_two_old_texts_of_one_license_read_its_store_once(tmp_path: Path) -> None:

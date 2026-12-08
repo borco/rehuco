@@ -120,7 +120,9 @@ class LicenseUpdateTableModel(QAbstractTableModel):
     def chosen(self) -> tuple[LicenseInstance, ...]:
         """The old texts checked for an update, in row order."""
         return tuple(
-            LicenseInstance(row.group.license, row.group.url or "", row.group.original_hash, row.group.records)
+            LicenseInstance(
+                row.group.license, row.group.url or "", row.group.original_hash, row.group.records, row.group.text
+            )
             for row in self.__rows
             if isinstance(row, LicenseInstanceRow) and row.checked
         )

@@ -184,15 +184,17 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   HTML read as text, CC BY's plain text -- never of our Markdown, so neither the store's markup nor our converter reads
   as a change of terms; it detects a change, not tampering. **An edited text holds no hash**: it is no longer the
   store's, so no store text can match it by hash, and an edit of the text in the License dock drops the hash and the
-  flag, as a `url` typed there does. `changed_upstream` is written with a hash, and without one only when set; an entry
-  with a hash and no flag, or a cleared flag and no hash, is unreadable, which locks the record. **A check** -- a drop,
-  a refresh -- sets the flag of an entry holding a hash when the store's text hashes otherwise, and clears it when it
-  matches again. **An entry holding no hash is checked by its text**: the record's Markdown against the store's text as
-  it would be kept, whitespace collapsed. One that reads as the store's takes the store's hash, unflagged, as if never
-  edited -- a word typed and taken out again, or a record filed before the hash was; one that does not is flagged, with
-  no hash, and the License Update offers it as a text of its own. The store's current text is never kept: only the flag
-  says it differs. A text with no `url`, written for the item, is never checked. The cache keeps each entry's hash and
-  flag ([[data-model#cache-schema]]), which is how the License Update finds the records.
+  flag, as a `url` typed there does; a text typed back to the one the file holds, before a save, takes back the hash and
+  flag the file holds with it, so a word typed and taken out again saves the record as it was. `changed_upstream` is
+  written with a hash, and without one only when set; an entry with a hash and no flag, or a cleared flag and no hash,
+  is unreadable, which locks the record. **A check** -- a drop, a refresh -- sets the flag of an entry holding a hash
+  when the store's text hashes otherwise, and clears it when it matches again. **An entry holding no hash is checked by
+  its text**: the record's Markdown against the store's text as it would be kept, whitespace collapsed. One that reads
+  as the store's takes the store's hash, unflagged, as if never edited -- a word typed and taken out again, or a record
+  filed before the hash was; one that does not is flagged, with no hash, and the License Update offers it as a text of
+  its own. The store's current text is never kept: only the flag says it differs. A text with no `url`, written for the
+  item, is never checked. The cache keeps each entry's hash and flag ([[data-model#cache-schema]]), which is how the
+  License Update finds the records.
 - **It belongs to the record as its screenshots and its `.rehuser` do.** A rename, a move and a delete carry it, and a
   record moved by hand takes it along with the rest of its files. A root that is offline takes nothing from another
   root's records, and a store that has gone leaves every text where it was.
@@ -302,9 +304,10 @@ so Fab's Personal and Professional tiers, which grant the same rights, are one `
   and has a [Compare] of that record's text beside the store's; **every row starts checked**, and *Cancel* changes
   nothing. *Update* enqueues one job: it reads each license's store text once and gives each chosen record that text
   with its hash as the new original, unflagged, **only while the record still holds the original it was shown, flagged**
-  -- for an edited text, while it is still flagged, which an edit since clears -- saved and read into the cache as a
-  refresh's are. It writes the records on disk, so an open document reloads, or is told the record changed if it has
-  edits, and Revert does not undo it.
+  -- for an edited text, while it is still flagged and still reads as the text its row showed, so one edited again is
+  left, even flagged again by a refresh meanwhile -- saved and read into the cache as a refresh's are. It writes the
+  records on disk, so an open document reloads, or is told the record changed if it has edits, and Revert does not undo
+  it.
 - **A restriction is a different license, never a note.** Content a store limits to one engine gets an id of its own
   (`fab-ue-only`; Fab's UEFN *reference only* tier, `fab-uefn-reference-only`) so the limit is a filter, not a
   sentence in a description.

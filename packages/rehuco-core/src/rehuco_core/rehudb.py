@@ -178,12 +178,15 @@ class ChangedLicenseGroup:
     :param url: where the store states its terms, or ``None``.
     :param original_hash: the hash the records' original text has; ``None`` for edited texts.
     :param records: each record's absolute path, in the cache's order.
+    :param text: for edited texts told apart by reading the records' files, as the License Update does: the text these
+        records share, its whitespace collapsed. ``None`` as the cache gives a group, which reads no file.
     """
 
     license: str
     url: str | None
     original_hash: str | None
     records: tuple[Path, ...]
+    text: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

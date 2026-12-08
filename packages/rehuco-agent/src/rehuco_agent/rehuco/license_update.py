@@ -106,7 +106,8 @@ class LicenseUpdate(QObject):
         for record in group.records:
             kept = self.__sample(record, group.license)
             by_text.setdefault(None if kept is None else " ".join(kept.text.split()), []).append(record)
-        return [dataclasses.replace(group, records=tuple(records)) for records in by_text.values()]
+        # each row keeps its text, so the update leaves a record whose text is no longer the one shown
+        return [dataclasses.replace(group, records=tuple(records), text=text) for text, records in by_text.items()]
 
     @staticmethod
     def __with_record(groups: list[ChangedLicenseGroup], asked: LicenseUpdateRequest) -> list[ChangedLicenseGroup]:

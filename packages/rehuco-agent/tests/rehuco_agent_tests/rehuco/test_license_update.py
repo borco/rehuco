@@ -279,7 +279,8 @@ def test_edited_texts_share_a_row_only_with_the_same_text(qtbot: QtBot, rig: Rig
     * have the catalog find one group of edited texts -- two of one text, one of another, one keeping none -- and a
       group of an original text
     * open the dialog
-    * verify the edited texts are three rows, in the order their texts first appear, and the original's group is kept
+    * verify the edited texts are three rows, in the order their texts first appear, each with the text it shows for
+      the update to tell it by, and the original's group is kept
     """
     day = datetime.date(2026, 5, 1)
     one = record(tmp_path, "one", LicenseTerms("Standard License", EULA, day, "Mine."))
@@ -294,12 +295,12 @@ def test_edited_texts_share_a_row_only_with_the_same_text(qtbot: QtBot, rig: Rig
 
     dialog = rig.open(qtbot)
 
-    assert [(chosen.original_hash, chosen.records) for chosen in dialog.chosen] == [
-        (None, (one, two)),
-        (None, (other,)),
-        (None, (none,)),
-        ("old-hash", (original,)),
-    ]
+    assert dialog.chosen == (
+        LicenseInstance("fab-standard", EULA, None, (one, two), "Mine."),
+        LicenseInstance("fab-standard", EULA, None, (other,), "Theirs."),
+        LicenseInstance("fab-standard", EULA, None, (none,)),
+        LicenseInstance("fab-standard", EULA, "old-hash", (original,)),
+    )
 
 
 def test_a_dock_s_update_of_an_edited_text_lists_its_record_by_its_text(qtbot: QtBot, rig: Rig, tmp_path: Path) -> None:

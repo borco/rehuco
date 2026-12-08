@@ -32,6 +32,7 @@ from rehuco_core import (
     FieldPath,
     JobWaiting,
     LicenseTerms,
+    LicenseTermsError,
     LicenseTermsSet,
     LockReason,
     ProgressEntry,
@@ -2965,8 +2966,10 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         gone, as if never typed, while ones the file holds stay as empty terms, and the next save writes them so. Only
         taking the license off the record removes its text (:meth:`remove_license`).
 
-        **An edited text is no longer the store's** (#724): its entry drops its hash and its flag. The next check gives
-        the hash back if the text reads as the store's again (:meth:`check_license`).
+        **An edited text is no longer the store's** (#724): its entry drops its hash and its flag. A text typed back to
+        the one the file holds takes back the hash and flag the file holds with it, so a word typed and taken out
+        again saves the record as it was; otherwise the next check gives the hash back if the text reads as the
+        store's again (:meth:`check_license`).
 
         :param license_id: the license, by its short id.
         :param text: the terms' Markdown.
@@ -2984,11 +2987,31 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
             self.__drop_text(texts, license_id)
         else:
             self.license_terms = texts.with_terms(license_id, replace(held, text=text))
-        # the hash is of the store's text the license held, which this one no longer is (#724)
+        # the hash is of the store's text the license held, which this one no longer is -- unless it is the saved
+        # text again, whose saved hash and flag still say what it is (#724)
         licenses = self.licenses
-        edited = [entry.without_original() if entry.license == license_id else entry for entry in licenses]
+        edited = [self.__edited(entry, text) if entry.license == license_id else entry for entry in licenses]
         if edited != licenses:
             self.licenses = edited
+
+    def __edited(self, entry: AssetLicense, text: str) -> AssetLicense:
+        """A license's entry once its text was edited: with no hash and no flag, unless the text is the one the file
+        holds for it at the same address, when it is the entry the file holds.
+
+        :param entry: the entry as it is.
+        :param text: the text the license has now.
+        :returns: the entry to hold.
+        """
+        try:
+            saved_text = LicenseTermsSet.from_data(self.__base_data.get(LICENSE_TERMS_KEY)).get(entry.license)
+        except LicenseTermsError:
+            saved_text = None
+        block = self.__base_data.get(self.__document.active_block_key)
+        stored = block.get("licenses") if isinstance(block, dict) else None
+        saved = next((held for held in AssetLicense.read_list(stored) if held.license == entry.license), None)
+        if saved_text is None or saved_text.text != text or saved is None or saved.url != entry.url:
+            return entry.without_original()
+        return saved
 
     def replace_license(self, old: str, entry: AssetLicense, *, keep_text: bool) -> None:
         """Put another license where one of the record's is (#705): its text goes under the new id, or out of the

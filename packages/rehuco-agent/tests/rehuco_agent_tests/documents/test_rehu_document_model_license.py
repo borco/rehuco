@@ -598,23 +598,56 @@ def test_a_license_holding_no_text_is_not_checked(tmp_path: Path) -> None:
 
 
 @mark.parametrize("before", [AssetLicense(ID, None, "store-hash"), AssetLicense(ID, None, "old-hash", True)])
-def test_an_edited_text_drops_its_hash_and_takes_it_back_once_it_reads_as_the_store_s(
+def test_an_edited_text_drops_its_hash_and_one_typed_back_to_the_saved_text_takes_it_back(
     tmp_path: Path, before: AssetLicense
 ) -> None:
-    """An edited text is no longer the store's, so no hash names it; one edited back is the store's again, which the
-    next check sees by its text (#724).
+    """An edited text is no longer the store's, so no hash names it; one typed back to the text the file holds is
+    what the file's entry says it is, so a word typed and taken out again saves the record as it was (#724).
 
     **Test steps:**
 
     * open a record holding a license read from the store, flagged or not
     * type a word into its text, and verify its entry holds no hash and no flag
-    * take the word out again, and verify it still holds none
-    * check it against the store's text, which is the record's again, and verify it holds the store's hash, unflagged
+    * take the word out again, and verify its entry is the one the file holds
     """
     model = opened(hashed(record(tmp_path), before))
 
     model.edit_license(ID, TERMS.text + "foo")
     assert model.licenses == [AssetLicense(ID)]
+    model.edit_license(ID, TERMS.text)
+
+    assert model.licenses == [before]
+
+
+def test_a_text_typed_back_under_another_address_takes_no_hash_back(tmp_path: Path) -> None:
+    """The file's hash is of the text at the address the file holds, not of another's.
+
+    **Test steps:**
+
+    * open a record holding a license read from the store, and give the license another address
+    * type a word into its text and take it out again
+    * verify its entry holds no hash
+    """
+    model = opened(hashed(record(tmp_path), AssetLicense(ID, None, "store-hash")))
+    model.licenses = [AssetLicense(ID, "https://example.com/other")]
+
+    model.edit_license(ID, TERMS.text + "foo")
+    model.edit_license(ID, TERMS.text)
+
+    assert model.licenses == [AssetLicense(ID, "https://example.com/other")]
+
+
+def test_an_edited_text_saved_takes_the_hash_back_at_a_check_once_it_reads_as_the_store_s(tmp_path: Path) -> None:
+    """**Test steps:**
+
+    * open a record holding a license read from the store, type a word into its text, and save
+    * take the word out again, and verify its entry still holds no hash: the file holds the edited text
+    * check it against the store's text, which is the record's again, and verify it holds the store's hash, unflagged
+    """
+    model = opened(hashed(record(tmp_path), AssetLicense(ID, None, "store-hash")))
+    model.edit_license(ID, TERMS.text + "foo")
+    model.save()
+
     model.edit_license(ID, TERMS.text)
     assert model.licenses == [AssetLicense(ID)]
     model.check_license(ID, "store-hash", TERMS.text)
