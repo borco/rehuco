@@ -74,10 +74,35 @@ def test_a_text_the_record_has_none_for_is_held_and_dirties_it(qtbot: QtBot, ima
     assert doc_model.dirty is True
 
 
-def test_a_text_typed_for_the_item_is_kept_and_never_checked(
+def test_a_text_typed_for_the_item_that_reads_as_the_stores_becomes_the_stores(
+    qtbot: QtBot, image_downloads: ImageDownloads
+) -> None:
+    """A typed text that is the store's, but for its whitespace, is held as read from the store (#725): with its
+    address, its entry holding the store's hash.
+
+    **Test steps:**
+
+    * give an asset document a typed text reading as the one a dropped page's result carries, spaced otherwise
+    * verify the record holds the store's text with its address, and its entry the store's hash, unflagged
+    """
+    doc_model = model("asset")
+    own = LicenseTerms("Mine", None, date(2026, 1, 2), "The   terms.\n")
+    doc_model.license_terms = LicenseTermsSet().with_terms("fab-standard", own)
+
+    resolve(qtbot, actions(doc_model, FakeScraper(result=result_with_text()), image_downloads), drop())
+
+    assert doc_model.license_terms is not None
+    assert doc_model.license_terms.get("fab-standard") == LicenseTerms(
+        "Standard License", EULA_URL, date.today(), "The terms."
+    )
+    assert doc_model.licenses == [AssetLicense("fab-standard", EULA_URL, "store-hash", False)]
+
+
+def test_a_text_typed_for_the_item_unlike_the_stores_is_kept(
     qtbot: QtBot, image_downloads: ImageDownloads, caplog: LogCaptureFixture
 ) -> None:
-    """A text with no ``url`` was written for this item alone: nothing at the store is its original.
+    """A text with no ``url`` was written for this item alone: unless it reads as the store's, nothing at the store
+    is its original.
 
     **Test steps:**
 
@@ -94,7 +119,7 @@ def test_a_text_typed_for_the_item_is_kept_and_never_checked(
     assert doc_model.license_terms is not None
     assert doc_model.license_terms.get("fab-standard") == own
     assert doc_model.licenses == [AssetLicense("fab-standard", EULA_URL)]
-    assert "The license fab-standard keeps the text written for this item; not checked." in caplog.text
+    assert "The license fab-standard keeps the text written for this item." in caplog.text
 
 
 @mark.parametrize(
@@ -257,6 +282,30 @@ def test_a_held_license_with_a_url_and_no_text_takes_the_text(qtbot: QtBot, imag
 
     assert doc_model.license_terms is not None
     assert doc_model.license_terms.get("fab-standard") is not None
+    assert doc_model.licenses == [AssetLicense("fab-standard", EULA_URL, "store-hash", False)]
+
+
+def test_a_held_license_whose_text_is_blank_takes_the_text(qtbot: QtBot, image_downloads: ImageDownloads) -> None:
+    """A text of whitespace alone is no text (#725): the license holds the one read, as one that never had any.
+
+    **Test steps:**
+
+    * give an asset document the license with a url and a typed text of whitespace alone
+    * drop a page whose result names the license and carries its text
+    * verify the record holds the text read, with its address, and its entry the store's hash
+    """
+    doc_model = model("asset")
+    doc_model.licenses = [AssetLicense("fab-standard", EULA_URL)]
+    doc_model.license_terms = LicenseTermsSet().with_terms(
+        "fab-standard", LicenseTerms("Mine", None, date(2026, 1, 2), " \n ")
+    )
+
+    resolve(qtbot, actions(doc_model, FakeScraper(result=result_with_text()), image_downloads), drop())
+
+    assert doc_model.license_terms is not None
+    assert doc_model.license_terms.get("fab-standard") == LicenseTerms(
+        "Standard License", EULA_URL, date.today(), "The terms."
+    )
     assert doc_model.licenses == [AssetLicense("fab-standard", EULA_URL, "store-hash", False)]
 
 

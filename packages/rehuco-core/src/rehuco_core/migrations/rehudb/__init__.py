@@ -413,6 +413,23 @@ def add_license_checks_v13(connection: sqlite3.Connection) -> None:
         connection.execute(statement)
 
 
+V14_STATEMENTS: Final = ("UPDATE resources SET mtime_ns = 0, content_hash = ''",)
+"""Version 14's statements -- frozen, like :data:`V1_STATEMENTS`."""
+
+
+def mirror_every_license_v14(connection: sqlite3.Connection) -> None:
+    """13 -> 14: every license an asset holds is mirrored in ``resource_license_checks``, not only those with a hash or
+    a flag (#725, [[assets#licenses]]), so a library scan finds the records it has never checked.
+
+    As in version 3, nothing on disk says a row written before this step lacks them, so its stat signature is cleared
+    and the next scan reads it again.
+
+    :param connection: the cache, inside the transaction the caller opened.
+    """
+    for statement in V14_STATEMENTS:
+        connection.execute(statement)
+
+
 CHAIN: Final[SchemaChain] = (
     (1, create_schema_v1),
     (2, add_join_spellings_v2),
@@ -427,6 +444,7 @@ CHAIN: Final[SchemaChain] = (
     (11, add_advertised_ranges_v11),
     (12, add_licenses_v12),
     (13, add_license_checks_v13),
+    (14, mirror_every_license_v14),
 )
 """This target's ordered ``(target, step)`` chain."""
 

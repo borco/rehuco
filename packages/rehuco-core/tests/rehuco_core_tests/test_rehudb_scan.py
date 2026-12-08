@@ -330,6 +330,7 @@ def test_an_asset_is_read_with_its_own_fields_and_formats(tree: FakeTree) -> Non
     assert record.licenses == ("fab-standard", "fab-ue-only", "cc-by-4.0")
     assert record.license_checks == (
         CatalogLicenseCheck("fab-standard", "https://www.fab.com/eula", "h1", True),
+        CatalogLicenseCheck("fab-ue-only", None, None, False),
         CatalogLicenseCheck("cc-by-4.0", "https://cc", None, True),
     )
     assert record.compatibility == (("unreal", "5.1-5.6"), ("blender", ">=4,<5"))
@@ -377,6 +378,30 @@ def test_a_field_its_type_does_not_declare_is_left_empty(tree: FakeTree) -> None
 
     assert (first.current_duration, first.current_count) == (60, None)
     assert second.current_duration is None
+
+
+def test_a_license_address_is_mirrored_as_a_scan_reads_it(tree: FakeTree) -> None:
+    """The cache keeps a license's address stripped, as a check compares it, so a hand-edited address with spaces around
+    it is not named for a check that can never settle it (#725).
+
+    **Test steps:**
+
+    * scan an asset whose licenses state an address with spaces around it, and a blank one
+    * verify the mirrored address is stripped, and a blank one is none
+    """
+    content = payload("Rock", type="asset")
+    content["asset"] = {
+        "kind": "model",
+        "licenses": [{"license": "fab-standard", "url": " https://a "}, {"license": "cc-by-4.0", "url": "  "}],
+    }
+    tree.file("info.rehu", content)
+
+    (record,) = scan().records
+
+    assert record.license_checks == (
+        CatalogLicenseCheck("fab-standard", "https://a", None, False),
+        CatalogLicenseCheck("cc-by-4.0", None, None, False),
+    )
 
 
 def test_scanned_type_fields_round_trip_through_the_cache(tree: FakeTree, mocker: MockerFixture) -> None:

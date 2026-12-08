@@ -13,10 +13,10 @@ from typing import Any, Final
 from unittest.mock import Mock
 
 from borco_core import Presence
-from pytest import LogCaptureFixture, fixture, mark, raises
+from pytest import LogCaptureFixture, fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_agent.scraping.library_site import StoreLicenseText, StoreOfflineError
-from rehuco_agent.scraping.license_refresh_job import LicenseRefreshResult, RefreshLicenseJob
+from rehuco_agent.scraping.license_refresh_job import LicenseRecords, LicenseRefreshResult, RefreshLicenseJob
 from rehuco_agent.scraping.protocols import FetchError
 from rehuco_core import (
     AssetLicense,
@@ -197,6 +197,28 @@ def test_a_license_with_no_text_gets_the_stores_with_its_hash_as_the_original(tm
     assert not job.changed_records
 
 
+@mark.parametrize("url", [param(URL, id="read-from-the-store"), param(None, id="typed-for-the-item")])
+@mark.parametrize("text", [param("", id="empty"), param(" \n\t\n", id="whitespace")])
+def test_a_license_whose_text_is_blank_gets_the_stores_as_one_with_no_text(
+    tmp_path: Path, url: str | None, text: str
+) -> None:
+    """A text that says nothing is no text (#725): it is neither the item's own nor an edit to flag.
+
+    **Test steps:**
+
+    * refresh a record whose kept terms are empty, or whitespace alone, with and without an address
+    * verify the license file holds the store's text, the entry the store's hash unflagged, and it is counted written
+    """
+    record = asset(tmp_path, "a", terms=LicenseTerms("Standard License", url, OLD_DAY, text))
+
+    job = refresh([record])
+
+    assert saved_text(record) == STORE
+    assert entry(record) == AssetLicense(LICENSE_ID, URL, NEW_HASH, False)
+    assert count(job, LicenseRefreshResult.WRITTEN) == 1
+    assert not job.changed_records
+
+
 def test_a_text_whose_store_text_hashes_as_its_original_is_not_written(tmp_path: Path, mocker: MockerFixture) -> None:
     """**Test steps:**
 
@@ -314,23 +336,45 @@ def test_a_text_holding_no_hash_that_differs_from_the_store_s_is_flagged_without
     assert job.changed_records == (record,)
 
 
-def test_terms_with_no_address_are_the_items_own_and_never_checked(tmp_path: Path) -> None:
-    """Typed in for one item, they are nothing a store's text is compared with, whatever the record's address says.
+def test_terms_with_no_address_unlike_the_stores_are_the_items_own(tmp_path: Path) -> None:
+    """Typed in for one item, terms that do not read as the store's are left as they are, neither flagged nor hashed.
 
     **Test steps:**
 
-    * refresh a record whose kept terms have no ``url``
-    * verify the store was not asked, both files are as they were, and it is counted as terms of its own
+    * refresh a record whose kept terms have no ``url`` and are not the store's
+    * verify both files are as they were, and it is counted as terms of its own
     """
     record = asset(tmp_path, "a", terms=LicenseTerms("Mine", None, OLD_DAY, "Only for this item."))
     before = files(record)
-    read_text = reader()
 
-    job = refresh([record], read_text)
+    job = refresh([record])
 
-    read_text.assert_not_called()
     assert files(record) == before
     assert count(job, LicenseRefreshResult.OWN) == 1
+    assert not job.changed_records
+
+
+def test_terms_with_no_address_that_read_as_the_stores_become_the_stores(tmp_path: Path) -> None:
+    """A text typed or pasted in that is the store's, but for its whitespace, is a license like any other from then on
+    (#725): it is kept as read from the store, with its address, and its entry holds the store's hash.
+
+    **Test steps:**
+
+    * refresh a record whose kept terms have no ``url`` and read as the store's, spaced otherwise
+    * verify the record keeps the store's text with its address, its entry the store's hash, unflagged
+    * verify it is counted as matching, and a second refresh changes neither file
+    """
+    record = asset(tmp_path, "a", terms=LicenseTerms("Mine", None, OLD_DAY, "#  Terms\n\n\nUse   freely.\n"))
+
+    job = refresh([record])
+
+    assert saved_text(record) == STORE
+    assert entry(record) == AssetLicense(LICENSE_ID, URL, NEW_HASH, False)
+    assert count(job, LicenseRefreshResult.MATCHED) == 1
+    assert not job.changed_records
+    before = files(record)
+    assert count(refresh([record]), LicenseRefreshResult.UNCHANGED) == 1
+    assert files(record) == before
 
 
 def test_a_record_that_states_no_license_has_no_text_to_refresh(tmp_path: Path) -> None:
@@ -634,7 +678,7 @@ def test_a_text_written_while_the_store_was_read_is_checked_not_written_over(tmp
     assert count(job, LicenseRefreshResult.EDITED) == 1
 
 
-def test_a_text_typed_while_the_store_was_read_is_never_checked(tmp_path: Path) -> None:
+def test_a_text_typed_while_the_store_was_read_is_kept_as_the_items_own(tmp_path: Path) -> None:
     """**Test steps:**
 
     * have the store's reader type a text of the record's own while it answers
@@ -681,10 +725,10 @@ def test_a_record_gone_just_before_its_save_is_not_recreated(tmp_path: Path, moc
     * verify it was not recreated, and it is counted as gone
     """
     record = asset(tmp_path, "a")
-    real_open = RefreshLicenseJob._open  # pylint: disable=protected-access
+    real_open = LicenseRecords.open
     calls = 0
 
-    def vanishing_open(self: RefreshLicenseJob, path: Path) -> Any:
+    def vanishing_open(self: LicenseRecords, path: Path) -> Any:
         nonlocal calls
         calls += 1
         opened = real_open(self, path)
@@ -692,7 +736,7 @@ def test_a_record_gone_just_before_its_save_is_not_recreated(tmp_path: Path, moc
             path.unlink()
         return opened
 
-    mocker.patch.object(RefreshLicenseJob, "_open", autospec=True, side_effect=vanishing_open)
+    mocker.patch.object(LicenseRecords, "open", autospec=True, side_effect=vanishing_open)
 
     job = refresh([record])
 

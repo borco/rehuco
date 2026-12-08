@@ -137,6 +137,16 @@ class LicenseTermsSet:
         """
         return self.terms.get(license_id)
 
+    def stated(self, license_id: str) -> LicenseTerms | None:
+        """One license's text, where it says anything (#725): terms emptied, or holding only whitespace, are no text
+        to a check against a store's, which gives the license the store's as it does one that never had any.
+
+        :param license_id: the license's short id.
+        :returns: its terms, or ``None`` when none are kept for it or they are blank.
+        """
+        terms = self.terms.get(license_id)
+        return None if terms is None or not terms.text.strip() else terms
+
     def with_terms(self, license_id: str, terms: LicenseTerms | None) -> LicenseTermsSet:
         """This set with one license's text set or removed.
 

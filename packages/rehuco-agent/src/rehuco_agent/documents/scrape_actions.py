@@ -28,7 +28,7 @@ from borco_core.logging import LogScope
 from borco_pyside.widgets import MessageBannerSeverity
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
-from rehuco_core import LicenseTerms
+from rehuco_core import AssetLicense, LicenseTerms
 
 from ..logged_banner import Notice
 from ..scraping.protocols import PageFetcher, RefetchRequestedError
@@ -468,10 +468,13 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
         preset picked in the License dock does, and check the others' against it (#724): dirty edits the next Save
         writes.
 
-        A license with no text takes the one read as its original, with the hash of the store's text. One that already
+        A license with no text -- none held, or one that is only whitespace (#725) -- takes the one read as its
+        original, with the hash of the store's text. One that already
         has a text -- saved, or typed and not yet saved -- keeps it, and its entry is checked against the store's
         (:meth:`~.rehu_document_model.RehuDocumentModel.check_license`): flagged when it differs from the original,
-        the flag cleared when it matches again. A text typed for the item alone (no ``url``) is never checked. A
+        the flag cleared when it matches again. A text typed for the item alone (no ``url``) is kept, unless it reads
+        as the store's and its license states the address the store's was read at, which makes it the store's, held
+        with its address and hash (#725). A
         license the record held with no ``url`` before the drop is left alone (#723): nothing says the store's text is
         the one it was written under, and a text held here would fill its ``url`` at the next drop.
 
@@ -484,11 +487,17 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
                 LOG.info("The license %s has no url; left as it is.", license_id)
                 continue
             held = model.license_terms
-            terms = None if held is None else held.get(license_id)
+            # a text emptied, or of whitespace alone, is no text: it takes the one read
+            terms = None if held is None else held.stated(license_id)
             if terms is None:
                 read = LicenseTerms(scraped.title, scraped.url, date.today(), scraped.text)
                 model.hold_license_text(license_id, read, scraped.source_hash)
             elif terms.url is None:
-                LOG.info("The license %s keeps the text written for this item; not checked.", license_id)
+                stated = next((entry.url for entry in model.licenses if entry.license == license_id), None)
+                if (stated or "").strip() == scraped.url and AssetLicense.reads_as(terms.text, scraped.text):
+                    read = LicenseTerms(scraped.title, scraped.url, date.today(), scraped.text)
+                    model.hold_license_text(license_id, read, scraped.source_hash)
+                else:
+                    LOG.info("The license %s keeps the text written for this item.", license_id)
             else:
                 model.check_license(license_id, scraped.source_hash, scraped.text)

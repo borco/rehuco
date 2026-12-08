@@ -61,6 +61,16 @@ class AssetLicense:
         """
         return xxhash.xxh3_128_hexdigest(" ".join(text.split()).encode("utf-8"))
 
+    @staticmethod
+    def reads_as(kept: str, store: str) -> bool:
+        """Whether a text a record keeps reads as the store's: the same Markdown, the whitespace collapsed.
+
+        :param kept: the text the record keeps, as Markdown.
+        :param store: the store's text read now, as the same Markdown a text read from it is kept as.
+        :returns: whether they read alike.
+        """
+        return " ".join(kept.split()) == " ".join(store.split())
+
     def with_original(self, source_hash: str) -> AssetLicense:
         """This entry holding a text just read from the store as its original.
 
@@ -90,7 +100,7 @@ class AssetLicense:
         """
         if self.original_hash is not None:
             return dataclasses.replace(self, changed_upstream=source_hash != self.original_hash)
-        if " ".join(kept.split()) == " ".join(store.split()):
+        if AssetLicense.reads_as(kept, store):
             return self.with_original(source_hash)
         return dataclasses.replace(self, changed_upstream=True)
 
