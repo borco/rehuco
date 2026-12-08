@@ -30,6 +30,7 @@ from rehuco_agent.dialogs.license_compare_dialog import (
 )
 from rehuco_agent.documents.license_text_reader import LicenseTextReader
 from rehuco_agent.rehuco.text_comparison import TextComparison
+from rehuco_agent.scraping.library_site import StoreLicenseText
 from rehuco_agent.settings.license_compare_dialog_settings import LicenseCompareDialogSettings
 from rehuco_core import LicenseTerms
 
@@ -40,7 +41,9 @@ URL: Final = "https://www.fab.com/eula"
 TEXT: Final = "\n".join(f"Line {number} of the terms." for number in range(80))
 """A text far taller than the dialog."""
 SAVED: Final = LicenseTerms("Standard License", URL, datetime.date(2025, 3, 1), TEXT)
-STORE: Final = LicenseTerms("Standard License", URL, datetime.date(2026, 12, 5), TEXT.replace("Line 7 ", "Row 7 "))
+STORE: Final = StoreLicenseText(
+    LicenseTerms("Standard License", URL, datetime.date(2026, 12, 5), TEXT.replace("Line 7 ", "Row 7 ")), "store-hash"
+)
 
 
 @fixture(name="reads", autouse=True)
@@ -166,7 +169,7 @@ def test_the_store_s_text_read_is_compared_off_the_gui_thread_and_shown_in_both_
     assert threads and threads[0] is not threading.main_thread()
     assert ui.status_label.text() == "1 line differs."
     assert "Row 7 of the terms." in ui.table_view.toPlainText()
-    assert ui.panes_view.store.toPlainText() == STORE.text
+    assert ui.panes_view.store.toPlainText() == STORE.terms.text
     assert ui.views_stack.currentIndex() == TABLE_PAGE
     assert ui.two_panes_checkbox.isEnabled()
 
@@ -189,13 +192,13 @@ def test_the_status_says_the_texts_are_the_same_only_when_they_are_and_counts_li
     assert LicenseCompareDialog.describe(TextComparison("", many)) == "1,200 lines differ."
 
 
-def store_text(text: str) -> LicenseTerms:
-    """The store's terms holding a text.
+def store_text(text: str) -> StoreLicenseText:
+    """The store's text, as a read hands it over.
 
-    :param text: the text.
-    :returns: the terms.
+    :param text: the terms' text.
+    :returns: the read.
     """
-    return LicenseTerms("Standard License", URL, datetime.date(2026, 12, 5), text)
+    return StoreLicenseText(LicenseTerms("Standard License", URL, datetime.date(2026, 12, 5), text), "store-hash")
 
 
 def test_ignore_whitespace_checked_before_the_text_is_read_applies_to_its_comparison(qtbot: QtBot) -> None:

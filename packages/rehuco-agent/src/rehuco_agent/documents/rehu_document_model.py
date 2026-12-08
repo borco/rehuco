@@ -32,6 +32,7 @@ from rehuco_core import (
     FieldPath,
     JobWaiting,
     LicenseTerms,
+    LicenseTermsError,
     LicenseTermsSet,
     LockReason,
     ProgressEntry,
@@ -2965,6 +2966,11 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         gone, as if never typed, while ones the file holds stay as empty terms, and the next save writes them so. Only
         taking the license off the record removes its text (:meth:`remove_license`).
 
+        **An edited text is no longer the store's** (#724): its entry drops its hash and its flag. A text typed back to
+        the one the file holds takes back the hash and flag the file holds with it, so a word typed and taken out
+        again saves the record as it was; otherwise the next check gives the hash back if the text reads as the
+        store's again (:meth:`check_license`).
+
         :param license_id: the license, by its short id.
         :param text: the terms' Markdown.
         """
@@ -2981,10 +2987,36 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
             self.__drop_text(texts, license_id)
         else:
             self.license_terms = texts.with_terms(license_id, replace(held, text=text))
+        # the hash is of the store's text the license held, which this one no longer is -- unless it is the saved
+        # text again, whose saved hash and flag still say what it is (#724)
+        licenses = self.licenses
+        edited = [self.__edited(entry, text) if entry.license == license_id else entry for entry in licenses]
+        if edited != licenses:
+            self.licenses = edited
+
+    def __edited(self, entry: AssetLicense, text: str) -> AssetLicense:
+        """A license's entry once its text was edited: with no hash and no flag, unless the text is the one the file
+        holds for it at the same address, when it is the entry the file holds.
+
+        :param entry: the entry as it is.
+        :param text: the text the license has now.
+        :returns: the entry to hold.
+        """
+        try:
+            saved_text = LicenseTermsSet.from_data(self.__base_data.get(LICENSE_TERMS_KEY)).get(entry.license)
+        except LicenseTermsError:
+            saved_text = None
+        block = self.__base_data.get(self.__document.active_block_key)
+        stored = block.get("licenses") if isinstance(block, dict) else None
+        saved = next((held for held in AssetLicense.read_list(stored) if held.license == entry.license), None)
+        if saved_text is None or saved_text.text != text or saved is None or saved.url != entry.url:
+            return entry.without_original()
+        return saved
 
     def replace_license(self, old: str, entry: AssetLicense, *, keep_text: bool) -> None:
         """Put another license where one of the record's is (#705): its text goes under the new id, or out of the
-        ``.rehuterms``.
+        ``.rehuterms``. **The original's hash and its flag go with the text** (#724): kept with a text kept, dropped
+        with a text dropped, whatever ``entry`` carries.
 
         :param old: the license's id; one the record does not hold changes nothing.
         :param entry: the license to hold in its place, under an id the record holds no other license under -- the
@@ -2993,8 +3025,13 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
             it, as picking a preset does, whose own text is read instead.
         """
         licenses = self.licenses
-        if not any(held.license == old for held in licenses):
+        held_old = next((held for held in licenses if held.license == old), None)
+        if held_old is None:
             return
+        if keep_text:
+            entry = replace(entry, original_hash=held_old.original_hash, changed_upstream=held_old.changed_upstream)
+        else:
+            entry = entry.without_original()
         self.licenses = [entry if held.license == old else held for held in licenses]
         texts = self.license_terms
         if texts is None or old not in texts.terms or old == entry.license:
@@ -3004,16 +3041,44 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         else:
             self.__drop_text(texts, old)
 
-    def hold_license_text(self, license_id: str, terms: LicenseTerms) -> None:
-        """Hold a text read for one of the record's licenses, as it was read (#705): a preset's, picked in the License
-        dock.
+    def hold_license_text(self, license_id: str, terms: LicenseTerms, source_hash: str) -> None:
+        """Hold a text read from the store for one of the record's licenses, as it was read (#705): a preset's, picked
+        in the License dock, or a drop's. It is the license's original (#724): its entry keeps the hash of the store's
+        text, unflagged.
 
         :param license_id: the license; one the record no longer holds takes no text, and neither does a document
             locked since the text was asked for.
         :param terms: the text, with where and when it was read.
+        :param source_hash: the hash of the store's text (:meth:`~rehuco_core.AssetLicense.source_hash`).
         """
-        if not self.locked and any(held.license == license_id for held in self.licenses):
-            self.license_terms = (self.license_terms or LicenseTermsSet()).with_terms(license_id, terms)
+        if self.locked or not any(held.license == license_id for held in self.licenses):
+            return
+        self.license_terms = (self.license_terms or LicenseTermsSet()).with_terms(license_id, terms)
+        self.licenses = [
+            held.with_original(source_hash) if held.license == license_id else held for held in self.licenses
+        ]
+
+    def check_license(self, license_id: str, source_hash: str, store: str) -> None:
+        """Check one of the record's licenses against the store's text read now (#724): flagged when it differs from
+        the original, the flag cleared when it matches again; a license holding no hash is checked by its text, and
+        takes the store's hash when it reads as the store's (:meth:`~rehuco_core.AssetLicense.checked`). An edit only
+        when the entry changes.
+
+        :param license_id: the license; one the record does not hold, or holds no text of, changes nothing, and
+            neither does a locked document.
+        :param source_hash: the hash of the store's text read now.
+        :param store: the store's text read now, as Markdown.
+        """
+        texts = self.license_terms
+        kept = None if texts is None else texts.get(license_id)
+        if self.locked or kept is None:
+            return
+        licenses = self.licenses
+        checked = [
+            held.checked(source_hash, kept.text, store) if held.license == license_id else held for held in licenses
+        ]
+        if checked != licenses:
+            self.licenses = checked
 
     def remove_license(self, license_id: str) -> None:
         """Take one license off the record, and its text out of the ``.rehuterms`` with it (#705).

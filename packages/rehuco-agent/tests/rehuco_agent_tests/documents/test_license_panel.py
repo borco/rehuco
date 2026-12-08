@@ -18,11 +18,18 @@ from PySide6.QtWidgets import QLineEdit
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.documents.license_panel import READ_ONLY_HINT, UNREADABLE_HINT, LicensePanel
+from rehuco_agent.documents.license_panel import (
+    READ_ONLY_HINT,
+    READ_TOOLTIP,
+    UNREADABLE_HINT,
+    WRITTEN_TOOLTIP,
+    LicensePanel,
+)
 from rehuco_agent.documents.license_text_reader import LicenseTextReader
 from rehuco_agent.documents.licenses_list_editor import LicensesListEditor
 from rehuco_agent.documents.licenses_table_model import LICENSE_COLUMN, PRESET_URLS, URL_COLUMN
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
+from rehuco_agent.scraping.library_site import StoreLicenseText
 from rehuco_agent.scraping.sites.fab_site import EULA_URL
 from rehuco_agent.settings.description_editor_settings import shared_description_editor_settings
 from rehuco_agent.settings.markdown_rendering_settings import shared_markdown_rendering_settings
@@ -172,18 +179,19 @@ def fixture_panel(qtbot: QtBot, tmp_path: Path) -> LicensePanel:
 def test_the_terms_are_read_as_rendered_markdown_under_their_title_and_where_they_came_from(
     panel: LicensePanel,
 ) -> None:
-    """The title, a line naming the day and the address as a link, and the terms rendered.
+    """The title, a line of the address as a link and the day, and the terms rendered (#724).
 
     **Test steps:**
 
     * open the panel over a record with a license text
-    * verify the title, the line with its link and day, the rendered text without its Markdown marks, and that the
-      viewer, not the editor, is on show
+    * verify the title, the line with its link and day and a tooltip saying it was read from the store, the rendered
+      text without its Markdown marks, and that the viewer, not the editor, is on show
     """
     ui = parts(panel)
 
     assert ui.title_label.text() == "Standard License"
-    assert ui.info_label.text() == f'Read 2026-11-18 from <a href="{URL}">{URL}</a>.'
+    assert ui.info_label.text() == f'<a href="{URL}">{URL}</a> (2026-11-18)'
+    assert ui.info_label.toolTip() == READ_TOOLTIP
     assert "Use freely." in ui.text_view.toPlainText()
     assert "**" not in ui.text_view.toPlainText()
     assert ui.text_stack.currentIndex() == 0
@@ -202,7 +210,7 @@ def test_an_address_that_is_no_web_page_is_text_and_not_a_link(qtbot: QtBot, tmp
 
     panel = show(qtbot, model)
 
-    assert parts(panel).info_label.text() == "Read 2026-11-18 from file:///c:/windows."
+    assert parts(panel).info_label.text() == "file:///c:/windows (2026-11-18)"
 
 
 def test_terms_written_for_the_item_say_so(qtbot: QtBot, tmp_path: Path) -> None:
@@ -211,11 +219,12 @@ def test_terms_written_for_the_item_say_so(qtbot: QtBot, tmp_path: Path) -> None
     **Test steps:**
 
     * open a record whose terms have no url
-    * verify the line says they were written for the item, on their day
+    * verify the line is their day alone, its tooltip saying they were written for the item
     """
     panel = show(qtbot, make_model(tmp_path, LicenseTerms("Mine", None, READ, "Text")))
 
-    assert parts(panel).info_label.text() == "Written for this item, 2026-11-18."
+    assert parts(panel).info_label.text() == "2026-11-18"
+    assert parts(panel).info_label.toolTip() == WRITTEN_TOOLTIP
 
 
 def test_a_license_with_no_text_shows_nothing_more_than_its_row(qtbot: QtBot, tmp_path: Path) -> None:
@@ -486,7 +495,7 @@ def test_text_typed_into_a_license_with_none_is_titled_by_its_id(qtbot: QtBot, t
 
     * open a record with none, edit, type a text, and leave editing
     * verify the document made terms with no url, titled by the license's id, the title above the terms shows it, and
-      the line below says they were written for the item
+      the line below's tooltip says they were written for the item
     """
     model = make_model(tmp_path, None)
     panel = show(qtbot, model)
@@ -500,7 +509,7 @@ def test_text_typed_into_a_license_with_none_is_titled_by_its_id(qtbot: QtBot, t
     made = held(model)
     assert made is not None and made.url is None and made.title == ID
     assert ui.title_label.text() == ID
-    assert ui.info_label.text().startswith("Written for this item")
+    assert ui.info_label.toolTip() == WRITTEN_TOOLTIP
 
 
 def test_a_revert_puts_the_files_text_back_in_the_editors_without_an_edit(panel: LicensePanel, qtbot: QtBot) -> None:
@@ -708,7 +717,7 @@ def test_picking_another_preset_shows_it_with_the_text_read_for_it(
 
     * edit, and give the selected license another preset
     * verify it is still the one shown, under the new id, with no text, and the preset's text was asked for
-    * hand the panel the text read, and verify the license shows it
+    * hand the panel the text read, and verify the license shows it and holds its hash
     """
     model = panel._LicensePanel__model  # type: ignore[attr-defined]
     parts(panel).edit_action.setChecked(True)
@@ -721,8 +730,9 @@ def test_picking_another_preset_shows_it_with_the_text_read_for_it(
     assert model.license_terms == LicenseTermsSet()
     assert reads == [("cc-by-4.0", url)]
     read = LicenseTerms("CC BY 4.0", url, READ, "Attribution.")
-    reader_of(panel).text_read.emit("cc-by-4.0", url, read)
+    reader_of(panel).text_read.emit("cc-by-4.0", url, StoreLicenseText(read, "cc-hash"))
     assert held(model, "cc-by-4.0") == read
+    assert model.licenses[0].original_hash == "cc-hash"
     assert editor_of(panel).getText(100).data().decode() == "Attribution."
 
 
@@ -735,7 +745,7 @@ def test_a_text_read_for_a_license_replaced_meanwhile_is_not_kept(panel: License
     * verify the record's texts are as they were
     """
     model = panel._LicensePanel__model  # type: ignore[attr-defined]
-    read = LicenseTerms("Other", "https://example.com/other", READ, "Other.")
+    read = StoreLicenseText(LicenseTerms("Other", "https://example.com/other", READ, "Other."), "other-hash")
 
     reader_of(panel).text_read.emit("cc-by-4.0", PRESET_URLS["cc-by-4.0"], read)
     reader_of(panel).text_read.emit(ID, "https://example.com/other", read)

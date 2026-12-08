@@ -16,6 +16,7 @@ from pytest_mock import MockerFixture
 from rehuco_core import (
     CURRENT_FORMAT_VERSION,
     CatalogCache,
+    CatalogLicenseCheck,
     CatalogRootScan,
     RecordKind,
     RecordSignature,
@@ -299,7 +300,16 @@ def test_an_asset_is_read_with_its_own_fields_and_formats(tree: FakeTree) -> Non
     content = payload("Rock", type="asset")
     content["asset"] = {
         "kind": "model",
-        "licenses": [{"license": "fab-standard", "url": "https://www.fab.com/eula"}, {"license": "fab-ue-only"}],
+        "licenses": [
+            {
+                "license": "fab-standard",
+                "url": "https://www.fab.com/eula",
+                "original_hash": "h1",
+                "changed_upstream": True,
+            },
+            {"license": "fab-ue-only"},
+            {"license": "cc-by-4.0", "url": "https://cc", "changed_upstream": True},
+        ],
         "formats": ["fbx", "blend"],
         "compatibility": {"unreal": "5.1-5.6", "blender": ">=4,<5"},
         "source_updated": "2025-02",
@@ -317,7 +327,11 @@ def test_an_asset_is_read_with_its_own_fields_and_formats(tree: FakeTree) -> Non
     (record,) = scan().records
 
     assert (record.asset_kind, record.formats) == ("model", ("fbx", "blend"))
-    assert record.licenses == ("fab-standard", "fab-ue-only")
+    assert record.licenses == ("fab-standard", "fab-ue-only", "cc-by-4.0")
+    assert record.license_checks == (
+        CatalogLicenseCheck("fab-standard", "https://www.fab.com/eula", "h1", True),
+        CatalogLicenseCheck("cc-by-4.0", "https://cc", None, True),
+    )
     assert record.compatibility == (("unreal", "5.1-5.6"), ("blender", ">=4,<5"))
     assert (record.source_updated, record.advertised_version, record.current_version) == ("2025-02", "1.2", "1.1")
     assert (record.advertised_size, record.triangles, record.texture_size) == (12096296, 5000, 4096)

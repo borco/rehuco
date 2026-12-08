@@ -113,6 +113,8 @@ from .recycle_bin_deleter import configured_deleter
 from .rehuco import BrowsersDock, RootCatalog, RootsPanel
 from .rehuco.catalog_table_model import RowKey
 from .rehuco.license_refresh import LicenseRefresh
+from .rehuco.license_update import LicenseUpdate
+from .rehuco.license_update_relay import shared_license_update_relay
 from .rehuco.log_link_opener import LogLinkOpener
 from .rehuco.map_roots_dialog import MapRootsDialog
 from .rehuco.root_holds import RootHolds
@@ -523,7 +525,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         DocumentCommandRouter(self.__documents_dock, self.__command_registry, self)
         # a root added or removed changes which documents are under no root
         self.__root_catalog.roots_changed.connect(self.__document_registry.watch_loose_folders)
-        self.__root_catalog.overlaps.changed.connect(self.__show_root_overlaps)
+        self.__root_catalog.overlaps.changed.connect(self.__show_window_banners)
         self.__roots_panel: Final = RootsPanel(
             self.__root_catalog,
             self.__task_queue,
@@ -546,15 +548,26 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         shared_log_link_relay().activated.connect(self.__log_link_opener.open)
         # a resource double-clicked in a browser or opened from the Roots view opens through the ordinary route (#377)
         self.__browsers_dock.open_requested.connect(self.__open_key)
-        # Refresh License on a browser's selection (#688): the jobs, and the question between them
+        # Refresh License on a browser's selection (#688), and the License Update its banner and a License dock's
+        # [Update] open (#724)
+        read_license_url = FabLicenseTexts(fetch_public_json).read_url
         self.__license_refresh: Final = LicenseRefresh(
             self.__task_queue,
             self.__task_queue_widget.model,
-            FabLicenseTexts(fetch_public_json).read_url,
-            self,
+            read_license_url,
             self.__rename_coordinator,
+            self.__catalog,
+            self,
         )
         self.__browsers_dock.refresh_license_requested.connect(self.__license_refresh.refresh)
+        self.__license_refresh.notices_changed.connect(self.__show_window_banners)
+        # the rows a license job wrote are read again as a scan's are
+        self.__license_refresh.rows_touched.connect(self.__root_catalog.rows_changed)
+        self.__license_update: Final = LicenseUpdate(
+            self.__catalog, self.__license_refresh.enqueue, read_license_url, self, self.__rename_coordinator
+        )
+        self.__license_refresh.update_requested.connect(self.__license_update.open)
+        shared_license_update_relay().requested.connect(self.__license_update.open)
         self.__roots_panel.open_requested.connect(self.open_path)
         self.__roots_panel.open_folder_requested.connect(self.open_folder)
         # open_archive derives the companion from any file's name, an archive's or not
@@ -666,11 +679,13 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         label = widget.model.label if widget is not None else ""
         self.setWindowTitle(f"{label} - {self.__base_window_title}" if label else self.__base_window_title)
 
-    def __show_root_overlaps(self) -> None:
+    def __show_window_banners(self) -> None:
         """Say on the window's banner which roots of the open ``.rehuco`` overlap, and which records a scan found
-        under two names -- whether or not the Root Catalog dock is showing (#498); nothing once all is clean."""
+        under two names -- whether or not the Root Catalog dock is showing (#498) -- then what the last *Refresh
+        License* found changed at the store (#724); nothing once all is clean."""
         self.__logged_banner.show(
             [Notice(MessageBannerSeverity.WARNING, line) for line in self.__root_catalog.overlaps.messages]
+            + self.__license_refresh.notices
         )
 
     def __on_status_message(self, text: str) -> None:

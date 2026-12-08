@@ -750,10 +750,11 @@ third, the **Tag Browser**, lists the values its records share ([[plugins#tag-br
     reads back exactly: its `path` and, for an asset that has a `.rehuterms`, its `license`: that file (#688,
     [[assets#licenses]]); that one waits for a worker that asks the disk which assets have one. Both copy plain text
     only, never a file list, so a paste into Explorer copies no folders.
-  - **Refresh License** (#688, [[assets#licenses]]). With rows selected, the entry between *Open in Web Browser* and the
-    copies reads the selected assets' licenses again and compares them with the texts saved in their records; it is
-    disabled while no selected row is an asset. A record with no text gets one, and the user is asked, in a dialog that
-    does not block the window, which licenses' differing texts to replace.
+  - **Refresh License** (#688, #724, [[assets#licenses]]). With rows selected, the entry between *Open in Web Browser*
+    and the copies reads the selected assets' licenses again and checks the texts saved in their records against them;
+    it is disabled while no selected row is an asset. A record with no text gets one, a text the store changed is
+    flagged and kept, and the window's banner says how many records hold one, with *Update…* opening the License
+    Update.
   - **Open in Explorer** (#720). With rows selected, the first entry of the selection's group — *Open in Finder* on
     macOS, *Open in file manager* elsewhere (`borco_pyside.FILE_BROWSER_NAME`) — reveals each selected record in the
     system's file browser through `reveal_in_file_browser`, in the table's order: a directory-scoped record's folder

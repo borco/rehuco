@@ -221,8 +221,9 @@ knows). **`images`** are the `(slot, url, referrer)` triples the image pipeline 
 any of `images` are also referenced in `description` — ArtStation, Udemy and Gnomon download images without ever
 mentioning them in the description text, while a scraper that embeds several of what it downloads directly into the
 description is equally supported (Gumroad: its covers, then the images its description shows). **`license_terms`**
-(#703), optional, is the text of each license the result's `licenses` name, by license id: `title`, `url` or `null`, and
-`text` as Markdown. A result without it stays valid, since user scripts return results too; `--scrape` prints it with
+(#703), optional, is the text of each license the result's `licenses` name, by license id: `title`, `url` or `null`,
+`text` as Markdown, and `source_hash`, the hash of the store's own text (#724, [[assets#licenses]]). A result without it
+stays valid, since user scripts return results too; `--scrape` prints it with
 the rest and writes no file.
 
 A result is a proposal. A field the scraper could not find is absent, never filled with a guess, and the editor shows
@@ -840,8 +841,9 @@ buckets ([[mounts-and-storage#bucket-rebalance]], #681); neither waits behind th
   id and `acquired`, are written beside it.
 - **Its license texts are saved with it**, as the record's `.rehuterms` ([[assets#licenses]]), one per license it is
   held under: each distinct license is read once per run, keyed by the store's license **path** (Fab:
-  `license/cc/cc-by`), not by its `url`, since one license arrives under different URLs and the URL may be empty. A
-  known item's saved text is never touched by a scan. The text of a Fab license is read by one class (`FabLicenseTexts`)
+  `license/cc/cc-by`), not by its `url`, since one license arrives under different URLs and the URL may be empty.
+  Each license entry holds the hash of the store's text as its original's (#724). A known item's saved text is never
+  touched by a scan. The text of a Fab license is read by one class (`FabLicenseTexts`)
   that the scan calls by path, through the persona, and the rest by the address a record's license states, over plain
   HTTP: *Refresh License* ([[assets#licenses]], #688), a preset picked in the License dock (#705), and the dock's
   *Compare with Store* (#722).

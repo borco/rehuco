@@ -14,6 +14,7 @@ from rehuco_core import AssetLicense, LicenseTerms
 from ..commands import LICENSE_EDIT, shared_command_registry
 from ..dialogs.license_compare_dialog import LicenseCompareDialog
 from ..fields.widgets.markdown_edit import MarkdownEdit
+from ..rehuco.license_update_relay import LicenseUpdateRequest, shared_license_update_relay
 from ..rehuco.web_pages import is_web_page
 from ..scraping.sites.fab_license_texts import FabLicenseTexts
 from ..settings.description_editor_settings import shared_description_editor_settings
@@ -30,6 +31,12 @@ UNREADABLE_HINT: Final = " It cannot be shown or edited until the file is fixed;
 
 READ_ONLY_HINT: Final = " It cannot be edited now."
 """What follows the info line while the document cannot take an edit."""
+
+READ_TOOLTIP: Final = "Read from the store"
+"""The info line's tooltip for a text read from the store: what the day in it is."""
+
+WRITTEN_TOOLTIP: Final = "Written for this item"
+"""The info line's tooltip for a text typed for the item alone."""
 
 
 class LicensePanel(QWidget):
@@ -51,6 +58,12 @@ class LicensePanel(QWidget):
     (:class:`~rehuco_agent.dialogs.license_compare_dialog.LicenseCompareDialog`, #722): offered while the license has a
     text and its ``url`` is one a reader here knows. The text compared is the one shown, unsaved edits and all, and
     nothing is changed.
+
+    **A license whose store text changed since it was read** (#724) shows *License changed* under the line saying when
+    it was read, with **Compare**, as above, and **Update**, which asks the window for the License Update over every
+    record holding an old text of that license (:class:`~rehuco_agent.rehuco.license_update_relay.LicenseUpdateRelay`):
+    the text kept is never replaced here. **Update waits for the record to be saved**: the update reads and writes the
+    files on disk, so it would miss a flag not saved yet and write under unsaved edits.
 
     A link in the terms opens in the system's browser when it is a web page, and does nothing otherwise: the text is
     outside input. Images are never loaded.
@@ -82,6 +95,8 @@ class LicensePanel(QWidget):
         self.__ui.info_label.linkActivated.connect(self.__on_link)
         self.__ui.edit_action.toggled.connect(self.__on_edit_toggled)
         self.__ui.compare_action.triggered.connect(self.__compare)
+        self.__ui.compare_button.clicked.connect(self.__compare)
+        self.__ui.update_button.clicked.connect(self.__request_update)
         self.__editor.notifyChange.connect(lambda *_: self.__on_text_edited())
         shared_command_registry().bind(self.__ui.edit_action, LICENSE_EDIT.id)
         self.addAction(self.__ui.edit_action)
@@ -96,6 +111,8 @@ class LicensePanel(QWidget):
             model.reloaded,
         ):
             signal.connect(self.__show)
+        for signal in (model.dirty_changed, model.pending_save_changed):  # type: ignore[attr-defined]
+            signal.connect(self.__update_compare)
         self.__show()
 
     def detach(self) -> None:
@@ -111,6 +128,8 @@ class LicensePanel(QWidget):
             model.reloaded,
         ):
             signal.disconnect(self.__show)
+        for signal in (model.dirty_changed, model.pending_save_changed):  # type: ignore[attr-defined]
+            signal.disconnect(self.__update_compare)
         self.__settings.clear()
 
     @property
@@ -232,18 +251,39 @@ class LicensePanel(QWidget):
         self.__editor.setEnabled(editable and self.__selected is not None)
         self.__update_compare()
 
+    def __entry(self) -> AssetLicense | None:
+        """The selected license's entry.
+
+        :returns: it; ``None`` with none selected.
+        """
+        return next((entry for entry in self.__model.licenses if entry.license == self.__selected), None)
+
     def __store_url(self) -> str | None:
         """The address the store's text of the selected license is read at.
 
         :returns: the ``url`` the record states for it, if a reader here knows it; ``None`` otherwise, or with none
             selected.
         """
-        url = next((entry.url for entry in self.__model.licenses if entry.license == self.__selected), None)
+        entry = self.__entry()
+        url = None if entry is None else entry.url
         return url if url and FabLicenseTexts.path_of_url(url) is not None else None
 
-    def __update_compare(self) -> None:
-        """Offer *Compare with Store* while the selected license has a text and an address a reader knows (#722)."""
-        self.__ui.compare_action.setEnabled(self.__terms() is not None and self.__store_url() is not None)
+    def __update_compare(self, *_args: object) -> None:
+        """Offer *Compare with Store* while the selected license has a text and an address a reader knows (#722), and
+        show *License changed* while the store's text of it changed since it was read (#724), its Update only while
+        the record is saved.
+
+        :param _args: whichever signal's arguments arrived; unused.
+        """
+        comparable = self.__terms() is not None and self.__store_url() is not None
+        self.__ui.compare_action.setEnabled(comparable)
+        self.__ui.compare_button.setEnabled(comparable)
+        entry = self.__entry()
+        changed = entry is not None and entry.changed_upstream and not self.__model.license_unreadable
+        self.__ui.changed_row.setVisible(changed)
+        model = self.__model
+        saved = not (model.dirty or model.pending_save)
+        self.__ui.update_button.setEnabled(changed and saved and model.path is not None)
 
     def __show_title(self, terms: LicenseTerms | None) -> None:
         """Show the selected license's title above its rendered terms; none while editing, where the list holds it.
@@ -261,19 +301,24 @@ class LicensePanel(QWidget):
         self.__ui.text_view.set_markdown("" if terms is None else terms.text)
 
     def __set_info(self, line: str) -> None:
-        """Show the line under the title, and the label only while it says something.
+        """Show the line under the title, and the label only while it says something; its tooltip says what the day
+        in it is.
 
         :param line: the line, as rich text; empty for none.
         """
-        self.__ui.info_label.setText(line)
-        self.__ui.info_label.setVisible(bool(line))
+        terms = self.__terms()
+        label = self.__ui.info_label
+        label.setText(line)
+        label.setToolTip("" if terms is None else (WRITTEN_TOOLTIP if terms.url is None else READ_TOOLTIP))
+        label.setVisible(bool(line))
 
     def __info(self, terms: LicenseTerms | None, editable: bool) -> str:
         """The line under the title: where and when the terms were read, or why they cannot be shown.
 
         :param terms: the selected license's terms, or ``None`` for none.
         :param editable: whether the document can take an edit.
-        :returns: the line, as rich text; empty for a license with no text, whose empty view says so itself.
+        :returns: the line, as rich text: ``<url> (<day>)``, or the day alone for a text written for this item; empty
+            for a license with no text, whose empty view says so itself.
         """
         reason = self.__model.license_unreadable
         if reason:
@@ -282,11 +327,11 @@ class LicensePanel(QWidget):
             return ""
         day = terms.read.isoformat()
         if terms.url is None:
-            line = html.escape(f"Written for this item, {day}.")
+            line = html.escape(day)
         else:
             address = html.escape(terms.url)
             where = f'<a href="{address}">{address}</a>' if is_web_page(terms.url) else address
-            line = f"Read {day} from {where}."
+            line = f"{where} ({day})"
         return line if editable else line + html.escape(READ_ONLY_HINT)
 
     def __give(self, text: str) -> None:
@@ -352,6 +397,16 @@ class LicensePanel(QWidget):
         if terms is None or url is None or self.__selected is None:
             return
         LicenseCompareDialog(self.__selected, url, terms, self.window()).show()
+
+    def __request_update(self) -> None:
+        """Ask the window for the License Update of the selected license, whose text differs from the store's (#724)."""
+        entry = self.__entry()
+        path = self.__model.path
+        if entry is None or entry.url is None or not entry.changed_upstream or path is None:
+            return
+        shared_license_update_relay().requested.emit(
+            LicenseUpdateRequest(entry.license, entry.url, entry.original_hash, path)
+        )
 
     def __sync_selected(self, *_args: object) -> None:
         """Show the text of the license in the current row -- after the row changed, or the license in it did.

@@ -83,7 +83,8 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
     referrer and slot, and never touches a file itself.
 
     **A result's license texts are held, not written** (#703, [[assets#licenses]]): each license the record has no
-    text for takes the one the result carries, a dirty edit like the fields, and the record's Save writes it.
+    text for takes the one the result carries, a dirty edit like the fields, and the record's Save writes it; one
+    holding a text is checked against the store's, and flagged when it changed (#724).
 
     **A re-fetch waits here, visibly** (#368): while one is pending, its banner row counts down to the
     next attempt and carries a **Cancel** action. At most `~.scrape_job.MAX_REFETCHES` are made per drop;
@@ -448,7 +449,7 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
             write_field=model.write_declared_field,
             held_text=self.__saved_text,
         )
-        self.__hold_license_texts(result, without_url)
+        self.__settle_license_texts(result, without_url)
         for image in images:
             self.__image_downloads.submit(image.url, image.referrer, image.slot)
 
@@ -462,25 +463,32 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
         terms = None if held is None else held.get(license_id)
         return None if terms is None else terms.text
 
-    def __hold_license_texts(self, result: ScrapeResult, without_url: frozenset[str]) -> None:
+    def __settle_license_texts(self, result: ScrapeResult, without_url: frozenset[str]) -> None:
         """Hold the text a result read for each license the record has none for (#703, [[assets#licenses]]), as a
-        preset picked in the License dock does: a dirty edit the next Save writes to the ``.rehuterms``.
+        preset picked in the License dock does, and check the others' against it (#724): dirty edits the next Save
+        writes.
 
-        A license that already has a text -- saved, or typed and not yet saved -- keeps it: replacing one is *Refresh
-        License*'s, with its confirmation. A license the record held with no ``url`` before the drop is left alone
-        (#723): nothing says the store's text is the one it was written under, and a text held here would fill its
-        ``url`` at the next drop.
+        A license with no text takes the one read as its original, with the hash of the store's text. One that already
+        has a text -- saved, or typed and not yet saved -- keeps it, and its entry is checked against the store's
+        (:meth:`~.rehu_document_model.RehuDocumentModel.check_license`): flagged when it differs from the original,
+        the flag cleared when it matches again. A text typed for the item alone (no ``url``) is never checked. A
+        license the record held with no ``url`` before the drop is left alone (#723): nothing says the store's text is
+        the one it was written under, and a text held here would fill its ``url`` at the next drop.
 
         :param result: the applied result.
         :param without_url: the ids of the licenses the record held with no ``url`` before the result was applied.
         """
         model = self.__model
         for license_id, scraped in result.license_terms.items():
-            held = model.license_terms
-            if held is not None and held.get(license_id) is not None:
-                LOG.info("The license %s keeps the text it has.", license_id)
-                continue
             if license_id in without_url:
-                LOG.info("The license %s has no url and no text; left as it is.", license_id)
+                LOG.info("The license %s has no url; left as it is.", license_id)
                 continue
-            model.hold_license_text(license_id, LicenseTerms(scraped.title, scraped.url, date.today(), scraped.text))
+            held = model.license_terms
+            terms = None if held is None else held.get(license_id)
+            if terms is None:
+                read = LicenseTerms(scraped.title, scraped.url, date.today(), scraped.text)
+                model.hold_license_text(license_id, read, scraped.source_hash)
+            elif terms.url is None:
+                LOG.info("The license %s keeps the text written for this item; not checked.", license_id)
+            else:
+                model.check_license(license_id, scraped.source_hash, scraped.text)

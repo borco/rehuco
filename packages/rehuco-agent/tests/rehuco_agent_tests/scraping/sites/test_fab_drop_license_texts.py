@@ -6,7 +6,7 @@ from typing import cast
 from unittest.mock import Mock
 
 from pytest import LogCaptureFixture
-from rehuco_agent.scraping.library_site import StoreOfflineError
+from rehuco_agent.scraping.library_site import StoreLicenseText, StoreOfflineError
 from rehuco_agent.scraping.results import ScrapedLicenseText
 from rehuco_agent.scraping.sites.fab import Fab
 from rehuco_core import LicenseTerms
@@ -19,9 +19,12 @@ from .test_fab_owned_license import (
     state_sample,
 )
 
-EULA: LicenseTerms = LicenseTerms("Standard License", f"{SITE}/eula", date(2026, 11, 29), "The terms.")
-CC: LicenseTerms = LicenseTerms(
-    "CC BY", "https://creativecommons.org/licenses/by/4.0/legalcode.txt", date(2026, 11, 29), "CC."
+EULA: StoreLicenseText = StoreLicenseText(
+    LicenseTerms("Standard License", f"{SITE}/eula", date(2026, 11, 29), "The terms."), "eula-hash"
+)
+CC: StoreLicenseText = StoreLicenseText(
+    LicenseTerms("CC BY", "https://creativecommons.org/licenses/by/4.0/legalcode.txt", date(2026, 11, 29), "CC."),
+    "cc-hash",
 )
 
 
@@ -31,13 +34,13 @@ def test_each_owned_license_gets_its_text(fab_license_texts: Mock) -> None:
     **Test steps:**
 
     * scrape a listing with a state owning its Personal and UEFN tiers, the reader answering the Standard License
-    * verify the result carries the text under both ids, and the reader was asked for each tier's path
+    * verify the result carries the text with its hash under both ids, and the reader was asked for each tier's path
     """
     fab_license_texts.return_value.read.return_value = EULA
 
     result = Fab().scrape_url(LISTING_URL, fetcher_for(state_sample("state-owned-two-tiers")))
 
-    scraped = ScrapedLicenseText("Standard License", f"{SITE}/eula", "The terms.")
+    scraped = ScrapedLicenseText("Standard License", f"{SITE}/eula", "The terms.", "eula-hash")
     assert result.license_terms == {"fab-standard": scraped, "fab-uefn-reference-only": scraped}
     asked = sorted(call.args[0] for call in fab_license_texts.return_value.read.call_args_list)
     assert asked == ["license/standard/reference-only", "license/standard/reference-plus-source"]
@@ -88,7 +91,7 @@ def test_a_text_that_cannot_be_read_costs_only_that_text(fab_license_texts: Mock
     * verify the result holds the CC text, the licenses and one warning naming the Standard license
     """
 
-    def read(path: str) -> LicenseTerms:
+    def read(path: str) -> StoreLicenseText:
         if path.startswith("license/standard/"):
             raise StoreOfflineError("Fab does not answer")
         return CC

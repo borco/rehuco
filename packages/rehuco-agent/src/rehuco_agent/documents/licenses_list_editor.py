@@ -16,11 +16,12 @@ from PySide6.QtWidgets import (
     QStyleOptionViewItem,
     QWidget,
 )
-from rehuco_core import ASSET_LICENSES, AssetLicense, LicenseTerms
+from rehuco_core import ASSET_LICENSES
 
 from ..fields.widgets.editable_choice_combo_box import EditableChoiceComboBox
 from ..grip_reorder import GRIP_WIDTH, GripReorderFilter, paint_grip
 from ..item_action_icons import apply_item_action_icons
+from ..scraping.library_site import StoreLicenseText
 from .license_text_reader import LicenseTextReader
 from .licenses_table_model import (
     LICENSE_COLUMN,
@@ -301,16 +302,16 @@ class LicensesListEditor(ItemListEditor):
         """
         return False
 
-    def __on_text_read(self, license_id: str, url: str, terms: LicenseTerms) -> None:
-        """Hold the text read for a preset picked, if the record still holds that license with that address -- not
-        one picked again, or replaced, while it was read.
+    def __on_text_read(self, license_id: str, url: str, read: StoreLicenseText) -> None:
+        """Hold the text read for a preset picked, with the hash of the store's text as its original's, if the record
+        still holds that license with that address -- not one picked again, or replaced, while it was read.
 
         :param license_id: the license.
         :param url: where its text was read.
-        :param terms: the text.
+        :param read: the text and its hash.
         """
-        if AssetLicense(license_id, url) in self.__document.licenses:
-            self.__document.hold_license_text(license_id, terms)
+        if any(held.license == license_id and held.url == url for held in self.__document.licenses):
+            self.__document.hold_license_text(license_id, read.terms, read.source_hash)
 
     def __on_dirty_changed(self, dirty: bool) -> None:
         """Take out the rows still without an id once the record is saved.

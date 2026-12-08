@@ -36,6 +36,20 @@ class LibraryEntry:
 
 
 @dataclass(frozen=True)
+class StoreLicenseText:
+    """A license's text as a store gives it today, with the hash of the store's own text (#724, [[assets#licenses]]):
+    what a record keeps as its original, or checks the one it keeps against.
+
+    :param terms: the terms, as Markdown, with where and when they were read.
+    :param source_hash: the hash of the store's text content (:meth:`~rehuco_core.AssetLicense.source_hash`), never of
+        our Markdown, so a converter's change never reads as a change of terms.
+    """
+
+    terms: LicenseTerms
+    source_hash: str
+
+
+@dataclass(frozen=True)
 class ScannedItem:
     """One item read in full: what its record is written from.
 
@@ -110,11 +124,12 @@ class LibrarySession(Protocol):
         :returns: the item.
         """
 
-    def read_license(self, path: str) -> LicenseTerms | None:  # pyright: ignore[reportReturnType]
+    def read_license(self, path: str) -> StoreLicenseText | None:  # pyright: ignore[reportReturnType]
         """Read a license's text, once per run for each license a scan meets.
 
         :param path: the store's stable id for the license.
-        :returns: the terms, or ``None`` for a license the store states no text for (Fab's *UE Marketplace*).
+        :returns: the text with its hash, or ``None`` for a license the store states no text for (Fab's *UE
+            Marketplace*).
         """
 
 

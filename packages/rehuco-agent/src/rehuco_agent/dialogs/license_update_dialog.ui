@@ -1,23 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ui version="4.0">
- <class>LicenseRefreshDialog</class>
- <widget class="QDialog" name="LicenseRefreshDialog">
+ <class>LicenseUpdateDialog</class>
+ <widget class="QDialog" name="LicenseUpdateDialog">
   <property name="geometry">
    <rect>
     <x>0</x>
     <y>0</y>
     <width>520</width>
-    <height>340</height>
+    <height>360</height>
    </rect>
   </property>
   <property name="windowTitle">
-   <string>Refresh License</string>
+   <string>Update License</string>
   </property>
   <layout class="QVBoxLayout" name="main_layout">
    <item>
     <widget class="QLabel" name="message_label">
      <property name="text">
-      <string>These licenses read differently now from the text some records saved. Nothing is replaced unless it is checked: the text an item was got under may be the one that still applies to it.</string>
+      <string>These license texts differ from the store's. Update them to the store's?</string>
      </property>
      <property name="wordWrap">
       <bool>true</bool>
@@ -25,13 +25,22 @@
     </widget>
    </item>
    <item>
-    <widget class="QListWidget" name="licenses_list">
-     <property name="toolTip">
-      <string>Check the licenses whose saved text is to be replaced, in every record that holds another.</string>
+    <widget class="QTableView" name="instances_view">
+     <property name="editTriggers">
+      <set>QAbstractItemView::EditTrigger::NoEditTriggers</set>
+     </property>
+     <property name="selectionMode">
+      <enum>QAbstractItemView::SelectionMode::NoSelection</enum>
+     </property>
+     <property name="showGrid">
+      <bool>false</bool>
      </property>
      <property name="wordWrap">
-      <bool>true</bool>
+      <bool>false</bool>
      </property>
+     <attribute name="verticalHeaderVisible">
+      <bool>false</bool>
+     </attribute>
     </widget>
    </item>
    <item>
@@ -48,13 +57,13 @@
   <connection>
    <sender>button_box</sender>
    <signal>accepted()</signal>
-   <receiver>LicenseRefreshDialog</receiver>
+   <receiver>LicenseUpdateDialog</receiver>
    <slot>accept()</slot>
   </connection>
   <connection>
    <sender>button_box</sender>
    <signal>rejected()</signal>
-   <receiver>LicenseRefreshDialog</receiver>
+   <receiver>LicenseUpdateDialog</receiver>
    <slot>reject()</slot>
   </connection>
  </connections>

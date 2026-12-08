@@ -1,11 +1,12 @@
-"""Tests for the license texts a scrape result may carry (#703, [[acquisition-tooling#scraper-protocols]])."""
+"""Tests for the license texts a scrape result may carry, each with the hash of the store's text (#703, #724,
+[[acquisition-tooling#scraper-protocols]])."""
 
 from typing import Any
 
 from pytest import mark, param, raises
 from rehuco_agent.scraping.results import InvalidScrapeResultError, ScrapedLicenseText, ScrapeResult
 
-TEXT = ScrapedLicenseText("Standard License", "https://www.fab.com/eula", "The terms.")
+TEXT = ScrapedLicenseText("Standard License", "https://www.fab.com/eula", "The terms.", "eula-hash")
 
 
 def test_a_result_with_texts_round_trips() -> None:
@@ -20,7 +21,7 @@ def test_a_result_with_texts_round_trips() -> None:
         fields={},
         description=None,
         images=(),
-        license_terms={"fab-standard": TEXT, "mine": ScrapedLicenseText("Mine", None, "Typed.")},
+        license_terms={"fab-standard": TEXT, "mine": ScrapedLicenseText("Mine", None, "Typed.", "mine-hash")},
     )
 
     assert ScrapeResult.from_mapping(result.to_json()) == result
@@ -44,10 +45,16 @@ def test_a_result_without_texts_has_no_key_for_them() -> None:
 @mark.parametrize(
     ("terms", "path_fragment"),
     [
-        param({"fab-standard": {"title": "T"}}, "license_terms", id="no text"),
-        param({"fab-standard": {"title": "T", "text": "x", "read": "today"}}, "license_terms", id="an extra key"),
-        param({"": {"title": "T", "text": "x"}}, "license_terms", id="an empty id"),
-        param({"fab-standard": {"title": "T", "text": 3}}, "text", id="a text that is no string"),
+        param({"fab-standard": {"title": "T", "source_hash": "h"}}, "license_terms", id="no text"),
+        param({"fab-standard": {"title": "T", "text": "x"}}, "license_terms", id="no hash"),
+        param({"fab-standard": {"title": "T", "text": "x", "source_hash": ""}}, "source_hash", id="an empty hash"),
+        param(
+            {"fab-standard": {"title": "T", "text": "x", "source_hash": "h", "read": "today"}},
+            "license_terms",
+            id="an extra key",
+        ),
+        param({"": {"title": "T", "text": "x", "source_hash": "h"}}, "license_terms", id="an empty id"),
+        param({"fab-standard": {"title": "T", "text": 3, "source_hash": "h"}}, "text", id="a text that is no string"),
     ],
 )
 def test_a_malformed_text_is_refused_naming_its_path(terms: dict[str, Any], path_fragment: str) -> None:

@@ -16,13 +16,13 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.license_text_reader import LicenseTextReader
 from rehuco_agent.pool_relay import PoolRelay
-from rehuco_agent.scraping.library_site import StoreOfflineError
+from rehuco_agent.scraping.library_site import StoreLicenseText, StoreOfflineError
 from rehuco_agent.scraping.protocols import FetchError
 from rehuco_core import LicenseTerms
 from shiboken6 import delete
 
 URL: Final = "https://www.fab.com/eula"
-TERMS: Final = LicenseTerms("Standard License", URL, datetime.date(2026, 11, 26), "Terms.")
+TERMS: Final = StoreLicenseText(LicenseTerms("Standard License", URL, datetime.date(2026, 11, 26), "Terms."), "hash")
 READ_URL: Final = "rehuco_agent.documents.license_text_reader.FabLicenseTexts.read_url"
 
 
@@ -35,7 +35,7 @@ def test_a_text_read_is_handed_back_with_its_license_off_the_gui_thread(qtbot: Q
     """
     threads: list[threading.Thread] = []
 
-    def read(_self: object, url: str) -> LicenseTerms:
+    def read(_self: object, url: str) -> StoreLicenseText:
         threads.append(threading.current_thread())
         assert url == URL
         return TERMS
@@ -113,7 +113,7 @@ def test_an_answer_after_the_reader_is_gone_is_dropped(mocker: MockerFixture, an
     release = threading.Event()
     escaped = mocker.patch("threading.excepthook")
 
-    def read(_self: object, _url: str) -> LicenseTerms:
+    def read(_self: object, _url: str) -> StoreLicenseText:
         release.wait(5)
         if isinstance(answer, Exception):
             raise answer

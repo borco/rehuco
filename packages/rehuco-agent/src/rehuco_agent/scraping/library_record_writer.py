@@ -13,7 +13,7 @@ for hours; neither is ever kept in the scan's state.
 import errno
 import logging
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -54,7 +54,7 @@ from requests import RequestException
 from ..settings.location_replacements_settings import shared_location_replacements_settings
 from .document_scrape_target import DocumentScrapeTarget
 from .image_pipeline import NotAnImageError, acquire
-from .library_site import LibraryEntry, ScannedItem
+from .library_site import LibraryEntry, ScannedItem, StoreLicenseText
 from .results import ScrapedImage
 
 LOG: Final = logging.getLogger(__name__)
@@ -99,13 +99,17 @@ class LibraryRecordWriter:
         self.__username: Final = username
         self.__checkpoint: Final = checkpoint
 
-    def write(self, entry: LibraryEntry, item: ScannedItem, publisher: str, terms: LicenseTermsSet) -> WrittenRecord:
+    def write(
+        self, entry: LibraryEntry, item: ScannedItem, publisher: str, texts: Mapping[str, StoreLicenseText]
+    ) -> WrittenRecord:
         """Write the record of a library item that has none in the root yet.
+
+        Each license with a text keeps the hash of the store's text as its original's (#724, [[assets#licenses]]).
 
         :param entry: what the listing said of the item.
         :param item: the item, read in full.
         :param publisher: the site, as the record's source names it.
-        :param terms: the text of each license the item is held under, by id, saved beside it; empty for none.
+        :param texts: the text of each license the item is held under, by id, saved beside it; empty for none.
         :returns: where it landed; a record of the item already at its place (written before a crash, not yet in the
             cache) is returned as it is, never written over.
         :raises JobPaused: the layout refuses the record, its place is taken by something else, or the disk is full.
@@ -116,6 +120,11 @@ class LibraryRecordWriter:
         document.set_active_type(ASSET_PLUGIN.key)
         images = DocumentScrapeTarget(document).apply(item.result, publisher=publisher, page_url=item.page_url)
         document.acquired = entry.acquired
+        document.licenses = [
+            held.with_original(texts[held.license].source_hash) if held.license in texts else held
+            for held in document.licenses
+        ]
+        terms = LicenseTermsSet({license_id: text.terms for license_id, text in texts.items()})
         # the listing's id is the one the scan finds the record by, whatever the page said
         document.site_id = entry.site_id
         placed = self.__place(root, document, entry.site_id)

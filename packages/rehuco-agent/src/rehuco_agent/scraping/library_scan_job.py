@@ -44,8 +44,6 @@ from rehuco_core import (
     JobPaused,
     JobWaiting,
     LibraryCursor,
-    LicenseTerms,
-    LicenseTermsSet,
     RecordConflict,
     RecordLockedError,
     Records,
@@ -59,7 +57,14 @@ from .browser_fetcher import PersonaLease, shared_persona_browser
 from .library_record_link import LibraryRecordLink
 from .library_record_writer import LOCKED_RETRY_SECONDS, LibraryRecordWriter
 from .library_rescan import LibraryRescan
-from .library_site import LibraryEntry, LibrarySession, LibrarySite, StoreOfflineError, StorePausedError
+from .library_site import (
+    LibraryEntry,
+    LibrarySession,
+    LibrarySite,
+    StoreLicenseText,
+    StoreOfflineError,
+    StorePausedError,
+)
 from .protocols import FetchError
 
 LOG: Final = logging.getLogger(__name__)
@@ -235,7 +240,7 @@ class LibraryScanJob(TaskJobBase):
         self.__sites: Final = sites
         self.__target = target
         self.__position = LibraryCursor()
-        self.__licenses: dict[str, LicenseTerms | None] = {}
+        self.__licenses: dict[str, StoreLicenseText | None] = {}
         self.__counts = LibraryScanCounts()
         self.__describe()
 
@@ -395,14 +400,12 @@ class LibraryScanJob(TaskJobBase):
             LOG.info(PRESENT_LINE, entry.title, entry.url, extra=self.item_links(entry, target.root_id, site.name))
             return
         item = session.read_item(entry)
-        terms = LicenseTermsSet(
-            {
-                license_id: text
-                for license_id, path in item.license_paths.items()
-                if (text := self.__license(session, path)) is not None
-            }
-        )
-        written = writer.write(entry, item, site.name, terms)
+        texts = {
+            license_id: text
+            for license_id, path in item.license_paths.items()
+            if (text := self.__license(session, path)) is not None
+        }
+        written = writer.write(entry, item, site.name, texts)
         if not CatalogRecordUpdater(cache).upsert(written.path):
             LOG.warning(UNLISTED_LINE, written.path)
         # counted before its buckets settle: a wait met there leaves the record written, and added by this run
@@ -493,12 +496,12 @@ class LibraryScanJob(TaskJobBase):
             time.sleep(WAIT_SLICE_SECONDS)
         self.checkpoint()
 
-    def __license(self, session: LibrarySession, path: str) -> LicenseTerms | None:
+    def __license(self, session: LibrarySession, path: str) -> StoreLicenseText | None:
         """A license's text, read from the store once per run.
 
         :param session: the store's library, open.
         :param path: the store's id for the license.
-        :returns: the terms, or ``None`` for one with no text.
+        :returns: the terms with the hash of the store's text, or ``None`` for one with no text.
         """
         if path not in self.__licenses:
             self.__licenses[path] = session.read_license(path)

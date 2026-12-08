@@ -14,10 +14,10 @@ from collections.abc import Callable, Iterator, Mapping
 from typing import Any, Final
 from urllib.parse import quote, urlencode, urlsplit
 
-from rehuco_core import LibraryCursor, LicenseTerms
+from rehuco_core import LibraryCursor
 
 from ..browser_fetcher import PersonaLease
-from ..library_site import LibraryEntry, ScannedItem
+from ..library_site import LibraryEntry, ScannedItem, StoreLicenseText
 from ..protocols import FetchError, PageGoneError
 from ..results import InvalidScrapeResultError, ScrapeResult
 from .fab import HOSTS, LIBRARY_ASSET_URL, LISTING_URL, Fab, OwnedTier
@@ -137,12 +137,13 @@ class FabLibrarySession:
             raise FetchError(f"{entry.title} ({entry.url}) cannot be written: {error}") from error
         return ScannedItem(checked, str(fields["url"]), license_paths)
 
-    def read_license(self, path: str) -> LicenseTerms | None:
+    def read_license(self, path: str) -> StoreLicenseText | None:
         """Read a license's text, through the persona for Fab's own and plainly for the Creative Commons page
         (:class:`~.fab_license_texts.FabLicenseTexts`).
 
         :param path: Fab's stable id for the license (``license/cc/cc-by``).
-        :returns: the terms; ``None`` for a license Fab states no text for, the Marketplace's.
+        :returns: the terms with the hash of Fab's text; ``None`` for a license Fab states no text for, the
+            Marketplace's.
         :raises StorePausedError: a challenge page, or a login that expired.
         :raises StoreOfflineError: Fab, or the page holding a Creative Commons text, does not answer.
         :raises FetchError: Fab's text is not the JSON it should be.

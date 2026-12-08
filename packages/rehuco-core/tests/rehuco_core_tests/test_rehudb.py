@@ -1641,7 +1641,7 @@ def test_a_token_on_its_own_reads_resources_through_an_index_never_a_scan(
 
     * trace the statements the connection runs while the library is read with the one token
     * ask the planner for the query plan of each statement that reads ``resources``
-    * verify there are six such statements
+    * verify there are eight such statements
     * verify no plan has a full ``SCAN`` of ``resources``
     """
     statements: list[str] = []
@@ -1657,7 +1657,7 @@ def test_a_token_on_its_own_reads_resources_through_an_index_never_a_scan(
         if "FROM resources r" in statement
     }
 
-    assert len(plans) == 7  # the rows, the five value tables and the sources' ids
+    assert len(plans) == 8  # the rows, the five value tables, the sources' ids and the license checks
     assert not [step for steps in plans.values() for step in steps if re.fullmatch(r"SCAN r( .*)?", step)]
 
 
