@@ -4,6 +4,7 @@ import json
 from typing import Final
 
 from pytest import mark, param
+from pytest_mock import MockerFixture
 from rehuco_agent.scraping.registry import BUILTIN_SCRAPERS
 from rehuco_agent.scraping.results import Page, ScrapeResult
 from rehuco_agent.scraping.sites.wingfox import Wingfox
@@ -320,7 +321,6 @@ def test_result_passes_the_schema() -> None:
     [
         param("<html><body><p>Not a course.</p></body></html>", id="no state"),
         param("<script>window.__INITIAL_STATE__={broken;</script>", id="unreadable state"),
-        param(f"<script>window.__INITIAL_STATE__={'[' * 100_000}</script>", id="state nested too deep"),
         param(state_script(["not", "a", "state"]), id="not an object"),
         param(state_script({"homePage": {}}), id="no album"),
         param(state_script({"albumPage": {"album_info": "none"}}), id="no album info"),
@@ -345,7 +345,6 @@ def test_page_without_a_course_yields_nothing(html: str) -> None:
         param("<p>Plain <b>HTML</b>.</p>", "Plain **HTML**.", id="not JSON"),
         param(json.dumps({"phone": "<p>Phone only.</p>"}), None, id="no pc layout"),
         param(json.dumps(["not", "layouts"]), None, id="not layouts"),
-        param("[" * 100_000, None, id="nested too deep"),
         param(None, None, id="none"),
     ],
 )
@@ -362,6 +361,44 @@ def test_reads_an_introduction_in_any_shape(content: object, expected: str | Non
     result = scrape(course_html(detail={"album_content": content}))
 
     assert (result.description, len(result.images)) == (expected, 1)
+
+
+def test_state_nested_too_deep_yields_nothing(mocker: MockerFixture) -> None:
+    """
+    Test that a state the JSON parser cannot follow to its end yields an empty result.
+
+    A real one is ``[`` repeated past what the stack holds, which only a small stack refuses: Python 3.14 bounds its
+    recursion by the stack itself, so a CI runner with a large one parses on and refuses it as malformed instead.
+
+    **Test steps:**
+
+    * make the parser raise ``RecursionError``
+    * scrape a full course page
+    * verify the result is empty
+    """
+    mocker.patch.object(json.JSONDecoder, "raw_decode", side_effect=RecursionError)
+
+    assert scrape(course_html()) == ScrapeResult(fields={}, description=None, images=())
+
+
+def test_introduction_json_nested_too_deep_is_left_out(mocker: MockerFixture) -> None:
+    """
+    Test that an introduction whose JSON the parser cannot follow to its end is left out, not read as HTML.
+
+    As for the state, a stack-dependent input would not reach this on every runner, so the parser is made to raise.
+
+    **Test steps:**
+
+    * scrape a page whose introduction is JSON, the parser raising ``RecursionError`` on it
+    * verify there is no description and the cover is still the one image
+    """
+    content = json.dumps({"pc": "<p>Never read.</p>"})
+    html = course_html(detail={"album_content": content})
+    mocker.patch("rehuco_agent.scraping.sites.wingfox.json.loads", side_effect=RecursionError)
+
+    result = scrape(html)
+
+    assert (result.description, len(result.images)) == (None, 1)
 
 
 def test_videos_without_a_file_or_a_poster() -> None:

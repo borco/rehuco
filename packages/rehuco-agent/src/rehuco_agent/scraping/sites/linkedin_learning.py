@@ -25,7 +25,6 @@ course with no id), so only a number of five digits or more is an id (the ids se
 (``de.linkedin.com``) redirects to the same page and is matched too.
 """
 
-import html
 import json
 import re
 from typing import Final, cast
@@ -35,6 +34,7 @@ from bs4 import BeautifulSoup
 from bs4.element import Tag
 
 from ..html_markdown import HtmlMarkdown
+from ..markdown_text import MarkdownText
 from ..results import Page, ScrapedImage, ScrapeResult
 
 HOST: Final = re.compile(r"(?:(?:www|[a-z]{2})\.)?linkedin\.com")
@@ -63,14 +63,6 @@ WEB_SCHEMES: Final = frozenset({"http", "https"})
 
 NOT_TEXT: Final = "img, picture, svg, button, script, style, icon"
 """What the course's text holds that is not its text."""
-
-HEADING_END: Final = re.compile(r"(\s)(#+)$")
-"""The closing run of ``#`` CommonMark strips from a heading: a name ending in one has its first escaped."""
-
-BLOCK_MARKER: Final = re.compile(r"^(?:[#>+=\-`~<\[]|\d+(?=[.)](?:\s|$)))")
-"""What would open a block when a text starts with it, which the converter leaves unescaped: a heading, a quote, a list
-item or a numbered one (a section's own ``1. `` mark), a code fence, an HTML block or a link's definition. A ``\\``
-goes before the mark, or before a number's ``.`` or ``)``."""
 
 
 class LinkedInLearning:
@@ -301,7 +293,7 @@ class LinkedInLearning:
             if not lines:
                 continue
             title = section.select_one("button")
-            heading = HEADING_END.sub(r"\1\\\2", cls.__text(title))
+            heading = MarkdownText.heading(cls.__fold(title))
             blocks.append("\n\n".join(part for part in (f"### {heading}" if heading else "", "\n".join(lines)) if part))
         return "\n\n".join(["## Content", *blocks]) if blocks else ""
 
@@ -312,11 +304,4 @@ class LinkedInLearning:
         :param value: the name, a string or a node.
         :returns: the Markdown, empty when the name is.
         """
-        folded = cls.__fold(value)
-        text = HtmlMarkdown.convert(html.escape(folded)) if folded else ""
-        match = BLOCK_MARKER.match(text)
-        if match is None:
-            return text
-        if match[0][0].isdigit():
-            return f"{match[0]}\\{text[match.end() :]}"
-        return f"\\{text}"
+        return MarkdownText.name(cls.__fold(value))

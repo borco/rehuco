@@ -21,7 +21,6 @@ refused with ``429``, seen 2026-12-09). The older ``app.pluralsight.com/library/
 application shell with no course in it, so it is not matched.
 """
 
-import html
 import re
 from datetime import date
 from typing import Final
@@ -30,7 +29,7 @@ from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 from bs4.element import Tag
 
-from ..html_markdown import HtmlMarkdown
+from ..markdown_text import MarkdownText
 from ..protocols import RefetchRequestedError
 from ..results import Page, ScrapedImage, ScrapeResult
 
@@ -55,14 +54,6 @@ UPDATED: Final = re.compile(r"Updated\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(
 
 MONTHS: Final = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 """The first three letters of each month, lowercased, in order."""
-
-HEADING_END: Final = re.compile(r"(\s)(#+)$")
-"""The closing run of ``#`` CommonMark strips from a heading: a name ending in one has its first escaped."""
-
-BLOCK_MARKER: Final = re.compile(r"^(?:[#>+=\-`~<\[]|\d+(?=[.)](?:\s|$)))")
-"""What would open a block when a text starts with it, which the converter leaves unescaped: a heading, a quote, a list
-item or a numbered one, a code fence, an HTML block or a link's definition. A ``\\`` goes before the mark, or before a
-number's ``.`` or ``)``."""
 
 SECONDS_PER_HOUR: Final = 3600
 """The seconds in an hour."""
@@ -271,9 +262,7 @@ class Pluralsight:
                     lines.append(f"* {name} ({length})" if length else f"* {name}")
             if not lines:
                 continue
-            heading = HEADING_END.sub(
-                r"\1\\\2", cls.__text(module.select_one(".cmp-coursetableofcontents__title-text"))
-            )
+            heading = MarkdownText.heading(cls.__fold(module.select_one(".cmp-coursetableofcontents__title-text")))
             blocks.append("\n\n".join(part for part in (f"### {heading}" if heading else "", "\n".join(lines)) if part))
         return "\n\n".join(["## Content", *blocks]) if blocks else ""
 
@@ -284,11 +273,4 @@ class Pluralsight:
         :param value: the name, a string or a node.
         :returns: the Markdown, empty when the name is.
         """
-        folded = cls.__fold(value)
-        text = HtmlMarkdown.convert(html.escape(folded)) if folded else ""
-        match = BLOCK_MARKER.match(text)
-        if match is None:
-            return text
-        if match[0][0].isdigit():
-            return f"{match[0]}\\{text[match.end() :]}"
-        return f"\\{text}"
+        return MarkdownText.name(cls.__fold(value))

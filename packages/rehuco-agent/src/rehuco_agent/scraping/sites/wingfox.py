@@ -21,7 +21,6 @@ has its headings moved down a level, so its sections sit beside ``## Content`` r
 by structure only: courses in other languages are served from the same host.
 """
 
-import html
 import json
 import re
 from typing import Final
@@ -32,6 +31,7 @@ from bs4.element import Tag
 
 from ..html_markdown import HtmlMarkdown
 from ..markdown_images import PLACEHOLDER_TEMPLATE
+from ..markdown_text import MarkdownText
 from ..results import Page, ScrapedImage, ScrapeResult
 
 HOSTS: Final = frozenset({"www.wingfox.com", "wingfox.com"})
@@ -55,9 +55,6 @@ SECONDS_PER_HOUR: Final = 3600
 WHOLE_HOURS: Final = re.compile(r"[0-9]{1,5}")
 """The whole hours a course states, as it types them: a number past five digits is no course's length."""
 
-HEADING_END: Final = re.compile(r"(\s)(#+)$")
-"""The closing run of ``#`` CommonMark strips from a heading: a name ending in one has its first escaped."""
-
 WEB_SCHEMES: Final = frozenset({"http", "https"})
 """The schemes of an address a picture can be downloaded from: a ``data:`` picture is left out."""
 
@@ -73,11 +70,6 @@ break goes, so each image is on a line of its own."""
 
 KEPT_LINK_RUN: Final = re.compile(r"(!\[\]\([^)\s]+\)(?:\]\([^)\s]*\))?)[ \t]*(?=\[?!\[)")
 """As :data:`IMAGE_RUN`, for an introduction with more pictures than slots, whose images keep their addresses."""
-
-BLOCK_MARKER: Final = re.compile(r"^(?:[#>+=\-`~<\[]|\d+(?=[.)](?:\s|$)))")
-"""What would open a block when a text starts with it, which the converter leaves unescaped: a heading, a quote, a list
-item or a numbered one, a code fence, an HTML block or a link's definition. A ``\\`` goes before the mark, or before a
-number's ``.`` or ``)``."""
 
 
 class Wingfox:
@@ -374,8 +366,7 @@ class Wingfox:
                     lines.append(f"* {name} ({playtime})" if playtime else f"* {name}")
             if not lines:
                 continue
-            heading = cls.__text(chapter.get("name")) if isinstance(chapter, dict) else ""
-            heading = HEADING_END.sub(r"\1\\\2", heading)
+            heading = MarkdownText.heading(cls.__fold(chapter.get("name"))) if isinstance(chapter, dict) else ""
             blocks.append("\n\n".join(part for part in (f"### {heading}" if heading else "", "\n".join(lines)) if part))
         return "\n\n".join(["## Content", *blocks]) if blocks else ""
 
@@ -386,11 +377,4 @@ class Wingfox:
         :param value: the name.
         :returns: the Markdown, empty when the name is.
         """
-        folded = cls.__fold(value)
-        text = HtmlMarkdown.convert(html.escape(folded)) if folded else ""
-        match = BLOCK_MARKER.match(text)
-        if match is None:
-            return text
-        if match[0][0].isdigit():
-            return f"{match[0]}\\{text[match.end() :]}"
-        return f"\\{text}"
+        return MarkdownText.name(cls.__fold(value))
