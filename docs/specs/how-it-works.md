@@ -216,8 +216,8 @@ app, `rehuco-verify-checksums` (shipped with `rehuco-node`, `rvc` for short) che
 nothing — no date, no lock — so it runs on a read-only disk, or on the NAS beside its disks.
 
 Details can also be **scraped** instead of typed: drop a page's URL on the editor and a scraper — built in for
-ArtStation, Udemy, Coloso, Cubebrush, Domestika, Fab, Gumroad, The Gnomon Workshop, LinkedIn Learning and Wingfox, or a
-script of your own — fills the fields and fetches the screenshots, as an ordinary edit you read before saving. The
+ArtStation, Udemy, Coloso, Cubebrush, Domestika, Fab, Gumroad, The Gnomon Workshop, LinkedIn Learning, Pluralsight and
+Wingfox, or a script of your own — fills the fields and fetches the screenshots, as an ordinary edit you read before saving. The
 toolbar's **Search the Web** button goes the other way: it opens your browser on a search for the words of the
 resource's location name, through an engine chosen (or added, as a name and a URL template) on the Scrapers settings page.
 
