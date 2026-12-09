@@ -445,6 +445,18 @@ dropped, then `## Content`, a `###` per section of the table of contents with it
 as the page shows it (the object's `hasPart` lists the same videos in groups the page names and it does not). A name
 the page writes with a Markdown mark (a section's own `1.`) is escaped. The reviews, ratings, enrollment count,
 certificate and the sign-in offers are left out.
+**Pluralsight** (#754) is served whole to a plain fetch (a run of thirty courses in a row is refused with `429`, which
+is asked for again). A course is `www.pluralsight.com/courses/<slug>`, the `<slug>` its `site_id`; the older
+`app.pluralsight.com/library/courses/<slug>` is an application shell with no course in it and is not matched. The
+page is read from its DOM, by the site's own `cmp-` component classes, never a hashed id. It fills the title, the
+authors, each with the link to their page the page's author blocks give that name (a plain name when it gives none or
+not a web address), the level from the hero (some courses show none), the advertised duration from its `1h 30m`, and
+the cover, the `search:image` meta (`og:image` is the site's default picture), the only image. The page states no
+release date, so `released` is its *Last Updated* date, and it lists no tags, so none is set. The description is the
+hero's one-line summary in italics, as the subtitle, then *What you'll learn*, a paragraph for each line of its text,
+then `## Content`, a `###` per module led by its number with its clips as a list, each with its length as the page
+shows it; a name the page writes with a Markdown mark (a module's own `1.`) is escaped. The ratings, the author's
+biography and the sale blocks are left out.
 A script author gets the schema every result is validated against ([[acquisition-tooling#scraper-protocols]]) by
 running `rehuco-agent --scrape-schema PATH`, which writes it to a file.
 It writes a file rather than printing because the packaged Windows build prints nothing to a console
