@@ -191,7 +191,7 @@ def test_scrape_page_asks_youtube_for_a_larger_poster(
     * verify the poster chosen, and which posters were asked for, in order
     """
     head = mocker.patch(
-        "rehuco_agent.scraping.sites.gumroad.requests.head",
+        "rehuco_agent.scraping.youtube_posters.requests.head",
         side_effect=[answer if isinstance(answer, Exception) else mocker.Mock(ok=answer) for answer in answers],
     )
     cover = {"id": "c1", "type": "oembed", "thumbnail": "https://i.ytimg.com/vi/made-UP_1/hqdefault.jpg"}

@@ -16,6 +16,10 @@ The class object grades a class in four tiers, ``Beginner``, ``Basic``, ``Advanc
 page names 入門, 基礎, 中級 and 高級: so ``Advanced`` is an intermediate level. A class taught in a language other than
 English is tagged with that language, and with ``english subtitles`` when it has any, machine-made ones included.
 
+Three pictures are downloaded, in this order, each when the page has it: the poster of the first YouTube video the
+page embeds (the class preview, on most pages), at the largest size YouTube has
+(:class:`~.youtube_posters.YoutubePosters`); the wide banner the page opens with; and the share card.
+
 The description is :class:`~.coloso_description.ColosoDescription`'s.
 """
 
@@ -28,6 +32,7 @@ from bs4 import BeautifulSoup, Comment
 from bs4.element import Tag
 
 from ..results import Page, ScrapedImage, ScrapeResult
+from ..youtube_posters import YoutubePosters
 from .coloso_description import ColosoDescription
 
 HOSTS: Final = frozenset({"coloso.global", "www.coloso.global"})
@@ -108,16 +113,15 @@ class Coloso:
         """Parse a class page.
 
         :param page: the page :meth:`matches` accepted.
-        :returns: whatever fields, description and share card the page has; a page whose flight data holds no class
+        :returns: whatever fields, description and pictures the page has; a page whose flight data holds no class
             object yields an empty result.
         """
         soup = BeautifulSoup(page.html, "html.parser")
         course = self.__find_course(soup)
         if course is None:
             return ScrapeResult(fields={}, description=None, images=())
-        url = self.__scrape_image(soup)
-        images = (ScrapedImage(slot=0, url=url, referrer=None),) if url else ()
         self.__resolve_stream(soup)
+        images = self.__scrape_images(soup)
         body = soup.select_one(CONTENT_BODY)
         description = ColosoDescription(page.final_url).read(body) if body is not None else None
         return ScrapeResult(
@@ -148,22 +152,27 @@ class Coloso:
         return found
 
     @staticmethod
-    def __scrape_image(soup: BeautifulSoup) -> str | None:
-        """The class's share card; on a page that has none, its banner.
+    def __scrape_images(soup: BeautifulSoup) -> tuple[ScrapedImage, ...]:
+        """The poster of the first YouTube video the page embeds, the page's banner, then the class's share card.
 
         A page lacking the class's card (the Spanish one of a class seen 2026-12-09) shares the site's default card,
-        served from the site's own host, where a class's pictures are uploads on another one.
+        served from the site's own host, where a class's pictures are uploads on another one: that card is left out.
 
-        :param soup: the parsed page.
-        :returns: the picture's URL, or `None` when the page has neither.
+        :param soup: the parsed page, its streamed sections in their places.
+        :returns: the pictures the page has, from slot 0, each once.
         """
-        card = soup.find("meta", attrs={"property": "og:image"})
-        url = card.get("content") if card is not None else None
-        if isinstance(url, str) and url and urlparse(url).netloc != SITE_ASSETS:
-            return url
+        videos = (YoutubePosters.video_id(str(frame["src"])) for frame in soup.select("iframe[src]"))
+        video = next((video for video in videos if video is not None), None)
         banner = soup.select_one(".catalog-cover__image img[src]")
-        source = banner.get("src") if banner is not None else None
-        return source if isinstance(source, str) and source else None
+        card = soup.find("meta", attrs={"property": "og:image"})
+        shared = card.get("content") if card is not None else None
+        found = (
+            YoutubePosters.largest(video) if video is not None else None,
+            banner.get("src") if banner is not None else None,
+            shared if isinstance(shared, str) and urlparse(shared).netloc != SITE_ASSETS else None,
+        )
+        urls = dict.fromkeys(url for url in found if isinstance(url, str) and url)
+        return tuple(ScrapedImage(slot=slot, url=url, referrer=None) for slot, url in enumerate(urls))
 
     @staticmethod
     def __flight_rows(soup: BeautifulSoup) -> list[object]:

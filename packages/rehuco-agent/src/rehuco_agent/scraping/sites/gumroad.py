@@ -13,10 +13,9 @@ A product's page is ``gumroad.com/l/<permalink>`` or ``<creator>.gumroad.com/l/<
 the second, as the short ``gum.co/<permalink>`` an older link may name does. A cover is downloaded as uploaded
 (``original_url``), not as the 670-pixel rendition the page shows (``url``). The images a description embeds are
 downloaded too, after the covers, and the description names them by their slots. A YouTube embed's poster is
-stated at 480x360 (``hqdefault``): the scraper asks YouTube for the larger ones itself, in
-:data:`YOUTUBE_POSTER_NAMES`' order, and keeps the stated one when the video has neither. The image the player
-shows is set by its script, so neither the embed page nor YouTube's oEmbed answer names a larger one (checked
-2026-11-30). Price, ratings, sales counts and the product's files are left alone.
+stated at 480x360 (``hqdefault``): the scraper asks YouTube for the larger ones itself
+(:class:`~.youtube_posters.YoutubePosters`), and keeps the stated one when the video has neither. Price, ratings,
+sales counts and the product's files are left alone.
 """
 
 import json
@@ -24,14 +23,13 @@ import re
 from typing import Final
 from urllib.parse import urljoin, urlparse
 
-import requests
 from bs4 import BeautifulSoup
 from bs4.element import Tag
 
 from ..html_markdown import HtmlMarkdown
-from ..http_fetcher import USER_AGENT
 from ..markdown_images import rewrite_markdown_images
 from ..results import Page, ScrapedImage, ScrapeResult
+from ..youtube_posters import YoutubePosters
 
 HOST: Final = "gumroad.com"
 """The bare host; a creator's page is served from a subdomain of it."""
@@ -48,19 +46,6 @@ SHORT_PATH: Final = re.compile(r"^/(?:l/)?[^/]+/?$")
 PRODUCT_COMPONENTS: Final = frozenset({"Products/Show", "Products/Profile/Show"})
 """The Inertia components a product page is rendered by: the plain page, and the one inside the creator's profile
 (``?layout=profile``). Both carry the same ``props.product``."""
-
-YOUTUBE_POSTER: Final = re.compile(r"^https://i\.ytimg\.com/vi/([\w-]+)/\w+\.jpg$")
-"""A YouTube video's poster as an embed cover states it, capturing the video's id."""
-
-YOUTUBE_POSTER_URL: Final = "https://i.ytimg.com/vi/{video}/{name}.jpg"
-"""Where YouTube serves one of a video's posters."""
-
-YOUTUBE_POSTER_NAMES: Final = ("maxresdefault", "sddefault")
-"""The posters larger than the stated ``hqdefault`` (480x360), largest first: 1280x720, which only a video
-uploaded in HD has, then 640x480. The names carry no size; these are YouTube's own."""
-
-POSTER_PROBE_TIMEOUT_SECONDS: Final = 10
-"""How long one question to YouTube about a poster waits before the stated one is kept."""
 
 MAX_IMAGE_SLOT: Final = 99
 """The last screenshot slot, ``<stem>99``, the two digits allow."""
@@ -204,20 +189,8 @@ class Gumroad:
         :param url: the poster a cover states.
         :returns: the address to download.
         """
-        match = YOUTUBE_POSTER.match(url)
-        if match is None:
-            return url
-        for name in YOUTUBE_POSTER_NAMES:
-            candidate = YOUTUBE_POSTER_URL.format(video=match[1], name=name)
-            try:
-                response = requests.head(
-                    candidate, headers={"User-Agent": USER_AGENT}, timeout=POSTER_PROBE_TIMEOUT_SECONDS
-                )
-            except requests.RequestException:
-                return url
-            if response.ok:
-                return candidate
-        return url
+        video = YoutubePosters.video_id(url)
+        return url if video is None else YoutubePosters.largest(video, stated=url)
 
     @classmethod
     def __scrape_covers(cls, product: dict[str, object], final_url: str) -> tuple[ScrapedImage, ...]:
