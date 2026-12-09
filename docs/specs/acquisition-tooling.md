@@ -429,6 +429,22 @@ and a video with no web address is its poster alone. Past the 100 slots the pict
 the cover is downloaded. An introduction with a top-level heading has its headings moved down a level, so its sections
 sit beside `## Content`. The site's update policy, which most introductions open with, is kept as the site wrote it;
 the course's summary (`album_profile`) is not read, as it may be cut off mid-word.
+**LinkedIn Learning** (#752) is served whole to a plain fetch. A course is `www.linkedin.com/learning/<slug>-<id>`, or
+the older `<slug>` alone, which the site serves or redirects, as it does a country's host (`de.linkedin.com`): the
+trailing number of the address the fetch landed on is the `site_id`, and a course whose address has none has none. Only
+a number of five digits or more is an id, since a slug may end with a year (`learning-excel-2019`). The page's linked
+data (`application/ld+json`, its `Course`) is read first: the title, the instructors with their profile addresses (a
+plain name when the address is not a web one), the release date, the advertised duration (`timeRequired`), the topics
+as tags and the cover, the only image. The DOM supplies what the object lacks or misstates, found by the page's own
+semantic class names (`course-details__description`, `table-of-contents`, `top-card__headline-row-item`), never by a
+heading's wording or a hashed class. The level is the headline item whose value is level names alone (*Beginner +
+Intermediate*; *General* is `any`), whatever its label: the object's `educationalLevel` said *Beginner* for courses the
+page showed as *General* and as *Beginner + Intermediate*, so it is read only when the headline states none. Then the
+course's text, which the page clamps to four lines and the markup holds whole, with its web links kept and its pictures
+dropped, then `## Content`, a `###` per section of the table of contents with its videos as a list, each with its length
+as the page shows it (the object's `hasPart` lists the same videos in groups the page names and it does not). A name
+the page writes with a Markdown mark (a section's own `1.`) is escaped. The reviews, ratings, enrollment count,
+certificate and the sign-in offers are left out.
 A script author gets the schema every result is validated against ([[acquisition-tooling#scraper-protocols]]) by
 running `rehuco-agent --scrape-schema PATH`, which writes it to a file.
 It writes a file rather than printing because the packaged Windows build prints nothing to a console
