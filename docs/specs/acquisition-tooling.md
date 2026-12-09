@@ -218,9 +218,10 @@ two advertised counts; never `acquired`, which only the library scan knows from 
 rewritten to a stem-less placeholder in encounter order (the `<stem>` of `<stem>NN` is a per-document fact no scraper
 knows). **`images`** are the `(slot, url, referrer)` triples the image pipeline of
 [[acquisition-tooling#drag-drop-aids]] downloads, substituting the real stem in. A scraper decides for itself whether
-any of `images` are also referenced in `description` — ArtStation, Udemy and Gnomon download images without ever
-mentioning them in the description text, while a scraper that embeds several of what it downloads directly into the
-description is equally supported (Gumroad: its covers, then the images its description shows). **`license_terms`**
+any of `images` are also referenced in `description` — ArtStation, Udemy, Gnomon and Domestika download images
+without ever mentioning them in the description text, while a scraper that embeds several of what it downloads directly
+into the description is equally supported (Gumroad: its covers, then the images its description shows).
+**`license_terms`**
 (#703), optional, is the text of each license the result's `licenses` name, by license id: `title`, `url` or `null`,
 `text` as Markdown, and `source_hash`, the hash of the store's own text (#724, [[assets#licenses]]). A result without it
 stays valid, since user scripts return results too; `--scrape` prints it with
@@ -370,7 +371,16 @@ subscribe button dropped; a list the site writes as text becomes a list; relativ
 `site_id`, the description, and the covers as uploaded, followed by the images the description embeds. A `gum.co` short
 link is matched too. A YouTube embed's poster is stated small, so the scraper asks YouTube for the 1280x720 one, then
 the 640x480 one, and keeps the stated one when the video has neither: a fallback is the scraper's own business, never
-the result's. A script author gets the schema every result is validated against
+the result's. **Domestika** (#749) refuses a plain fetch (`403`), so it always runs in the persona browser. It reads
+the page's `application/ld+json` first (`Course`, `FAQPage`) and fills the title, the course's number as `site_id`, the
+teachers with their profile links, the level, the advertised duration, the category, area and software chips as tags,
+and the cover as the only image. Nothing is found by a heading's wording, since a course is served in the language its
+address names. Its description follows the page: the one-line summary, the introduction, the number of lessons and
+downloads (not the video list), each titled text block (what is included, the project, who it is for, the
+requirements), the teacher's biography, `## Content` with a `###` per unit and every lesson, and `## FAQ` from the
+`FAQPage`, which lacks the question the page adds to sell a subscription. Students' projects, reviews and *What to
+expect* are left out. A specialization's address looks the same but its layout does not: its modules are not read, and
+only the teacher its data names is an author. A script author gets the schema every result is validated against
 ([[acquisition-tooling#scraper-protocols]]) by running `rehuco-agent --scrape-schema PATH`, which writes it to a file.
 It writes a file rather than printing because the packaged Windows build prints nothing to a console
 ([[appendices.release-runbook#windows-console]]), and it is the same schema the installed app uses. `rehuco-agent
