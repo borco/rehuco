@@ -4,6 +4,7 @@ import json
 from typing import Final
 
 from pytest import mark, param
+from pytest_mock import MockerFixture
 from rehuco_agent.scraping.registry import BUILTIN_SCRAPERS
 from rehuco_agent.scraping.results import Page, ScrapeResult
 from rehuco_agent.scraping.sites.coloso import Coloso
@@ -401,18 +402,50 @@ def test_reads_the_fields() -> None:
     }
 
 
-def test_downloads_the_share_card_only() -> None:
+def test_downloads_the_banner_then_the_share_card() -> None:
     """
-    Test that the share card is the one image downloaded.
+    Test that a page embedding no YouTube video gives its banner, then its share card, and no other picture.
 
     **Test steps:**
 
-    * scrape a page with a banner and pictures in its text
-    * verify the only image is the share card, at slot 0
+    * scrape a page with a banner, a share card, videos from another host and pictures in its text
+    * verify the banner at slot 0 and the share card at slot 1
     """
     images = scrape(CLASS_HTML).images
 
-    assert [(image.slot, image.url, image.referrer) for image in images] == [(0, SHARE_CARD, None)]
+    assert [(image.slot, image.url, image.referrer) for image in images] == [
+        (0, "https://img.example.test/banners/42.jpg", None),
+        (1, SHARE_CARD, None),
+    ]
+
+
+def test_downloads_the_first_youtube_poster_before_the_banner(mocker: MockerFixture) -> None:
+    """
+    Test that the first YouTube video the page embeds gives its largest poster, ahead of the banner and the card.
+
+    **Test steps:**
+
+    * patch the request YouTube is asked with, to have the 1280x720 poster
+    * scrape a page with a banner, a share card, a video from another host and two YouTube videos
+    * verify the first video's poster at slot 0, the banner at slot 1, the share card at slot 2
+    * verify YouTube was asked once
+    """
+    head = mocker.patch("rehuco_agent.scraping.youtube_posters.requests.head", return_value=mocker.Mock(ok=True))
+    body = (
+        '<div class="catalog-cover__image"><img src="https://img.example.test/banner.jpg"></div>'
+        '<iframe src="https://video.example.test/0"></iframe>'
+        '<iframe src="//www.youtube-nocookie.com/embed/made-UP_1"></iframe>'
+        '<iframe src="https://www.youtube.com/embed/made-UP_2"></iframe>'
+    )
+
+    images = scrape(bare_page(dict(COURSE), f'<meta property="og:image" content="{SHARE_CARD}">', body)).images
+
+    assert [(image.slot, image.url) for image in images] == [
+        (0, "https://i.ytimg.com/vi/made-UP_1/maxresdefault.jpg"),
+        (1, "https://img.example.test/banner.jpg"),
+        (2, SHARE_CARD),
+    ]
+    head.assert_called_once()
 
 
 @mark.parametrize(
@@ -433,9 +466,9 @@ def test_downloads_the_share_card_only() -> None:
         param("", "", [], id="neither"),
     ],
 )
-def test_falls_back_to_the_banner(head: str, body: str, expected: list[str]) -> None:
+def test_leaves_out_the_default_share_card(head: str, body: str, expected: list[str]) -> None:
     """
-    Test that a page sharing the site's default card gives its banner instead, and one with neither no image.
+    Test that a page sharing the site's default card gives only its banner, and one with neither no image.
 
     **Test steps:**
 
