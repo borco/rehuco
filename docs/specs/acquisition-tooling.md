@@ -218,9 +218,10 @@ two advertised counts; never `acquired`, which only the library scan knows from 
 rewritten to a stem-less placeholder in encounter order (the `<stem>` of `<stem>NN` is a per-document fact no scraper
 knows). **`images`** are the `(slot, url, referrer)` triples the image pipeline of
 [[acquisition-tooling#drag-drop-aids]] downloads, substituting the real stem in. A scraper decides for itself whether
-any of `images` are also referenced in `description` — ArtStation, Udemy, Gnomon, Domestika and Coloso download images
-without ever mentioning them in the description text, while a scraper that embeds several of what it downloads directly
-into the description is equally supported (Gumroad: its covers, then the images its description shows).
+any of `images` are also referenced in `description` — ArtStation, Udemy, Gnomon, Domestika, Coloso and Cubebrush
+download images without ever mentioning them in the description text, while a scraper that embeds several of what it
+downloads directly into the description is equally supported (Gumroad: its covers, then the images its description
+shows).
 **`license_terms`**
 (#703), optional, is the text of each license the result's `licenses` name, by license id: `title`, `url` or `null`,
 `text` as Markdown, and `source_hash`, the hash of the store's own text (#724, [[assets#licenses]]). A result without it
@@ -371,7 +372,8 @@ subscribe button dropped; a list the site writes as text becomes a list; relativ
 `site_id`, the description, and the covers as uploaded, followed by the images the description embeds. A `gum.co` short
 link is matched too. A YouTube embed's poster is stated small, so the scraper asks YouTube for the 1280x720 one, then
 the 640x480 one, and keeps the stated one when the video has neither: a fallback is the scraper's own business, never
-the result's. **Domestika** (#749) refuses a plain fetch (`403`), so it always runs in the persona browser. It reads
+the result's. That lookup is shared (`youtube_posters.py`): any built-in scraper that meets a YouTube video names it and
+gets the largest poster YouTube has. **Domestika** (#749) refuses a plain fetch (`403`), so it always runs in the persona browser. It reads
 the page's `application/ld+json` first (`Course`, `FAQPage`) and fills the title, the course's number as `site_id`, the
 teachers with their profile links, the level, the advertised duration, the category, area and software chips as tags,
 and the cover as the only image. Nothing is found by a heading's wording, since a course is served in the language its
@@ -393,9 +395,25 @@ a small label over a headline in whatever size: each title block is a `##`, its 
 sub-title a `###`, a grid of captions a list, a card with text a heading over it, a lesson an item with its points, and
 the sections the page renders itself (the instructor, the interview, what the class teaches, the curriculum, the tools)
 are read by their type styles. The class preview, the portfolio, the students' reviews, the recommended classes and
-every picture are left out, and so is any heading with nothing under it. A script author gets the schema every result is
-validated against ([[acquisition-tooling#scraper-protocols]]) by running `rehuco-agent --scrape-schema PATH`, which
-writes it to a file.
+every picture are left out, and so is any heading with nothing under it. **Cubebrush** (#751) is served whole to a
+plain fetch. A product is `cubebrush.co/<seller>/products/<id>/<slug>`, its `<id>` alphanumeric and the one `site_id`;
+the page is served for the id whatever slug follows, and an id that names no product is answered with the seller's page,
+which yields nothing. The page's linked data gives the title, the address and the seller as an author with their store's
+address, but its description is cut short and its image is a crop, so the description is the page's own text, converted
+to Markdown (an address the site hides from crawlers is put back), and the images are the page's gallery in its order:
+the first the cover, the rest screenshots, a video slide by its poster, as many as the page shows up to the 100 slots.
+A slide that plays a YouTube video gives that video's largest poster too, right after its own, and the banner a course
+page opens with is downloaded when the gallery has not already given its image; a poster and the banner name a reduced
+rendition of the cover, so the one the page's lightbox opens for a cover is downloaded in its place.
+Under `## Product details` follow the page's statistics (*At a glance*: polygons, rigged, lessons, level) and its chip
+groups (*Formats*) as a list. `formats` are the chips that name a file extension and `level` the *Level* statistic when
+it is one of the schema's; the page names no software or version, so `compatibility` stays empty, and it states no
+release date, so `released` is read only from linked data that carries one. *You will get N files*, the *Course
+content* tab (the file names again), the price, the sales and the comments are left out. A product with a page of its own
+(a course sold on a landing page) has the linked data and no gallery, so only its title, seller and share image are
+filled. Cubebrush sells tutorials and assets alike, and a drop fills what the record's type declares and logs the rest.
+A script author gets the schema every result is validated against ([[acquisition-tooling#scraper-protocols]]) by
+running `rehuco-agent --scrape-schema PATH`, which writes it to a file.
 It writes a file rather than printing because the packaged Windows build prints nothing to a console
 ([[appendices.release-runbook#windows-console]]), and it is the same schema the installed app uses. `rehuco-agent
 --scrape URL [--scrapers-folder DIR] [--output PATH]` runs the same lookup, fetch and parse from the console:

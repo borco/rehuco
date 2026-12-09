@@ -16,6 +16,7 @@ from .protocols import SiteScraper
 from .role_report import RoleReport, RoleState
 from .sites.artstation import ArtStation
 from .sites.coloso import Coloso
+from .sites.cubebrush import Cubebrush
 from .sites.domestika import Domestika
 from .sites.fab_library import FabLibrary
 from .sites.gnomon import Gnomon
@@ -32,6 +33,7 @@ either, so this prefix is the only thing standing between two files with the sam
 BUILTIN_SCRAPERS: Final[tuple[type[SiteScraper], ...]] = (
     ArtStation,
     Coloso,
+    Cubebrush,
     Domestika,
     FabLibrary,
     Gnomon,
