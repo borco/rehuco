@@ -511,7 +511,8 @@ def test_an_original_in_a_folder_that_takes_no_lock_is_still_removed(
         create(lock, text)
 
     mocker.patch.object(RecordFileLock, "_RecordFileLock__create", autospec=True, side_effect=refused_at_the_source)
-    job = mover(record, host)
+    # no source verify: one run a second after the record was made re-dates its entries, and that write takes a lock
+    job = mover(record, host, check_source=False)
 
     job.run(control)
 
