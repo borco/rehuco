@@ -218,7 +218,7 @@ two advertised counts; never `acquired`, which only the library scan knows from 
 rewritten to a stem-less placeholder in encounter order (the `<stem>` of `<stem>NN` is a per-document fact no scraper
 knows). **`images`** are the `(slot, url, referrer)` triples the image pipeline of
 [[acquisition-tooling#drag-drop-aids]] downloads, substituting the real stem in. A scraper decides for itself whether
-any of `images` are also referenced in `description` — ArtStation, Udemy, Gnomon and Domestika download images
+any of `images` are also referenced in `description` — ArtStation, Udemy, Gnomon, Domestika and Coloso download images
 without ever mentioning them in the description text, while a scraper that embeds several of what it downloads directly
 into the description is equally supported (Gumroad: its covers, then the images its description shows).
 **`license_terms`**
@@ -380,8 +380,22 @@ downloads (not the video list), each titled text block (what is included, the pr
 requirements), the teacher's biography, `## Content` with a `###` per unit and every lesson, and `## FAQ` from the
 `FAQPage`, which lacks the question the page adds to sell a subscription. Students' projects, reviews and *What to
 expect* are left out. A specialization's address looks the same but its layout does not: its modules are not read, and
-only the teacher its data names is an author. A script author gets the schema every result is validated against
-([[acquisition-tooling#scraper-protocols]]) by running `rehuco-agent --scrape-schema PATH`, which writes it to a file.
+only the teacher its data names is an author. **Coloso** (#750) is served whole to a plain fetch. Its page is streamed,
+each section arriving in a hidden block at the end, so the scraper first moves every block to the place its template
+marks, as the page's own script does in a browser. The class's own data is read from the page's flight data, the object
+the page's `data-course-id` names, where it is language-neutral: the title, the slug as `site_id`, the instructors as
+plain names (Coloso has no page of an instructor's own), the level from the site's four tiers (`Beginner` and `Basic`
+are beginner, `Advanced` intermediate and `Pro` advanced, as the zh-TW page names them), the advertised duration, the
+category and keyword chips as tags, and for a class not taught in English its language and `english subtitles` when it
+has any, machine-made ones included. The only image is the share card, or the page's banner when the page shares the
+site's default card. The description is rebuilt by structure, never by wording, since the page sets a section's title as
+a small label over a headline in whatever size: each title block is a `##`, its label and headline joined by a colon, a
+sub-title a `###`, a grid of captions a list, a card with text a heading over it, a lesson an item with its points, and
+the sections the page renders itself (the instructor, the interview, what the class teaches, the curriculum, the tools)
+are read by their type styles. The class preview, the portfolio, the students' reviews, the recommended classes and
+every picture are left out, and so is any heading with nothing under it. A script author gets the schema every result is
+validated against ([[acquisition-tooling#scraper-protocols]]) by running `rehuco-agent --scrape-schema PATH`, which
+writes it to a file.
 It writes a file rather than printing because the packaged Windows build prints nothing to a console
 ([[appendices.release-runbook#windows-console]]), and it is the same schema the installed app uses. `rehuco-agent
 --scrape URL [--scrapers-folder DIR] [--output PATH]` runs the same lookup, fetch and parse from the console:

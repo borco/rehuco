@@ -26,8 +26,8 @@ videos. Developed and used daily on Windows; CI runs the tests on Windows, macOS
 ![The Root Catalog panel's column view of a root's folders with a details pane for the selected item, above a Browsers panel listing the catalog's records in a filterable table](https://raw.githubusercontent.com/borco/rehuco/master/docs/assets/images/rehuco-agent--browser-and-root-catalog.png)
 
 - **Viewer and editor** — common fields, a Markdown description, and each type's own fields: a tutorial's, a
-  reference pack's, a 3D asset's; filled from a dropped ArtStation, Udemy, Domestika, Fab, Gumroad or Gnomon
-  Workshop URL, or one a user's own scraper script reads, reviewed as an ordinary edit before saving
+  reference pack's, a 3D asset's; filled from a dropped ArtStation, Udemy, Coloso, Domestika, Fab, Gumroad or
+  Gnomon Workshop URL, or one a user's own scraper script reads, reviewed as an ordinary edit before saving
 - **Root catalog and browsers** — open a `.rehuco` naming your folders, scan them into a cache, and browse it in
   filterable tables, with a column view of the folders and a preview of whatever is selected; the catalog follows
   changes on disk without a Scan
