@@ -221,7 +221,7 @@ knows). **`images`** are the `(slot, url, referrer)` triples the image pipeline 
 any of `images` are also referenced in `description` — ArtStation, Udemy, Gnomon, Domestika, Coloso and Cubebrush
 download images without ever mentioning them in the description text, while a scraper that embeds several of what it
 downloads directly into the description is equally supported (Gumroad: its covers, then the images its description
-shows).
+shows; Wingfox: its cover, then its introduction's pictures, each address once).
 **`license_terms`**
 (#703), optional, is the text of each license the result's `licenses` name, by license id: `title`, `url` or `null`,
 `text` as Markdown, and `source_hash`, the hash of the store's own text (#724, [[assets#licenses]]). A result without it
@@ -413,6 +413,22 @@ release date, so `released` is read only from linked data that carries one. *You
 content* tab (the file names again), the price, the sales and the comments are left out. A product with a page of its own
 (a course sold on a landing page) has the linked data and no gallery, so only its title, seller and share image are
 filled. Cubebrush sells tutorials and assets alike, and a drop fills what the record's type declares and logs the rest.
+**Wingfox** (#753) is served whole to a plain fetch. A course is `www.wingfox.com/c/<id>`, the `<id>` its `site_id`. The
+page has no linked data: it is read from the store the server renders it from (`window.__INITIAL_STATE__`, its
+`albumPage`), by structure only, since courses in other languages share the host. It fills the title, the lecturer as a
+plain name (the site has no page of a lecturer's own), the level from the site's codes (`1` to `3`, beginner to
+advanced), the advertised duration from the whole hours the course states, the keywords then the tools as tags, and the
+cover. The introduction is largely pictures, and they belong in the description, which is, in order: the pictures' ALT
+texts that say more than the title, escaped (one that holds it or lies within it is skipped, a text repeated in any
+case written once); the introduction's wide-screen layout, converted to Markdown, each picture downloaded after the
+cover and named by its slot, a run of pictures one a line, a video by its poster linked to the video; and `## Content`,
+a `###` per chapter with its videos and their playtimes. An address met twice keeps its first slot, so a poster that is
+the cover takes the cover's; a stray `=` the site appends to a poster's address, which it answers with `404`, is
+trimmed from any address without a query. Only a web address is downloaded or linked: a `data:` picture is left out,
+and a video with no web address is its poster alone. Past the 100 slots the pictures keep their addresses and only
+the cover is downloaded. An introduction with a top-level heading has its headings moved down a level, so its sections
+sit beside `## Content`. The site's update policy, which most introductions open with, is kept as the site wrote it;
+the course's summary (`album_profile`) is not read, as it may be cut off mid-word.
 A script author gets the schema every result is validated against ([[acquisition-tooling#scraper-protocols]]) by
 running `rehuco-agent --scrape-schema PATH`, which writes it to a file.
 It writes a file rather than printing because the packaged Windows build prints nothing to a console
