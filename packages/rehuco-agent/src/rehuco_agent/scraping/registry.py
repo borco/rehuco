@@ -22,6 +22,7 @@ from .sites.fab_library import FabLibrary
 from .sites.gnomon import Gnomon
 from .sites.gumroad import Gumroad
 from .sites.udemy import Udemy
+from .sites.wingfox import Wingfox
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ BUILTIN_SCRAPERS: Final[tuple[type[SiteScraper], ...]] = (
     Gnomon,
     Gumroad,
     Udemy,
+    Wingfox,
 )
 """The scrapers this build ships."""
 

@@ -4,7 +4,9 @@ fresh and renamed -- nothing here scales anything.
 
 A scraper that embeds images in its description (Gumroad, #727) calls
 :func:`rewrite_markdown_images` on its own text; one that only downloads images without mentioning them
-(ArtStation, Udemy, Fab, Gnomon, Domestika, Coloso, Cubebrush) never does. Substituting the real `<stem>` back in
+(ArtStation, Udemy, Fab, Gnomon, Domestika, Coloso, Cubebrush) never does. Wingfox (#753) embeds its images too, but
+writes :data:`PLACEHOLDER_TEMPLATE` into the page's markup itself, so an address met twice keeps one slot (a video's
+poster that is the cover takes the cover's). Substituting the real `<stem>` back in
 (:func:`substitute_image_stem`) is applied downstream, not by anything in this package.
 """
 
