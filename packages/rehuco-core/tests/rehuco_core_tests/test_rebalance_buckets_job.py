@@ -19,6 +19,7 @@ from rehuco_core import (
     BUCKETS_GUARD,
     BUCKETS_MARKER,
     DEFAULT_TASK_JOB_REGISTRY,
+    DEFAULT_TEMPORARY_FOLDER,
     EXCLUDED_FILE_PATTERNS,
     LIBRARY_CHAIN,
     MIN_SPLIT_LIMIT,
@@ -32,6 +33,7 @@ from rehuco_core import (
     JobPaused,
     JobWaiting,
     JoinResult,
+    PassedOverFolders,
     RebalanceBucketsJob,
     RecordBucketMover,
     RecordLockedError,
@@ -47,6 +49,8 @@ from rehuco_core_tests.test_prefix_buckets import file_record, folder_record, ma
 MODULE: Final = "rehuco_core.rebalance_buckets_job"
 CACHE: Final = Path("/fake/cache/rehuco.rehudb")
 ROOT_FILE: Final = Path("/fake/catalog/library.rehuroot")
+FAKE_ROOT: Final = Path("/fake/library")
+"""The root's folder for a test that runs on no disk (#735)."""
 ROOT_ID: Final = uuid4()
 
 FAB: Final = PurePosixPath("Fab")
@@ -58,13 +62,15 @@ JOIN_LIMIT: Final = 20
 
 @fixture(name="host")
 def fixture_host(tmp_path: Path) -> MagicMock:
-    """A host mapping the root to ``tmp_path``, with no move under way, running each step where it is asked.
+    """A host mapping the root to ``tmp_path``, with the default temporary folder and no move under way, running each
+    step where it is asked.
 
     :param tmp_path: pytest fixture.
     :returns: the host.
     """
     host = MagicMock(spec=RecordMoveHost)
     host.root_folder.return_value = tmp_path
+    host.temporary_folder.return_value = DEFAULT_TEMPORARY_FOLDER
     host.location_rules.return_value = ()
     host.blocking_move.return_value = None
     return host
@@ -98,9 +104,11 @@ def fixture_root_file(mocker: MockerFixture) -> MagicMock:
     """Replace what reads the root's file.
 
     :param mocker: pytest-mock fixture.
-    :returns: the stand-in for ``RehurootFile.load``.
+    :returns: the stand-in for ``RehurootFile.load``, answering a file whose temporary folder is fine (#735).
     """
-    return mocker.patch(f"{MODULE}.RehurootFile.load")
+    load = mocker.patch(f"{MODULE}.RehurootFile.load")
+    load.return_value.temporary_folder_problem = ""
+    return load
 
 
 @fixture(name="found")
@@ -561,6 +569,136 @@ def test_the_limits_are_those_it_was_given(
     assert job.label == "Balance buckets (300/150)"
     assert splitter.call_args.args[0] == 300
     assert joiner.call_args.args[0] == 150
+
+
+# endregion
+
+# region The root's temporary folder (#735)
+
+
+@fixture(name="off_disk")
+def fixture_off_disk(mocker: MockerFixture, root_file: MagicMock) -> tuple[RebalanceBucketsJob, MagicMock]:
+    """A rebalance of a root on no disk, whose top is the folder before ``{buckets}``: the root answers, its top is
+    there and pinned, so a run builds its joiners and its splitter and then moves nothing.
+
+    :param mocker: pytest-mock fixture.
+    :param root_file: the root's file, read.
+    :returns: the job, and its host.
+    """
+    del root_file
+    host = MagicMock(spec=RecordMoveHost)
+    host.root_folder.return_value = FAKE_ROOT
+    host.location_rules.return_value = ()
+    host.blocking_move.return_value = None
+    cache = mocker.patch("rehuco_core.rehudb_jobs.CatalogCache.open").return_value.__enter__.return_value
+    cache.roots.return_value = (CatalogRoot(ROOT_ID, "Library", FAKE_ROOT, 0, False, True, 1.0, ROOT_FILE),)
+    cache.root_rows.return_value = []
+    mocker.patch(f"{MODULE}.presence_of", return_value=Presence.PRESENT)
+    mocker.patch(f"{MODULE}.BucketRules")
+    mocker.patch(f"{MODULE}.bucketed_folders", return_value=(PurePosixPath(),))
+    mocker.patch(f"{MODULE}.is_never_split", return_value=True)
+    mocker.patch.object(Path, "is_dir", return_value=True)
+    job = RebalanceBucketsJob(
+        CACHE,
+        ROOT_ID,
+        FAKE_ROOT,
+        root_label="Library",
+        split_limit=SPLIT_LIMIT,
+        join_limit=JOIN_LIMIT,
+        coordinator=RenameCoordinator(),
+        host=host,
+    )
+    return job, host
+
+
+def test_the_temporary_folder_is_asked_as_each_run_starts_and_passed_over(
+    off_disk: tuple[RebalanceBucketsJob, MagicMock],
+    control: MagicMock,
+    joiner: MagicMock,
+    splitter: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """The name is the host's as a run starts, never captured -- the Roots view may rename it -- and the split folders'
+    search, the joiners and the splitter are each handed the folder at the root's top, so a rebalance of a bucketed
+    root top never counts it or moves it.
+
+    **Test steps:**
+
+    * run the job with the host naming one temporary folder, then rerun it with the host naming another
+    * verify the host was asked for the job's root, and each part was handed the folder the run started with
+    """
+    job, host = off_disk
+    search = mocker.patch(f"{MODULE}.split_folders", return_value=())
+
+    for name in ("__TMP", "__STAGING"):
+        host.temporary_folder.return_value = name
+        job.run(control)
+
+        host.temporary_folder.assert_called_with(ROOT_ID)
+        passed_over = PassedOverFolders((FAKE_ROOT / name,))
+        assert search.call_args.args == (FAKE_ROOT, job.checkpoint, passed_over)
+        assert splitter.call_args.args[3] == passed_over
+        assert [call.kwargs["passed_over"] for call in joiner.call_args_list[-3:]] == [passed_over] * 3
+
+
+def test_a_root_with_no_temporary_folder_known_passes_nothing_over(
+    off_disk: tuple[RebalanceBucketsJob, MagicMock],
+    control: MagicMock,
+    joiner: MagicMock,
+    splitter: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """A host that knows no temporary folder for the root leaves the split and the joins nothing to pass over.
+
+    **Test steps:**
+
+    * run the job with the host naming no temporary folder
+    * verify the split folders' search, the joiners and the splitter were each handed no folder
+    """
+    job, host = off_disk
+    host.temporary_folder.return_value = None
+    search = mocker.patch(f"{MODULE}.split_folders", return_value=())
+
+    job.run(control)
+
+    assert search.call_args.args[2] == PassedOverFolders()
+    assert splitter.call_args.args[3] == PassedOverFolders()
+    assert [call.kwargs["passed_over"] for call in joiner.call_args_list] == [PassedOverFolders()] * 3
+
+
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments  # the job, and each part that would move
+def test_a_root_whose_temporary_folder_cannot_be_used_pauses_it_and_moves_nothing(
+    off_disk: tuple[RebalanceBucketsJob, MagicMock],
+    control: MagicMock,
+    root_file: MagicMock,
+    joiner: MagicMock,
+    splitter: MagicMock,
+    mocker: MockerFixture,
+) -> None:
+    """A root file storing a temporary folder that cannot name one says nothing of where the root's copies in transit
+    are, so the rebalance pauses with the reason and where to fix it, and moves nothing.
+
+    **Test steps:**
+
+    * have the root's file read with a temporary-folder problem, and run the job
+    * verify the pause's reason is the problem, then where to fix it
+    * verify no joiner or splitter was built, the mover was asked nothing, and the job has no outcome
+    """
+    job, host = off_disk
+    host.temporary_folder.return_value = None
+    problem = "The root's temporary folder cannot be used. It is not a name."
+    root_file.return_value.temporary_folder_problem = problem
+    mocker.patch(f"{MODULE}.split_folders", return_value=())
+    mover = mocker.patch(f"{MODULE}.RecordBucketMover")
+
+    with raises(JobPaused) as paused:
+        job.run(control)
+
+    assert paused.value.reason == f"{problem} Fix it in the Roots view, then resume."
+    joiner.assert_not_called()
+    splitter.assert_not_called()
+    assert not mover.return_value.mock_calls
+    assert job.outcome is None
 
 
 # endregion

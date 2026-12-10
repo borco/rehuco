@@ -5,9 +5,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
-from pytest import raises
+from pytest import mark, raises
 from pytest_mock import MockerFixture
-from rehuco_core import RehuDocument, scan_conversion_backups
+from rehuco_core import PassedOverFolders, RehuDocument, scan_conversion_backups
 
 from rehuco_core_tests.fake_directories import FakeDirEntry, FakeScandir
 
@@ -238,6 +238,68 @@ def test_the_checkpoint_can_stop_the_walk_before_any_resource_is_read(mocker: Mo
         scan_conversion_backups(ROOT, progress=seen.append, checkpoint=stop_at_once)
 
     assert not seen
+
+
+# endregion
+
+# region A root's temporary folder (#735)
+
+
+@mark.parametrize("spelled", ["__TMP", "__tmp"])
+def test_the_scan_never_enters_a_roots_temporary_folder(mocker: MockerFixture, spelled: str) -> None:
+    """A staged copy's backups are a move's to promote or remove, not a dialog's to delete: the folder is passed
+    over, in any case, and what it holds is neither reported nor examined.
+
+    **Test steps:**
+
+    * mock a catalog holding a converted resource with backups, and a temporary folder holding the same files
+    * scan the root with ``__TMP`` passed over, then with nothing passed over
+    * verify the first scan reports and examines the resource alone, and the second both
+    """
+    mock_catalog(mocker, {"Sculpting": TIE_BROKEN, spelled: TIE_BROKEN})
+    seen: list[int] = []
+
+    passed = scan_conversion_backups(ROOT, progress=seen.append, passed_over=PassedOverFolders.at(ROOT, "__TMP"))
+    whole = scan_conversion_backups(ROOT)
+
+    assert (names(passed), passed.examined, seen) == (["Sculpting"], 1, [1])
+    assert sorted(names(whole)) == sorted(["Sculpting", spelled])
+
+
+def test_a_scan_started_inside_a_temporary_folder_finds_nothing(mocker: MockerFixture) -> None:
+    """A scan pointed at a staged copy -- a folder a user picked -- reports no backups there.
+
+    **Test steps:**
+
+    * mock a catalog whose ``__TMP`` folder holds a converted resource's files
+    * scan from ``__TMP`` itself, with it passed over
+    * verify nothing was reported or examined, and no directory was listed
+    """
+    mock_catalog(mocker, {"__TMP": TIE_BROKEN})
+    scandir = mocker.patch("rehuco_core.rehu_catalog.os.scandir")
+
+    scan = scan_conversion_backups(ROOT / "__TMP", passed_over=PassedOverFolders.at(ROOT, "__TMP"))
+
+    assert (names(scan), scan.examined, scan.root) == ([], 0, ROOT / "__TMP")
+    scandir.assert_not_called()
+
+
+def test_the_scanner_hands_its_passed_over_folders_to_the_walk(mocker: MockerFixture) -> None:
+    """The folders are the walk's to pass over, so they are forwarded as given, beside the checkpoint.
+
+    **Test steps:**
+
+    * replace the catalog walk with one finding nothing
+    * scan the root with two roots' temporary folders passed over
+    * verify the walk was handed both
+    """
+    walk = mocker.patch("rehuco_core.tc_conversion_backups_scan.enumerate_catalog_resources")
+    walk.return_value.resources = []
+    passed_over = PassedOverFolders((ROOT / "__TMP", Path("/fake/packs/Staging")))
+
+    scan_conversion_backups(ROOT, passed_over=passed_over)
+
+    walk.assert_called_once_with(ROOT, checkpoint=None, passed_over=passed_over)
 
 
 # endregion

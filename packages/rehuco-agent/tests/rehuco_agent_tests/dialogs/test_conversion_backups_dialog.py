@@ -34,6 +34,7 @@ from rehuco_core import (
     JobState,
     JobStatus,
     NoTrashBinError,
+    PassedOverFolders,
     TaskQueue,
 )
 
@@ -513,6 +514,35 @@ def test_rescanning_reads_the_folder_again(qtbot: QtBot, dialog: ConversionBacku
     assert scan.call_count == before + 1
 
 
+def test_a_scan_passes_over_the_folders_the_dialog_was_built_with(
+    qtbot: QtBot, queue: TaskQueue, scan: Any, present: None
+) -> None:
+    """A staged copy's backups are its move's to promote or remove: every scan is handed the temporary folders
+    the dialog was given, and none when it was given none (#735).
+
+    **Test steps:**
+
+    * build a dialog passing over one root's temporary folder, and scan a root
+    * verify the scan was handed that folder
+    * build a dialog with none, scan, and verify the scan was handed no folder
+    """
+    del present
+    passed_over = PassedOverFolders((ROOT / "__TMP",))
+    dialog = ConversionBackupsDialog(queue, passed_over=passed_over)
+    qtbot.addWidget(dialog)
+
+    choose_root(qtbot, dialog, ROOT)
+
+    assert scan.call_args.args == (ROOT,)
+    assert scan.call_args.kwargs["passed_over"] == passed_over
+
+    plain = ConversionBackupsDialog(queue)
+    qtbot.addWidget(plain)
+    choose_root(qtbot, plain, ROOT)
+
+    assert scan.call_args.kwargs["passed_over"] == PassedOverFolders()
+
+
 def test_canceling_a_scan_stops_it_and_keeps_the_previous_rows(
     qtbot: QtBot, dialog: ConversionBackupsDialog, scan: Any
 ) -> None:
@@ -527,8 +557,8 @@ def test_canceling_a_scan_stops_it_and_keeps_the_previous_rows(
     started = Event()
     released = Event()
 
-    def blocking_scan(_root: Path, *, progress: Any = None, checkpoint: Any = None) -> Any:
-        del progress
+    def blocking_scan(_root: Path, *, progress: Any = None, checkpoint: Any = None, passed_over: Any = None) -> Any:
+        del progress, passed_over
         started.set()
         released.wait(TIMEOUT / 1000)
         checkpoint()
@@ -556,8 +586,8 @@ def test_a_scan_reports_how_far_it_has_got(qtbot: QtBot, dialog: ConversionBacku
     """
     released = Event()
 
-    def reporting_scan(_root: Path, *, progress: Any = None, checkpoint: Any = None) -> Any:
-        del checkpoint
+    def reporting_scan(_root: Path, *, progress: Any = None, checkpoint: Any = None, passed_over: Any = None) -> Any:
+        del checkpoint, passed_over
         progress(7)
         # hold the walk open, so the running count is still what the label says when it is read --
         # a finished scan replaces it with the summary
@@ -587,8 +617,8 @@ def test_a_second_scan_is_not_started_while_one_is_running(
     started = Event()
     released = Event()
 
-    def blocking_scan(_root: Path, *, progress: Any = None, checkpoint: Any = None) -> Any:
-        del progress, checkpoint
+    def blocking_scan(_root: Path, *, progress: Any = None, checkpoint: Any = None, passed_over: Any = None) -> Any:
+        del progress, checkpoint, passed_over
         started.set()
         released.wait(TIMEOUT / 1000)
         return make_scan([])
@@ -1196,8 +1226,8 @@ def test_closing_mid_scan_stops_the_worker_rather_than_leaving_it_running(
     started = Event()
     released = Event()
 
-    def blocking_scan(_root: Path, *, progress: Any = None, checkpoint: Any = None) -> Any:
-        del progress, checkpoint
+    def blocking_scan(_root: Path, *, progress: Any = None, checkpoint: Any = None, passed_over: Any = None) -> Any:
+        del progress, checkpoint, passed_over
         started.set()
         released.wait(TIMEOUT / 1000)
         return make_scan([])

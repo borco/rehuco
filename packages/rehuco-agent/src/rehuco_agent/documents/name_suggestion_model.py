@@ -219,8 +219,20 @@ class NameSuggestionModel(QObject):
             apply_location_replacements(render_location_pattern(pattern, values, known_placeholders), rules)
             for pattern in patterns
         )
-        # a name starting with a dot is never made (#680): not offered, rather than refused once clicked
-        return list(dict.fromkeys(name for name in rendered if name and not location_name_problem(name.strip())))
+        # a name starting with a dot, or the root's temporary folder's, is never made (#680, #735): not offered, rather
+        # than refused once clicked
+        return list(dict.fromkeys(name for name in rendered if name and not self.name_problem(name.strip())))
+
+    def name_problem(self, name: str) -> str:
+        """Why the record may not be renamed to ``name`` where it lies, or ``""`` when it may: a dot-name (#680), or
+        the temporary folder's name of the root holding it (#735).
+
+        :param name: the new name, sanitized.
+        :returns: the reason (:func:`~rehuco_core.location_name_problem`), or ``""``.
+        """
+        path, roots = self.__model.path, self.__catalog_roots
+        own = None if path is None or roots is None else self.__root_holding(path, roots.mapped_roots())
+        return location_name_problem(name, temporary_folder=None if own is None else own.temporary_folder)
 
     def bucket_place(self, name: str) -> RootDestination | None:
         """Where a rename moves the record whose name is bucketed where it sits under its own root (#680): the bucket of

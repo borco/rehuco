@@ -52,6 +52,7 @@ from rehuco_core import (
     SAVE_RECORD_KIND,
     CatalogField,
     JobState,
+    PassedOverFolders,
     RehucoRoot,
     SweepChecksumsJob,
     TaskQueue,
@@ -525,6 +526,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         DocumentCommandRouter(self.__documents_dock, self.__command_registry, self)
         # a root added or removed changes which documents are under no root
         self.__root_catalog.roots_changed.connect(self.__document_registry.watch_loose_folders)
+        self.__move_host.follow_catalog(self.__root_catalog)  # type: ignore[arg-type]
         self.__root_catalog.overlaps.changed.connect(self.__show_window_banners)
         self.__roots_panel: Final = RootsPanel(
             self.__root_catalog,
@@ -1314,6 +1316,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             create_if_missing=settings.create_missing_on_verify,
             migrate_to=settings.migrate_target,
             excluded_patterns=shared_excluded_files_settings().excluded_file_patterns,
+            # the open catalog's temporary folders, whichever the folder picked lies in or holds (#735)
+            passed_over=self.__temporary_folders().folders,
         )
         if job_already_queued(self.__task_queue, label=job.label, source=job.source):
             LOG.info("%s is already in the task queue; it was not queued again.", job.label)
@@ -1410,7 +1414,10 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         a `.tc` *opened* in-app, read-only, is still shown under the unknown identity (#109).
         """
         wizard = ImportLegacyCatalogWizard(
-            self.__task_queue, username=shared_identity_settings().current_username, parent=self
+            self.__task_queue,
+            username=shared_identity_settings().current_username,
+            passed_over=self.__temporary_folders(),
+            parent=self,
         )
         wizard.exec()
 
@@ -1421,8 +1428,16 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         them under nobody -- there are no per-user flags being read or written here for an identity to
         belong to.
         """
-        dialog = ConversionBackupsDialog(self.__task_queue, parent=self)
+        dialog = ConversionBackupsDialog(self.__task_queue, parent=self, passed_over=self.__temporary_folders())
         dialog.exec()
+
+    def __temporary_folders(self) -> PassedOverFolders:
+        """The open catalog's temporary folders, which no walk over a folder picked by hand enters (#735): the
+        checksum sweep's, the legacy import's and the conversion backups'.
+
+        :returns: the folders; none while no catalog is open.
+        """
+        return PassedOverFolders(tuple(root.temporary_path for root in self.__root_catalog.mapped_roots()))
 
     def __open_catalog_id(self) -> UUID | None:
         """The open catalog's id, or ``None`` while none is open: its cache is the one the caches' manager never

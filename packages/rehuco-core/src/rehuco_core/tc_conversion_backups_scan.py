@@ -27,6 +27,7 @@ from typing import Final
 
 from .rehu_catalog import CatalogCheckpoint, enumerate_catalog_resources
 from .tc_conversion_backups import ConversionBackups, conversion_backups
+from .temporary_folders import PassedOverFolders
 
 ConversionBackupsProgress = Callable[[int], None]
 """Called with a running count of resources examined so far, once per record -- a real catalog is
@@ -69,7 +70,11 @@ class ConversionBackupsTreeScan:
 
 
 def scan_conversion_backups(
-    root: Path, *, progress: ConversionBackupsProgress | None = None, checkpoint: CatalogCheckpoint | None = None
+    root: Path,
+    *,
+    progress: ConversionBackupsProgress | None = None,
+    checkpoint: CatalogCheckpoint | None = None,
+    passed_over: PassedOverFolders = PassedOverFolders(),
 ) -> ConversionBackupsTreeScan:
     """Find every resource under ``root`` that still holds retained conversion backups.
 
@@ -80,9 +85,11 @@ def scan_conversion_backups(
     :param checkpoint: passed to the underlying catalog walk, which calls it once per directory before
         listing it -- how the walk itself is cancelable before a single record has been read. Whatever
         it raises is likewise left to escape.
+    :param passed_over: the temporary folders of the roots the walk may cross, never entered (#735): a staged copy's
+        backups are a move's to promote or remove, not a dialog's to delete.
     :returns: the scan; see :class:`ConversionBackupsTreeScan`.
     """
-    return ConversionBackupsScanner(root, progress=progress, checkpoint=checkpoint).scan()
+    return ConversionBackupsScanner(root, progress=progress, checkpoint=checkpoint, passed_over=passed_over).scan()
 
 
 class ConversionBackupsScanner:  # pylint: disable=too-few-public-methods
@@ -91,6 +98,7 @@ class ConversionBackupsScanner:  # pylint: disable=too-few-public-methods
     :param root: the folder to walk.
     :param progress: called with a running count of resources examined so far, or ``None``.
     :param checkpoint: called once per directory by the underlying catalog walk, or ``None``.
+    :param passed_over: the temporary folders of the roots the walk may cross, never entered (#735).
     """
 
     def __init__(
@@ -99,17 +107,21 @@ class ConversionBackupsScanner:  # pylint: disable=too-few-public-methods
         *,
         progress: ConversionBackupsProgress | None = None,
         checkpoint: CatalogCheckpoint | None = None,
+        passed_over: PassedOverFolders = PassedOverFolders(),
     ) -> None:
         self.__root: Final = root
         self.__progress: Final = progress
         self.__checkpoint: Final = checkpoint
+        self.__passed_over: Final = passed_over
 
     def scan(self) -> ConversionBackupsTreeScan:
         """Run the walk.
 
         :returns: the scan; see :func:`scan_conversion_backups`.
         """
-        enumeration = enumerate_catalog_resources(self.__root, checkpoint=self.__checkpoint)
+        enumeration = enumerate_catalog_resources(
+            self.__root, checkpoint=self.__checkpoint, passed_over=self.__passed_over
+        )
         found: list[ConversionBackups] = []
         for examined, rehu_path in enumerate(enumeration.resources, start=1):
             backups = conversion_backups(rehu_path)

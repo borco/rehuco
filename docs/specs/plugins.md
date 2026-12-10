@@ -684,7 +684,12 @@ file. A third, the **Tag Browser**, lists the values its records share ([[plugin
   root's top where a copying move stages its copy ([[mounts-and-storage#staged-move]]), its name written to the root's
   file when the field is left: an invalid name is refused with the reason; the field is grayed while the folder is not
   empty, its tooltip saying it holds a copy in transit; and a change renames the folder when it exists, or is refused,
-  changing nothing ([[mounts-and-storage#rehuroot]]). The folder shows in the root's column with what it holds, as
+  changing nothing ([[mounts-and-storage#rehuroot]]). **A root whose file stores a name that cannot be one is drawn
+  with a warning glyph** (#735), its one row and its storage line saying *Its temporary folder needs a usable name*
+  and the reason as their tooltip; it is not scanned or moved into, **Edit** still opens it, and a usable name typed
+  in the field puts it back in use at once -- mapped as at an open, and scanned. Until #739 the field takes a name
+  only for such a root, and shows the name in use for any other. The folder shows in the root's column with what it
+  holds, as
   files and folders, never as records; a `.rehu` in it opens read-only. The **Layouts** and **Fallbacks** are two tables
   (#637); each edit is written to the root's file at once. In **Layouts** the type is picked from `*` and the installed
   types or typed, a type may repeat (#638) and **the order of the rows is the order the path row offers them in**, which

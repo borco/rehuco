@@ -67,6 +67,7 @@ from .tasks import (
     JobWaiting,
 )
 from .tc_backups_jobs import DEFAULT_DELETER_PROVIDER
+from .temporary_folders import PassedOverFolders
 from .verified_copy import name_list
 
 LOG: Final = logging.getLogger(__name__)
@@ -186,6 +187,8 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
         self.__joined = 0
         self.__left: tuple[str, ...] = ()
         self.__outcome: JobOutcome | None = None
+        self.__passed_over = PassedOverFolders()
+        """The root's temporary folder, which no split or join moves (#735): asked of the host as each run starts."""
 
     @property
     def outcome(self) -> JobOutcome | None:
@@ -278,6 +281,7 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
 
         control.report(self.__moved)
         root = self.__root_folder()
+        self.__passed_over = PassedOverFolders.at(root, self.__host.temporary_folder(self.required_root_id()))
         mover = GuardedMover(RecordBucketMover(self.__coordinator, self.checkpoint), self.__step, moved)
         try:
             self.__left = ()
@@ -303,7 +307,8 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
         :param mover: what moves.
         """
         found = {
-            folder: PurePosixPath(*folder.parts[len(root.parts) :]) for folder in split_folders(root, self.checkpoint)
+            folder: PurePosixPath(*folder.parts[len(root.parts) :])
+            for folder in split_folders(root, self.checkpoint, self.__passed_over)
         }
         records, laid_out, scanned = self.__records_and_layouts()
         rules = BucketRules(
@@ -342,6 +347,7 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
             junk=BucketJunk(self.excluded_patterns, DEFAULT_DELETER_PROVIDER.resolve()),
             checkpoint=self.checkpoint,
             exclusively=self.__step,
+            passed_over=self.__passed_over,
         )
 
     def __rebalance(self, layout_folder: Path, root: Path, mover: BucketMover) -> None:
@@ -356,7 +362,7 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
             LOG.info("%s: %s is no longer there.", self.label, layout_folder)
             return
         split_limit, join_limit = self.limits
-        splitter = BucketSplitter(split_limit, mover, self.checkpoint)
+        splitter = BucketSplitter(split_limit, mover, self.checkpoint, self.__passed_over)
         joiner = self.__joiner(join_limit, mover)
 
         def walk(folder: Path, depth: int) -> None:
@@ -396,6 +402,9 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
         except OSError as error:
             self.__require_answer(row.root_file.parent, error)
             raise JobPaused(f"The root's file cannot be read: {error}") from error
+        if laid_out.temporary_folder_problem:
+            # which folder holds its copies in transit is not known, so none of its folders is moved (#735)
+            raise JobPaused(f"{laid_out.temporary_folder_problem} Fix it in the Roots view, then resume.")
         return records, laid_out, row.scanned_at is not None
 
     @contextmanager

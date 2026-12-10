@@ -7,7 +7,7 @@ draws a root by it, so the mapping lives here once.
 
 from typing import Final
 
-from rehuco_core import RootStorage
+from rehuco_core import RehucoRoot, RootStorage
 
 ROOT_STORAGE_ICONS: Final[dict[RootStorage, str]] = {
     RootStorage.LOCAL: ":/icons/file_browser_folder.svg",
@@ -54,3 +54,22 @@ NOT_MAPPED_ROW: Final = "Not mapped on this machine"
 UNREADABLE_ROW: Final = "Its root file cannot be read"
 """The one row a root whose ``.rehuroot`` is missing or unreadable shows, and what the root card says of it; the
 reason is the row's tooltip (#577)."""
+
+FIXABLE_ROW: Final = "Its temporary folder needs a usable name"
+"""The one row a root shows whose ``.rehuroot`` was read and stores a temporary folder that cannot name one, and what
+the root card says of it (#735): the root is not scanned or moved into until its edit mode names the folder again; the
+reason is the row's tooltip."""
+
+FIXABLE_ROOT_ICON: Final = ":/icons/banner_warning.svg"
+"""The glyph of such a root, in place of its storage's: a warning triangle."""
+
+
+def unlisted_root_row(root: RehucoRoot) -> str:
+    """The one row a root this machine does not list shows in place of its folders.
+
+    :param root: the root, as the file has it.
+    :returns: :data:`NOT_MAPPED_ROW`, :data:`FIXABLE_ROW` or :data:`UNREADABLE_ROW`.
+    """
+    if root.readable:
+        return NOT_MAPPED_ROW
+    return FIXABLE_ROW if root.fixable else UNREADABLE_ROW

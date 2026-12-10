@@ -10,13 +10,21 @@ from unittest.mock import MagicMock
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QAbstractItemView, QToolButton, QWidget
-from pytest import mark
+from pytest import fixture, mark, param
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.fields.widgets.string_map_editor import StringMapEditor
 from rehuco_agent.fields.widgets.string_map_model import KEY_COLUMN, VALUE_COLUMN, StringMapModel
+from rehuco_agent.rehuco.root_storage import FIXABLE_ROOT_ICON, FIXABLE_ROW
+from rehuco_agent.rehuco.roots_folder_model import RootsFolderModel
 from rehuco_agent.rehuco.roots_preview import RootsPreview
-from rehuco_core import RehucoFile, read_layouts
+from rehuco_core import (
+    DEFAULT_TEMPORARY_FOLDER_NAMING,
+    RehucoFile,
+    RehucoRoot,
+    read_layouts,
+    temporary_folder_problem,
+)
 
 from .test_catalog_docks import (  # noqa: F401  # pylint: disable=unused-import
     HOME,
@@ -36,6 +44,9 @@ from .test_catalog_docks import (  # noqa: F401  # pylint: disable=unused-import
 )
 
 WARNING: Final = "rehuco_agent.rehuco.root_properties_editor.QMessageBox.warning"
+
+BAD_NAME: Final = "a/b"
+"""A temporary folder no ``.rehuroot`` may store: it is two folders (#735)."""
 
 
 def preview(dock: CatalogDocks) -> RootsPreview:
@@ -253,6 +264,204 @@ def test_an_edit_that_makes_the_same_maps_writes_nothing(mocker: MockerFixture, 
     write = mocker.patch.object(RehucoFile, "set_root_layouts")
 
     preview(dock).root_layouts_editor.edited.emit()
+
+    write.assert_not_called()
+
+
+@fixture(name="fixable_dock")
+def fixture_fixable_dock(dock: CatalogDocks, served: dict[str, Any], saves: MagicMock) -> CatalogDocks:
+    """The docks over a catalog whose second root stores a temporary folder that cannot name one (#735), open, that
+    root selected and the edit mode on.
+
+    :param dock: the docks.
+    :param served: the served document; its second root is given the name.
+    :param saves: captures the writes.
+    :returns: the docks, the root to fix on row 1.
+    """
+    del saves
+    served["roots"][1]["temporary_folder"] = BAD_NAME
+    assert dock.catalog.open_rehuco(REHUCO_PATH)
+    select_root(dock, 1)
+    dock.roots.edit_root_action.setChecked(True)
+    return dock
+
+
+def name_temporary_folder(dock: CatalogDocks, text: str) -> None:
+    """Type a name for the temporary folder and finish editing it.
+
+    :param dock: the docks.
+    :param text: the field's new text.
+    """
+    edit = preview(dock).root_temporary_folder_edit
+    edit.setText(text)
+    edit.editingFinished.emit()
+
+
+def file_root(dock: CatalogDocks, row: int) -> RehucoRoot:
+    """A root as the open file has it now.
+
+    :param dock: the docks.
+    :param row: the root's row.
+    :returns: the root.
+    """
+    file = dock.catalog.file
+    assert file is not None
+    return tuple(file.roots)[row]
+
+
+def test_a_root_whose_temporary_folder_cannot_be_used_can_be_edited(fixable_dock: CatalogDocks) -> None:
+    """A root kept out of use by the temporary folder its file stores is not one this machine uses, and is the one
+    such root the Edit toggle is on for: that is where it is fixed (#735).
+
+    **Test steps:**
+
+    * open a catalog whose second root stores a temporary folder that cannot name one, and select that root
+    * verify the root is not among the mapped ones, its row says what it needs, and the Edit toggle is enabled
+    * verify the edit pane is shown with the temporary folder's field enabled and empty
+    * select the first root and verify its field is disabled and shows the name in use
+    """
+    roots = fixable_dock.roots
+    model = roots.roots_model
+
+    assert file_root(fixable_dock, 1).fixable
+    assert [root.label for root in fixable_dock.catalog.mapped_roots()] == ["tutorials"]
+    assert model.index(0, 0, model.index(1, 0)).data() == FIXABLE_ROW
+    assert roots.root_storage_value.text() == FIXABLE_ROW
+    assert roots.edit_root_action.isEnabled()
+    assert not preview(fixable_dock).root_edit_pane.isHidden()
+    edit = preview(fixable_dock).root_temporary_folder_edit
+    assert edit.isEnabled()
+    assert edit.text() == ""
+
+    select_root(fixable_dock, 0)
+
+    assert roots.edit_root_action.isEnabled()
+    assert not edit.isEnabled()
+    assert edit.text() == DEFAULT_TEMPORARY_FOLDER_NAMING.default()
+
+
+def test_naming_the_temporary_folder_writes_the_roots_file_and_the_root_is_used_again(
+    mocker: MockerFixture, fixable_dock: CatalogDocks, saves: MagicMock
+) -> None:
+    """The name typed for a root to fix is written to its ``.rehuroot`` alone, and the root is then no longer kept
+    out of use; finishing the edit a second time, as the focus leaving the field does, writes nothing more (#735).
+
+    **Test steps:**
+
+    * type a usable name for the temporary folder of the root to fix, and finish editing
+    * verify no warning, the root's file holding the name, the other root's file and the ``.rehuco`` unwritten
+    * verify the root has nothing left to fix, its glyph and card no longer say so, and the field is disabled and shows
+      the name
+    * verify this machine maps the root again, its row no longer says what it needed, and a scan of it was asked for
+    * finish editing again and verify nothing more was asked of the file, and no second scan
+    """
+    warning = mocker.patch(WARNING)
+    write = mocker.spy(RehucoFile, "set_root_temporary_folder")
+    scan = mocker.patch.object(fixable_dock.catalog, "scan_root")
+
+    name_temporary_folder(fixable_dock, "  __STAGE ")
+
+    warning.assert_not_called()
+    assert saved_root(1)["temporary_folder"] == "__STAGE"
+    assert "temporary_folder" not in saved_root(0)
+    saves.assert_not_called()
+    fixed = file_root(fixable_dock, 1)
+    assert fixed.readable
+    assert not fixed.fixable
+    assert fixed.temporary_folder == "__STAGE"
+    model = fixable_dock.roots.roots_model
+    assert model.index(1, 0).data(RootsFolderModel.ICON_PATH_ROLE) != FIXABLE_ROOT_ICON
+    assert fixable_dock.roots.root_storage_value.text() != FIXABLE_ROW
+    edit = preview(fixable_dock).root_temporary_folder_edit
+    assert not edit.isEnabled()
+    assert edit.text() == "__STAGE"
+    assert [root.label for root in fixable_dock.catalog.mapped_roots()] == ["tutorials", fixed.label]
+    assert model.index(0, 0, model.index(1, 0)).data() != FIXABLE_ROW
+    scan.assert_called_once_with(fixed.root_id)
+
+    edit.editingFinished.emit()
+
+    write.assert_called_once()
+    scan.assert_called_once()
+
+
+def test_a_name_that_cannot_name_a_temporary_folder_is_refused_and_left_to_be_typed_again(
+    mocker: MockerFixture, fixable_dock: CatalogDocks
+) -> None:
+    """A name the file refuses is said with its reason; nothing is written, the root stays out of use, and what was
+    typed stays in the field (#735).
+
+    **Test steps:**
+
+    * type a name that is two folders for the temporary folder of the root to fix, and finish editing
+    * verify one warning from the panel, titled for the edit and giving the reason
+    * verify the root's file is unchanged, the root is still to fix, and the field keeps the text, still enabled
+    """
+    warning = mocker.patch(WARNING)
+    before = saved_root(1)
+
+    name_temporary_folder(fixable_dock, "one/two")
+
+    warning.assert_called_once_with(fixable_dock.roots, "Edit Root", temporary_folder_problem("one/two"))
+    assert saved_root(1) == before
+    assert file_root(fixable_dock, 1).fixable
+    edit = preview(fixable_dock).root_temporary_folder_edit
+    assert edit.text() == "one/two"
+    assert edit.isEnabled()
+
+
+@mark.parametrize(
+    ("row", "text"),
+    [
+        param(1, "", id="nothing-typed"),
+        param(1, "   ", id="only-spaces"),
+        param(0, "__STAGE", id="root-with-nothing-to-fix"),
+    ],
+)
+def test_finishing_the_temporary_folder_with_nothing_to_write_leaves_the_root_as_it_is(
+    mocker: MockerFixture, fixable_dock: CatalogDocks, row: int, text: str
+) -> None:
+    """Leaving the field empty names nothing, and a root with nothing to fix takes no name here: its temporary folder
+    holds what a move staged, and is not renamed from this field (#735).
+
+    **Test steps:**
+
+    * select a root, put the text in the temporary folder's field, and finish editing
+    * verify no warning, nothing asked of the file, and neither root file written
+    """
+    warning = mocker.patch(WARNING)
+    write = mocker.spy(RehucoFile, "set_root_temporary_folder")
+    before = [saved_root(0), saved_root(1)]
+    select_root(fixable_dock, row)
+
+    name_temporary_folder(fixable_dock, text)
+
+    warning.assert_not_called()
+    write.assert_not_called()
+    assert [saved_root(0), saved_root(1)] == before
+
+
+@mark.usefixtures("saves")
+def test_the_temporary_folder_cannot_be_named_on_a_read_only_catalog(
+    mocker: MockerFixture, dock: CatalogDocks, served: dict[str, Any]
+) -> None:
+    """A catalog newer than this build is read-only: the field of a root to fix is off, and a name finished there
+    anyway is not written (#735).
+
+    **Test steps:**
+
+    * open a catalog stamped newer than this build whose second root stores a temporary folder that cannot name one
+    * select that root and verify the temporary folder's field is disabled
+    * finish a name in it and verify nothing was asked of the file
+    """
+    write = mocker.spy(RehucoFile, "set_root_temporary_folder")
+    served["format_version"] = 99
+    served["roots"][1]["temporary_folder"] = BAD_NAME
+    dock.catalog.open_rehuco(REHUCO_PATH)
+    select_root(dock, 1)
+
+    assert not preview(dock).root_temporary_folder_edit.isEnabled()
+    name_temporary_folder(dock, "__STAGE")
 
     write.assert_not_called()
 

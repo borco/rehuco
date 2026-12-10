@@ -9,7 +9,8 @@ is a fact about the root rather than about one catalog or one machine. The shape
       "label": "Tutorials",
       "location": "//nas/data/Tutorials",
       "layouts": { "*": ["*"] },
-      "fallbacks": { "authors": "Unknown" }
+      "fallbacks": { "authors": "Unknown" },
+      "temporary_folder": "__TMP"
     }
 
 **``id``** is minted once, so every catalog listing the file names the root the same way, and a machine maps it once
@@ -18,7 +19,12 @@ to hold inline. **``layouts``** says where a record of each type lives under the
 for any type not named: a list of path templates, offered in order (:func:`~rehuco_core.root_destination.destinations`;
 a plain string reads as a list of one, #638), each a template or ``*`` for *keep the record's current name at the root's
 top*, under the record's own root too (#643).
-**``fallbacks``** names what a placeholder renders as when a record leaves it empty.
+**``fallbacks``** names what a placeholder renders as when a record leaves it empty. **``temporary_folder``** names
+the folder at the root's top where a copying move stages its copy (#735): never scanned, never a bucket entry, never a
+destination. A file without it reads as naming none: the Settings default stands in, then the app's own
+(:data:`~rehuco_core.DEFAULT_TEMPORARY_FOLDER_NAMING`). A file storing what is not one legal folder name on every
+platform still loads, with the reason (:attr:`RehurootFile.temporary_folder_problem`): its root is shown and can be
+edited, and is not scanned, cached or moved into until the name is set again.
 
 What this build does not understand is carried: an unknown top-level key comes back out of a save unchanged. A file
 stamped newer than this build loads, but read-only, with the reason stated. A save takes the file's lock and writes only
@@ -27,6 +33,7 @@ if the file is still what this machine last read or wrote (:class:`RehurootChang
 
 import copy
 import json
+import logging
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -38,7 +45,10 @@ from borco_core import atomic_write_text
 from .lock_reasons import LockReason, LockReasonKind
 from .record_file_lock import RecordFileLock
 from .rehu_format import FORMAT_VERSION_KEY
+from .sanitized_names import temporary_folder_problem
 from .shared_file_digest import disk_digest, text_digest
+
+LOG: Final = logging.getLogger(__name__)
 
 REHUROOT_SUFFIX: Final = ".rehuroot"
 """A root file's extension."""
@@ -60,6 +70,9 @@ LAYOUTS_KEY: Final = "layouts"
 
 FALLBACKS_KEY: Final = "fallbacks"
 """The key holding what a placeholder renders as when a record leaves it empty."""
+
+TEMPORARY_FOLDER_KEY: Final = "temporary_folder"
+"""The key holding the name of the folder at the root's top where a copying move stages its copy (#735)."""
 
 ANY_TYPE: Final = "*"
 """The ``layouts`` key a type with no entry of its own falls back to."""
@@ -122,7 +135,8 @@ def grouped_layouts(rows: Iterable[tuple[str, str]]) -> dict[str, tuple[str, ...
 
 class RehurootFileError(ValueError):
     """A ``.rehuroot`` file this build cannot read: not text, not JSON, not an object, no usable id, label or location,
-    layouts or fallbacks that are not an object of strings, or a stamp that is no version at all."""
+    layouts or fallbacks that are not an object of strings, or a stamp that is no version at all; and a new file given
+    a temporary folder that cannot name one."""
 
 
 class RehurootChangedError(RuntimeError):
@@ -163,9 +177,12 @@ class RehurootFile:
             raise self.__error(f"'{LAYOUTS_KEY}' is not an object of templates ({error})") from error
         data[LAYOUTS_KEY] = {key: list(templates) for key, templates in layouts.items()}
         self.__read_strings(data.setdefault(FALLBACKS_KEY, {}), FALLBACKS_KEY)
+        if self.temporary_folder_problem:
+            # the file loads, so the name can be fixed where the root is edited; until then the root is not used (#735)
+            LOG.warning("%s: %s", self.temporary_folder_problem, path)
 
     @classmethod
-    def new(
+    def new(  # pylint: disable=too-many-arguments
         cls,
         path: Path,
         location: str,
@@ -173,6 +190,7 @@ class RehurootFile:
         *,
         layouts: Layouts = DEFAULT_LAYOUTS,
         fallbacks: Mapping[str, str] | None = None,
+        temporary_folder: str | None = None,
     ) -> RehurootFile:
         """A root file never saved, under a fresh id.
 
@@ -181,8 +199,9 @@ class RehurootFile:
         :param label: the name to show.
         :param layouts: where a record of each type lives under the root; the default keeps any record's name.
         :param fallbacks: what a placeholder renders as when a record leaves it empty; none when ``None``.
+        :param temporary_folder: the name of the root's temporary folder; not written when ``None``.
         :returns: the file, :attr:`dirty` until its first :meth:`save`.
-        :raises RehurootFileError: the layouts or fallbacks are not strings.
+        :raises RehurootFileError: the layouts or fallbacks are not strings, or the temporary folder cannot name one.
         """
         data: dict[str, Any] = {
             FORMAT_VERSION_KEY: REHUROOT_FORMAT_VERSION,
@@ -192,6 +211,11 @@ class RehurootFile:
             LAYOUTS_KEY: dict(layouts),
             FALLBACKS_KEY: dict(fallbacks or {}),
         }
+        if temporary_folder is not None:
+            problem = temporary_folder_problem(temporary_folder)
+            if problem:
+                raise RehurootFileError(f"'{TEMPORARY_FOLDER_KEY}' cannot name a folder ({problem}): {path}")
+            data[TEMPORARY_FOLDER_KEY] = temporary_folder
         return cls(data, path)
 
     @classmethod
@@ -284,17 +308,46 @@ class RehurootFile:
     def fallbacks(self, value: Mapping[str, str]) -> None:
         self.__replace(FALLBACKS_KEY, dict(value))
 
-    def __replace(self, key: str, value: dict[str, Any]) -> None:
-        """Replace one of the maps, marking the file dirty only when it changes.
+    @property
+    def temporary_folder(self) -> str | None:
+        """The name of the folder at the root's top where a copying move stages its copy (#735); ``None`` when the
+        file names none, and the default stands in (:data:`~rehuco_core.DEFAULT_TEMPORARY_FOLDER_NAMING`) -- and when
+        it stores what cannot name one (:attr:`temporary_folder_problem`), which no default stands in for."""
+        name = self.__data.get(TEMPORARY_FOLDER_KEY)
+        return name if isinstance(name, str) and not temporary_folder_problem(name) else None
 
-        :param key: :data:`LAYOUTS_KEY` or :data:`FALLBACKS_KEY`.
-        :param value: the new map, already copied.
+    @property
+    def temporary_folder_problem(self) -> str:
+        """Why the stored temporary folder cannot name one, or ``""`` when it can or none is stored (#735).
+
+        A name this build refuses may be one another build takes -- and stages copies under -- so no default stands in
+        for it: the root is not scanned, cached or moved into until the name is set again (:attr:`temporary_folder`'s
+        setter), which is what the file loading at all is for.
+        """
+        if TEMPORARY_FOLDER_KEY not in self.__data:
+            return ""
+        name = self.__data[TEMPORARY_FOLDER_KEY]
+        problem = temporary_folder_problem(name) if isinstance(name, str) else "It is not a name."
+        return f"The root's temporary folder cannot be used. {problem}" if problem else ""
+
+    @temporary_folder.setter
+    def temporary_folder(self, value: str) -> None:
+        problem = temporary_folder_problem(value)
+        if problem:
+            raise ValueError(problem)
+        self.__replace(TEMPORARY_FOLDER_KEY, value)
+
+    def __replace(self, key: str, value: Any) -> None:
+        """Replace one of the maps or values, marking the file dirty only when it changes.
+
+        :param key: :data:`LAYOUTS_KEY`, :data:`FALLBACKS_KEY` or :data:`TEMPORARY_FOLDER_KEY`.
+        :param value: the new value, a map already copied.
         :raises ValueError: the file is read-only (:attr:`lock_reason`).
         """
         reason = self.lock_reason
         if reason is not None:
             raise ValueError(f"Refusing to edit a read-only .rehuroot: {reason.message}")
-        if value != self.__data[key]:
+        if value != self.__data.get(key):
             self.__data[key] = value
             self.__dirty = True
 
@@ -323,8 +376,8 @@ class RehurootFile:
     def save(self) -> None:
         """Write the file, atomically, under its lock file like a record.
 
-        The layout is canonical: ``format_version``, the id, the label, the location, the layouts, the fallbacks, then
-        any carried unknown key in the order it was read.
+        The layout is canonical: ``format_version``, the id, the label, the location, the layouts, the fallbacks, the
+        temporary folder when the file names one, then any carried unknown key in the order it was read.
 
         :raises ValueError: the file is read-only (:attr:`lock_reason`).
         :raises RecordLockedError: someone else held its lock for longer than a save waits.
@@ -335,8 +388,16 @@ class RehurootFile:
         reason = self.lock_reason
         if reason is not None:
             raise ValueError(f"Refusing to save a read-only .rehuroot: {reason.message}")
-        ordered = (FORMAT_VERSION_KEY, ROOT_ID_KEY, ROOT_LABEL_KEY, ROOT_LOCATION_KEY, LAYOUTS_KEY, FALLBACKS_KEY)
-        payload: dict[str, Any] = {key: self.__data[key] for key in ordered}
+        ordered = (
+            FORMAT_VERSION_KEY,
+            ROOT_ID_KEY,
+            ROOT_LABEL_KEY,
+            ROOT_LOCATION_KEY,
+            LAYOUTS_KEY,
+            FALLBACKS_KEY,
+            TEMPORARY_FOLDER_KEY,
+        )
+        payload: dict[str, Any] = {key: self.__data[key] for key in ordered if key in self.__data}
         payload[FORMAT_VERSION_KEY] = REHUROOT_FORMAT_VERSION
         payload.update({key: value for key, value in self.__data.items() if key not in ordered})
         text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"

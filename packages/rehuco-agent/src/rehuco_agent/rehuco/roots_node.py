@@ -31,7 +31,7 @@ def root_where(root: ShownRoot) -> str:
     """
     if isinstance(root, MappedRoot):
         return str(root.path)
-    return root.location if root.readable else str(root.file)
+    return root.location if root.readable or root.fixable else str(root.file)
 
 
 def root_title(root: ShownRoot) -> str:

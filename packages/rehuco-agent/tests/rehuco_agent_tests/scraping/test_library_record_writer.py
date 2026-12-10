@@ -8,11 +8,12 @@ import datetime
 import errno
 from pathlib import Path, PurePosixPath
 from typing import Final
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
 from borco_core import Presence
-from pytest import fixture, raises
+from pytest import fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_agent.scraping import library_record_writer as writer_module
 from rehuco_agent.scraping.image_pipeline import AcquiredImage
@@ -28,6 +29,7 @@ from rehuco_core import (
     JobWaiting,
     LicenseTerms,
     LicenseTermsSet,
+    PassedOverFolders,
     RecordLockedError,
     Records,
     RehuDocument,
@@ -254,6 +256,34 @@ def test_a_missing_root_file_on_a_root_that_answers_pauses_the_scan(root: Path) 
         writer(root).write(ENTRY, item(), "Fab", NO_TEXTS)
 
 
+def test_a_root_whose_temporary_folder_cannot_be_used_pauses_the_scan(mocker: MockerFixture) -> None:
+    """A root kept out of use until its temporary folder is named again is no place to write a record into, so the
+    scan pauses with the file's reason and where to fix it, before any place is worked out (#735).
+
+    **Test steps:**
+
+    * have the root's file load saying its stored temporary folder cannot be used
+    * write the item
+    * verify the scan pauses with that reason and the Roots view named as where to fix it
+    * verify the file asked for was the root's, and no place was offered for the record
+    """
+    problem = 'The root\'s temporary folder cannot be used. "a/b" is not one folder name.'
+    root_file = Path("/fake/library/root.rehuroot")
+    mocker.patch.object(LibraryRecordWriter, "root_folder", return_value=Path("/fake/library/root"))
+    load = mocker.patch.object(
+        RehurootFile, "load", return_value=Mock(spec=RehurootFile, temporary_folder_problem=problem)
+    )
+    offered = mocker.patch.object(writer_module, "destinations")
+    scan_writer = LibraryRecordWriter(ROOT_ID, root_file, username="me", checkpoint=lambda: None)
+
+    with raises(JobPaused) as paused:
+        scan_writer.write(ENTRY, item(), "Fab", NO_TEXTS)
+
+    assert str(paused.value.reason) == f"{problem} Fix it in the Roots view, then resume."
+    load.assert_called_once_with(root_file)
+    offered.assert_not_called()
+
+
 def test_a_root_file_whose_folder_does_not_answer_makes_the_scan_wait(root: Path, mocker: MockerFixture) -> None:
     """The root file's share switched off comes back by itself.
 
@@ -390,23 +420,30 @@ def test_a_screenshot_that_cannot_be_fetched_is_left_out(
     assert "A screenshot of" in caplog.text
 
 
-def test_settling_splits_each_bucketed_level_with_the_limit_as_it_is(root: Path, mocker: MockerFixture) -> None:
-    """The record went into prefix buckets; each is settled, the innermost first, with today's limit.
+@mark.parametrize("temporary_folder", [param("__TMP", id="known"), param(None, id="unknown")])
+def test_settling_splits_each_bucketed_level_with_the_limit_as_it_is(
+    root: Path, mocker: MockerFixture, temporary_folder: str | None
+) -> None:
+    """The record went into prefix buckets; each is settled, the innermost first, with today's limit, passing over the
+    root's temporary folder when the host knows it (#735).
 
     **Test steps:**
 
-    * patch the splitter and the host's limit
+    * patch the splitter, the host's limit and the root's temporary folder, known or not
     * settle a written record that went into two bucketed levels
-    * verify the splitter was built with that limit and settled each level's folder in order
+    * verify the splitter was built with that limit and the temporary folder, and settled each level's folder in order
     """
     splitter = mocker.patch.object(writer_module, "BucketSplitter")
     mocker.patch.object(DEFAULT_RECORD_MOVE_HOST, "split_limit", return_value=77)
+    asked = mocker.patch.object(DEFAULT_RECORD_MOVE_HOST, "temporary_folder", return_value=temporary_folder)
     inner = BucketChain(PurePosixPath("Fab/a"), ("a",))
     outer = BucketChain(PurePosixPath("Fab"), ())
 
     writer(root).settle(WrittenRecord(root / "Fab" / "a" / "1234" / "info.rehu", (inner, outer)))
 
     assert splitter.call_args.args[0] == 77
+    asked.assert_called_once_with(ROOT_ID)
+    assert splitter.call_args.args[3] == PassedOverFolders(() if temporary_folder is None else (root / "__TMP",))
     settled = [call.args for call in splitter.return_value.settle.call_args_list]
     assert settled == [(root / "Fab" / "a", ("a",)), (root / "Fab", ())]
 

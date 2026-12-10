@@ -172,8 +172,15 @@ references** to such files and nothing more about a root: its role is to aggrega
   path row offers no place in that root ([[plugins#tutorial-plugin]]). A field's own `/` opens no level.
 - **`temporary_folder`** names the folder at the root's top where a copying move stages its copy
   ([[mounts-and-storage#staged-move]], #734): one path segment, a legal folder name on every platform, never starting
-  with a dot. It lives in the `.rehuroot` so every machine mapping the root agrees on it. A new root is given the
-  Settings default, `__TMP` ([[appendices.settings-pages#category-groups]]); a root without the key reads that default
+  with a dot, and longer than one character, which a prefix bucket at the root's top is named (#735). It lives in the
+  `.rehuroot` so every machine mapping the root agrees on it. A new root is given the Settings default, `__TMP`
+  ([[appendices.settings-pages#category-groups]]). **The name is resolved in one place, in one order** (#735): the
+  `.rehuroot`'s; without one, the Settings default; and without that, or with a bad one, the app's own, `__TMP`.
+  **A stored name that cannot name a folder keeps the root out of use, and no default stands in for it**: a name
+  this build refuses may be one another build takes and stages copies under. The file still loads, so the root is
+  shown, with a warning glyph and the reason, and is not scanned, not offered as a place to move to, and its cached
+  rows are kept as an offline root's are; its edit mode in the Roots view names the folder again
+  ([[plugins#rehuco-dock]]), after which the root is used as any other. A root without the key reads the default
   too, and **the first copying move queued into it writes that name** into the `.rehuroot`, under the lock as a relabel
   is, at enqueue, right after its place is reserved and long before the folder is made: no other machine ever scans a
   folder its own default does not name, and from then on no machine's own default decides. **A move that cannot write it

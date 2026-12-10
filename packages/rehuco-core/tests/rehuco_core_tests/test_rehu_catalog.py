@@ -12,6 +12,7 @@ from rehuco_core import (
     INFO_REHU_FILENAME,
     CatalogScanner,
     ContentUnreachableError,
+    PassedOverFolders,
     RenameCoordinator,
     enumerate_catalog_resources,
 )
@@ -460,6 +461,111 @@ def test_a_real_walk_never_descends_a_directory_symlink_nor_takes_a_symlinked_re
     symlink(tmp_path / "link.rehu", tmp_path / "packs" / "foo.rehu")
 
     assert enumerate_catalog_resources(tmp_path).resources == [tmp_path / "packs" / "foo.rehu"]
+
+
+# endregion
+
+# region A root's temporary folder (#735)
+
+
+def test_the_walk_never_enters_a_roots_temporary_folder(mocker: MockerFixture) -> None:
+    """A copying move stages its copy, ``.rehu`` included, in the root's temporary folder: never a record.
+
+    **Test steps:**
+
+    * declare a record in a plain folder and one in the root's ``__TMP`` folder
+    * walk with ``__TMP`` passed over
+    * verify only the plain record is found, and ``__TMP`` is never listed
+    """
+    scandir = mock_catalog(mocker, ["packs/a.rehu", "__TMP/copy/b.rehu"], directories=["packs", "__TMP", "__TMP/copy"])
+
+    found = CatalogScanner(ROOT, passed_over=PassedOverFolders.at(ROOT, "__TMP")).scan()
+
+    assert found.resources == [ROOT / "packs/a.rehu"]
+    assert found.complete
+    assert ROOT / "__TMP" not in {Path(call.args[0]) for call in scandir.call_args_list}
+
+
+def test_the_walk_passes_over_a_temporary_folder_spelled_in_another_case(mocker: MockerFixture) -> None:
+    """Root folders are matched folding case on every OS (#629), and so is the temporary folder.
+
+    **Test steps:**
+
+    * declare a record in a folder ``__tmp`` at the root's top
+    * walk with ``__TMP`` passed over
+    * verify no record is found
+    """
+    mock_catalog(mocker, ["__tmp/copy/b.rehu"], directories=["__tmp", "__tmp/copy"])
+
+    found = CatalogScanner(ROOT, passed_over=PassedOverFolders.at(ROOT, "__TMP")).scan()
+
+    assert not found.resources
+
+
+def test_a_folder_named_like_the_temporary_folder_deeper_down_is_walked(mocker: MockerFixture) -> None:
+    """Only the root-top folder is passed over: a ``__TMP`` folder elsewhere is a folder like any other.
+
+    **Test steps:**
+
+    * declare a record in ``packs/__TMP``, a folder that only shares the name, its parent no folder of the root's
+    * walk with the root's ``__TMP`` passed over
+    * verify the record is found
+    """
+    mocker.patch("rehuco_core.temporary_folders.os.path.samefile", return_value=False)
+    mock_catalog(mocker, ["packs/__TMP/b.rehu"], directories=["packs", "packs/__TMP"])
+
+    found = CatalogScanner(ROOT, passed_over=PassedOverFolders.at(ROOT, "__TMP")).scan()
+
+    assert found.resources == [ROOT / "packs/__TMP/b.rehu"]
+
+
+def test_a_walk_started_inside_a_temporary_folder_yields_nothing(mocker: MockerFixture) -> None:
+    """A walk pointed at a staged copy -- a folder a user picked -- finds no record there, and lists nothing.
+
+    **Test steps:**
+
+    * declare a record inside the root's ``__TMP`` folder
+    * walk from inside ``__TMP``, with it passed over
+    * verify the walk yields no directory and never lists one
+    """
+    scandir = mock_catalog(mocker, ["__TMP/copy/b.rehu"], directories=["__TMP", "__TMP/copy"])
+
+    walked = list(CatalogScanner(ROOT / "__TMP/copy", passed_over=PassedOverFolders.at(ROOT, "__TMP")).walk())
+
+    assert not walked
+    scandir.assert_not_called()
+
+
+def test_enumerating_resources_passes_the_temporary_folder_over(mocker: MockerFixture) -> None:
+    """The sweep's entry point hands its passed-over folders to the walk.
+
+    **Test steps:**
+
+    * declare a record in a plain folder and one in the root's ``__TMP`` folder
+    * enumerate the resources with ``__TMP`` passed over
+    * verify only the plain record is found
+    """
+    mock_catalog(mocker, ["packs/a.rehu", "__TMP/b.rehu"], directories=["packs", "__TMP"])
+
+    found = enumerate_catalog_resources(ROOT, passed_over=PassedOverFolders.at(ROOT, "__TMP"))
+
+    assert found.resources == [ROOT / "packs/a.rehu"]
+
+
+def test_with_nothing_passed_over_the_temporary_folder_is_walked(mocker: MockerFixture) -> None:
+    """The walk excludes no folder by name on its own: a root none is known of is walked whole.
+
+    **Test steps:**
+
+    * declare a record in a folder ``__TMP``
+    * walk with no temporary folder
+    * verify the record is found
+    """
+    mock_catalog(mocker, ["__TMP/b.rehu"], directories=["__TMP"])
+
+    found = CatalogScanner(ROOT, passed_over=PassedOverFolders.at(ROOT, None)).scan()
+
+    assert found.resources == [ROOT / "__TMP/b.rehu"]
 
 
 # endregion

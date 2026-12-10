@@ -11,9 +11,10 @@ import logging
 import os
 from collections.abc import Callable, Generator, Mapping, Sequence
 from pathlib import Path
+from typing import Final
 from uuid import UUID
 
-from pytest import LogCaptureFixture, fixture
+from pytest import LogCaptureFixture, fixture, mark, param
 from pytest_mock import MockerFixture
 from rehuco_core import (
     CURRENT_FORMAT_VERSION,
@@ -21,9 +22,11 @@ from rehuco_core import (
     CatalogRoot,
     CatalogRootScan,
     HardlinkedRecord,
+    PassedOverFolders,
     RecordSignature,
     RenameCoordinator,
     RootScanEffects,
+    RootScanOutcome,
     RootScanResult,
     enumerate_content_files,
 )
@@ -36,6 +39,9 @@ from rehuco_core_tests.test_rehudb import (  # noqa: F401  # pylint: disable=unu
     nesting,
 )
 from rehuco_core_tests.test_rehudb_scan import signatures_of
+
+FAKE_ROOT: Final = Path("/fake/library")
+"""A root's folder for a test that runs on no disk, unlike the rest of the module (#735)."""
 
 
 def write_record(path: Path, title: str = "") -> Path:
@@ -305,6 +311,44 @@ def test_a_hardlinked_content_file_is_read_like_any_other(tmp_path: Path) -> Non
     hardlink(tmp_path / "course" / "copy.mp4", video)
 
     assert sorted(path.name for path in enumerate_content_files(info).files) == ["copy.mp4", "lesson.mp4"]
+
+
+# endregion
+
+# region The root's temporary folder (#735)
+
+
+@mark.parametrize(
+    ("temporary_folder", "passed_over"),
+    [
+        param("__TMP", PassedOverFolders((FAKE_ROOT / "__TMP",)), id="named"),
+        param("Staging", PassedOverFolders((FAKE_ROOT / "Staging",)), id="named-otherwise"),
+        param(None, PassedOverFolders(), id="none-recorded"),
+    ],
+)
+def test_the_scan_hands_its_walk_the_roots_temporary_folder_to_pass_over(
+    mocker: MockerFixture, temporary_folder: str | None, passed_over: PassedOverFolders
+) -> None:
+    """A staged copy in the root's temporary folder holds a ``.rehu`` that is no record, so the scan's walk is handed
+    the folder at the root's top to pass over (:mod:`test_rehu_catalog` checks the walk does); a root none is
+    recorded for has no folder the walk leaves out by name.
+
+    **Test steps:**
+
+    * replace the catalog walk with one over a root on no disk that finds nothing
+    * scan the root with its temporary folder's name, or none
+    * verify the walk was handed the folder at the root's top, or no folder, and the scan read no record
+    """
+    walk = mocker.patch("rehuco_core.rehudb_scan.CatalogScanner")
+    walk.return_value.walk.return_value = iter(())
+    walk.return_value.met_roots = frozenset()
+    mocker.patch.object(Path, "is_dir", return_value=True)
+
+    result = CatalogRootScan(FAKE_ROOT, coordinator=RenameCoordinator(), temporary_folder=temporary_folder).scan()
+
+    assert walk.call_args.args == (FAKE_ROOT,)
+    assert walk.call_args.kwargs["passed_over"] == passed_over
+    assert (result.outcome, result.records) == (RootScanOutcome.SCANNED, ())
 
 
 # endregion

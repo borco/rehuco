@@ -118,6 +118,23 @@
        </item>
       </layout>
      </item>
+     <item row="3" column="0">
+      <widget class="QLabel" name="temporary_folder_label">
+       <property name="text">
+        <string>Temporary folder:</string>
+       </property>
+       <property name="buddy">
+        <cstring>temporary_folder_edit</cstring>
+       </property>
+      </widget>
+     </item>
+     <item row="3" column="1">
+      <widget class="QLineEdit" name="temporary_folder_edit">
+       <property name="toolTip">
+        <string>The folder at the root's top where a move stages its copy: never scanned, never a place a record is put. It is named here when the name the root file stores cannot be used; until then the root is not scanned or moved into.</string>
+       </property>
+      </widget>
+     </item>
     </layout>
    </item>
    <item>

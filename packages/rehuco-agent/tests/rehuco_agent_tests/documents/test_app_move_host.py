@@ -4,6 +4,7 @@ and moves read off the queue, and its settings as they are now.
 
 import json
 import logging
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 from unittest.mock import Mock
@@ -16,21 +17,31 @@ from rehuco_agent.settings.location_replacements_settings import LocationReplace
 from rehuco_agent.settings.move_settings import MoveSettings
 from rehuco_core import (
     BUCKET_REBALANCE_KIND,
+    DEFAULT_TEMPORARY_FOLDER,
     RECORD_MOVE_KIND,
     SAVE_RECORD_KIND,
     BucketChain,
     JobState,
     JobStatus,
+    MappedRoot,
     MovePhase,
     MoveRecordJob,
     RebalanceBucketsJob,
     ReplacementRule,
     TaskJob,
     TaskQueue,
+    TemporaryFolderNaming,
 )
 from rehuco_core.root_mappings import FORMAT_VERSION, FORMAT_VERSION_KEY, PATH_KEY, ROOTS_KEY, STORAGE_KEY
 
+from .test_name_suggestion_model import RootsSignals, catalog_of
+
 ROOT_ID: Final = UUID("00000000-0000-0000-0000-000000000001")
+
+# a root's folder, and a mappings file never read, for the tests that read no disk (#735): asking for a temporary
+# folder reads the open catalog alone
+FAKE_ROOT: Final = Path("/fake/library")
+FAKE_MAPPINGS: Final = Path("/fake/config/root-mappings.json")
 
 
 # region roots and saves
@@ -66,6 +77,69 @@ def test_an_unreadable_mappings_file_maps_nothing(tmp_path: Path, caplog: LogCap
         assert AppMoveHost(mappings_path).root_folder(ROOT_ID) is None
 
     assert "Could not read the root mappings" in caplog.text
+
+
+def test_a_roots_temporary_folder_is_read_from_the_open_catalog_as_its_roots_change() -> None:
+    """A root's temporary folder is the open catalog's name for it, read again when its roots change; a root it does
+    not list, or any root before a catalog is followed, has the default -- a move resumed before a catalog opens still
+    never splits the folder away (#735).
+
+    **Test steps:**
+
+    * ask a host following no catalog
+    * follow a catalog mapping a root whose temporary folder is ``Staging``, and ask for it and for another root
+    * rename the folder in the catalog, and check the old name is answered until its roots say they changed
+    """
+    signals = RootsSignals()
+    root = MappedRoot(ROOT_ID, "Tutorials", "//nas/tutorials", FAKE_ROOT, temporary_folder="Staging")
+    catalog = catalog_of(signals, root)
+    host = AppMoveHost(FAKE_MAPPINGS)
+    assert host.temporary_folder(ROOT_ID) == DEFAULT_TEMPORARY_FOLDER == "__TMP"
+
+    host.follow_catalog(catalog)
+
+    assert host.temporary_folder(ROOT_ID) == "Staging"
+    assert host.temporary_folder(UUID(int=2)) == "__TMP"
+
+    catalog.mapped_roots.return_value = (replace(root, temporary_folder="Renamed"),)
+    assert host.temporary_folder(ROOT_ID) == "Staging"
+    signals.roots_changed.emit()
+    assert host.temporary_folder(ROOT_ID) == "Renamed"
+
+
+@mark.parametrize(
+    "settings_default, expected",
+    [
+        param("Scratch", "Scratch", id="a-usable-default"),
+        param("bad/name", "__TMP", id="one-that-cannot-name-a-folder"),
+    ],
+)
+def test_a_root_the_open_catalog_does_not_list_has_the_settings_default(
+    mocker: MockerFixture, settings_default: str, expected: str
+) -> None:
+    """A root the open catalog does not list is given the Settings default the app lent, as every root is whose file
+    names none; a default that cannot name a folder gives way to the app's own, and a listed root keeps its own name
+    (#735).
+
+    **Test steps:**
+
+    * lend a Settings default to a naming standing in for the process-wide one
+    * follow a catalog mapping a root whose temporary folder is ``Staging``
+    * check a root it does not list has the default when usable, else ``__TMP``, before and after the catalog is
+      followed, and the listed root still has ``Staging``
+    """
+    naming = TemporaryFolderNaming()
+    naming.install(lambda: settings_default)
+    mocker.patch("rehuco_agent.documents.app_move_host.DEFAULT_TEMPORARY_FOLDER_NAMING", naming)
+    root = MappedRoot(ROOT_ID, "Tutorials", "//nas/tutorials", FAKE_ROOT, temporary_folder="Staging")
+    signals = RootsSignals()
+    host = AppMoveHost(FAKE_MAPPINGS)
+    assert host.temporary_folder(UUID(int=2)) == expected
+
+    host.follow_catalog(catalog_of(signals, root))
+
+    assert host.temporary_folder(UUID(int=2)) == expected
+    assert host.temporary_folder(ROOT_ID) == "Staging"
 
 
 @mark.parametrize(

@@ -8,6 +8,7 @@ from typing import Final
 from uuid import uuid4
 
 from pytest import mark, param
+from pytest_mock import MockerFixture
 from rehuco_core import (
     BUCKETS_IN_GROUP_PROBLEM,
     BUCKETS_LAST_PROBLEM,
@@ -26,6 +27,7 @@ from rehuco_core import (
     RehucoRoot,
     RehuDocument,
     ReplacementRule,
+    TemporaryFolderNaming,
     destinations,
     layout_placeholders,
     layout_template_problem,
@@ -41,16 +43,27 @@ COLON: Final = (ReplacementRule(": ", " - "),)
 """A replacement table turning a colon into a separator a name keeps."""
 
 
-def root(layouts: dict[str, str], fallbacks: dict[str, str] | None = None, label: str = "Tutorials") -> RehucoRoot:
+def root(
+    layouts: dict[str, str],
+    fallbacks: dict[str, str] | None = None,
+    label: str = "Tutorials",
+    temporary_folder: str | None = None,
+) -> RehucoRoot:
     """A root with these layouts and fallbacks.
 
     :param layouts: its layouts.
     :param fallbacks: its fallbacks.
     :param label: its label.
+    :param temporary_folder: the name of its temporary folder; the file names none when ``None``.
     :returns: the root.
     """
     return RehucoRoot(
-        uuid4(), label, "//nas/data/Tutorials", {key: (template,) for key, template in layouts.items()}, fallbacks or {}
+        uuid4(),
+        label,
+        "//nas/data/Tutorials",
+        {key: (template,) for key, template in layouts.items()},
+        fallbacks or {},
+        temporary_folder=temporary_folder,
     )
 
 
@@ -673,3 +686,158 @@ def test_keep_name_keeps_a_name_starting_with_a_dot() -> None:
     * verify that name is the place
     """
     assert destination(root({"*": "*"}), naming(folder_name=".old"), ()) == PurePosixPath(".old")
+
+
+# region The root's temporary folder (#735)
+
+TEMPORARY_LEVEL_REFUSAL: Final = Refusal(f"Tutorials's layout for a tutorial {LayoutProblem.TEMPORARY_LEVEL.value}.")
+"""What a record whose place would be the root's temporary folder is told."""
+
+
+@mark.parametrize(
+    "template, values",
+    [
+        param("{title}", {"title": "__TMP"}, id="top-level"),
+        param("{title}", {"title": "__tmp"}, id="top-level-other-case"),
+        param("{authors}/{title}", {"authors": "Jane", "title": "__TMP"}, id="deeper-level"),
+        param("fab/{title}", {"title": "__Tmp"}, id="under-a-literal-level"),
+    ],
+)
+def test_a_level_rendering_the_temporary_folder_refuses_the_record(template: str, values: dict[str, str]) -> None:
+    """No level, at any depth and in any case, renders the root's temporary folder (#735).
+
+    **Test steps:**
+
+    * ask a root whose temporary folder is ``__TMP`` for the place the template gives the record
+    * verify the refusal saying so
+    """
+    answer = destination(root({"*": template}, temporary_folder="__TMP"), naming(**values), ())
+
+    assert answer == TEMPORARY_LEVEL_REFUSAL
+
+
+def test_every_template_rendering_the_temporary_folder_is_refused_through_destinations() -> None:
+    """``destinations`` refuses a record each of whose templates renders the temporary folder (#735).
+
+    **Test steps:**
+
+    * ask a root whose two templates both render ``__TMP`` for a record's places
+    * verify the refusal saying so
+    """
+    laid_out = RehucoRoot(
+        uuid4(), "Tutorials", "//nas/data/Tutorials", {"*": ("{title}", "x/{title}")}, temporary_folder="__TMP"
+    )
+
+    assert destinations(laid_out, naming(title="__TMP"), ()) == TEMPORARY_LEVEL_REFUSAL
+
+
+def test_a_level_merely_starting_with_the_temporary_folders_name_is_kept() -> None:
+    """Only the name itself is refused (#735).
+
+    **Test steps:**
+
+    * ask a root whose temporary folder is ``__TMP`` for the place ``{title}`` gives a record titled ``__TMP2``
+    * verify the title is the place
+    """
+    answer = destination(root({"*": "{title}"}, temporary_folder="__TMP"), naming(title="__TMP2"), ())
+
+    assert answer == PurePosixPath("__TMP2")
+
+
+def test_keep_name_refuses_a_record_named_as_the_temporary_folder() -> None:
+    """``*`` keeps a record's name, a dot or not, but never the temporary folder's, in any case (#735).
+
+    **Test steps:**
+
+    * ask a ``*`` root whose temporary folder is ``__TMP`` for the place of a record named ``__tmp``
+    * verify the refusal saying so
+    """
+    answer = destination(root({"*": "*"}, temporary_folder="__TMP"), naming(folder_name="__tmp"), ())
+
+    assert answer == TEMPORARY_LEVEL_REFUSAL
+
+
+@mark.parametrize(
+    "layouts, record",
+    [
+        param({"*": "{title}"}, naming(title="__TMP"), id="template"),
+        param({"*": "*"}, naming(folder_name="__TMP"), id="keep-name"),
+    ],
+)
+def test_a_root_whose_file_names_no_temporary_folder_refuses_the_default(
+    layouts: dict[str, str], record: RecordNaming
+) -> None:
+    """A root whose file names no temporary folder has the default one, as its scan and its cache do, so no record is
+    put where neither would find it (#735).
+
+    **Test steps:**
+
+    * ask a root naming no temporary folder for the place of a record that would be ``__TMP``
+    * verify the temporary folder's refusal
+    """
+    assert destination(root(layouts), record, ()) == TEMPORARY_LEVEL_REFUSAL
+
+
+@mark.parametrize(
+    "layouts, taken, free",
+    [
+        param({"*": "{title}"}, naming(title="holding"), naming(title="__TMP"), id="template"),
+        param({"*": "*"}, naming(folder_name="holding"), naming(folder_name="__TMP"), id="keep-name"),
+    ],
+)
+def test_a_root_whose_file_names_no_temporary_folder_refuses_the_settings_default(
+    mocker: MockerFixture, layouts: dict[str, str], taken: RecordNaming, free: RecordNaming
+) -> None:
+    """Once the app lends its Settings default, that is the folder of a root whose file names none, and the app's own
+    name is a place like any other; a root naming its own keeps it (#735).
+
+    **Test steps:**
+
+    * lend ``Holding`` as the Settings default
+    * ask a root naming no temporary folder for the place of a record that would be ``holding``, then ``__TMP``
+    * verify the temporary folder's refusal, then the place
+    * ask a root naming ``__TMP`` for the same two, and verify the place, then the refusal
+    """
+    lent = mocker.patch("rehuco_core.root_destination.DEFAULT_TEMPORARY_FOLDER_NAMING", TemporaryFolderNaming())
+    lent.install(lambda: "Holding")
+
+    assert destination(root(layouts), taken, ()) == TEMPORARY_LEVEL_REFUSAL
+    assert destination(root(layouts), free, ()) == PurePosixPath("__TMP")
+    assert destination(root(layouts, temporary_folder="__TMP"), taken, ()) == PurePosixPath("holding")
+    assert destination(root(layouts, temporary_folder="__TMP"), free, ()) == TEMPORARY_LEVEL_REFUSAL
+
+
+def test_a_root_storing_a_temporary_folder_that_names_no_folder_refuses_the_default() -> None:
+    """A name that cannot name a folder is passed by like a missing one, so the default's place is refused (#735).
+
+    **Test steps:**
+
+    * ask a root whose temporary folder is two segments for the place of a record that would be ``__TMP``
+    * verify the temporary folder's refusal
+    """
+    answer = destination(root({"*": "{title}"}, temporary_folder="a/b"), naming(title="__TMP"), ())
+
+    assert answer == TEMPORARY_LEVEL_REFUSAL
+
+
+def test_render_layout_refuses_a_level_rendering_the_temporary_folder() -> None:
+    """``render_layout`` tells the temporary folder's problem apart from the dot-name's, and refuses neither without
+    the folder named (#735).
+
+    **Test steps:**
+
+    * render ``{authors}/{title}`` for a record titled ``__TMP``, with and without the temporary folder named
+    * verify the temporary folder's problem, then the place
+    * render a record titled ``.hidden`` with the folder named and verify the dot-name's problem
+    """
+    pattern = LocationPattern("{authors}/{title}", KNOWN_PLACEHOLDERS)
+    blank = {name: "" for name in (*KNOWN_PLACEHOLDERS, "count")}
+    values = layout_values(blank | {"authors": "Jane", "title": "__TMP"})
+    hidden = layout_values(blank | {"authors": "Jane", "title": ".hidden"})
+
+    assert render_layout(pattern, values, {}, (), temporary_folder="__TMP") is LayoutProblem.TEMPORARY_LEVEL
+    assert render_layout(pattern, values, {}, ()) == Placement(PurePosixPath("Jane", "__TMP"), "")
+    assert render_layout(pattern, hidden, {}, (), temporary_folder="__TMP") is LayoutProblem.HIDDEN_LEVEL
+
+
+# endregion

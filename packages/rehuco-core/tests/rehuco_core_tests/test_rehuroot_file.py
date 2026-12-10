@@ -1,15 +1,17 @@
 """Tests for the ``.rehuroot`` file: its format, round-trip, the lock and the save's changed-on-disk check (#577).
 
-Real files in ``tmp_path``.
+Real files in ``tmp_path``, but for the temporary folder's tests (#735), whose files are held in memory.
 """
 
 import json
+import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
 
 import pytest
-from pytest import fixture, mark, param
+from pytest import LogCaptureFixture, fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     DEFAULT_LAYOUTS,
@@ -20,7 +22,10 @@ from rehuco_core import (
     RehurootFileError,
 )
 
+MODULE: Final = "rehuco_core.rehuroot_file"
 ROOT_ID: Final = "a41b9c3d-0000-4000-8000-000000000001"
+STORED: Final = Path("/fake/catalog/tutorials.rehuroot")
+"""Where the temporary folder's tests say their file is: nothing is there, and nothing is written (#735)."""
 
 TUTORIALS: Final = {
     "format_version": 1,
@@ -526,3 +531,296 @@ def test_a_missing_file_propagates(tmp_path: Path) -> None:
     """
     with pytest.raises(FileNotFoundError):
         RehurootFile.load(tmp_path / "t.rehuroot")
+
+
+# region Temporary folder (#735)
+
+
+@fixture(name="disk")
+def fixture_disk(mocker: MockerFixture) -> dict[Path, str]:
+    """A disk held in memory: what a ``.rehuroot`` reads, checks and writes, with no file touched.
+
+    :param mocker: pytest-mock fixture.
+    :returns: each file's text by its path, read by a load and replaced by a save.
+    """
+    files: dict[Path, str] = {}
+    mocker.patch.object(Path, "read_text", autospec=True, side_effect=lambda path, *_, **__: files[path])
+    mocker.patch.object(Path, "exists", autospec=True, side_effect=lambda path, *_, **__: path in files)
+    mocker.patch(f"{MODULE}.RecordFileLock")
+    mocker.patch(f"{MODULE}.atomic_write_text", side_effect=files.__setitem__)
+    return files
+
+
+@fixture(name="stored")
+def fixture_stored(disk: dict[Path, str]) -> Callable[..., RehurootFile]:
+    """Loads ``TUTORIALS`` from the disk held in memory.
+
+    :param disk: the disk.
+    :returns: a callable taking the keys to store over ``TUTORIALS``'s and returning the file loaded from
+        :data:`STORED`.
+    """
+
+    def load(**changes: Any) -> RehurootFile:
+        disk[STORED] = json.dumps({**TUTORIALS, **changes})
+        return RehurootFile.load(STORED)
+
+    return load
+
+
+def test_a_file_naming_no_temporary_folder_reads_none(
+    stored: Callable[..., RehurootFile], caplog: LogCaptureFixture
+) -> None:
+    """A file without the key names no temporary folder, which is nothing to warn of (#735).
+
+    **Test steps:**
+
+    * load ``TUTORIALS``, which has no ``temporary_folder``
+    * verify the folder is ``None``, with no problem, and nothing was logged
+    """
+    with caplog.at_level(logging.WARNING, logger=MODULE):
+        root = stored()
+
+    assert (root.temporary_folder, root.temporary_folder_problem) == (None, "")
+    assert not caplog.records
+
+
+def test_a_file_naming_a_temporary_folder_reads_it(
+    stored: Callable[..., RehurootFile], caplog: LogCaptureFixture
+) -> None:
+    """A file's own name is read as it is stored (#735).
+
+    **Test steps:**
+
+    * load ``TUTORIALS`` naming ``Staging`` as its temporary folder
+    * verify the folder, no problem, the file not dirty and nothing logged
+    """
+    with caplog.at_level(logging.WARNING, logger=MODULE):
+        root = stored(temporary_folder="Staging")
+
+    assert (root.temporary_folder, root.temporary_folder_problem, root.dirty) == ("Staging", "", False)
+    assert not caplog.records
+
+
+@mark.parametrize(
+    "name, reason",
+    [
+        param(3, "It is not a name.", id="not-a-string"),
+        param(None, "It is not a name.", id="null"),
+        param(["Staging"], "It is not a name.", id="a-list"),
+        param("a/b", '"a/b" is not one folder name: a temporary folder sits at its root\'s top.', id="two-segments"),
+        param(".tmp", '".tmp" starts with a dot, which no location may.', id="dot-name"),
+        param("", "A temporary folder needs a name.", id="empty"),
+        param("T", '"T" is one character, which a prefix bucket at its root\'s top may be named.', id="one-character"),
+        param("CON", '"CON" is not a folder name every platform accepts.', id="reserved-name"),
+    ],
+)
+def test_a_stored_temporary_folder_that_names_no_folder_reads_as_none_and_is_carried_through_a_save(
+    stored: Callable[..., RehurootFile], disk: dict[Path, str], caplog: LogCaptureFixture, name: Any, reason: str
+) -> None:
+    """A stored name that is not one legal folder name leaves the file readable: it is warned of once at load, reads
+    as naming none with the reason it cannot be used, and a save writes it back as it was (#735).
+
+    **Test steps:**
+
+    * load ``TUTORIALS`` storing the broken temporary folder
+    * verify the problem says the folder cannot be used, and why
+    * verify one warning, the problem then the file, the folder read as ``None`` and the file not dirty
+    * relabel the root and save
+    * verify the file still stores the broken value, in the temporary folder's place, and the problem stands
+    """
+    with caplog.at_level(logging.WARNING, logger=MODULE):
+        root = stored(temporary_folder=name)
+
+    problem = f"The root's temporary folder cannot be used. {reason}"
+    assert root.temporary_folder_problem == problem
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert caplog.records[0].getMessage() == f"{problem}: {STORED}"
+    assert (root.temporary_folder, root.dirty) == (None, False)
+
+    root.label = "Courses"
+    root.save()
+
+    saved = json.loads(disk[STORED])
+    assert saved == {**TUTORIALS, "label": "Courses", "temporary_folder": name}
+    assert list(saved)[-2:] == ["temporary_folder", "some_future_key"]
+    assert root.temporary_folder_problem == problem
+
+
+@mark.parametrize("broken", [param("a/b", id="two-segments"), param(3, id="not-a-string")])
+def test_a_stored_temporary_folder_that_names_no_folder_is_replaced_by_one_set(
+    stored: Callable[..., RehurootFile], disk: dict[Path, str], broken: Any
+) -> None:
+    """A name set over a stored one that names no folder takes its place, and the problem is gone with it (#735).
+
+    **Test steps:**
+
+    * load ``TUTORIALS`` storing a temporary folder that names none, and verify it has a problem
+    * set ``Staging``, and verify the name read back, no problem left and the file dirty
+    * save, and verify the name the file stores
+    """
+    root = stored(temporary_folder=broken)
+    assert root.temporary_folder_problem
+
+    root.temporary_folder = "Staging"
+
+    assert (root.temporary_folder, root.temporary_folder_problem, root.dirty) == ("Staging", "", True)
+    root.save()
+    assert json.loads(disk[STORED])["temporary_folder"] == "Staging"
+
+
+def test_a_name_refused_leaves_the_stored_problem_as_it_was(stored: Callable[..., RehurootFile]) -> None:
+    """Setting another name that cannot name a folder fixes nothing: the stored value and its problem stay (#735).
+
+    **Test steps:**
+
+    * load ``TUTORIALS`` storing a two-segment temporary folder, and set a name starting with a dot
+    * verify ``ValueError``, the problem still the stored name's, and the file not dirty
+    """
+    root = stored(temporary_folder="a/b")
+
+    with raises(ValueError, match="starts with a dot"):
+        root.temporary_folder = ".tmp"
+
+    assert '"a/b" is not one folder name' in root.temporary_folder_problem
+    assert (root.temporary_folder, root.dirty) == (None, False)
+
+
+def test_a_temporary_folder_set_is_saved_after_the_fallbacks(
+    stored: Callable[..., RehurootFile], disk: dict[Path, str]
+) -> None:
+    """Setting the name marks the file dirty; the save writes it right after ``fallbacks``, before unknown keys (#735).
+
+    **Test steps:**
+
+    * set the temporary folder, verify it is read back and the file is dirty, and save
+    * verify the file's content and key order
+    """
+    tutorials = stored()
+    tutorials.temporary_folder = "Staging"
+    assert (tutorials.temporary_folder, tutorials.dirty) == ("Staging", True)
+
+    tutorials.save()
+
+    saved = json.loads(disk[STORED])
+    assert saved == {**TUTORIALS, "temporary_folder": "Staging"}
+    assert list(saved) == [
+        "format_version",
+        "id",
+        "label",
+        "location",
+        "layouts",
+        "fallbacks",
+        "temporary_folder",
+        "some_future_key",
+    ]
+
+
+def test_a_file_naming_no_temporary_folder_saves_without_the_key(
+    stored: Callable[..., RehurootFile], disk: dict[Path, str]
+) -> None:
+    """A file that names none is not given the default on save: the key stays absent (#735).
+
+    **Test steps:**
+
+    * relabel ``TUTORIALS`` and save
+    * verify the file holds no ``temporary_folder``
+    """
+    tutorials = stored()
+    tutorials.label = "Courses"
+    tutorials.save()
+
+    assert "temporary_folder" not in json.loads(disk[STORED])
+
+
+def test_setting_the_same_temporary_folder_changes_nothing(stored: Callable[..., RehurootFile]) -> None:
+    """A name set to what it is leaves nothing to save (#735).
+
+    **Test steps:**
+
+    * load a file naming ``Staging``, set the same name
+    * verify the file is not dirty
+    """
+    root = stored(temporary_folder="Staging")
+
+    root.temporary_folder = "Staging"
+
+    assert not root.dirty
+
+
+@mark.parametrize(
+    "name, match",
+    [
+        param("", "needs a name", id="empty"),
+        param("a/b", "not one folder name", id="two-segments"),
+        param(".tmp", "starts with a dot", id="dot-name"),
+        param("CON", "every platform accepts", id="reserved-name"),
+        param("T", "one character", id="one-character"),
+    ],
+)
+def test_a_temporary_folder_that_names_no_folder_is_not_set(
+    stored: Callable[..., RehurootFile], name: str, match: str
+) -> None:
+    """The setter refuses a name that cannot name a folder, where a load only reads it as none (#735).
+
+    **Test steps:**
+
+    * set a name that is no legal folder name
+    * verify ``ValueError``, no name kept and the file not dirty
+    """
+    tutorials = stored()
+
+    with raises(ValueError, match=match):
+        tutorials.temporary_folder = name
+
+    assert (tutorials.temporary_folder, tutorials.dirty) == (None, False)
+
+
+def test_a_read_only_file_refuses_a_temporary_folder(stored: Callable[..., RehurootFile]) -> None:
+    """A file stamped newer than this build is not given a temporary folder (#735).
+
+    **Test steps:**
+
+    * load a file stamped newer and set a temporary folder
+    * verify ``ValueError`` and no name kept
+    """
+    root = stored(format_version=2)
+
+    with raises(ValueError, match="read-only"):
+        root.temporary_folder = "Staging"
+
+    assert root.temporary_folder is None
+
+
+def test_a_new_file_writes_the_temporary_folder_given(disk: dict[Path, str]) -> None:
+    """``RehurootFile.new`` writes the name it is given, after the fallbacks (#735).
+
+    **Test steps:**
+
+    * create a new file naming ``Staging``, and save it where no file is
+    * verify the name read back and the file's last key
+    """
+    root = RehurootFile.new(STORED, "//nas/data/a", "a", temporary_folder="Staging")
+    assert root.temporary_folder == "Staging"
+
+    root.save()
+
+    saved = json.loads(disk[STORED])
+    assert list(saved)[-2:] == ["fallbacks", "temporary_folder"]
+    assert saved["temporary_folder"] == "Staging"
+
+
+@mark.parametrize("name", ["a/b", ".tmp", "", "T", "CON"])
+def test_a_new_file_refuses_a_temporary_folder_that_names_no_folder(name: str) -> None:
+    """A name that cannot name a folder is refused when the file is made, naming the key and the file (#735).
+
+    **Test steps:**
+
+    * create a new file with the broken temporary folder
+    * verify ``RehurootFileError`` naming ``temporary_folder``, ending in the file's path
+    """
+    with raises(RehurootFileError, match="'temporary_folder' cannot name a folder") as raised:
+        RehurootFile.new(STORED, "//nas/data/a", "a", temporary_folder=name)
+    assert str(raised.value).endswith(str(STORED))
+
+
+# endregion

@@ -10,7 +10,7 @@ from typing import Final
 from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
-from pytest import fixture, mark, raises
+from pytest import fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     DEFAULT_TASK_JOB_REGISTRY,
@@ -29,6 +29,7 @@ from rehuco_core import (
     RootScanOutcome,
     RootScanResult,
     ScanCatalogRootJob,
+    TemporaryFolderNaming,
 )
 
 CACHE: Final = Path("/fake/cache/rehuco.rehudb")
@@ -186,6 +187,52 @@ def test_a_scan_fences_off_the_catalogs_other_roots_read_when_it_runs(mocker: Mo
 
         assert scan_class.call_args.kwargs["others"] == [other, another]
     assert set(state) == {"cache", "root_id", "root_label", "path"}
+
+
+@mark.parametrize(
+    ("name", "listed", "settings_default", "passed_over"),
+    [
+        param("Staging", True, "Holding", "Staging", id="recorded"),
+        param(None, True, None, "__TMP", id="none-recorded-takes-the-app-default"),
+        param(None, True, "Holding", "Holding", id="none-recorded-takes-the-settings-default"),
+        param("Staging", False, None, "__TMP", id="no-row-takes-the-app-default"),
+        param("Staging", False, "Holding", "Holding", id="no-row-takes-the-settings-default"),
+    ],
+)
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments  # each is what a row or a setting says
+def test_a_scan_passes_over_its_own_roots_temporary_folder_read_when_it_runs(
+    mocker: MockerFixture,
+    cache: MagicMock,
+    name: str | None,
+    listed: bool,
+    settings_default: str | None,
+    passed_over: str,
+) -> None:
+    """The temporary folder's name is the cache's row for the scanned root as the job runs -- never another root's;
+    the default stands in for a row with none recorded, as a cache just upgraded holds, and for a root the cache
+    does not list (#735).
+
+    **Test steps:**
+
+    * lend the Settings default, when there is one
+    * make the cache hold another root with its own temporary folder, and the scanned root's row unless not listed
+    * run the job
+    * verify the scan was handed the scanned root's temporary folder, or the default with none recorded or no row
+    """
+    naming = TemporaryFolderNaming()
+    naming.install(None if settings_default is None else lambda: settings_default)
+    mocker.patch("rehuco_core.rehudb.DEFAULT_TEMPORARY_FOLDER_NAMING", naming)
+    mocker.patch("rehuco_core.rehudb_jobs.DEFAULT_TEMPORARY_FOLDER_NAMING", naming)
+    other = CatalogRoot(uuid4(), "other", Path("/fake/other"), 0, False, True, None, temporary_folder="__OTHER")
+    own = CatalogRoot(ROOT_ID, ROOT.name, ROOT, 1, False, True, None, temporary_folder=name)
+    cache.roots.return_value = [other, own] if listed else [other]
+    cache.signatures.return_value = {}
+    scan_class = scan_returning(mocker, RootScanResult(ROOT, RootScanOutcome.SCANNED))
+
+    scan_job().run(FakeControl())
+
+    assert scan_class.call_args.kwargs["temporary_folder"] == passed_over
+    assert scan_class.call_args.kwargs["others"] == [other]
 
 
 def test_a_scan_reports_the_roots_it_met_and_the_records_it_found_twice_until_reset(

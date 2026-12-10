@@ -46,6 +46,7 @@ from .tc_screenshots import (
     UnconvertedScreenshot,
     scan_tc_screenshots,
 )
+from .temporary_folders import PassedOverFolders
 
 CONSUMED_TC_KEYS: Final = frozenset(
     {
@@ -241,6 +242,7 @@ def plan_tc_conversion(
     username: str = DEFAULT_UNKNOWN_USERNAME,
     screenshot_name_patterns: tuple[ScreenshotNamePattern, ...] = SCREENSHOT_NAME_PATTERNS,
     progress: TcConversionPlanProgress | None = None,
+    passed_over: PassedOverFolders = PassedOverFolders(),
 ) -> TcConversionTreePlan:
     """Walk ``root`` and report what converting every `.tc` under it would do, writing nothing.
 
@@ -251,10 +253,16 @@ def plan_tc_conversion(
         resolved by the caller -- the same set the conversion this previews will be handed, or the dry
         run would describe a different rename plan from the one that runs.
     :param progress: called with a running count of resources planned so far, or ``None``.
+    :param passed_over: the temporary folders of the roots the walk may cross, never entered (#735): a staged copy
+        is converted where the move puts it, never in the folder.
     :returns: the plan; see :class:`TcConversionTreePlan`.
     """
     return TcConversionPlanner(
-        root, username=username, screenshot_name_patterns=screenshot_name_patterns, progress=progress
+        root,
+        username=username,
+        screenshot_name_patterns=screenshot_name_patterns,
+        progress=progress,
+        passed_over=passed_over,
     ).plan()
 
 
@@ -266,6 +274,8 @@ class TcConversionPlanner:  # pylint: disable=too-few-public-methods
     :param screenshot_name_patterns: the naming rules the legacy screenshots are recognized by; see
         :func:`plan_tc_conversion`.
     :param progress: called with a running count of resources planned so far, or ``None``.
+    :param passed_over: the temporary folders of the roots the walk may cross, never entered (#735); a walk started
+        inside one plans nothing.
     """
 
     def __init__(
@@ -275,11 +285,13 @@ class TcConversionPlanner:  # pylint: disable=too-few-public-methods
         username: str = DEFAULT_UNKNOWN_USERNAME,
         screenshot_name_patterns: tuple[ScreenshotNamePattern, ...] = SCREENSHOT_NAME_PATTERNS,
         progress: TcConversionPlanProgress | None = None,
+        passed_over: PassedOverFolders = PassedOverFolders(),
     ) -> None:
         self.__root: Final = root
         self.__username: Final = username
         self.__screenshot_name_patterns: Final = screenshot_name_patterns
         self.__progress: Final = progress
+        self.__passed_over: Final = passed_over
 
     def plan(self) -> TcConversionTreePlan:
         """Run the walk.
@@ -290,7 +302,7 @@ class TcConversionPlanner:  # pylint: disable=too-few-public-methods
         stranded: list[StrandedManifestPlan] = []
         unreadable: list[Path] = []
         population = (0, 0)
-        pending = [self.__root]
+        pending = [] if self.__passed_over.holds(self.__root) else [self.__root]
         while pending:
             directory = pending.pop()
             listing = self.__listed(directory)
@@ -298,7 +310,7 @@ class TcConversionPlanner:  # pylint: disable=too-few-public-methods
                 unreadable.append(directory)
                 continue
             file_names, subdirectories = listing
-            pending.extend(subdirectories)
+            pending.extend(each for each in subdirectories if not self.__passed_over.matches(each))
             stranded.extend(self.__stranded(directory, file_names))
             population = tuple(a + b for a, b in zip(population, self.__population_counts(file_names), strict=True))
             for name in sorted(name for name in file_names if os.path.splitext(name)[1].lower() == LEGACY_SUFFIX):

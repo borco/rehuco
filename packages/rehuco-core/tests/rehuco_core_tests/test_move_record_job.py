@@ -14,6 +14,7 @@ from freezegun.api import FrozenDateTimeFactory
 from pytest import LogCaptureFixture, fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
+    DEFAULT_TEMPORARY_FOLDER,
     ChecksumRecordError,
     ChecksumReport,
     ChecksumTrust,
@@ -86,13 +87,15 @@ def fixture_roots(tmp_path: Path) -> dict[UUID, Path]:
 
 @fixture(name="host")
 def fixture_host(roots: dict[UUID, Path]) -> MagicMock:
-    """A host mapping both roots, with no save pending, running each step where it is asked.
+    """A host mapping both roots, each with the default temporary folder, with no save pending, running each step where
+    it is asked.
 
     :param roots: the roots' folders.
     :returns: the host.
     """
     host = MagicMock(spec=RecordMoveHost)
     host.root_folder.side_effect = roots.get
+    host.temporary_folder.return_value = DEFAULT_TEMPORARY_FOLDER
     host.save_pending.return_value = False
     return host
 

@@ -43,7 +43,7 @@ from .license_terms import (
     read_license_terms,
     write_license_terms,
 )
-from .lock_reasons import SAVE_BLOCKING_LOCK_KINDS, LockReason, LockReasonKind
+from .lock_reasons import IN_TRANSIT_MESSAGE, SAVE_BLOCKING_LOCK_KINDS, LockReason, LockReasonKind
 from .migrations import (
     CURRENT_FORMAT_VERSION,
     current_block_version,
@@ -233,6 +233,8 @@ class RehuDocument:  # pylint: disable=too-many-public-methods,too-many-instance
         """The load-failure reason (:attr:`load_failed`), or ``None`` for a genuinely-parsed document.
         Not ``Final``: :meth:`reload` rebinds it, which is what makes revert the fix-retry loop
         ([[data-model#write-integrity]])."""
+        self.__in_transit = False
+        """See :attr:`in_transit`."""
         self.__check_reserved_keys(data)
         migrate_rehu_data(data)
         self.__check_reserved_keys(data)
@@ -996,6 +998,17 @@ class RehuDocument:  # pylint: disable=too-many-public-methods,too-many-instance
         return self.__license_unreadable
 
     @property
+    def in_transit(self) -> bool:
+        """Whether the file is a move's staged copy, opened from inside a root's temporary folder (#735): locked
+        :attr:`~LockReasonKind.IN_TRANSIT`, so :meth:`save` refuses. Set by whoever opens it, which knows the roots;
+        kept across :meth:`reload`, since a revert does not move the file out of the folder."""
+        return self.__in_transit
+
+    @in_transit.setter
+    def in_transit(self, value: bool) -> None:
+        self.__in_transit = value
+
+    @property
     def own_sidecar_unreadable(self) -> bool:
         """Whether the current user's own sidecar is among :attr:`unreadable_sidecars` -- what locks per-user editing,
         and nothing else: the record's details stay editable.
@@ -1027,6 +1040,10 @@ class RehuDocument:  # pylint: disable=too-many-public-methods,too-many-instance
           coercion** (:func:`~rehuco_core.rehu_locks.invalid_field_reasons`), so an edit can never save the
           coerced default over the malformed-but-recoverable original.
 
+        :attr:`~LockReasonKind.IN_TRANSIT` comes first when the file is a move's staged copy
+        (:attr:`in_transit`, #735), before every reason above but a load failure, which stands alone and blocks the
+        save already.
+
         Recomputed on every read from the current payload, so :meth:`reload` (hence revert) picks up a
         hand-fix without any cached-reason bookkeeping.
 
@@ -1035,6 +1052,8 @@ class RehuDocument:  # pylint: disable=too-many-public-methods,too-many-instance
         if self.__load_failure is not None:
             return [self.__load_failure]
         reasons: list[LockReason] = []
+        if self.__in_transit:
+            reasons.append(LockReason(LockReasonKind.IN_TRANSIT, IN_TRANSIT_MESSAGE))
         if self.__legacy_tc:
             reasons.append(
                 LockReason(
