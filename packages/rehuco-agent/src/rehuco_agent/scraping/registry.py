@@ -21,6 +21,7 @@ from .sites.domestika import Domestika
 from .sites.fab_library import FabLibrary
 from .sites.gnomon import Gnomon
 from .sites.gumroad import Gumroad
+from .sites.learn_squared import LearnSquared
 from .sites.linkedin_learning import LinkedInLearning
 from .sites.pluralsight import Pluralsight
 from .sites.udemy import Udemy
@@ -41,6 +42,7 @@ BUILTIN_SCRAPERS: Final[tuple[type[SiteScraper], ...]] = (
     FabLibrary,
     Gnomon,
     Gumroad,
+    LearnSquared,
     LinkedInLearning,
     Pluralsight,
     Udemy,

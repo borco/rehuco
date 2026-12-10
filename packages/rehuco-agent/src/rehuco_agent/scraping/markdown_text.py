@@ -4,7 +4,7 @@ A course's title, a chapter's or a video's name is plain text, and page text is 
 as it stands, a ``*`` would start emphasis and a name opening with ``1.`` or ``-`` a list. The text is HTML-escaped and
 run through `~.html_markdown.HtmlMarkdown`, which escapes inline markup, and the block mark the converter leaves alone
 is escaped here. Shared by every scraper that writes names into its description (Wingfox, LinkedIn Learning,
-Pluralsight).
+Pluralsight, Learn Squared).
 """
 
 import html

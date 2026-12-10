@@ -457,6 +457,23 @@ hero's one-line summary in italics, as the subtitle, then *What you'll learn*, a
 then `## Content`, a `###` per module led by its number with its clips as a list, each with its length as the page
 shows it; a name the page writes with a Markdown mark (a module's own `1.`) is escaped. The ratings, the author's
 biography and the sale blocks are left out.
+**Learn Squared** (#755) is served whole to a plain fetch (checked 2026-12-10). A course is
+`www.learnsquared.com/courses/<slug>`, the `<slug>` its `site_id`; `/courses/all`, `/courses/bundles`, a course's
+lessons and the discipline and skill listings are not matched. Two structured sources are read, never a hashed class:
+the page's linked data (`application/ld+json`, its `Course`, whose `@type` is the list `["Product", "Course"]`) and the
+Apollo cache in `__NEXT_DATA__`, a normalized store whose records point at one another by `{"__ref": key}` and whose
+course is the one the `courseBySlug` query names. The object gives the title, the teacher with a profile address
+(relative for some courses, made absolute), the advertised duration (`timeRequired`, whole minutes; the cache's seconds
+when it lacks one), the level (`educationalLevel`, one of the site's skill levels, *Supports All Skill Levels* being
+`any`; any other name is left out) and as tags the disciplines (`teaches`) then the software (`keywords`), and the
+cover, the only image; the cache stands in for each of these where the object is missing. The page shows no date, and
+the cache's `availableAt` is not read as `released`. The description is the course's text, from the cache, then
+`## Content`, a `###` per lesson with its own text, then its chapters as a list with their topics nested, each with its
+video's length as the page writes it, `mm:ss` (`h:mm:ss` from an hour), and a lesson's bonus chapters the same under a
+`####` (the page states only their hours; the cache names them); a name the page writes with a Markdown mark is
+escaped. Every topic of the chapters is listed (their count is the course's `videosCount`). The hero's one-line
+summary, the price, the testimonials, the bundles, the teacher's biography and the lessons' preview images are left
+out.
 A script author gets the schema every result is validated against ([[acquisition-tooling#scraper-protocols]]) by
 running `rehuco-agent --scrape-schema PATH`, which writes it to a file.
 It writes a file rather than printing because the packaged Windows build prints nothing to a console
