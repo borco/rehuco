@@ -27,8 +27,8 @@ videos. Developed and used daily on Windows; CI runs the tests on Windows, macOS
 
 - **Viewer and editor** — common fields, a Markdown description, and each type's own fields: a tutorial's, a
   reference pack's, a 3D asset's; filled from a dropped ArtStation, Udemy, Coloso, Cubebrush, Domestika, Fab,
-  Gumroad, Gnomon Workshop, LinkedIn Learning, Pluralsight or Wingfox URL, or one a user's own scraper script reads,
-  reviewed as an ordinary edit before saving
+  Gumroad, Gnomon Workshop, Learn Squared, LinkedIn Learning, Pluralsight or Wingfox URL, or one a user's own scraper
+  script reads, reviewed as an ordinary edit before saving
 - **Root catalog and browsers** — open a `.rehuco` naming your folders, scan them into a cache, and browse it in
   filterable tables, with a column view of the folders and a preview of whatever is selected; the catalog follows
   changes on disk without a Scan
