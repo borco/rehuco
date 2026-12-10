@@ -101,7 +101,7 @@ class RehucoChangedError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
-class RehucoRoot:
+class RehucoRoot:  # pylint: disable=too-many-instance-attributes
     """One root of a ``.rehuco``, as its ``.rehuroot`` says -- the view callers reason over.
 
     :param root_id: the root's stable id; for an unreadable root, one derived from its file's path, never written.
@@ -110,7 +110,11 @@ class RehucoRoot:
     :param layouts: the path templates of each type's main key, ``*`` for any type not named, in offer order.
     :param fallbacks: what each placeholder renders as when a record leaves it empty.
     :param file: the root's ``.rehuroot``; ``None`` for a root built by hand.
-    :param problem: why the root's file could not be read, or ``""`` when it was.
+    :param problem: why the root cannot be used, or ``""`` when it can: its file could not be read, or stores a
+        temporary folder that cannot name one (#735).
+    :param temporary_folder: the name of the root's temporary folder, or ``None`` when its file names none (#735).
+    :param fixable: whether the problem is one the Roots view can fix, the file having been read: a temporary folder
+        to name again (:meth:`RehucoFile.set_root_temporary_folder`).
     """
 
     root_id: UUID
@@ -120,10 +124,13 @@ class RehucoRoot:
     fallbacks: Mapping[str, str] = field(default_factory=dict, compare=False)
     file: Path | None = None
     problem: str = ""
+    temporary_folder: str | None = field(default=None, compare=False)
+    fixable: bool = field(default=False, compare=False)
 
     @property
     def readable(self) -> bool:
-        """Whether the root's file was read -- what every use of the root but showing it needs."""
+        """Whether the root can be used -- what every use of the root but showing it, and fixing it, needs: its file
+        was read, and names no temporary folder that cannot be one."""
         return not self.problem
 
 
@@ -169,7 +176,18 @@ class RehucoFile:  # pylint: disable=too-many-public-methods
                 return RehucoRoot(
                     uuid5(NAMESPACE_URL, str(self.path)), self.path.stem, "", file=self.path, problem=self.problem
                 )
-            return RehucoRoot(root.root_id, root.label, root.location, root.layouts, root.fallbacks, self.path)
+            return RehucoRoot(
+                root.root_id,
+                root.label,
+                root.location,
+                root.layouts,
+                root.fallbacks,
+                self.path,
+                # a name that cannot be one keeps the root out of use until it is fixed, its file read all the same
+                problem=root.temporary_folder_problem,
+                temporary_folder=root.temporary_folder,
+                fixable=bool(root.temporary_folder_problem),
+            )
 
     def __init__(self, data: dict[str, Any], path: Path | None = None, *, loaded_text: str | None = None) -> None:
         self.__path = path
@@ -271,9 +289,10 @@ class RehucoFile:  # pylint: disable=too-many-public-methods
 
     @property
     def unreadable_files(self) -> tuple[Path, ...]:
-        """The ``.rehuroot`` files the catalog lists and cannot read, in display order -- whose roots' rows a cache
-        keeps as it keeps an offline root's (:meth:`~rehuco_core.rehudb.CatalogCache.reconcile_roots`)."""
-        return tuple(reference.path for reference in self.__references if reference.root is None)
+        """The ``.rehuroot`` files the catalog lists and cannot use, in display order -- unread, or storing a temporary
+        folder that cannot name one (#735) -- whose roots' rows a cache keeps as it keeps an offline root's
+        (:meth:`~rehuco_core.rehudb.CatalogCache.reconcile_roots`)."""
+        return tuple(reference.path for reference in self.__references if not reference.shown.readable)
 
     @property
     def count(self) -> int:
@@ -332,7 +351,7 @@ class RehucoFile:  # pylint: disable=too-many-public-methods
             if reference.root is not None and reference.root.dirty:
                 reference.root.save()
 
-    def add_root(
+    def add_root(  # pylint: disable=too-many-arguments
         self,
         location: str,
         label: str | None = None,
@@ -340,6 +359,7 @@ class RehucoFile:  # pylint: disable=too-many-public-methods
         layouts: Layouts = DEFAULT_LAYOUTS,
         fallbacks: Mapping[str, str] | None = None,
         file: Path | None = None,
+        temporary_folder: str | None = None,
     ) -> int:
         """Append a root, as a new ``.rehuroot`` under a fresh id; the root file is written by the next :meth:`save`.
 
@@ -350,6 +370,7 @@ class RehucoFile:  # pylint: disable=too-many-public-methods
         :param fallbacks: what a placeholder renders as when a record leaves it empty; none when ``None``.
         :param file: where the root file goes; ``None`` puts it beside the ``.rehuco``, named after the
             location (:func:`~rehuco_core.sanitized_names.location_stem`, then :meth:`free_root_file`).
+        :param temporary_folder: the name of the root's temporary folder (#735); the file names none when ``None``.
         :returns: the new root's row.
         :raises ValueError: the location is already a root, the file chosen is already there or already listed, or
             the ``.rehuco`` has no folder to put the root file in. Whether its folder overlaps another is the
@@ -368,7 +389,9 @@ class RehucoFile:  # pylint: disable=too-many-public-methods
             file = Path(os.path.normpath(self.__path.parent / file))
             if self.__lists(file) or file.exists():
                 raise ValueError(f"A root file is already there: {file}")
-        root = RehurootFile.new(file, location, unique, layouts=layouts, fallbacks=fallbacks)
+        root = RehurootFile.new(
+            file, location, unique, layouts=layouts, fallbacks=fallbacks, temporary_folder=temporary_folder
+        )
         reference = {ROOT_FILE_KEY: self.__relative(file, self.__path.parent)}
         self.__references.append(RehucoFile.Reference(reference, file, root))
         return len(self.__references) - 1
@@ -433,6 +456,22 @@ class RehucoFile:  # pylint: disable=too-many-public-methods
             raise ValueError(f"The root's file could not be read: {self.__references[at].problem}")
         root.layouts = layouts
         root.fallbacks = fallbacks
+
+    def set_root_temporary_folder(self, at: int, name: str) -> None:
+        """Name a root's temporary folder, in its ``.rehuroot``; the next :meth:`save` writes it (#735). What a root
+        kept out of use by a name that cannot be one is fixed with.
+
+        :param at: the root's row.
+        :param name: the folder's name.
+        :raises IndexError: no such row.
+        :raises ValueError: the name cannot name a temporary folder
+            (:func:`~rehuco_core.temporary_folder_problem`), or the root's file is unreadable or read-only.
+        """
+        self.__check_row(at)
+        root = self.__references[at].root
+        if root is None:
+            raise ValueError(f"The root's file could not be read: {self.__references[at].problem}")
+        root.temporary_folder = name
 
     def remove_root(self, at: int) -> RehucoRoot:
         """Drop a root from the file; its ``.rehuroot``, its folder and its files are not touched -- another catalog

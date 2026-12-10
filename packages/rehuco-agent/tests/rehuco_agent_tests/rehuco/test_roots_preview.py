@@ -1,21 +1,25 @@
 """Tests for the preview the Roots view shows for a file or an empty folder (#378)."""
 
+# one pane's rows, editors, buttons, picture and checksum lines: one cohesive module reads better than an
+# arbitrary split, so the module-length cap is lifted here (same precedent as test_rehu_document_model.py)
+# pylint: disable=too-many-lines
+
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from PySide6.QtCore import QModelIndex
 from PySide6.QtGui import QAction, QImage
-from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QVBoxLayout
-from pytest import fixture
+from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QToolButton, QVBoxLayout
+from pytest import fixture, mark, param
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.pool_relay import PoolRelay
-from rehuco_agent.rehuco.root_storage import NOT_MAPPED_ROW, ROOT_STORAGE_LABELS, UNREADABLE_ROW
+from rehuco_agent.rehuco.root_storage import FIXABLE_ROW, NOT_MAPPED_ROW, ROOT_STORAGE_LABELS, UNREADABLE_ROW
 from rehuco_agent.rehuco.roots_checksum import BAD_INK, OLD_BAD_INK
 from rehuco_agent.rehuco.roots_folder_model import RootsFolderModel
 from rehuco_agent.rehuco.roots_node import NodeListing
@@ -32,7 +36,17 @@ from rehuco_agent.rehuco.roots_preview import (
     format_size,
 )
 from rehuco_agent.rehuco.scaled_image import ScaledImage
-from rehuco_core import FileType, RehucoRoot, Relocation, RenameCoordinator, RootFolderLister, RootStorage
+from rehuco_core import (
+    DEFAULT_TEMPORARY_FOLDER,
+    DEFAULT_TEMPORARY_FOLDER_NAMING,
+    FileType,
+    MappedRoot,
+    RehucoRoot,
+    Relocation,
+    RenameCoordinator,
+    RootFolderLister,
+    RootStorage,
+)
 
 from rehuco_agent_tests.mapped_roots import mapped_root
 
@@ -40,6 +54,9 @@ WAIT_TIMEOUT_MS: Final = 10_000
 
 DETAILS_WIDTH: Final = 320
 """How wide the dock starts the pane, in pixels."""
+
+PROBLEM: Final = 'The root\'s temporary folder cannot be used. "a/b" is not one folder name.'
+"""Why a root is kept out of use, as its ``.rehuroot`` says of the temporary folder it stores (#735)."""
 
 
 class Shown:
@@ -299,6 +316,162 @@ def test_a_root_whose_file_cannot_be_read_shows_its_file_and_takes_no_name(qtbot
     assert not preview.root_name_edit.isEnabled()
     assert preview.root_storage_value.text() == UNREADABLE_ROW
     assert preview.location == str(Path("/fake/gone.rehuroot"))
+
+
+def preview_of(qtbot: QtBot, *roots: RehucoRoot | MappedRoot) -> RootsPreview:
+    """A preview over roots built by hand, none of them listed: no folder is asked for (#735).
+
+    :param qtbot: pytest-qt fixture.
+    :param roots: the roots, one row each in this order.
+    :returns: the preview, its model deleted with it.
+    """
+    model = RootsFolderModel()
+    model.set_roots(roots, None)
+    preview = RootsPreview(model, RenameCoordinator())
+    qtbot.addWidget(preview)
+    model.setParent(preview)  # deleted with the preview qtbot deletes (#529)
+    return preview
+
+
+def test_a_root_whose_temporary_folder_cannot_be_used_says_so_and_takes_a_name_for_it(qtbot: QtBot) -> None:
+    """A root kept out of use by the temporary folder its file stores shows where it is, says what it needs with the
+    reason as the tooltip, and in the edit mode offers its editors with an empty field to name the folder in (#735).
+
+    **Test steps:**
+
+    * show a root whose stored temporary folder cannot be used
+    * verify its Storage line and tooltip, its Location line, and that the Edit button is offered
+    * turn the edit mode on and verify the editors are shown, the name is enabled, and the temporary folder's field is
+      enabled and empty
+    """
+    odd = RehucoRoot(uuid4(), "odd", "//nas/data/Odd", file=Path("/fake/odd.rehuroot"), problem=PROBLEM, fixable=True)
+    preview = preview_of(qtbot, odd)
+    model = preview.findChild(RootsFolderModel)
+    assert model is not None
+
+    preview.show_index(model.index(0, 0))
+
+    assert preview.root_storage_value.text() == FIXABLE_ROW
+    assert preview.root_storage_value.toolTip() == PROBLEM
+    assert preview.location == "//nas/data/Odd"
+    button = preview.findChild(QToolButton, "edit_root_button")
+    assert button is not None
+    assert not button.isHidden()
+
+    preview.set_editing(True)
+    preview.show_index(model.index(0, 0))
+
+    assert preview.root_edit_pane.isVisibleTo(preview)
+    assert preview.root_name_edit.isEnabled()
+    assert preview.root_temporary_folder_edit is preview.root_edit_pane.temporary_folder_edit
+    assert preview.root_temporary_folder_edit.isEnabled()
+    assert preview.root_temporary_folder_edit.text() == ""
+
+
+def test_the_temporary_folder_of_a_root_to_fix_cannot_be_named_while_the_file_is_read_only(qtbot: QtBot) -> None:
+    """The field follows whether the file may be edited, as the root's other editors do (#735).
+
+    **Test steps:**
+
+    * show a root whose stored temporary folder cannot be used, in the edit mode
+    * switch editing off, then on
+    * verify the temporary folder's field is disabled, then enabled
+    """
+    odd = RehucoRoot(uuid4(), "odd", "//nas/data/Odd", problem=PROBLEM, fixable=True)
+    preview = preview_of(qtbot, odd)
+    model = preview.findChild(RootsFolderModel)
+    assert model is not None
+    preview.set_editing(True)
+    preview.show_index(model.index(0, 0))
+
+    preview.set_editable(False)
+    assert not preview.root_temporary_folder_edit.isEnabled()
+
+    preview.set_editable(True)
+    assert preview.root_temporary_folder_edit.isEnabled()
+
+
+@mark.parametrize(
+    ("root", "name"),
+    [
+        param(RehucoRoot(UUID(int=1), "away", "//nas/data/Away"), "__LENT", id="unmapped-default"),
+        param(
+            RehucoRoot(UUID(int=2), "away", "//nas/data/Away", temporary_folder="__STAGE"),
+            "__STAGE",
+            id="unmapped-own",
+        ),
+        param(
+            MappedRoot(UUID(int=3), "lib", "//nas/data/Lib", Path("/fake/library"), RootStorage.LOCAL),
+            DEFAULT_TEMPORARY_FOLDER,
+            id="mapped-default",
+        ),
+        param(
+            MappedRoot(
+                UUID(int=4), "lib", "//nas/data/Lib", Path("/fake/library"), RootStorage.LOCAL, temporary_folder="__OWN"
+            ),
+            "__OWN",
+            id="mapped-own",
+        ),
+    ],
+)
+def test_a_root_in_use_shows_the_name_of_its_temporary_folder_read_only(
+    qtbot: QtBot, mocker: MockerFixture, root: RehucoRoot | MappedRoot, name: str
+) -> None:
+    """A root with nothing to fix shows the name in use -- its own, or the default when its file stores none -- in a
+    field that takes no typing (#735).
+
+    **Test steps:**
+
+    * say what the default name is, and show a root in the edit mode
+    * verify the temporary folder's field is disabled and shows the name in use
+    """
+    mocker.patch.object(DEFAULT_TEMPORARY_FOLDER_NAMING, "default", return_value="__LENT")
+    preview = preview_of(qtbot, root)
+    model = preview.findChild(RootsFolderModel)
+    assert model is not None
+    preview.set_editing(True)
+
+    preview.show_index(model.index(0, 0))
+
+    assert preview.root_edit_pane.isVisibleTo(preview)
+    assert not preview.root_temporary_folder_edit.isEnabled()
+    assert preview.root_temporary_folder_edit.text() == name
+
+
+def test_the_reason_and_the_empty_field_of_a_root_to_fix_do_not_stay_for_the_next_root(qtbot: QtBot) -> None:
+    """What a root to fix shows is its own: the next root shown has no reason on its Storage line and a field that is
+    filled and off again (#735).
+
+    **Test steps:**
+
+    * show a root whose stored temporary folder cannot be used, in the edit mode, then a mapped root, then one not
+      mapped
+    * verify the mapped root's Storage line has its storage and no tooltip, and its field is disabled and filled
+    * verify the unmapped root's Storage line says so with no tooltip
+    """
+    odd = RehucoRoot(uuid4(), "odd", "//nas/data/Odd", problem=PROBLEM, fixable=True)
+    mapped = MappedRoot(
+        uuid4(), "lib", "//nas/data/Lib", Path("/fake/library"), RootStorage.NETWORK, temporary_folder="__OWN"
+    )
+    away = RehucoRoot(uuid4(), "away", "//nas/data/Away")
+    preview = preview_of(qtbot, odd, mapped, away)
+    model = preview.findChild(RootsFolderModel)
+    assert model is not None
+    preview.set_editing(True)
+    preview.show_index(model.index(0, 0))
+    assert preview.root_storage_value.toolTip() == PROBLEM
+
+    preview.show_index(model.index(1, 0))
+
+    assert preview.root_storage_value.text() == ROOT_STORAGE_LABELS[RootStorage.NETWORK]
+    assert preview.root_storage_value.toolTip() == ""
+    assert not preview.root_temporary_folder_edit.isEnabled()
+    assert preview.root_temporary_folder_edit.text() == "__OWN"
+
+    preview.show_index(model.index(2, 0))
+
+    assert preview.root_storage_value.text() == NOT_MAPPED_ROW
+    assert preview.root_storage_value.toolTip() == ""
 
 
 def test_editing_can_be_switched_off(shown: Shown) -> None:

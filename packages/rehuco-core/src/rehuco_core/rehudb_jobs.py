@@ -18,6 +18,7 @@ from .rehudb import CatalogCache, HardlinkedRecord, RootScanEffects
 from .rehudb_scan import CatalogRootScan, RootScanResult
 from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator
 from .tasks import DEFAULT_TASK_JOB_REGISTRY, PROGRESS_UNIT_RESOURCES, JobControl, TaskJobBase
+from .temporary_folders import DEFAULT_TEMPORARY_FOLDER_NAMING
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -235,13 +236,18 @@ class ScanCatalogRootJob(CatalogRootJob):
             known = cache.signatures(root_id)
             total = len(known) or None
             control.report(0, total)
+            roots = cache.roots()
+            # the temporary folder's name as the cache has it now, never captured: the Roots view may rename it; the
+            # default for a row of a cache just upgraded, which has none yet (#735)
+            own = next((each for each in roots if each.root_id == root_id), None)
             result = CatalogRootScan(
                 root,
                 coordinator=self.__coordinator,
                 checkpoint=self.checkpoint,
                 progress=lambda done: control.report(done, None if total is None else max(total, done)),
                 known=known,
-                others=[other for other in cache.roots() if other.root_id != root_id],
+                others=[other for other in roots if other.root_id != root_id],
+                temporary_folder=DEFAULT_TEMPORARY_FOLDER_NAMING.default() if own is None else own.temporary_name,
             ).scan()
             effects = RootScanEffects(
                 hardlinked=[HardlinkedRecord(root_id, kept, root_id, dropped) for kept, dropped in result.hardlinked]

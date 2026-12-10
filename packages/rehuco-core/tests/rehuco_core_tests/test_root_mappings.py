@@ -11,8 +11,8 @@ from uuid import UUID, uuid4
 
 from pytest import raises
 from pytest_mock import MockerFixture
-from rehuco_core import RootOverlap
-from rehuco_core.rehuco_file import RehucoFile, RootStorage
+from rehuco_core import RootOverlap, TemporaryFolderNaming
+from rehuco_core.rehuco_file import RehucoFile, RehucoRoot, RootStorage
 from rehuco_core.root_mappings import (
     SET_ASIDE_FILE_NAME,
     MappedRoot,
@@ -218,6 +218,85 @@ def test_a_mapped_root_carries_its_layouts_and_fallbacks(tmp_path: Path, mocker:
     mapped = mappings.mapped(file)[0]
 
     assert (dict(mapped.layouts), dict(mapped.fallbacks)) == ({"tutorial": ("{title}",)}, {"title": "Untitled"})
+
+
+def test_a_mapped_root_takes_the_default_temporary_folder_unless_its_file_names_one(mocker: MockerFixture) -> None:
+    """A root whose file names no temporary folder takes the default -- the Settings one once the app lends it, the
+    app's own before and after; one naming its own keeps it (#735).
+
+    **Test steps:**
+
+    * map a root naming none and a root naming ``Staging``, neither with a file on any disk
+    * verify ``__TMP`` stands in for the first only
+    * lend ``Holding`` as the Settings default, and verify it stands in for the first only
+    * take the Settings default back, and verify ``__TMP`` stands in again
+    """
+    mocker.patch(f"{MODULE}.storage_of", return_value=RootStorage.LOCAL)
+    naming = mocker.patch(f"{MODULE}.DEFAULT_TEMPORARY_FOLDER_NAMING", TemporaryFolderNaming())
+    file = mocker.Mock(spec=RehucoFile)
+    file.roots = (
+        RehucoRoot(ROOT_ID, "Tutorials", "//nas/data/Tutorials"),
+        RehucoRoot(uuid4(), "Downloads", "//ryzen/d/Downloads", temporary_folder="Staging"),
+    )
+    mappings = RootMappings({}, Path("/fake/data/root-mappings.json"))
+    for root in file.roots:
+        mappings.map(root.root_id, Path("/fake/roots") / root.label)
+
+    assert [root.temporary_folder for root in mappings.mapped(file)] == ["__TMP", "Staging"]
+
+    naming.install(lambda: "Holding")
+
+    assert [root.temporary_folder for root in mappings.mapped(file)] == ["Holding", "Staging"]
+    assert mappings.mapped(file)[0].temporary_path == Path("/fake/roots/Tutorials/Holding")
+
+    naming.install(None)
+
+    assert [root.temporary_folder for root in mappings.mapped(file)] == ["__TMP", "Staging"]
+
+
+def test_a_mapped_roots_temporary_path_is_its_folder_under_the_root() -> None:
+    """The temporary folder on this machine is the mapped folder joined with the folder's name (#735).
+
+    **Test steps:**
+
+    * build a mapped root at ``U:/Tutorials`` with the default temporary folder, and one naming ``Staging``
+    * verify each temporary path
+    """
+    default = MappedRoot(ROOT_ID, "x", "//m/x", Path("U:/Tutorials"), RootStorage.LOCAL)
+    named = MappedRoot(ROOT_ID, "x", "//m/x", Path("U:/Tutorials"), RootStorage.LOCAL, temporary_folder="Staging")
+
+    assert default.temporary_path == Path("U:/Tutorials/__TMP")
+    assert named.temporary_path == Path("U:/Tutorials/Staging")
+
+
+def test_a_root_whose_temporary_folder_cannot_be_used_is_neither_mapped_nor_asked_about(mocker: MockerFixture) -> None:
+    """A root kept out of use until its temporary folder is named again is not reached, though this machine maps it,
+    and not offered for mapping, though it may map none: there is nowhere known to stage a copy into (#735).
+
+    **Test steps:**
+
+    * list a usable root and two fixable ones, mapping the first two and leaving the third unmapped
+    * verify only the usable root is mapped, and none is unmapped
+    * list the third root fixed, and verify it is the one unmapped
+    """
+    mocker.patch(f"{MODULE}.storage_of", return_value=RootStorage.LOCAL)
+    problem = "The root's temporary folder cannot be used. It is not a name."
+    usable = RehucoRoot(ROOT_ID, "Tutorials", "//nas/data/Tutorials")
+    mapped_broken = RehucoRoot(uuid4(), "Downloads", "//ryzen/d/Downloads", problem=problem, fixable=True)
+    unmapped_broken = RehucoRoot(uuid4(), "Packs", "//nas/data/Packs", problem=problem, fixable=True)
+    file = mocker.Mock(spec=RehucoFile)
+    file.roots = (usable, mapped_broken, unmapped_broken)
+    mappings = RootMappings({}, Path("/fake/data/root-mappings.json"))
+    for root in (usable, mapped_broken):
+        mappings.map(root.root_id, Path("/fake/roots") / root.label)
+
+    assert [root.label for root in mappings.mapped(file)] == ["Tutorials"]
+    assert not mappings.unmapped(file)
+
+    fixed = RehucoRoot(unmapped_broken.root_id, "Packs", "//nas/data/Packs", temporary_folder="Staging")
+    file.roots = (usable, mapped_broken, fixed)
+
+    assert mappings.unmapped(file) == (fixed,)
 
 
 def test_an_unreadable_root_is_neither_mapped_nor_asked_about(tmp_path: Path, mocker: MockerFixture) -> None:

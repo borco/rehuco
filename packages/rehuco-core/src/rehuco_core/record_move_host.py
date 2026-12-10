@@ -37,6 +37,16 @@ class RecordMoveHost(Protocol):
         :returns: its folder, or ``None`` when this machine does not map it.
         """
 
+    def temporary_folder(self, root_id: UUID) -> str | None:
+        """The name of a root's temporary folder, which a split or a join never moves (#735) -- asked when a move
+        settles its buckets or a rebalance starts, never captured, since the Roots view may rename it meanwhile.
+
+        :param root_id: the root.
+        :returns: the name: the root's file's, or the default (:data:`~rehuco_core.DEFAULT_TEMPORARY_FOLDER_NAMING`) for
+            a root whose file names none or is not at hand -- every root has one; ``None`` only when none can be
+            known at all.
+        """
+
     def save_pending(self, rehu_path: Path) -> bool:  # pyright: ignore[reportReturnType]
         """Whether a save of a record has not landed yet -- a move removing the original waits for it. Asked from the
         move's own thread, just before its last step.
@@ -97,6 +107,14 @@ class RecordMoveHosting:
         :returns: its folder, or ``None``.
         """
         return None if self.__host is None else self.__host.root_folder(root_id)
+
+    def temporary_folder(self, root_id: UUID) -> str | None:
+        """See :meth:`RecordMoveHost.temporary_folder`; with no host installed, none is known.
+
+        :param root_id: the root.
+        :returns: the name, or ``None``.
+        """
+        return None if self.__host is None else self.__host.temporary_folder(root_id)
 
     def save_pending(self, rehu_path: Path) -> bool:
         """See :meth:`RecordMoveHost.save_pending`; with no host installed, none is.

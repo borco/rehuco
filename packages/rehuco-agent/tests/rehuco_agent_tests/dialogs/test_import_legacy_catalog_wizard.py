@@ -34,6 +34,7 @@ from rehuco_core import (
     ChecksumReport,
     GenerateChecksumsJob,
     JobState,
+    PassedOverFolders,
     StrandedManifestPlan,
     TaskQueue,
     TcConversionPlan,
@@ -262,20 +263,22 @@ def pages(wizard: ImportLegacyCatalogWizard) -> Any:
 
 def go_to_plan(
     qtbot: QtBot, wizard: ImportLegacyCatalogWizard, mocker: MockerFixture, tree: TcConversionTreePlan
-) -> None:
+) -> Any:
     """Drive the wizard from the root step to the plan step, with the scan mocked.
 
     :param qtbot: pytest-qt fixture, for waiting on the worker thread.
     :param wizard: the wizard to drive.
     :param mocker: pytest-mock fixture.
     :param tree: what the mocked scan returns.
+    :returns: the mocked scan, for a test reading what it was handed.
     """
-    mocker.patch("rehuco_agent.dialogs.import_legacy_catalog_wizard.plan_tc_conversion", return_value=tree)
+    scan = mocker.patch("rehuco_agent.dialogs.import_legacy_catalog_wizard.plan_tc_conversion", return_value=tree)
     widgets = pages(wizard)
     widgets.root.ui.root_edit.setText(str(ROOT))
     wizard._ImportLegacyCatalogWizard__set_root(ROOT)  # type: ignore[attr-defined]  # pylint: disable=protected-access
     widgets.next_button.click()
     qtbot.waitUntil(lambda: widgets.stack.currentWidget() is widgets.plan_, timeout=TIMEOUT)
+    return scan
 
 
 def drive_checked_import(
@@ -432,6 +435,33 @@ def test_the_scan_step_produces_the_plan_without_touching_any_file(
     mock_unlink.assert_not_called()
 
 
+def test_the_scan_passes_over_the_folders_the_wizard_was_built_with(
+    mocker: MockerFixture, qtbot: QtBot, queue: TaskQueue, wizard: ImportLegacyCatalogWizard
+) -> None:
+    """A staged copy is converted where its move puts it: the scan is handed the temporary folders the wizard was
+    given, and none when it was given none (#735).
+
+    **Test steps:**
+
+    * build a wizard passing over one root's temporary folder, and drive it through a mocked scan
+    * verify the scan was handed that folder
+    * drive a wizard built with none, and verify its scan was handed no folder
+    """
+    passed_over = PassedOverFolders((ROOT / "__TMP",))
+    staged = ImportLegacyCatalogWizard(queue, username="alice", passed_over=passed_over)
+    qtbot.addWidget(staged)
+    tree = TcConversionTreePlan(ROOT, (CLEAN_A,))
+
+    scan = go_to_plan(qtbot, staged, mocker, tree)
+
+    assert scan.call_args.args == (ROOT,)
+    assert scan.call_args.kwargs["passed_over"] == passed_over
+
+    scan = go_to_plan(qtbot, wizard, mocker, tree)
+
+    assert scan.call_args.kwargs["passed_over"] == PassedOverFolders()
+
+
 def test_canceling_mid_scan_returns_to_the_root_step(
     mocker: MockerFixture, qtbot: QtBot, wizard: ImportLegacyCatalogWizard
 ) -> None:
@@ -445,8 +475,8 @@ def test_canceling_mid_scan_returns_to_the_root_step(
     * verify the wizard is back on the root step
     """
 
-    def slow_scan(root: Path, *, username: str, screenshot_name_patterns: Any, progress: Any) -> Any:
-        del root, username, screenshot_name_patterns
+    def slow_scan(root: Path, *, username: str, screenshot_name_patterns: Any, progress: Any, passed_over: Any) -> Any:
+        del root, username, screenshot_name_patterns, passed_over
         while True:
             progress(1)
 
@@ -497,8 +527,8 @@ def test_closing_the_wizard_mid_scan_stops_the_worker_thread(
     * verify it closed without hanging and the worker thread is no longer running
     """
 
-    def slow_scan(root: Path, *, username: str, screenshot_name_patterns: Any, progress: Any) -> Any:
-        del root, username, screenshot_name_patterns
+    def slow_scan(root: Path, *, username: str, screenshot_name_patterns: Any, progress: Any, passed_over: Any) -> Any:
+        del root, username, screenshot_name_patterns, passed_over
         while True:
             progress(1)
 

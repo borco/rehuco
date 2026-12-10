@@ -16,7 +16,7 @@ from rehuco_agent.documents.record_moves import RecordMoves
 from rehuco_agent.documents.rehu_document_image_organizer import RehuDocumentImageOrganizer
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.fields.widgets import MarkedLabel, PathEditor, PlaceMarker
-from rehuco_core import RehuDocument
+from rehuco_core import TEMPORARY_FOLDER_LEVEL_PROBLEM, RehuDocument
 
 ROOT: Final = Path(Path.cwd().anchor) / "tutorials"
 ARCHIVE: Final = Path(Path.cwd().anchor) / "archive"
@@ -648,6 +648,64 @@ def test_a_rename_in_a_folder_no_rule_buckets_is_marked_and_refused(
 
     rename.assert_not_called()
     failed.assert_called_once_with("Cannot rename to 'Bar': Jane is split")
+
+
+@mark.parametrize("with_moves", [param(False, id="no-queue"), param(True, id="with-moves")])
+def test_a_rename_to_the_roots_temporary_folder_is_refused(
+    qtbot: QtBot, model: RehuDocumentModel, mocker: MockerFixture, with_moves: bool
+) -> None:
+    """A name the suggestions say is the root's temporary folder is refused with the reason, whether the record would
+    be renamed where it is or moved into its new name's bucket (#735).
+
+    **Test steps:**
+
+    * build the editor, with moves or not, over suggestions that call the name the root's temporary folder and put it
+      in a bucket
+    * emit the name
+    * check nothing was renamed or moved, and the model was told why
+    """
+    suggestions = NameSuggestionModel(model)
+    mocker.patch.object(suggestions, "name_problem", return_value=TEMPORARY_FOLDER_LEVEL_PROBLEM)
+    mocker.patch.object(suggestions, "bucket_place", return_value=replace(BUCKETED, relative=PurePosixPath("Jane/x")))
+    rename = mocker.patch.object(model, "rename_location")
+    failed = mocker.patch.object(model, "move_failed")
+    record_moves = Mock(spec=RecordMoves) if with_moves else None
+    editor, _kept = path_editor(qtbot, model, suggestions, record_moves)
+
+    editor.suggestion_selected.emit("__TMP")
+
+    rename.assert_not_called()
+    if record_moves is not None:
+        record_moves.move.assert_not_called()
+    failed.assert_called_once_with(f"Cannot rename to '__TMP': {TEMPORARY_FOLDER_LEVEL_PROBLEM}")
+
+
+@mark.parametrize("with_moves", [param(False, id="no-queue"), param(True, id="with-moves")])
+def test_the_records_own_name_is_not_refused_as_the_roots_temporary_folder(
+    qtbot: QtBot, model: RehuDocumentModel, mocker: MockerFixture, with_moves: bool
+) -> None:
+    """A name the record already has is never refused: it goes to the rename as ever, and nothing is moved (#735).
+
+    **Test steps:**
+
+    * build the editor, with moves or not, over suggestions that call every name the root's temporary folder
+    * emit the record's current name
+    * check the model was told no failure, nothing was moved, and the rename was handed the name
+    """
+    suggestions = NameSuggestionModel(model)
+    mocker.patch.object(suggestions, "name_problem", return_value=TEMPORARY_FOLDER_LEVEL_PROBLEM)
+    mocker.patch.object(suggestions, "bucket_place", return_value=BUCKETED)
+    rename = mocker.patch.object(model, "rename_location")
+    failed = mocker.patch.object(model, "move_failed")
+    record_moves = Mock(spec=RecordMoves) if with_moves else None
+    editor, _kept = path_editor(qtbot, model, suggestions, record_moves)
+
+    editor.suggestion_selected.emit(model.current_name)
+
+    failed.assert_not_called()
+    if record_moves is not None:
+        record_moves.move.assert_not_called()
+    rename.assert_called_once_with(model.current_name)
 
 
 # endregion

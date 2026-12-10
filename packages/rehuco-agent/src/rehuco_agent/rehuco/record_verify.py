@@ -10,8 +10,15 @@ from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import QObject, QThreadPool, SignalInstance
-from rehuco_core import CatalogScanner, RecordCheck, RecordsChecked, RenameCoordinator, check_records
-from rehuco_core.access import Catalog, Changed, ResourceKey
+from rehuco_core import (
+    CatalogScanner,
+    PassedOverFolders,
+    RecordCheck,
+    RecordsChecked,
+    RenameCoordinator,
+    check_records,
+)
+from rehuco_core.access import Catalog, CatalogUnreadable, Changed, ResourceKey
 
 from ..pool_relay import PoolRelay
 from ..resource_events import ResourceEvents
@@ -103,13 +110,21 @@ class RecordVerify(QObject):
             return
         paths = dict.fromkeys(listed.records)
         paths.update(dict.fromkeys(listed.unlisted(self.__catalog.records_beneath(ResourceKey(listed.folder)))))
-        if not listed.appeared:
+        # a root's temporary folder holds copies in transit, never records (#735): nothing in it is walked
+        try:
+            roots = self.__catalog.roots()
+        except CatalogUnreadable as error:
+            LOG.error("%s", error)
+            return
+        passed_over = PassedOverFolders(tuple(root.temporary_path for root in roots))
+        appeared = tuple(folder for folder in listed.appeared if not passed_over.holds(folder))
+        if not appeared:
             self.verify_records(paths, key=listed.folder)
             return
         serial = self.__supersede(listed.folder)
         relay = PoolRelay.instance()
         QThreadPool.globalInstance().start(
-            lambda: self.__run_walk(relay, serial, listed.folder, tuple(paths), listed.appeared)
+            lambda: self.__run_walk(relay, serial, listed.folder, tuple(paths), appeared, passed_over)
         )
 
     def on_accessed(self, keys: tuple[ResourceKey, ...]) -> None:
@@ -158,8 +173,14 @@ class RecordVerify(QObject):
                 del self.__latest_verify[key]  # pylint: disable=unsupported-delete-operation
         return True
 
-    def __run_walk(
-        self, relay: PoolRelay, serial: int, key: Hashable, paths: tuple[Path, ...], folders: tuple[Path, ...]
+    def __run_walk(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        relay: PoolRelay,
+        serial: int,
+        key: Hashable,
+        paths: tuple[Path, ...],
+        folders: tuple[Path, ...],
+        passed_over: PassedOverFolders,
     ) -> None:
         """Walk the folders that appeared in a listing for their records, on a pool thread, and answer through
         ``relay`` with them added to ``paths``; never touches the cache.
@@ -169,13 +190,16 @@ class RecordVerify(QObject):
         :param key: the listed folder.
         :param paths: the records to verify already.
         :param folders: the folders to walk.
+        :param passed_over: the roots' temporary folders, never entered.
         """
         if not self.__is_latest(key, serial):
             return
         found: list[Path] = []
         for folder in folders:
             try:
-                scanner = CatalogScanner(folder, coordinator=self.__rename_coordinator, include_legacy=True)
+                scanner = CatalogScanner(
+                    folder, coordinator=self.__rename_coordinator, include_legacy=True, passed_over=passed_over
+                )
                 found.extend(record for directory in scanner.walk() for record in directory.records)
             # the pool swallows what escapes: no answer would come, and the rest is still to verify
             except Exception:  # pylint: disable=broad-exception-caught

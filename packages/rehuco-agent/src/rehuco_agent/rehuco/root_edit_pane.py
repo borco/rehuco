@@ -57,6 +57,11 @@ class RootEditPane(QWidget):
         """The button beside the root file that moves it."""
         return self.__ui.root_file_button
 
+    @property
+    def temporary_folder_edit(self) -> QLineEdit:
+        """The name of the root's temporary folder (#735): typed only while the one its file stores cannot be used."""
+        return self.__ui.temporary_folder_edit
+
     def editing_here(self) -> bool:
         """Whether the keyboard is in one of the editors -- what a refill of the same root leaves alone.
 

@@ -135,6 +135,7 @@ from .tasks import (
     TaskJobBase,
 )
 from .tc_backups_jobs import DEFAULT_DELETER_PROVIDER
+from .temporary_folders import PassedOverFolders
 from .verified_copy import (
     CopyJournal,
     SourceChangedError,
@@ -588,7 +589,9 @@ class MoveRecordJob(TaskJobBase):
         """
         root = self.__root_folder()
         mover = RecordBucketMover(self.__coordinator, self.checkpoint)
-        splitter = BucketSplitter(self.__host.split_limit(), mover, self.checkpoint)
+        temporary = None if self.destination_root is None else self.__host.temporary_folder(self.destination_root)
+        passed_over = PassedOverFolders.at(root, temporary)  # a split never moves the temporary folder (#735)
+        splitter = BucketSplitter(self.__host.split_limit(), mover, self.checkpoint, passed_over)
         while self.chains:
             chain = self.chains[0]
             folder = root.joinpath(*chain.folder.parts)

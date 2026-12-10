@@ -429,6 +429,7 @@ from .rehuroot_file import (
     KEEP_NAME,
     REHUROOT_FORMAT_VERSION,
     REHUROOT_SUFFIX,
+    TEMPORARY_FOLDER_KEY,
     Layouts,
     RehurootChangedError,
     RehurootFile,
@@ -507,10 +508,13 @@ from .root_mappings import (
 )
 from .root_overlap import RootOverlap
 from .sanitized_names import (
+    DEFAULT_TEMPORARY_FOLDER,
     LEADING_DOT_PROBLEM,
+    TEMPORARY_FOLDER_LEVEL_PROBLEM,
     location_name_problem,
     location_stem,
     sanitize_name,
+    temporary_folder_problem,
 )
 from .save_record_job import SAVE_RECORD_KIND, SaveOutcome, SavePayload, SaveRecordJob, rebase_payload
 from .staged_images import (
@@ -626,6 +630,12 @@ from .tc_screenshots import (
     scan_unconverted_screenshots,
     screenshot_name_patterns_from_state,
     screenshot_name_patterns_state,
+)
+from .temporary_folders import (
+    DEFAULT_TEMPORARY_FOLDER_NAMING,
+    PassedOverFolders,
+    TemporaryFolderNaming,
+    is_in_temporary_folder,
 )
 from .titled_index import INDEX_KEY, TITLE_KEY, titled_index, with_titled_index
 from .user_sidecars import (
@@ -840,6 +850,8 @@ __all__ = [
     "DEFAULT_RENAME_YIELD_TIMEOUT",
     "DEFAULT_SHUTDOWN_TIMEOUT",
     "DEFAULT_SPLIT_LIMIT",
+    "DEFAULT_TEMPORARY_FOLDER",
+    "DEFAULT_TEMPORARY_FOLDER_NAMING",
     "DEFAULT_TASK_JOB_REGISTRY",
     "DEFAULT_UNKNOWN_USERNAME",
     "FAB_STANDARD_LICENSE",
@@ -960,6 +972,7 @@ __all__ = [
     "PartialOutputJob",
     "PartialRenameError",
     "PersistableTaskJob",
+    "PassedOverFolders",
     "Placement",
     "PluginBlock",
     "PluginRegistry",
@@ -1064,6 +1077,8 @@ __all__ = [
     "TC_DISCARD_KIND",
     "TC_IMPORT_KIND",
     "TEMPORARY_BUCKET_PREFIX",
+    "TEMPORARY_FOLDER_KEY",
+    "TEMPORARY_FOLDER_LEVEL_PROBLEM",
     "TITLE_KEY",
     "TRANSIENT_LOCK_ERRORS",
     "TRUST_NOT_TRACKED",
@@ -1089,6 +1104,7 @@ __all__ = [
     "TcImportJob",
     "TcScreenshotPlan",
     "TcScreenshotScanner",
+    "TemporaryFolderNaming",
     "ToolCandidate",
     "ToolDescriptor",
     "ToolLocator",
@@ -1221,6 +1237,7 @@ __all__ = [
     "load_checksum_record",
     "load_libraries",
     "load_tc",
+    "is_in_temporary_folder",
     "location_name_problem",
     "location_of",
     "location_pattern_is_valid",
@@ -1344,6 +1361,7 @@ __all__ = [
     "take_videos",
     "tc_to_rehu_data",
     "temporary_bucket_of",
+    "temporary_folder_problem",
     "temporary_prefix",
     "titled_index",
     "total_duration",

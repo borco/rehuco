@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from pytest import LogCaptureFixture, MonkeyPatch, fixture, mark
+from pytest import LogCaptureFixture, MonkeyPatch, fixture, mark, param
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent import main_window
@@ -117,6 +117,8 @@ from rehuco_core import (
     JobState,
     JobStatus,
     LockReasonKind,
+    MappedRoot,
+    PassedOverFolders,
     PluginRegistry,
     PluginSpec,
     RehucoFile,
@@ -1599,6 +1601,32 @@ def test_sweep_checksums_action_queues_a_sweep_over_the_chosen_folder(mocker: Mo
     assert built.call_args.kwargs["stale_after"] == timedelta(days=30)
 
 
+def test_a_sweep_passes_over_the_open_catalogs_temporary_folders(mocker: MockerFixture, qtbot: QtBot) -> None:
+    """A sweep never enters a root's temporary folder, wherever the folder picked lies: it is handed every one of the
+    open catalog's roots this machine maps (#735).
+
+    **Test steps:**
+
+    * mock the folder picker, and the open catalog to map two roots, one with a temporary folder of its own name
+    * trigger ``sweep_checksums_action``
+    * verify the `SweepChecksumsJob` was built passing over both roots' temporary folders
+    """
+    mocker.patch("rehuco_agent.main_window.QFileDialog.getExistingDirectory", return_value=str(SWEEP_ROOT))
+    built = mocker.patch("rehuco_agent.main_window.SweepChecksumsJob", wraps=SweepChecksumsJob)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    roots = (
+        MappedRoot(uuid4(), "Library", "//nas/library", SWEEP_ROOT),
+        MappedRoot(uuid4(), "Archive", "//nas/archive", Path("/fake/archive"), temporary_folder="Staging"),
+    )
+    catalog = window._MainWindow__root_catalog  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    mocker.patch.object(catalog, "mapped_roots", return_value=roots)
+
+    window._MainWindow__ui.sweep_checksums_action.trigger()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+
+    assert built.call_args.kwargs["passed_over"] == (SWEEP_ROOT / "__TMP", Path("/fake/archive/Staging"))
+
+
 def test_sweep_checksums_action_remembers_the_folder_it_was_pointed_at(mocker: MockerFixture, qtbot: QtBot) -> None:
     """A catalog is swept repeatedly, so re-navigating to it every time is the whole friction (#242).
 
@@ -1674,7 +1702,8 @@ def test_import_legacy_catalog_action_opens_the_wizard_over_the_current_identity
 
     * mock the wizard class and set distinct current and unknown usernames
     * trigger ``import_legacy_catalog_action``
-    * verify the wizard was built over the app-wide queue and the current username, and shown modally
+    * verify the wizard was built over the app-wide queue and the current username, passing no folder over while
+      no catalog is open (#735), and shown modally
     """
     shared_identity_settings().current_username = "converter"
     shared_identity_settings().unknown_username = "legacy"
@@ -1688,6 +1717,7 @@ def test_import_legacy_catalog_action_opens_the_wizard_over_the_current_identity
     built.assert_called_once_with(
         window._MainWindow__task_queue,  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
         username="converter",
+        passed_over=PassedOverFolders(),
         parent=window,
     )
     wizard.exec.assert_called_once()
@@ -1703,7 +1733,8 @@ def test_conversion_backups_action_opens_the_manager(mocker: MockerFixture, qtbo
 
     * mock the dialog class
     * trigger ``conversion_backups_action``
-    * verify the dialog was built over the app-wide queue and shown modally
+    * verify the dialog was built over the app-wide queue, passing no folder over while no catalog is open (#735),
+      and shown modally
     """
     dialog = mocker.MagicMock()
     built = mocker.patch("rehuco_agent.main_window.ConversionBackupsDialog", return_value=dialog)
@@ -1715,6 +1746,45 @@ def test_conversion_backups_action_opens_the_manager(mocker: MockerFixture, qtbo
     built.assert_called_once_with(
         window._MainWindow__task_queue,  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
         parent=window,
+        passed_over=PassedOverFolders(),
+    )
+    dialog.exec.assert_called_once()
+
+
+@mark.parametrize(
+    "dialog_class, action",
+    [
+        param("ImportLegacyCatalogWizard", "import_legacy_catalog_action", id="import-legacy-catalog"),
+        param("ConversionBackupsDialog", "conversion_backups_action", id="conversion-backups"),
+    ],
+)
+def test_a_scanning_dialog_is_given_the_open_catalogs_temporary_folders(
+    mocker: MockerFixture, qtbot: QtBot, dialog_class: str, action: str
+) -> None:
+    """Neither the legacy import nor the backups manager enters a root's temporary folder, wherever the folder
+    picked lies: each is handed every one of the open catalog's roots this machine maps (#735).
+
+    **Test steps:**
+
+    * mock the dialog class, and the open catalog to map two roots, one with a temporary folder of its own name
+    * trigger the dialog's action
+    * verify the dialog was built passing over both roots' temporary folders, and shown modally
+    """
+    dialog = mocker.MagicMock()
+    built = mocker.patch(f"rehuco_agent.main_window.{dialog_class}", return_value=dialog)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    roots = (
+        MappedRoot(uuid4(), "Library", "//nas/library", SWEEP_ROOT),
+        MappedRoot(uuid4(), "Archive", "//nas/archive", Path("/fake/archive"), temporary_folder="Staging"),
+    )
+    catalog = window._MainWindow__root_catalog  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    mocker.patch.object(catalog, "mapped_roots", return_value=roots)
+
+    getattr(window._MainWindow__ui, action).trigger()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+
+    assert built.call_args.kwargs["passed_over"] == PassedOverFolders(
+        (SWEEP_ROOT / "__TMP", Path("/fake/archive/Staging"))
     )
     dialog.exec.assert_called_once()
 

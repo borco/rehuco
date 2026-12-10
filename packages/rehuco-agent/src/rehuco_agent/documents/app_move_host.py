@@ -8,14 +8,16 @@ thread for -- a video player letting go of its file -- the player hands over its
 """
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 from uuid import UUID
 
 from PySide6.QtCore import QObject
 from rehuco_core import (
     BUCKET_REBALANCE_KIND,
+    DEFAULT_TEMPORARY_FOLDER_NAMING,
     FINISHED_JOB_STATES,
     RECORD_MOVE_KIND,
     ROOT_MAPPINGS_FILE_NAME,
@@ -34,6 +36,7 @@ from ..settings.location_replacements_settings import shared_location_replacemen
 from ..settings.move_settings import shared_move_settings
 from ..settings.persistent_settings import config_folder
 from ..tasks import is_pending_save
+from .catalog_roots import CatalogRoots
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -58,6 +61,10 @@ class AppMoveHost(QObject):
         """Taken here, on the GUI thread, so a worker asking :meth:`split_limit` never builds the shared object."""
         self.__replacements: Final = shared_location_replacements_settings()
         """Taken here for the same reason, for :meth:`location_rules`."""
+        self.__catalog: CatalogRoots | None = None
+        self.__temporary_folders: Mapping[UUID, str] = {}
+        """Each root's temporary folder name, as the open catalog has it (#735): replaced whole on the GUI thread as
+        its roots change, so a worker asking :meth:`temporary_folder` reads one snapshot or the next."""
 
     def follow_queue(self, queue: TaskQueue) -> None:
         """Ask the app's queue which saves have not landed and which moves are under way.
@@ -65,6 +72,34 @@ class AppMoveHost(QObject):
         :param queue: the queue saves and moves run on.
         """
         self.__queue = queue
+
+    def follow_catalog(self, catalog: CatalogRoots) -> None:
+        """Answer :meth:`temporary_folder` from the open catalog's roots, read again each time they change.
+
+        :param catalog: the open catalog.
+        """
+        self.__catalog = catalog
+        catalog.roots_changed.connect(self.__on_roots_changed)
+        self.__on_roots_changed()
+
+    def temporary_folder(self, root_id: UUID) -> str:
+        """The name of a root's temporary folder, as the open catalog has it (#735): a dictionary read, safe from a
+        worker.
+
+        A root the open catalog does not list -- a move resumed before a catalog is open, or one that outlived a
+        switch to another -- is given the default (:data:`~rehuco_core.DEFAULT_TEMPORARY_FOLDER_NAMING`), the name
+        every root has whose file names none, so a split never takes the folder for a record's.
+
+        :param root_id: the root.
+        :returns: the name.
+        """
+        name = self.__temporary_folders.get(root_id)
+        return DEFAULT_TEMPORARY_FOLDER_NAMING.default() if name is None else name
+
+    def __on_roots_changed(self) -> None:
+        """Take a new snapshot of the roots' temporary folder names."""
+        roots = () if self.__catalog is None else self.__catalog.mapped_roots()
+        self.__temporary_folders = MappingProxyType({root.root_id: root.temporary_folder for root in roots})
 
     def root_folder(self, root_id: UUID) -> Path | None:
         """Where this machine finds a root, read from its mappings file now.

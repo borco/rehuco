@@ -15,13 +15,13 @@ from rehuco_core import (
     ASSET_KINDS,
     CORE_FIELD_NAMES,
     MAX_STORED_INTEGER,
+    TEMPORARY_FOLDER_LEVEL_PROBLEM,
     ContentUnreachableError,
     DurationProbeError,
     PluginRegistry,
     content_size_on_disk,
     content_videos,
     enumerate_content_images,
-    location_name_problem,
     total_duration,
 )
 
@@ -392,10 +392,15 @@ def rename_callbacks(
         if blocked:
             model.move_failed(f"Cannot rename to {name!r}: {blocked}")
             return
+        # the root's temporary folder's name is refused here, where its root is known (#735); a dot-name by the rename
+        problem = name_suggestions.name_problem(name)
+        if problem == TEMPORARY_FOLDER_LEVEL_PROBLEM and name != model.current_name:
+            model.move_failed(f"Cannot rename to {name!r}: {problem}")
+            return
         # a record whose name is bucketed is renamed into its new name's bucket, by a move (#680); a name no
         # location may have is refused by the rename, as ever
         place = name_suggestions.bucket_place(name) if record_moves is not None else None
-        if record_moves is not None and place is not None and not location_name_problem(name):
+        if record_moves is not None and place is not None and not problem:
             if name != model.current_name:
                 record_moves.move(place)
             return

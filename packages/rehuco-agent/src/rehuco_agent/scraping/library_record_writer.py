@@ -32,6 +32,7 @@ from rehuco_core import (
     JobPaused,
     JobWaiting,
     LicenseTermsSet,
+    PassedOverFolders,
     RecordBucketMover,
     RecordLockedError,
     RecordNaming,
@@ -165,6 +166,8 @@ class LibraryRecordWriter:
             DEFAULT_RECORD_MOVE_HOST.split_limit(),
             RecordBucketMover(DEFAULT_RENAME_COORDINATOR, self.__checkpoint),
             self.__checkpoint,
+            # a split never moves the root's temporary folder (#735)
+            PassedOverFolders.at(root, DEFAULT_RECORD_MOVE_HOST.temporary_folder(self.__root_id)),
         )
         try:
             for chain in written.chains:
@@ -216,6 +219,9 @@ class LibraryRecordWriter:
         except OSError as error:
             self.__check_reachable(self.__root_file.parent, error)
             raise JobPaused(f"The root's file cannot be read: {error}") from error
+        if laid_out.temporary_folder_problem:
+            # a root kept out of use until its temporary folder is named again is no place to write into (#735)
+            raise JobPaused(f"{laid_out.temporary_folder_problem} Fix it in the Roots view, then resume.")
         offered = destinations(
             laid_out, RecordNaming.of(document, folder_name), shared_location_replacements_settings().rules
         )

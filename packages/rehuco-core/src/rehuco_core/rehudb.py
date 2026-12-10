@@ -59,6 +59,7 @@ from .migrations.runner import chain_head
 from .path_keys import path_key
 from .plugins import ASSET_FIELD_NAMES, ASSET_PLUGIN, DEFAULT_PLUGIN_REGISTRY, PluginRegistry
 from .root_mappings import MappedRoot
+from .temporary_folders import DEFAULT_TEMPORARY_FOLDER_NAMING
 from .value_range import ValueRange
 
 LOG: Final = logging.getLogger(__name__)
@@ -327,6 +328,8 @@ class CatalogRoot:  # pylint: disable=too-many-instance-attributes
     :param reachable: whether the last scan could list it, or ``None`` before any scan.
     :param scanned_at: when its rows were last replaced by a scan, or ``None``.
     :param root_file: the ``.rehuroot`` the root was last read from, or ``None`` before it was recorded (#577).
+    :param temporary_folder: the name of the folder at the root's top that holds no record -- a copying move stages its
+        copy there -- or ``None`` before it was recorded, when the default stands in (:attr:`temporary_name`, #735).
     """
 
     root_id: UUID
@@ -337,6 +340,26 @@ class CatalogRoot:  # pylint: disable=too-many-instance-attributes
     reachable: bool | None
     scanned_at: float | None
     root_file: Path | None = None
+    temporary_folder: str | None = None
+
+    @property
+    def temporary_name(self) -> str:
+        """The name of the root's temporary folder (#735): the one recorded, or the default before any was -- a row
+        of a cache just upgraded, whose staged copies are no records either."""
+        return DEFAULT_TEMPORARY_FOLDER_NAMING.of(self.temporary_folder)
+
+    @property
+    def temporary_path(self) -> Path:
+        """The root's temporary folder (#735)."""
+        return self.path / self.temporary_name
+
+    def holds_no_record(self, relative: str) -> bool:
+        """Whether a root-relative path is in the root's temporary folder, where no record is (#735).
+
+        :param relative: a path beneath the root, ``/``-joined as :meth:`CatalogCache.locate` spells it.
+        :returns: whether its first component is the temporary folder's name, folding case.
+        """
+        return path_key(relative.split("/", 1)[0]) == path_key(self.temporary_name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -786,7 +809,8 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         :returns: the root rows.
         """
         cursor = self.__connection.execute(
-            "SELECT id, label, path, position, removable, reachable, scanned_at, root_file FROM roots ORDER BY position"
+            "SELECT id, label, path, position, removable, reachable, scanned_at, root_file, temporary_folder "
+            "FROM roots ORDER BY position"
         )
         return tuple(
             CatalogRoot(
@@ -798,8 +822,9 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
                 reachable=None if reachable is None else bool(reachable),
                 scanned_at=scanned_at,
                 root_file=None if root_file is None else Path(root_file),
+                temporary_folder=temporary_folder,
             )
-            for root_id, label, path, position, removable, reachable, scanned_at, root_file in cursor
+            for root_id, label, path, position, removable, reachable, scanned_at, root_file, temporary_folder in cursor
         )
 
     def reconcile_roots(self, roots: Sequence[MappedRoot], held_files: Collection[Path] = ()) -> frozenset[UUID]:
@@ -820,9 +845,11 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         with self.__transaction() as connection:
             for position, root in enumerate(roots):
                 connection.execute(
-                    "INSERT INTO roots (id, label, path, position, removable, root_file) VALUES (?, ?, ?, ?, ?, ?) "
+                    "INSERT INTO roots (id, label, path, position, removable, root_file, temporary_folder) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT (id) DO UPDATE SET label = excluded.label, path = excluded.path, "
-                    "position = excluded.position, removable = excluded.removable, root_file = excluded.root_file",
+                    "position = excluded.position, removable = excluded.removable, root_file = excluded.root_file, "
+                    "temporary_folder = excluded.temporary_folder",
                     (
                         str(root.root_id),
                         root.label,
@@ -830,6 +857,7 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
                         position,
                         int(root.removable),
                         None if root.file is None else str(root.file),
+                        root.temporary_folder,
                     ),
                 )
             held: set[UUID] = set()
@@ -1021,8 +1049,9 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         :param path: an absolute path.
         :param roots: :meth:`roots`, when the caller has just read them for many paths -- one query instead of one per
             path (#487); read here when ``None``.
-        :returns: the location, its relative part spelled as ``path`` spells it; ``None`` outside every root, and
-            for a root's own folder, which is no record.
+        :returns: the location, its relative part spelled as ``path`` spells it; ``None`` outside every root, for a
+            root's own folder, which is no record, and in a root's temporary folder, whose staged copies are none either
+            (#735): so a save, a verify, a listing and the notifier's events all pass that folder over.
         """
         parts = self.__normalized_parts(path)
         holding = (
@@ -1033,7 +1062,8 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         best = max(holding, key=lambda root: len(root.path.parts), default=None)
         if best is None:
             return None
-        return CatalogLocation(best, "/".join(path.parts[len(best.path.parts) :]))
+        relative = "/".join(path.parts[len(best.path.parts) :])
+        return None if best.holds_no_record(relative) else CatalogLocation(best, relative)
 
     def upsert_record(self, root_id: UUID, record: CatalogRecord, *, scanned_at: float | None = None) -> bool:
         """Write one record read outside a scan -- after a save or a conversion (#373).
@@ -1695,14 +1725,17 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         :param path: one end of a renamed pair, absolute.
         :param report_root_move: log a ``path`` at or above a root's own folder -- a rename of the root itself, whose
             rows are left as they are.
-        :returns: the root's id and ``path`` relative to it, spelled as ``path`` spells it.
+        :returns: the root's id and ``path`` relative to it, spelled as ``path`` spells it; ``None`` in a root's
+            temporary folder too, which holds no record (#735): a move into it drops the rows, one out of it carries
+            none in.
         """
         parts = CatalogCache.__normalized_parts(path)
         for root in roots:
             root_parts = CatalogCache.__normalized_parts(root.path)
             depth = len(root_parts)
             if parts[:depth] == root_parts and len(parts) > depth:
-                return str(root.root_id), "/".join(path.parts[depth:])
+                relative = "/".join(path.parts[depth:])
+                return None if root.holds_no_record(relative) else (str(root.root_id), relative)
             if report_root_move and root_parts[: len(parts)] == parts:
                 LOG.info("A rename moved the root %s itself; its rows are kept as they are.", root.path)
         return None

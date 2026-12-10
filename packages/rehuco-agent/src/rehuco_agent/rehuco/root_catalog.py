@@ -648,7 +648,10 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
 
     def __announce_roots(self) -> None:
         """Bring the cache, the watches and the overlaps in line with the file as it is now -- after a save, or the
-        read back of a failed one -- and say :attr:`roots_changed`."""
+        read back of a failed one -- and say :attr:`roots_changed`. A root the edit made usable is mapped as at an
+        open (#735)."""
+        if self.__file is not None:
+            self.__map_known(self.__file, cast(RootMappings, self.__mappings))
         self.__reconcile_cache()
         if self.__file is not None:
             self.__follow_roots()

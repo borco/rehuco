@@ -4,8 +4,10 @@ touching anything (#191, [[acquisition-tooling#tc-to-rehu]])."""
 from pathlib import Path
 from typing import Any, Final
 
+from pytest import mark
 from pytest_mock import MockerFixture
 from rehuco_core import (
+    PassedOverFolders,
     ScreenshotRename,
     ScreenshotSkipReason,
     TcConversionTreePlan,
@@ -886,6 +888,78 @@ def test_population_counts_sum_across_the_whole_tree(mocker: MockerFixture) -> N
 
     assert plan.to_convert == 1
     assert plan.already_converted == 2
+
+
+# endregion
+
+# region A root's temporary folder (#735)
+
+
+@mark.parametrize("spelled", ["__TMP", "__tmp"])
+def test_the_plan_never_descends_into_a_roots_temporary_folder(mocker: MockerFixture, spelled: str) -> None:
+    """A staged copy is converted where the move puts it, never in the temporary folder: the walk passes the folder
+    over, in any case, so nothing in it is planned, counted or listed.
+
+    **Test steps:**
+
+    * mock a tree with a `.tc` resource, and one in a staged copy in the root's temporary folder
+    * plan the tree with ``__TMP`` passed over
+    * verify the resource alone is planned and counted, and neither the folder nor the staged copy was listed
+    """
+    mocks = mock_environment(
+        mocker,
+        tc_files=["a/info.tc", f"{spelled}/copy_3f9a/info.tc"],
+        directories=["a", spelled, f"{spelled}/copy_3f9a"],
+        other_files=[f"{spelled}/done_77aa.rehu"],
+    )
+
+    plan = plan_tc_conversion(ROOT, passed_over=PassedOverFolders.at(ROOT, "__TMP"))
+
+    assert [resource.tc_path for resource in plan.resources] == [ROOT / "a/info.tc"]
+    assert (plan.to_convert, plan.already_converted) == (1, 0)
+    assert not plan.unreadable
+    assert {Path(call.args[0]) for call in mocks["scandir"].call_args_list} == {ROOT, ROOT / "a"}
+
+
+def test_a_folder_named_like_the_temporary_folder_deeper_down_is_planned(mocker: MockerFixture) -> None:
+    """Only the folder at the root's top is passed over: one of its name elsewhere is a folder like any other, and
+    with nothing passed over the root-top one is too.
+
+    **Test steps:**
+
+    * mock a tree with a `.tc` resource in ``a/__TMP`` and one in the root's ``__TMP``, no two folders the same
+    * plan the tree with the root's ``__TMP`` passed over, then with nothing passed over
+    * verify the deeper resource is planned both times, and the root-top one only the second
+    """
+    mocker.patch("rehuco_core.temporary_folders.os.path.samefile", return_value=False)
+    mock_environment(mocker, tc_files=["a/__TMP/info.tc", "__TMP/info.tc"], directories=["a", "a/__TMP", "__TMP"])
+
+    passed = plan_tc_conversion(ROOT, passed_over=PassedOverFolders.at(ROOT, "__TMP"))
+    whole = plan_tc_conversion(ROOT)
+
+    assert [resource.tc_path for resource in passed.resources] == [ROOT / "a/__TMP/info.tc"]
+    assert [resource.tc_path for resource in whole.resources] == [ROOT / "__TMP/info.tc", ROOT / "a/__TMP/info.tc"]
+
+
+@mark.parametrize("started", ["__TMP", "__TMP/copy_3f9a", "__tmp/copy_3f9a"])
+def test_a_plan_started_inside_a_temporary_folder_plans_nothing(mocker: MockerFixture, started: str) -> None:
+    """A plan pointed at a staged copy, or at the temporary folder itself -- a folder a user picked -- plans nothing
+    and lists nothing.
+
+    **Test steps:**
+
+    * mock a tree whose temporary folder holds a staged copy with a `.tc`
+    * plan from inside the folder, with it passed over
+    * verify an empty plan of that folder, and that no directory was listed
+    """
+    mocks = mock_environment(mocker, tc_files=["__TMP/copy_3f9a/info.tc"], directories=["__TMP", "__TMP/copy_3f9a"])
+    progress = mocker.Mock()
+
+    plan = plan_tc_conversion(ROOT / started, progress=progress, passed_over=PassedOverFolders.at(ROOT, "__TMP"))
+
+    assert plan == TcConversionTreePlan(ROOT / started, (), (), (), 0, 0)
+    mocks["scandir"].assert_not_called()
+    progress.assert_not_called()
 
 
 # endregion

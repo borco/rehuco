@@ -62,12 +62,12 @@ from ..documents.files_rows import FILE_TYPE_ICONS, checksum_tooltip_for
 from ..settings.checksum_settings import shared_checksum_settings
 from .root_folder_loader import RootFolderLoader
 from .root_storage import (
+    FIXABLE_ROOT_ICON,
     FOLDER_NOT_FOUND_ROW,
-    NOT_MAPPED_ROW,
     ROOT_STORAGE_ICONS,
     ROOT_STORAGE_OFFLINE_ROWS,
     ROOT_STORAGE_OFFLINE_TOOLTIPS,
-    UNREADABLE_ROW,
+    unlisted_root_row,
 )
 from .roots_checksum import BOOKKEEPING_KINDS, row_checksum
 from .roots_listing import ListedFolder, appeared_folders, scoped_record_above
@@ -210,7 +210,7 @@ class RootsFolderModel(QAbstractItemModel):
             return
         node.root = root
         node.name = root.label
-        if RootsFolderModel.__folder_of(current) != RootsFolderModel.__folder_of(root):
+        if RootsFolderModel.__listed_as(current) != RootsFolderModel.__listed_as(root):
             self.__remove_children(node)
             node.listing = NodeListing.UNLISTED
             node.listed_at = None
@@ -219,13 +219,12 @@ class RootsFolderModel(QAbstractItemModel):
         self.__changed(node)
 
     @staticmethod
-    def __folder_of(root: ShownRoot) -> Path | None:
-        """Where this machine finds a root.
+    def __listed_as(root: ShownRoot) -> Path | str:
+        """What a root's row lists beneath it, which a change of starts over.
 
         :param root: a shown root.
-        :returns: its folder; ``None`` when this machine does not map it.
-        """
-        return root.path if isinstance(root, MappedRoot) else None
+        :returns: its folder; the one row standing in for it when this machine does not list it."""
+        return root.path if isinstance(root, MappedRoot) else unlisted_root_row(root)
 
     def __own_root(self, node: RootsNode) -> ShownRoot:
         """The root a row belongs to.
@@ -332,8 +331,7 @@ class RootsFolderModel(QAbstractItemModel):
         """
         lister = self.__lister
         if isinstance(node.root, RehucoRoot):
-            row = NOT_MAPPED_ROW if node.root.readable else UNREADABLE_ROW
-            self.__insert(node, 0, [RootsNode(row, RootsNodeKind.UNREACHABLE, node)])
+            self.__insert(node, 0, [RootsNode(unlisted_root_row(node.root), RootsNodeKind.UNREACHABLE, node)])
             return
         if lister is None:
             return
@@ -868,6 +866,9 @@ class RootsFolderModel(QAbstractItemModel):
             case Qt.ItemDataRole.DisplayRole:
                 return node.label
             case RootsFolderModel.ICON_PATH_ROLE:
+                if isinstance(root, RehucoRoot) and root.fixable:
+                    # out of use until its temporary folder is named again: the one root drawn with a warning (#735)
+                    return FIXABLE_ROOT_ICON
                 if root is not None:
                     return ROOT_STORAGE_ICONS[root.storage if isinstance(root, MappedRoot) else RootStorage.LOCAL]
                 return FILE_TYPE_ICONS[node.file_type] if node.kind not in PLACEHOLDER_KINDS else None

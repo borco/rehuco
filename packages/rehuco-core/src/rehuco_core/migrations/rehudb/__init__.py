@@ -430,6 +430,19 @@ def mirror_every_license_v14(connection: sqlite3.Connection) -> None:
         connection.execute(statement)
 
 
+def add_root_temporary_folder_v15(connection: sqlite3.Connection) -> None:
+    """14 -> 15: the name of each root's temporary folder (#735, [[mounts-and-storage#rehuroot]]), which the cache's
+    lookups pass over: a staged copy in it is never a record.
+
+    A row written before this step reads ``NULL`` until the next open of its catalog writes it, and passes the default
+    name over meanwhile (:attr:`~rehuco_core.rehudb.CatalogRoot.temporary_name`): a scan or an update restored from the
+    queue before that open skips the folder too.
+
+    :param connection: the cache, inside the transaction the caller opened.
+    """
+    connection.execute("ALTER TABLE roots ADD COLUMN temporary_folder TEXT")
+
+
 CHAIN: Final[SchemaChain] = (
     (1, create_schema_v1),
     (2, add_join_spellings_v2),
@@ -445,6 +458,7 @@ CHAIN: Final[SchemaChain] = (
     (12, add_licenses_v12),
     (13, add_license_checks_v13),
     (14, mirror_every_license_v14),
+    (15, add_root_temporary_folder_v15),
 )
 """This target's ordered ``(target, step)`` chain."""
 

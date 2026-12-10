@@ -130,8 +130,9 @@ the *Roots view* frame, the *Automatically preview the current rehu* checkbox, a
 (#739): the default name of a root's temporary folder, `__TMP`, where a copying move stages its copy
 ([[mounts-and-storage#staged-move]]). It is given to a new root, and written into a root without one by the first move
 that stages there; a root's own name is edited in the Roots view, never here. A name that is not one legal folder
-name on every platform, or starts with a dot, is refused with the reason, as the `.rehuroot`'s own is. Stored under
-`root_catalog/temporary_folder`. **Roots › Catalog Caches** (#731) holds no setting and has nothing to apply: its
+name on every platform, starts with a dot, or is one character long, is refused with the reason, as the
+`.rehuroot`'s own is. Stored under `root_catalog/temporary_folder`. **Roots › Catalog Caches** (#731) holds no setting
+and has nothing to apply: its
 *Catalog caches* frame is the cache folder as a link, a table of every `.rehudb` in it -- the catalog, size, last use,
 the `.rehuco` it was last opened from and what became of that file -- and a *Manage Caches…* button, the one
 `Tools ▸ Manage Caches…` opens, where the caches are ticked and removed. The table is read on a daemon thread each

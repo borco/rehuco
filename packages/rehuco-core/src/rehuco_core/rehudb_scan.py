@@ -57,6 +57,7 @@ from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator, 
 from .resource_scoping import is_legacy_record_name
 from .root_fence import RootFence
 from .tc_document import load_tc
+from .temporary_folders import PassedOverFolders
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -138,6 +139,8 @@ class CatalogRootScan:  # pylint: disable=too-few-public-methods
     :param known: the root's cached rows (:meth:`~rehuco_core.CatalogCache.signatures`), or ``None`` to read every
         record.
     :param others: the catalog's other roots, never entered; their identities are read when the scan starts.
+    :param temporary_folder: the name of the root's temporary folder, never entered (#735), or ``None`` for a root
+        that has none recorded.
     """
 
     def __init__(  # pylint: disable=too-many-arguments
@@ -149,6 +152,7 @@ class CatalogRootScan:  # pylint: disable=too-few-public-methods
         progress: ScanProgress | None = None,
         known: Mapping[str, RecordSignature] | None = None,
         others: Sequence[CatalogRoot] = (),
+        temporary_folder: str | None = None,
     ) -> None:
         self.__coordinator: Final = coordinator
         self.__root: Final = coordinator.track(root)
@@ -156,6 +160,7 @@ class CatalogRootScan:  # pylint: disable=too-few-public-methods
         self.__progress: Final = progress
         self.__known: Final[Mapping[str, RecordSignature]] = known if known is not None else {}
         self.__others: Final = tuple(others)
+        self.__temporary_folder: Final = temporary_folder
 
     def scan(self) -> RootScanResult:
         """Walk the root and read each record found that changed.
@@ -174,6 +179,7 @@ class CatalogRootScan:  # pylint: disable=too-few-public-methods
             coordinator=self.__coordinator,
             include_legacy=True,
             fence=fence,
+            passed_over=PassedOverFolders.at(self.__root.path, self.__temporary_folder),
         )
         found: list[tuple[ResourceLocation, CatalogRecord | None, str | None]] = []
         unreadable: list[Path] = []

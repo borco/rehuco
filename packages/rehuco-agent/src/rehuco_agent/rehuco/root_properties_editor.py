@@ -1,4 +1,5 @@
-"""Editing a root in the Roots view's details pane: its name (#514), its layouts and its fallbacks (#578).
+"""Editing a root in the Roots view's details pane: its name (#514), its layouts and its fallbacks (#578), and its
+temporary folder's name while the one its file stores cannot be used (#735).
 
 The name is the root's label, saved as typed -- empty included, in which case the column shows where the root is
 (:attr:`~.roots_node.RootsNode.label`). While it is typed the column follows it, in memory only; the file is written
@@ -50,6 +51,7 @@ class RootPropertiesEditor(QObject):
         preview.root_name_edit.editingFinished.connect(self.__on_finished)
         preview.default_root_name_action.triggered.connect(self.__on_defaulted)
         preview.root_layouts_editor.edited.connect(self.__on_layouts_edited)
+        preview.root_temporary_folder_edit.editingFinished.connect(self.__on_temporary_folder_finished)
 
     def __named_root(self) -> RehucoRoot:
         """The root whose name the field shows: the current row, which is a root while the field is shown.
@@ -120,3 +122,26 @@ class RootPropertiesEditor(QObject):
             editor.set_values(root.layouts, root.fallbacks)
             return
         self.__commit()
+
+    def __on_temporary_folder_finished(self) -> None:
+        """Name the temporary folder of a root kept out of use by the name its ``.rehuroot`` stores (#735): written to
+        the file, after which the root is used again.
+
+        Nothing typed leaves the root as it is. A name that cannot be one is refused with the reason, and stays in the
+        field to be typed again.
+        """
+        file, row = self.__catalog.file, self.__current_row()
+        if file is None or file.lock_reason is not None or row < 0:
+            return
+        name = self.__preview.root_temporary_folder_edit.text().strip()
+        if not name or not file.roots[row].fixable:
+            return
+        try:
+            file.set_root_temporary_folder(row, name)
+        except ValueError as error:
+            QMessageBox.warning(self.__owner, "Edit Root", str(error))
+            return
+        root_id = file.roots[row].root_id
+        self.__commit()
+        # what changed under the root while it was out of use; a root this machine does not reach is ignored
+        self.__catalog.scan_root(root_id)

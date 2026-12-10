@@ -56,6 +56,19 @@ class LockReasonKind(StrEnum):
     empty locked view as :attr:`INVALID_FILE`, kept distinct so a bulk "close vanished files" never
     sweeps away a dock whose file the user is mid-repair on."""
 
+    IN_TRANSIT = "in_transit"
+    """The file is a move's staged copy, opened from inside a root's temporary folder
+    ([[mounts-and-storage#staged-move]], #735): about to be promoted or removed, so editing it would edit
+    nothing that lasts. Never the record being moved, which stays editable and whose edits the move copies
+    over. The remedy is to edit the original, or open the record where it lands."""
+
+
+IN_TRANSIT_MESSAGE: Final = (
+    "This is a copy in transit: a move staged it in its root's temporary folder, to be put in place or removed. "
+    "Edit the original, or open the record once the move has put it where it goes."
+)
+"""What an :attr:`LockReasonKind.IN_TRANSIT` reason says."""
+
 
 @dataclass(frozen=True)
 class LockReason:
@@ -75,11 +88,12 @@ SAVE_BLOCKING_LOCK_KINDS: Final = frozenset(
         LockReasonKind.INVALID_FIELD,
         LockReasonKind.INVALID_FILE,
         LockReasonKind.MISSING,
+        LockReasonKind.IN_TRANSIT,
     }
 )
 """The lock kinds that make :meth:`RehuDocument.save <rehuco_core.RehuDocument.save>` refuse
 ([[data-model#write-integrity]]): saving would overwrite a malformed-but-recoverable field
 (``INVALID_FIELD``) or a broken/absent file (``INVALID_FILE`` / ``MISSING``) with coerced defaults or an
-empty document. ``LEGACY_TC``, ``NEWER_FORMAT``, and ``NEWER_BLOCK_FORMAT`` are **not** here -- a ``.tc``
-saves through conversion and a newer file or block is carried verbatim, never downgraded
-([[data-model#schema-version]]); all three are gated at the UI."""
+empty document, or edit a copy about to be promoted or removed (``IN_TRANSIT``). ``LEGACY_TC``,
+``NEWER_FORMAT``, and ``NEWER_BLOCK_FORMAT`` are **not** here -- a ``.tc`` saves through conversion and a newer file
+or block is carried verbatim, never downgraded ([[data-model#schema-version]]); all three are gated at the UI."""

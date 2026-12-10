@@ -42,7 +42,8 @@ from .rehu_document import RehuDocument
 from .rehudb import CatalogRecord
 from .rehuroot_file import ANY_TYPE, KEEP_NAME, Layouts
 from .replacement_rule import ReplacementRule, apply_location_replacements
-from .sanitized_names import location_name_problem, sanitize_name
+from .sanitized_names import TEMPORARY_FOLDER_LEVEL_PROBLEM, location_name_problem, sanitize_name
+from .temporary_folders import DEFAULT_TEMPORARY_FOLDER_NAMING
 
 LEVEL_SEPARATOR: Final = "/"
 """What separates two levels of a path template."""
@@ -87,6 +88,11 @@ class LaidOutRoot(Protocol):
     @property
     def fallbacks(self) -> Mapping[str, str]:  # pyright: ignore[reportReturnType]
         """What each placeholder renders as when a record leaves it empty."""
+
+    @property
+    def temporary_folder(self) -> str | None:
+        """The name of the root's temporary folder, which no level may render (#735); ``None`` when its file names
+        none it can use, and the default stands in (:data:`~rehuco_core.DEFAULT_TEMPORARY_FOLDER_NAMING`)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,7 +256,11 @@ def destination(
     :returns: the place, one segment per level and its buckets marked; or why the template does not take the record.
     """
     name = root.label or root.location
+    temporary = DEFAULT_TEMPORARY_FOLDER_NAMING.of(root.temporary_folder)
     if template.strip() == KEEP_NAME:
+        # kept as it is, a name no location may have notwithstanding -- but never the temporary folder's (#735)
+        if path_key(record.folder_name) == path_key(temporary):
+            return Refusal(f"{name}'s layout for a {record.main_key} {LayoutProblem.TEMPORARY_LEVEL.value}.")
         return Placement(PurePosixPath(record.folder_name), KEEP_NAME)
     pattern = LocationPattern(template, record.placeholders | {BUCKETS_PLACEHOLDER})
     problem = pattern.problem or buckets_problem(pattern)
@@ -260,7 +270,7 @@ def destination(
     missing = pattern.missing(values, root.fallbacks)
     if missing:
         return Refusal(f"The record has no {', '.join(missing)}, and {name} names no fallback for it.")
-    laid_out = render_layout(pattern, values, root.fallbacks, rules)
+    laid_out = render_layout(pattern, values, root.fallbacks, rules, temporary_folder=temporary)
     if isinstance(laid_out, LayoutProblem):
         return Refusal(f"{name}'s layout for a {record.main_key} {laid_out.value}.")
     return Placement(laid_out.relative, template.strip(), laid_out.bucketed)
@@ -356,6 +366,9 @@ class LayoutProblem(StrEnum):
     HIDDEN_LEVEL = "renders a folder starting with a dot, which no location may"
     """A level's name starts with a dot (#680)."""
 
+    TEMPORARY_LEVEL = "renders the root's temporary folder, where no record is put"
+    """A level's name is the root's temporary folder's, folding case (#735)."""
+
     BUCKETS_LAST = "renders no level after {buckets}"
     """The level a ``{buckets}`` buckets dropped out with its optional group (#680)."""
 
@@ -365,6 +378,8 @@ def render_layout(
     values: Mapping[str, str],
     fallbacks: Mapping[str, str],
     rules: Sequence[ReplacementRule],
+    *,
+    temporary_folder: str | None = None,
 ) -> Placement | LayoutProblem:
     """Render a valid pattern into a place, one segment per level, each replaced and sanitized on its own, its
     ``{buckets}`` levels left out and marked on the place (#680).
@@ -373,6 +388,8 @@ def render_layout(
     :param values: the record's fields, every placeholder present -- ``{buckets}`` as :func:`layout_values` holds it.
     :param fallbacks: what a blank placeholder outside a group renders as.
     :param rules: the Location Replacements.
+    :param temporary_folder: the name of the root's temporary folder, which no level may render (#735); ``None``
+        for no root.
     :returns: the place, its template empty; or why it has none.
     """
     held = {key: value.replace(LEVEL_SEPARATOR, SEPARATOR_STAND_IN) for key, value in values.items()}
@@ -386,7 +403,10 @@ def render_layout(
         segment = sanitize_name(apply_location_replacements(raw.replace(SEPARATOR_STAND_IN, LEVEL_SEPARATOR), rules))
         if segment is None:
             return LayoutProblem.NAMELESS_LEVEL
-        if location_name_problem(segment):
+        problem = location_name_problem(segment, temporary_folder=temporary_folder)
+        if problem == TEMPORARY_FOLDER_LEVEL_PROBLEM:
+            return LayoutProblem.TEMPORARY_LEVEL
+        if problem:
             return LayoutProblem.HIDDEN_LEVEL
         segments.append(segment)
     if bucketed and bucketed[-1] == len(segments):

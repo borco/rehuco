@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
 from unittest.mock import MagicMock, Mock
+from uuid import UUID
 
 from PySide6.QtCore import QObject, QThreadPool, Signal
 from pytest import LogCaptureFixture, fixture
@@ -20,14 +21,22 @@ from pytestqt.qtbot import QtBot
 from rehuco_agent.pool_relay import PoolRelay
 from rehuco_agent.rehuco.record_verify import RecordVerify
 from rehuco_agent.rehuco.roots_listing import ListedFolder
-from rehuco_core import CatalogDirectory, CatalogScanner, RecordsChecked, RenameCoordinator
-from rehuco_core.access import Catalog, ResourceKey
+from rehuco_core import (
+    CatalogDirectory,
+    CatalogRoot,
+    CatalogScanner,
+    PassedOverFolders,
+    RecordsChecked,
+    RenameCoordinator,
+)
+from rehuco_core.access import Catalog, CatalogUnreadable, ResourceKey
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
 WAIT_TIMEOUT_MS: Final = 10_000
 
-FOLDER: Final = Path("C:/root/folder").absolute()
+ROOT: Final = Path("C:/root").absolute()
+FOLDER: Final = ROOT / "folder"
 RECORD: Final = FOLDER / "info.rehu"
 KEPT: Final = FOLDER / "kept" / "info.rehu"
 BENEATH_GONE: Final = FOLDER / "gone" / "info.rehu"
@@ -48,6 +57,7 @@ def fixture_catalog() -> Mock:
     catalog.cache_path = Path("cache.rehudb")
     catalog.records_beneath.return_value = []
     catalog.plan_verify.return_value = []
+    catalog.roots.return_value = ()
     return catalog
 
 
@@ -216,7 +226,88 @@ def test_a_walk_superseded_before_it_starts_does_nothing(verify: RecordVerify, m
     getattr(verify, "_RecordVerify__latest_verify")[FOLDER] = 2
     relay = Mock(spec=PoolRelay)
 
-    getattr(verify, "_RecordVerify__run_walk")(relay, 1, FOLDER, (RECORD,), (APPEARED,))
+    getattr(verify, "_RecordVerify__run_walk")(relay, 1, FOLDER, (RECORD,), (APPEARED,), PassedOverFolders())
 
     scanner_class.assert_not_called()
     relay.post.assert_not_called()
+
+
+def root_with(temporary_folder: str | None) -> CatalogRoot:
+    """A root of the catalog at :data:`ROOT`.
+
+    :param temporary_folder: the name of its temporary folder, or ``None`` before it was recorded.
+    :returns: the root.
+    """
+    return CatalogRoot(UUID(int=1), "Root", ROOT, 0, False, True, None, temporary_folder=temporary_folder)
+
+
+def test_a_folder_appearing_in_a_roots_temporary_folder_is_not_walked(
+    qtbot: QtBot, verify: RecordVerify, catalog: Mock, mocker: MockerFixture
+) -> None:
+    """A root's temporary folder holds copies in transit, never records: appearing in a listing, it is not walked,
+    whatever its case, and a walk of another folder passes it over -- as it does the default folder of a root whose
+    name was never recorded (#735).
+
+    **Test steps:**
+
+    * a catalog with a root whose temporary folder is ``Staging``, and another root whose name was never recorded
+    * list the root's folder, with its temporary folder spelled in another case and a plain folder appeared
+    * verify only the plain folder was walked, told to pass both roots' temporary folders over, and its record planned
+    """
+    archive = ROOT.with_name("archive")
+    unrecorded = CatalogRoot(UUID(int=2), "Archive", archive, 1, False, True, None)
+    catalog.roots.return_value = (root_with("Staging"), unrecorded)
+    scanner_class = mocker.patch("rehuco_agent.rehuco.record_verify.CatalogScanner", return_value=walked(IN_APPEARED))
+
+    verify.on_listed(ListedFolder(ROOT, (), appeared=(ROOT / "staging", FOLDER)))
+
+    qtbot.waitUntil(lambda: catalog.plan_verify.called, timeout=WAIT_TIMEOUT_MS)
+    assert [call.args for call in scanner_class.call_args_list] == [(FOLDER,)]
+    assert scanner_class.call_args.kwargs["passed_over"] == PassedOverFolders((ROOT / "Staging", archive / "__TMP"))
+    assert planned(catalog) == [ResourceKey(IN_APPEARED)]
+
+
+def test_a_listing_whose_only_new_folder_is_the_temporary_one_verifies_its_records_at_once(
+    verify: RecordVerify, catalog: Mock, mocker: MockerFixture
+) -> None:
+    """Nothing is left to walk once the temporary folder is passed over: the listing's own records are verified with
+    no walk (#735).
+
+    **Test steps:**
+
+    * a catalog with a root whose temporary folder is ``__TMP``
+    * list the root's folder, holding a record, with only its temporary folder appeared
+    * verify no walk was started and the record was planned at once
+    """
+    catalog.roots.return_value = (root_with("__TMP"),)
+    scanner_class = mocker.patch("rehuco_agent.rehuco.record_verify.CatalogScanner")
+    record = ROOT / "info.rehu"
+
+    verify.on_listed(ListedFolder(ROOT, (record,), appeared=(ROOT / "__TMP",)))
+
+    scanner_class.assert_not_called()
+    assert planned(catalog) == [ResourceKey(record)]
+
+
+def test_a_listing_whose_roots_cannot_be_read_is_logged_and_does_nothing(
+    verify: RecordVerify, catalog: Mock, mocker: MockerFixture, caplog: LogCaptureFixture
+) -> None:
+    """Which folders are temporary is read from the cache's roots: a cache that cannot be read is logged, and nothing
+    is walked or verified (#735).
+
+    **Test steps:**
+
+    * a catalog whose roots cannot be read
+    * list a folder holding a record, with a folder appeared
+    * verify the failure is logged, nothing was planned and no walk was started
+    """
+    catalog.roots.side_effect = CatalogUnreadable("Could not read the cache of x: locked")
+    scanner_class = mocker.patch("rehuco_agent.rehuco.record_verify.CatalogScanner")
+
+    with caplog.at_level(logging.ERROR):
+        verify.on_listed(ListedFolder(FOLDER, (RECORD,), appeared=(APPEARED,)))
+    QThreadPool.globalInstance().waitForDone()
+
+    assert "Could not read the cache of x: locked" in caplog.text
+    catalog.plan_verify.assert_not_called()
+    scanner_class.assert_not_called()

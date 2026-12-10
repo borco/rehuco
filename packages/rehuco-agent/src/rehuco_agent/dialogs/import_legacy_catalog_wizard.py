@@ -43,6 +43,7 @@ from rehuco_core import (
     GenerateChecksumsJob,
     JobState,
     JobStatus,
+    PassedOverFolders,
     RetireLegacyManifestJob,
     ScreenshotNamePattern,
     StrandedManifestPlan,
@@ -102,6 +103,7 @@ class _ScanWorker(QObject):
     :param screenshot_name_patterns: the naming rules the legacy screenshots are recognized by (#53),
         resolved on the GUI thread before the worker starts so the dry run and the import it previews
         read the same set.
+    :param passed_over: the open catalog's temporary folders, never entered (#735).
     """
 
     progress = Signal(int)
@@ -109,11 +111,18 @@ class _ScanWorker(QObject):
     failed = Signal(str)
     canceled = Signal()
 
-    def __init__(self, root: Path, username: str, screenshot_name_patterns: tuple[ScreenshotNamePattern, ...]) -> None:
+    def __init__(
+        self,
+        root: Path,
+        username: str,
+        screenshot_name_patterns: tuple[ScreenshotNamePattern, ...],
+        passed_over: PassedOverFolders = PassedOverFolders(),
+    ) -> None:
         super().__init__()
         self.__root: Final = root
         self.__username: Final = username
         self.__screenshot_name_patterns: Final = screenshot_name_patterns
+        self.__passed_over: Final = passed_over
         self.__cancel_requested = False
 
     def cancel(self) -> None:
@@ -128,6 +137,7 @@ class _ScanWorker(QObject):
                 username=self.__username,
                 screenshot_name_patterns=self.__screenshot_name_patterns,
                 progress=self.__on_progress,
+                passed_over=self.__passed_over,
             )
         except _ScanCanceled:
             self.canceled.emit()
@@ -159,6 +169,8 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
 
     :param queue: the app-wide queue this wizard enqueues :class:`~rehuco_core.TcImportJob` s onto.
     :param username: the identity an actual conversion's imported per-user flags are filed under.
+    :param passed_over: the open catalog's temporary folders, which no scan enters (#735): a staged copy is
+        converted where its move puts it.
     :param parent: optional Qt parent.
     """
 
@@ -173,11 +185,17 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
         queue_changed = Signal()
 
     def __init__(
-        self, queue: TaskQueue, *, username: str = DEFAULT_UNKNOWN_USERNAME, parent: QWidget | None = None
+        self,
+        queue: TaskQueue,
+        *,
+        username: str = DEFAULT_UNKNOWN_USERNAME,
+        passed_over: PassedOverFolders = PassedOverFolders(),
+        parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.__queue: Final = queue
         self.__username: Final = username
+        self.__passed_over: Final = passed_over
         self.__settings: Final = ImportLegacyCatalogWizardSettings()
         self.__settings.load(persistent_settings())
 
@@ -412,7 +430,10 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
         self.__scan_page.ui.scan_progress_bar.setRange(0, 0)
         self.__thread = QThread(self)
         self.__scan_worker = _ScanWorker(
-            root, self.__username, shared_screenshot_patterns_settings().screenshot_name_patterns
+            root,
+            self.__username,
+            shared_screenshot_patterns_settings().screenshot_name_patterns,
+            self.__passed_over,
         )
         self.__scan_worker.moveToThread(self.__thread)
         self.__thread.started.connect(self.__scan_worker.run)

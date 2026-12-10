@@ -40,6 +40,7 @@ from rehuco_core import (
     JobState,
     JobStatus,
     NoTrashBinError,
+    PassedOverFolders,
     TaskQueue,
     TcBackupsJob,
     scan_conversion_backups,
@@ -120,6 +121,7 @@ class ScanWorker(QObject):
     would want written out either way.
 
     :param root: the folder to scan.
+    :param passed_over: the open catalog's temporary folders, never entered (#735).
     """
 
     progress = Signal(int)
@@ -127,9 +129,10 @@ class ScanWorker(QObject):
     failed = Signal(str)
     canceled = Signal()
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, passed_over: PassedOverFolders = PassedOverFolders()) -> None:
         super().__init__()
         self.__root: Final = root
+        self.__passed_over: Final = passed_over
         self.__cancel_requested = False
 
     def cancel(self) -> None:
@@ -139,7 +142,12 @@ class ScanWorker(QObject):
     def run(self) -> None:
         """Do the scan. Called on the worker thread once the owning `QThread` starts."""
         try:
-            scan = scan_conversion_backups(self.__root, progress=self.__on_progress, checkpoint=self.__checkpoint)
+            scan = scan_conversion_backups(
+                self.__root,
+                progress=self.__on_progress,
+                checkpoint=self.__checkpoint,
+                passed_over=self.__passed_over,
+            )
         except ScanCanceled:
             self.canceled.emit()
             return
@@ -183,6 +191,8 @@ class ConversionBackupsDialog(QDialog):  # pylint: disable=too-many-instance-att
 
     :param queue: the app-wide queue this dialog enqueues its jobs onto.
     :param parent: optional Qt parent.
+    :param passed_over: the open catalog's temporary folders, which no scan enters (#735): a staged copy's backups
+        are its move's to promote or remove.
     """
 
     class Marshaler(QObject):
@@ -195,9 +205,16 @@ class ConversionBackupsDialog(QDialog):  # pylint: disable=too-many-instance-att
 
         queue_changed = Signal()
 
-    def __init__(self, queue: TaskQueue, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        queue: TaskQueue,
+        parent: QWidget | None = None,
+        *,
+        passed_over: PassedOverFolders = PassedOverFolders(),
+    ) -> None:
         super().__init__(parent)
         self.__queue: Final = queue
+        self.__passed_over: Final = passed_over
         self.__settings: Final = ConversionBackupsDialogSettings()
         self.__settings.load(persistent_settings())
 
@@ -379,7 +396,7 @@ class ConversionBackupsDialog(QDialog):  # pylint: disable=too-many-instance-att
         self.__ui.scan_progress_bar.setRange(0, 0)
         self.__ui.status_label.setText(SCANNING_STATUS.format(count=0))
         self.__thread = QThread(self)
-        self.__scan_worker = ScanWorker(root)
+        self.__scan_worker = ScanWorker(root, self.__passed_over)
         self.__scan_worker.moveToThread(self.__thread)
         self.__thread.started.connect(self.__scan_worker.run)
         self.__scan_worker.progress.connect(self.__on_scan_progress)

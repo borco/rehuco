@@ -2,6 +2,9 @@
 RehuDocumentModel (#46).
 """
 
+# pylint: disable=too-many-lines
+
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Final
 from unittest.mock import Mock
@@ -18,10 +21,20 @@ from rehuco_agent.settings.location_templates_settings import (
     shared_location_templates_settings,
 )
 from rehuco_agent.settings.move_settings import shared_move_settings
-from rehuco_core import Layouts, MappedRoot, RehuDocument, ReplacementRule
+from rehuco_core import (
+    LEADING_DOT_PROBLEM,
+    TEMPORARY_FOLDER_LEVEL_PROBLEM,
+    Layouts,
+    MappedRoot,
+    RehuDocument,
+    ReplacementRule,
+)
 from rehuco_core.access import ResourceKey
 
 BY_AUTHOR: Final = {"*": ("{authors}/{title}",)}
+
+# a root's folder for the tests that read no disk (#735); absolute, as a resource key needs its path
+FAKE_LIBRARY: Final = Path("/fake/library").absolute()
 """A layout filing every type under its authors."""
 
 
@@ -938,6 +951,84 @@ def test_a_suggestion_names_the_records_site_and_site_id(model: RehuDocumentMode
     model.document.site_id = "a1b2"
 
     assert NameSuggestionModel(model).suggestions() == ["Bar a1b2"]
+
+
+# endregion
+
+# region the root's temporary folder (#735)
+
+
+@mark.parametrize(
+    "name, problem",
+    [
+        param("__TMP", TEMPORARY_FOLDER_LEVEL_PROBLEM, id="the-temporary-folder"),
+        param("__tmp", TEMPORARY_FOLDER_LEVEL_PROBLEM, id="in-another-case"),
+        param(".Bar", LEADING_DOT_PROBLEM, id="a-dot-name"),
+        param("Bar", "", id="any-other"),
+    ],
+)
+def test_a_name_is_refused_as_the_temporary_folder_of_the_root_holding_the_record(
+    model: RehuDocumentModel, signals: RootsSignals, name: str, problem: str
+) -> None:
+    """A rename never names the record as its root's temporary folder, whatever the case, nor with a leading dot.
+
+    **Test steps:**
+
+    * open a record under a root whose temporary folder is ``__TMP``
+    * check why each name is refused, or that it is not
+    """
+    root = root_at(FAKE_LIBRARY)
+    place(model, root.path / "Old" / "foo.rehu")
+
+    assert NameSuggestionModel(model, catalog_of(signals, root)).name_problem(name) == problem
+
+
+def test_a_name_is_refused_as_the_temporary_folder_of_the_records_own_root_alone(
+    model: RehuDocumentModel, signals: RootsSignals
+) -> None:
+    """Another root's temporary folder is no concern of a rename, nor is any with no catalog or under no root; a
+    dot-name is refused everywhere.
+
+    **Test steps:**
+
+    * open a record under a root whose temporary folder is ``Staging``, another root's being ``__TMP``
+    * check ``__TMP`` is not refused there and ``Staging`` is
+    * check neither is refused with no catalog, nor for a record under no root, and a dot-name always is
+    """
+    own = replace(root_at(FAKE_LIBRARY / "own"), temporary_folder="Staging")
+    other = root_at(FAKE_LIBRARY / "other")
+    place(model, own.path / "Old" / "foo.rehu")
+    catalog = catalog_of(signals, other, own)
+
+    assert not NameSuggestionModel(model, catalog).name_problem("__TMP")
+    assert NameSuggestionModel(model, catalog).name_problem("Staging") == TEMPORARY_FOLDER_LEVEL_PROBLEM
+    assert not NameSuggestionModel(model).name_problem("Staging")
+    assert NameSuggestionModel(model).name_problem(".Bar") == LEADING_DOT_PROBLEM
+    place(model, FAKE_LIBRARY / "loose" / "foo.rehu")
+    assert not NameSuggestionModel(model, catalog).name_problem("Staging")
+
+
+def test_a_suggestion_naming_the_roots_temporary_folder_is_not_offered(
+    model: RehuDocumentModel, signals: RootsSignals
+) -> None:
+    """No record is named as its root's temporary folder: a pattern rendering it is not offered there, and is offered
+    with no catalog.
+
+    **Test steps:**
+
+    * open a record titled ``__TMP`` under a root whose temporary folder that is
+    * verify the title alone is not offered, and the one led by the publisher is
+    * verify the title alone is offered with no catalog
+    """
+    root = root_at(FAKE_LIBRARY)
+    place(model, root.path / "Old" / "foo.rehu")
+    model.title = "__TMP"
+
+    suggestions = NameSuggestionModel(model, catalog_of(signals, root)).suggestions()
+
+    assert "__TMP" not in suggestions
+    assert "Bar - __TMP" in suggestions
+    assert "__TMP" in NameSuggestionModel(model).suggestions()
 
 
 # endregion

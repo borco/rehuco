@@ -10,7 +10,7 @@ from typing import Any, Final
 from unittest.mock import MagicMock
 from uuid import UUID
 
-from pytest import fixture, mark, raises
+from pytest import fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     BUCKETS_GUARD,
@@ -24,7 +24,9 @@ from rehuco_core import (
     MoveMode,
     MovePhase,
     MoveRecordJob,
+    PassedOverFolders,
     RecordLockedError,
+    RecordMoveHost,
     RenameCoordinator,
     RenameYieldTimeout,
     move_record_job,
@@ -51,6 +53,9 @@ NAME: Final = "Intro"
 
 SPLIT_LIMIT: Final = 120
 """The limit the host says, so a test can tell it from the default."""
+
+FAKE_ROOTS: Final = {SOURCE_ROOT: Path("/fake/a"), DESTINATION_ROOT: Path("/fake/b")}
+"""The roots' folders for a test that runs on no disk (#735)."""
 
 
 def bucketed_mover(record: Path, host: MagicMock, **options: object) -> MoveRecordJob:
@@ -109,6 +114,41 @@ def test_a_rename_into_a_bucketed_place_lands_in_its_bucket_then_splits(
     assert (job.into, job.bucketed, job.chains) == (LAYOUT / "i", (), ())
     assert splitter.call_args.args[0] == SPLIT_LIMIT
     splitter.return_value.settle.assert_called_once_with(split_layout, ("i",))
+
+
+@mark.parametrize(
+    ("named", "passed_over"),
+    [
+        param("__STAGING", PassedOverFolders((FAKE_ROOTS[DESTINATION_ROOT] / "__STAGING",)), id="named"),
+        param(None, PassedOverFolders(), id="none-known"),
+    ],
+)
+def test_a_split_after_a_move_passes_over_the_destination_roots_temporary_folder(
+    mocker: MockerFixture, control: MagicMock, splitter: MagicMock, named: str | None, passed_over: PassedOverFolders
+) -> None:
+    """The splitter is handed the destination root's temporary folder, asked of the host as the split starts, so a
+    split of the root's top never moves it; with none known, nothing is passed over (#735).
+
+    **Test steps:**
+
+    * run a job in its split phase over roots on no disk, the host naming the destination root's temporary folder
+    * verify the host was asked for the destination root alone, and the splitter handed the folder at that root's top
+    * verify the chain was settled and the move done
+    """
+    host = MagicMock(spec=RecordMoveHost)
+    host.root_folder.side_effect = FAKE_ROOTS.get
+    host.temporary_folder.side_effect = {SOURCE_ROOT: "__SOURCE", DESTINATION_ROOT: named}.get
+    mocker.patch.object(Path, "is_dir", return_value=True)
+    job = bucketed_mover(FAKE_ROOTS[SOURCE_ROOT] / "Intro" / "info.rehu", host)
+    job.phase = MovePhase.SPLIT
+    job.chains = (BucketChain(LAYOUT, ("i",)),)
+
+    job.run(control)
+
+    host.temporary_folder.assert_called_once_with(DESTINATION_ROOT)
+    assert splitter.call_args.args[3] == passed_over
+    splitter.return_value.settle.assert_called_once_with(FAKE_ROOTS[DESTINATION_ROOT].joinpath(*LAYOUT.parts), ("i",))
+    assert job.phase is MovePhase.DONE
 
 
 def test_a_copy_into_a_bucketed_place_settles_after_its_cleanup(

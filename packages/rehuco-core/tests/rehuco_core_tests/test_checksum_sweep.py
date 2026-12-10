@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from typing import Any, Final
 
 from freezegun.api import FrozenDateTimeFactory
-from pytest import fixture, mark, raises
+from pytest import fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     CHECKSUM_SWEEP_KIND,
@@ -378,6 +378,23 @@ def test_the_same_sweep_with_no_window_re_reads_everything(catalog: FakeCatalog)
     ]
 
 
+def test_a_sweep_never_enters_a_roots_temporary_folder(catalog: FakeCatalog) -> None:
+    """A copy a move staged in a root's temporary folder holds a ``.rehu``, but is no record (#735).
+
+    **Test steps:**
+
+    * sweep the library with the window at zero, the ``painting`` folder named as a temporary folder in another case
+    * check the record in it was neither counted nor read
+    """
+    job = sweep(stale_after=timedelta(0), passed_over=(ROOT / "PAINTING",))
+
+    run(job)
+
+    assert job.tally is not None
+    assert job.tally.resources == 2
+    assert ROOT / "painting/lesson1.mp4" not in catalog.reads
+
+
 def test_a_resource_half_fresh_reads_exactly_the_stale_half(
     catalog: FakeCatalog, freezer: FrozenDateTimeFactory
 ) -> None:
@@ -729,7 +746,11 @@ def test_a_sweep_writes_down_what_it_needs_to_be_itself_again(catalog: FakeCatal
     del catalog
 
     captured = sweep(
-        stale_after=WEEK, create_if_missing=True, migrate_to="crc32", excluded_patterns=("*.tmp",)
+        stale_after=WEEK,
+        create_if_missing=True,
+        migrate_to="crc32",
+        excluded_patterns=("*.tmp",),
+        passed_over=(ROOT / "__TMP",),
     ).capture_state()
 
     assert captured == {
@@ -739,7 +760,47 @@ def test_a_sweep_writes_down_what_it_needs_to_be_itself_again(catalog: FakeCatal
         "create_if_missing": True,
         "migrate_to": "crc32",
         "excluded_patterns": ["*.tmp"],
+        "passed_over": [str(ROOT / "__TMP")],
     }
+
+
+def test_a_restored_sweep_passes_over_the_folders_it_was_queued_with(catalog: FakeCatalog) -> None:
+    """The roots' temporary folders are resolved at enqueue, so a restored sweep keeps them (#735); one saved before
+    them passes nothing over.
+
+    **Test steps:**
+
+    * restore a fresh sweep from the state of one queued with a temporary folder
+    * restore another from that state with the key taken out
+    * check the first passes the folder over and the second nothing
+    """
+    del catalog
+    captured = sweep(passed_over=(ROOT / "__TMP",)).capture_state()
+    restored = SweepChecksumsJob()
+    older = SweepChecksumsJob()
+
+    restored.restore_state(captured)
+    older.restore_state({key: value for key, value in captured.items() if key != "passed_over"})
+
+    assert restored.passed_over == (ROOT / "__TMP",)
+    assert older.passed_over == ()
+
+
+@mark.parametrize("saved", [param("__TMP", id="not-a-list"), param([7], id="not-paths")])
+def test_a_restored_sweep_ignores_passed_over_folders_it_cannot_read(catalog: FakeCatalog, saved: object) -> None:
+    """A malformed list of temporary folders is dropped rather than failing the restore (#735).
+
+    **Test steps:**
+
+    * restore a fresh sweep from a captured state whose ``passed_over`` is malformed
+    * check it passes nothing over
+    """
+    del catalog
+    restored = SweepChecksumsJob()
+
+    restored.restore_state(sweep().capture_state() | {"passed_over": saved})
+
+    assert restored.passed_over == ()
 
 
 def test_a_restored_sweep_is_the_sweep_that_was_queued(catalog: FakeCatalog) -> None:

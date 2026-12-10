@@ -34,6 +34,8 @@ from borco_core import atomic_write_text
 from .rehuco_file import RehucoFile, RehucoRoot, RootStorage
 from .rehuroot_file import DEFAULT_LAYOUTS, Layouts
 from .root_location import storage_of
+from .sanitized_names import DEFAULT_TEMPORARY_FOLDER
+from .temporary_folders import DEFAULT_TEMPORARY_FOLDER_NAMING
 
 ROOT_MAPPINGS_FILE_NAME: Final = "root-mappings.json"
 """The file, in the machine's data folder, holding every root's mapping."""
@@ -82,6 +84,8 @@ class MappedRoot:  # pylint: disable=too-many-instance-attributes
     :param layouts: the path templates of each type's main key, ``*`` for any type not named, in offer order (#578,
         #638).
     :param fallbacks: what each placeholder renders as when a record leaves it empty (#578).
+    :param temporary_folder: the name of the folder at the root's top where a copying move stages its copy: its file's,
+        or the default that stood in when its catalog was mapped (#735).
     """
 
     root_id: UUID
@@ -92,6 +96,12 @@ class MappedRoot:  # pylint: disable=too-many-instance-attributes
     file: Path | None = field(default=None, compare=False)
     layouts: Layouts = field(default=DEFAULT_LAYOUTS, compare=False)
     fallbacks: Mapping[str, str] = field(default_factory=dict, compare=False)
+    temporary_folder: str = field(default=DEFAULT_TEMPORARY_FOLDER, compare=False)
+
+    @property
+    def temporary_path(self) -> Path:
+        """The root's temporary folder on this machine -- never scanned, never a destination (#735)."""
+        return self.path / self.temporary_folder
 
     @property
     def removable(self) -> bool:
@@ -193,7 +203,8 @@ class RootMappings:
         """The roots of a catalog this machine reaches, in display order.
 
         :param file: the catalog.
-        :returns: its readable roots that have a mapping here.
+        :returns: its readable roots that have a mapping here, each with its temporary folder's name resolved
+            (:data:`~rehuco_core.DEFAULT_TEMPORARY_FOLDER_NAMING`, #735).
         """
         mapped: list[MappedRoot] = []
         for root in file.roots:
@@ -209,6 +220,7 @@ class RootMappings:
                         root.file,
                         root.layouts,
                         root.fallbacks,
+                        DEFAULT_TEMPORARY_FOLDER_NAMING.of(root.temporary_folder),
                     )
                 )
         return tuple(mapped)

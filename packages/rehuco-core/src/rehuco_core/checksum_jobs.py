@@ -55,6 +55,7 @@ from .tasks import (
     JobOutcome,
     TaskJobBase,
 )
+from .temporary_folders import PassedOverFolders
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ STATE_PATH_KEY: Final = "path"
 STATE_ALGORITHM_KEY: Final = "algorithm"
 STATE_ONLY_KEY: Final = "only"
 STATE_EXCLUDED_PATTERNS_KEY: Final = "excluded_patterns"
+STATE_PASSED_OVER_KEY: Final = "passed_over"
 STATE_CREATE_IF_MISSING_KEY: Final = "create_if_missing"
 STATE_MIGRATE_TO_KEY: Final = "migrate_to"
 STATE_STALE_DAYS_KEY: Final = "stale_days"
@@ -673,6 +675,8 @@ class SweepChecksumsJob(TaskJobBase):
     :param trust: where this machine has verified which record (#357); the process-wide one unless a test
         says otherwise, and never part of the saved state, for :class:`ChecksumJob`'s reason.
     :param label: how the job is named to a reader, or ``None`` for one derived from the folder.
+    :param passed_over: the temporary folders of the roots the sweep may cross, never entered (#735): resolved by the
+        caller at enqueue, since a folder picked by hand names no root.
     """
 
     kind = CHECKSUM_SWEEP_KIND
@@ -696,11 +700,13 @@ class SweepChecksumsJob(TaskJobBase):
         excluded_patterns: tuple[str, ...] = EXCLUDED_FILE_PATTERNS,
         trust: ChecksumTrust | None = None,
         label: str | None = None,
+        passed_over: tuple[Path, ...] = (),
     ) -> None:
         super().__init__()
         self.__coordinator: Final = coordinator if coordinator is not None else DEFAULT_RENAME_COORDINATOR
         self.__trust: Final = trust if trust is not None else DEFAULT_CHECKSUM_TRUST
         self.__location = self.__coordinator.track(root) if root is not None else None
+        self.passed_over = passed_over
         self.algorithm = algorithm
         self.stale_after = stale_after
         self.create_if_missing = create_if_missing
@@ -775,7 +781,9 @@ class SweepChecksumsJob(TaskJobBase):
         :param control: the engine's face to this job.
         :raises ContentUnreachableError: the folder itself would not list (#245).
         """
-        enumeration = enumerate_catalog_resources(self.root_path(), checkpoint=self.checkpoint)
+        enumeration = enumerate_catalog_resources(
+            self.root_path(), checkpoint=self.checkpoint, passed_over=PassedOverFolders(self.passed_over)
+        )
         enumeration.require_reachable()
         tally = SweepTally(resources=len(enumeration.resources), unreadable_branches=len(enumeration.unreadable))
         self.__tally = tally
@@ -873,6 +881,7 @@ class SweepChecksumsJob(TaskJobBase):
             STATE_CREATE_IF_MISSING_KEY: self.create_if_missing,
             STATE_MIGRATE_TO_KEY: self.migrate_to,
             STATE_EXCLUDED_PATTERNS_KEY: list(self.excluded_patterns),
+            STATE_PASSED_OVER_KEY: [str(folder) for folder in self.passed_over],
         }
 
     def restore_state(self, state: dict[str, Any]) -> None:
@@ -905,6 +914,10 @@ class SweepChecksumsJob(TaskJobBase):
         self.create_if_missing = bool(state.get(STATE_CREATE_IF_MISSING_KEY, False))
         if isinstance(excluded, list) and all(isinstance(pattern, str) for pattern in excluded):
             self.excluded_patterns = tuple(excluded)
+        # a sweep saved before #735 names none
+        passed_over = state.get(STATE_PASSED_OVER_KEY, [])
+        if isinstance(passed_over, list) and all(isinstance(folder, str) for folder in passed_over):
+            self.passed_over = tuple(Path(folder) for folder in passed_over)
         self.label = self.__derived_label()
 
     # endregion

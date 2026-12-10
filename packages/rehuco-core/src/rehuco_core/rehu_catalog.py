@@ -30,6 +30,7 @@ from .rehu_content_files import MAX_NAMED_UNREADABLE, ContentUnreachableError
 from .rename_coordination import RenameCoordinator, ResourceLocation
 from .resource_scoping import is_legacy_record_name, is_record_name
 from .root_fence import RootFence
+from .temporary_folders import PassedOverFolders
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -158,6 +159,10 @@ class CatalogScanner:
     catalog -- matched by identity, not spelling (:class:`~rehuco_core.root_fence.RootFence`) -- is left to
     that root's own scan, and named in :attr:`met_roots`.
 
+    **It never enters a root's temporary folder** (#735), given the folders to pass over
+    (:class:`~rehuco_core.temporary_folders.PassedOverFolders`): a copying move stages its copy there, ``.rehu``
+    included, and a staged copy is never a record. A walk started inside one yields nothing.
+
     **It never blocks a rename**, given a coordinator ([[data-model#cache-schema]], #372). Each listing is
     one chunk inside :meth:`~rehuco_core.RenameCoordinator.holding`, the handle closed before the block
     ends, so a rename waits at most one directory read; and the directories still to visit are tracked
@@ -176,9 +181,10 @@ class CatalogScanner:
         nothing across renames -- the checksum sweep's, which reads each record later under its own hold.
     :param include_legacy: whether a ``.tc`` no ``.rehu`` covers is a record too.
     :param fence: the catalog's other roots, never entered, or ``None`` for a walk that knows of none.
+    :param passed_over: the temporary folders of the roots the walk may cross, never entered.
     """
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments
         self,
         root: Path,
         *,
@@ -186,12 +192,14 @@ class CatalogScanner:
         coordinator: RenameCoordinator | None = None,
         include_legacy: bool = False,
         fence: RootFence | None = None,
+        passed_over: PassedOverFolders = PassedOverFolders(),
     ) -> None:
         self.__root: Final = root
         self.__checkpoint: Final = checkpoint
         self.__coordinator: Final = coordinator
         self.__include_legacy: Final = include_legacy
         self.__fence: Final = fence
+        self.__passed_over: Final = passed_over
         self.__met_roots: Final[set[UUID]] = set()
 
     @property
@@ -221,8 +229,12 @@ class CatalogScanner:
         yielded, so whatever the caller does with its records -- open each under a hold of its own -- never
         overlaps it, and a generator left suspended holds nothing a rename would wait for.
 
-        :yields: one :class:`CatalogDirectory` per directory visited, one that would not list included.
+        :yields: one :class:`CatalogDirectory` per directory visited, one that would not list included; none for a walk
+            started inside a root's temporary folder.
         """
+        if self.__passed_over.holds(self.__root):
+            LOG.debug("%s is in a root's temporary folder; the walk leaves it out.", self.__root)
+            return
         pending = [self.__located(self.__root)]
         while pending:
             if self.__checkpoint is not None:
@@ -298,11 +310,14 @@ class CatalogScanner:
         return tuple(sorted((directory / name for name in self.__uncovered(names)), key=str))
 
     def __queue(self, subdirectory: Path, subdirectories: list[Path]) -> None:
-        """Queue a subdirectory for the walk, unless it is another root.
+        """Queue a subdirectory for the walk, unless it is another root or a root's temporary folder.
 
         :param subdirectory: the directory found.
         :param subdirectories: where it goes, appended to in place.
         """
+        if self.__passed_over and self.__passed_over.matches(subdirectory):
+            LOG.debug("%s is a root's temporary folder; the walk leaves it out.", subdirectory)
+            return
         met = self.__fence.match(subdirectory) if self.__fence is not None else None
         if met is None:
             subdirectories.append(subdirectory)
@@ -312,15 +327,21 @@ class CatalogScanner:
         self.__met_roots.add(met)
 
 
-def enumerate_catalog_resources(root: Path, *, checkpoint: CatalogCheckpoint | None = None) -> CatalogEnumeration:
+def enumerate_catalog_resources(
+    root: Path,
+    *,
+    checkpoint: CatalogCheckpoint | None = None,
+    passed_over: PassedOverFolders = PassedOverFolders(),
+) -> CatalogEnumeration:
     """Find every ``.rehu`` record under ``root`` -- where the resources are, not what they hold.
 
     :param root: the folder to walk.
     :param checkpoint: called once per directory before its listing, so a long walk over a mount can be
         canceled; whatever it raises is left to escape.
+    :param passed_over: the temporary folders of the roots the walk may cross, never entered (#735).
     :returns: the records, sorted by path so an interrupted walk resumes over the same order it left,
         **and the directories that would not list**. An unreadable branch contributes nothing rather
         than raising, but it is named, so no caller has to mistake an offline mount for an empty
         catalog (#245).
     """
-    return CatalogScanner(root, checkpoint=checkpoint).scan()
+    return CatalogScanner(root, checkpoint=checkpoint, passed_over=passed_over).scan()

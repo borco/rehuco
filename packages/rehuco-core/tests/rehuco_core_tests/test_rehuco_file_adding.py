@@ -8,9 +8,11 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
-from pytest import fixture, mark, param
-from rehuco_core import RehucoFile, RehurootFile
+from pytest import fixture, mark, param, raises
+from pytest_mock import MockerFixture
+from rehuco_core import RehucoFile, RehurootFile, RehurootFileError
 
+from rehuco_core_tests.mapped_roots import new_catalog
 from rehuco_core_tests.test_rehuco_file import ROOT_IDS, labels, read_json, write_home
 
 
@@ -193,6 +195,43 @@ def test_add_root_takes_layouts_fallbacks_and_a_chosen_file(tmp_path: Path, home
     saved = read_json(chosen)
     assert (saved["layouts"], saved["fallbacks"]) == ({"tutorial": ["{title}"]}, {"title": "Untitled"})
     assert read_json(tmp_path / "home.rehuco")["roots"][3] == {"file": f"../{shared.name}/courses.rehuroot"}
+
+
+def test_add_root_gives_the_root_file_the_temporary_folder_given(mocker: MockerFixture) -> None:
+    """A root can start naming its temporary folder: its new root file, never written here, holds the name, and the
+    root carries it; a root added with none names none (#735).
+
+    **Test steps:**
+
+    * add a root naming ``Staging`` as its temporary folder, and one naming none, to a catalog on no disk
+    * verify the first root's file was made with the name and the root carries it, and the second names none
+    """
+    mocker.patch.object(Path, "exists", return_value=False)
+    made = mocker.patch("rehuco_core.rehuco_file.RehurootFile.new", wraps=RehurootFile.new)
+    catalog = new_catalog()
+
+    named = catalog.add_root("//nas/data/courses", temporary_folder="Staging")
+    plain = catalog.add_root("//nas/data/packs")
+
+    assert [call.kwargs["temporary_folder"] for call in made.call_args_list] == ["Staging", None]
+    assert [catalog.roots[row].temporary_folder for row in (named, plain)] == ["Staging", None]
+
+
+def test_add_root_refuses_a_temporary_folder_that_names_no_folder(mocker: MockerFixture) -> None:
+    """A name no ``.rehuroot`` may be made with adds no root (#735).
+
+    **Test steps:**
+
+    * add a root whose temporary folder is two segments to a catalog on no disk
+    * verify ``RehurootFileError`` and no root added
+    """
+    mocker.patch.object(Path, "exists", return_value=False)
+    catalog = new_catalog()
+
+    with raises(RehurootFileError, match="'temporary_folder' cannot name a folder"):
+        catalog.add_root("//nas/data/courses", temporary_folder="a/b")
+
+    assert catalog.count == 0
 
 
 def test_a_chosen_root_file_given_relative_goes_beside_the_rehuco(tmp_path: Path, home: RehucoFile) -> None:

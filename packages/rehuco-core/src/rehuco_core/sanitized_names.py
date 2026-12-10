@@ -10,6 +10,8 @@ from typing import Final
 from anyascii import anyascii
 from pathvalidate import is_valid_filename, sanitize_filename
 
+from .path_keys import path_key
+
 
 def sanitize_name(raw: str) -> str | None:
     """Transliterate ``raw`` to ASCII and sanitize it into a valid filesystem name.
@@ -27,15 +29,54 @@ the prefix buckets keep for themselves (:mod:`rehuco_core.prefix_buckets`)."""
 
 LEADING_DOT_PROBLEM: Final = "A location never starts with a dot."
 
+TEMPORARY_FOLDER_LEVEL_PROBLEM: Final = "A location is never named as its root's temporary folder."
 
-def location_name_problem(name: str) -> str:
+DEFAULT_TEMPORARY_FOLDER: Final = "__TMP"
+"""The name a root's temporary folder has when its ``.rehuroot`` names none and its caller gives no other (#735)."""
+
+
+def location_name_problem(name: str, *, temporary_folder: str | None = None) -> str:
     """Why ``name`` may not be made a location, or ``""`` when it may (#680) -- the one spelling of the rule a root's
     layouts, the rename suggestions and a typed rename share. A name a record already has is never refused by it.
 
+    **The root's temporary folder is refused at every level** (#735), as a dot-name is, folding case: a copying move
+    stages its copy there, and no record is ever put in its place.
+
     :param name: a sanitized name, one level of a location.
-    :returns: :data:`LEADING_DOT_PROBLEM`, or ``""``.
+    :param temporary_folder: the name of the temporary folder of the root the location is in, or ``None`` outside
+        every root.
+    :returns: :data:`LEADING_DOT_PROBLEM`, :data:`TEMPORARY_FOLDER_LEVEL_PROBLEM`, or ``""``.
     """
-    return LEADING_DOT_PROBLEM if name.startswith(HIDDEN_NAME_PREFIX) else ""
+    if name.startswith(HIDDEN_NAME_PREFIX):
+        return LEADING_DOT_PROBLEM
+    if temporary_folder is not None and path_key(name) == path_key(temporary_folder):
+        return TEMPORARY_FOLDER_LEVEL_PROBLEM
+    return ""
+
+
+def temporary_folder_problem(name: str) -> str:
+    """Why ``name`` cannot name a root's temporary folder, or ``""`` when it can (#735).
+
+    One path segment, a legal folder name on every platform (:func:`pathvalidate.is_valid_filename`'s universal
+    rules: no reserved name such as ``CON``, no character any of them refuses, no trailing dot or space) that the
+    sanitize step leaves as it is, never starting with a dot, and longer than one character, which a prefix bucket at
+    the root's top would be named (:mod:`rehuco_core.prefix_buckets`).
+
+    :param name: the name, as typed or as read from a ``.rehuroot``.
+    :returns: the reason, or ``""``.
+    """
+    if not name:
+        return "A temporary folder needs a name."
+    if "/" in name or "\\" in name:
+        return f'"{name}" is not one folder name: a temporary folder sits at its root\'s top.'
+    if name.startswith(HIDDEN_NAME_PREFIX):
+        return f'"{name}" starts with a dot, which no location may.'
+    if len(name) == 1:
+        # a root whose top is split into prefix buckets names each by one character (#680)
+        return f'"{name}" is one character, which a prefix bucket at its root\'s top may be named.'
+    if not is_valid_filename(name) or sanitize_name(name) != name:
+        return f'"{name}" is not a folder name every platform accepts.'
+    return ""
 
 
 LOCATION_STEM_SEPARATOR: Final = "--"

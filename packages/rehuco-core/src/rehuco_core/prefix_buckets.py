@@ -35,6 +35,7 @@ from .path_keys import path_key
 from .record_file_lock import is_lock_name
 from .resource_scoping import DIRECTORY_SCOPED_FILENAMES, is_record_name
 from .sanitized_names import HIDDEN_NAME_PREFIX, location_name_problem, sanitize_name
+from .temporary_folders import PassedOverFolders
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -265,7 +266,7 @@ class BucketListing:
     temporaries: dict[str, Path] = field(default_factory=dict)
 
     @classmethod
-    def of(cls, folder: Path, depth: int) -> BucketListing:
+    def of(cls, folder: Path, depth: int, passed_over: PassedOverFolders = PassedOverFolders()) -> BucketListing:
         """List a folder: a temporary bucket is one by its name, a bucket is a folder named by *depth+1* characters in
         a split folder and no folder record, and an entry is a record file or any other folder. Hidden names are left
         out, since no location starts with a dot, and so are a system's folders and a record's sidecars, which move
@@ -273,6 +274,7 @@ class BucketListing:
 
         :param folder: the folder.
         :param depth: its depth, 0 for the layout's own.
+        :param passed_over: the folders that are no entry of it: a root's temporary folder, when it is the root (#735).
         :returns: what it holds.
         :raises OSError: it could not be listed.
         """
@@ -280,7 +282,7 @@ class BucketListing:
         split = is_split(folder)
         with os.scandir(folder) as found:
             for item in sorted(found, key=lambda item: item.name):
-                listing.add(item, folder, depth, split)
+                listing.add(item, folder, depth, split, passed_over)
         rehus = {bucket_key(entry.name) for entry in listing.entries if entry.path.suffix.lower() == REHU_SUFFIX}
         listing.entries = [
             entry
@@ -289,20 +291,28 @@ class BucketListing:
         ]
         return listing
 
-    def add(self, item: os.DirEntry[str], folder: Path, depth: int, split: bool) -> None:
+    def add(
+        self,
+        item: os.DirEntry[str],
+        folder: Path,
+        depth: int,
+        split: bool,
+        passed_over: PassedOverFolders = PassedOverFolders(),
+    ) -> None:
         """File one listed item where it belongs.
 
         :param item: the item.
         :param folder: the folder listed.
         :param depth: its depth.
         :param split: whether it has been split.
+        :param passed_over: the folders that are no entry of it.
         """
         name, path = item.name, folder / item.name
         if item.is_dir(follow_symlinks=False):
             prefix = temporary_prefix(name)
             if prefix is not None:
                 self.temporaries[prefix] = path
-            elif is_passed_over(name):
+            elif is_passed_over(name) or (passed_over and passed_over.matches(path)):
                 return
             elif split and len(bucket_key(name)) == depth + 1 and not is_record_folder(path):
                 self.buckets[bucket_key(name)] = path
@@ -404,7 +414,9 @@ def is_passed_over(name: str) -> bool:
     return name.startswith(HIDDEN_NAME_PREFIX) or bucket_key(name) in map(bucket_key, SYSTEM_FOLDER_NAMES)
 
 
-def split_folders(root: Path, checkpoint: Callable[[], None] = lambda: None) -> tuple[Path, ...]:
+def split_folders(
+    root: Path, checkpoint: Callable[[], None] = lambda: None, passed_over: PassedOverFolders = PassedOverFolders()
+) -> tuple[Path, ...]:
     """Every folder under a root that holds buckets of its own, by what is on the disk (#681): one that is split, or
     holds a temporary bucket. A bucket is part of the folder it is a bucket of. A folder record is one when it is split,
     and nothing is looked for in it, nor in a hidden folder or a system's. A folder that may not be listed is passed
@@ -412,6 +424,7 @@ def split_folders(root: Path, checkpoint: Callable[[], None] = lambda: None) -> 
 
     :param root: the root's folder, itself one of them when it holds buckets.
     :param checkpoint: called before each folder is listed; what it raises stops the search.
+    :param passed_over: the folders never looked in: the root's temporary folder (#735).
     :returns: the folders, the deepest first.
     :raises OSError: a folder could not be listed, other than for lack of permission.
     """
@@ -439,7 +452,7 @@ def split_folders(root: Path, checkpoint: Callable[[], None] = lambda: None) -> 
         folders = sorted(name for name, is_folder in names.items() if is_folder)
         temporaries = {name for name in folders if temporary_prefix(name) is not None}
         for name in folders:
-            if name not in temporaries and is_passed_over(name):
+            if name not in temporaries and (is_passed_over(name) or passed_over.matches(folder / name)):
                 continue
             beneath = name in temporaries or (split and len(bucket_key(name)) == depth + 1)
             walk(folder / name, depth + 1 if beneath else 0, beneath)
@@ -561,12 +574,20 @@ class BucketSplitter:
     :param limit: how many entries a folder holds before it splits; clamped to :data:`MIN_SPLIT_LIMIT`.
     :param mover: how a record or a folder is moved.
     :param checkpoint: called before every move; what it raises stops the split there.
+    :param passed_over: the folders that are no entry: the root's temporary folder, never moved (#735).
     """
 
-    def __init__(self, limit: int, mover: BucketMover, checkpoint: Callable[[], None] = lambda: None) -> None:
+    def __init__(
+        self,
+        limit: int,
+        mover: BucketMover,
+        checkpoint: Callable[[], None] = lambda: None,
+        passed_over: PassedOverFolders = PassedOverFolders(),
+    ) -> None:
         self.__limit: Final = clamped_limits(limit, 0)[0]
         self.__mover: Final = mover
         self.__checkpoint: Final = checkpoint
+        self.__passed_over: Final = passed_over
         self.__left: Final[list[str]] = []
 
     @property
@@ -607,7 +628,7 @@ class BucketSplitter:
         """
         if is_never_split(folder):
             return
-        listing = BucketListing.of(folder, depth)
+        listing = BucketListing.of(folder, depth, self.__passed_over)
         split = is_split(folder)
         if not split:
             if not listing.temporaries and len(listing.entries) <= self.__limit:
@@ -621,7 +642,7 @@ class BucketSplitter:
         filled: set[tuple[str, ...]] = set()
         for prefix, temporary in listing.temporaries.items():
             filled |= self.__place_temporary(folder, depth, prefix, temporary)
-        for entry in BucketListing.of(folder, depth).entries:
+        for entry in BucketListing.of(folder, depth, self.__passed_over).entries:
             prefix = bucket_prefix(entry.name, depth)
             if prefix is not None:
                 filled |= self.__sweep(entry, folder, depth, prefix)

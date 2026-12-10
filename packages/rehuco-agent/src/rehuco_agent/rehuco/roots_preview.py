@@ -27,6 +27,7 @@ from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QImage
 from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QSizePolicy, QToolButton, QWidget
 from rehuco_core import (
     DEFAULT_CURRENT_USERNAME,
+    DEFAULT_TEMPORARY_FOLDER_NAMING,
     DEFAULT_UNKNOWN_USERNAME,
     ArchiveFacts,
     FileType,
@@ -50,7 +51,7 @@ from ..svg_icon_cache import SvgIconCache
 from .record_images import RecordImages
 from .root_edit_pane import RootEditPane
 from .root_layouts_editor import RootLayoutsEditor
-from .root_storage import NOT_MAPPED_ROW, ROOT_STORAGE_LABELS, UNREADABLE_ROW
+from .root_storage import ROOT_STORAGE_LABELS, unlisted_root_row
 from .roots_checksum import BAD_INK, OLD_BAD_INK, RowChecksum, checksum_lines, warning_ink
 from .roots_folder_model import RootsFolderModel
 from .roots_management import PackInfo, PackState
@@ -220,6 +221,9 @@ class RootsPreview(QWidget):
         """Whether a root's name may be changed at all, as :meth:`set_editable` last said."""
         self.__renamable = True
         """Whether the root shown has a file its name can be written to (#577)."""
+        self.__fixable = False
+        """Whether the root shown is kept out of use by its temporary folder's name, which its editor then takes
+        (#735)."""
         self.__mapped = False
         """Whether this machine maps the root shown: its Location editor points it elsewhere when it does, and maps it
         when it does not (#717)."""
@@ -246,6 +250,11 @@ class RootsPreview(QWidget):
     def root_layouts_editor(self) -> RootLayoutsEditor:
         """The layouts and fallbacks of a root row, in the edit pane."""
         return self.__ui.root_edit_pane.layouts_editor
+
+    @property
+    def root_temporary_folder_edit(self) -> QLineEdit:
+        """The temporary folder's name of a root row, in the edit pane (#735)."""
+        return self.__ui.root_edit_pane.temporary_folder_edit
 
     @property
     def root_edit_pane(self) -> RootEditPane:
@@ -381,6 +390,7 @@ class RootsPreview(QWidget):
         self.root_name_edit.setEnabled(usable)
         self.root_layouts_editor.setEnabled(usable)
         self.root_edit_pane.root_file_button.setEnabled(usable)
+        self.root_temporary_folder_edit.setEnabled(usable and self.__fixable)
         self.root_edit_pane.location_button.setEnabled(self.__renamable and (self.__editable or not self.__mapped))
         self.__update_default_name()
 
@@ -583,7 +593,9 @@ class RootsPreview(QWidget):
         :param root: the root of a root row, or ``None`` for any other.
         """
         ui = self.__ui
-        self.__renamable = root is not None and (isinstance(root, MappedRoot) or root.readable)
+        # a root kept out of use by its temporary folder's name has a file to write to, and is edited to be fixed (#735)
+        self.__fixable = isinstance(root, RehucoRoot) and root.fixable
+        self.__renamable = root is not None and (isinstance(root, MappedRoot) or root.readable or self.__fixable)
         editing = root is not None and self.__editing and self.__renamable
         shown = {
             ui.root_storage_label: root is not None,
@@ -623,11 +635,17 @@ class RootsPreview(QWidget):
             edit.setText(root.label)
             edit.blockSignals(blocked)
             self.root_layouts_editor.set_values(layouts, fallbacks)
+            # the name in use; none while the one stored cannot be, which is then typed here
+            self.root_temporary_folder_edit.setText(
+                "" if self.__fixable else DEFAULT_TEMPORARY_FOLDER_NAMING.of(root.temporary_folder)
+            )
         self.__enable_root_editors()
         if isinstance(root, MappedRoot):
             ui.root_storage_value.setText(ROOT_STORAGE_LABELS[root.storage])
+            ui.root_storage_value.setToolTip("")
         else:
-            ui.root_storage_value.setText(NOT_MAPPED_ROW if root.readable else UNREADABLE_ROW)
+            ui.root_storage_value.setText(unlisted_root_row(root))
+            ui.root_storage_value.setToolTip(root.problem)
 
     @staticmethod
     def __rows_lines(rows: Iterable[tuple[str, str]]) -> str:

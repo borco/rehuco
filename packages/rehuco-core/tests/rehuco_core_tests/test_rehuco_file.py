@@ -1,17 +1,20 @@
 """Tests for the ``.rehuco`` file: format 4's references to ``.rehuroot`` files, round-trip, root operations and the
 save's changed-on-disk check (#371, #514, #577).
 
-Every test works on real files in ``tmp_path``: a ``.rehuco`` reads the root files it names, so the pair is what is
-under test.
+The tests work on real files in ``tmp_path``: a ``.rehuco`` reads the root files it names, so the pair is what is
+under test -- but for those of a temporary folder that cannot be used (#735), whose root files are built in memory.
 """
 
+# pylint: disable=too-many-lines
+
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
 
 import pytest
-from pytest import fixture, mark, param
+from pytest import fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     CURRENT_REHUCO_VERSION,
@@ -22,9 +25,13 @@ from rehuco_core import (
     RehucoFileError,
     RehucoRoot,
     RehurootChangedError,
+    RehurootFile,
 )
 
 REHUCO_ID: Final = "6f1c5e0a-1b2c-4d3e-8f90-a1b2c3d4e5f6"
+
+ON_NO_DISK: Final = Path("/fake/catalog/home.rehuco")
+"""Where the tests that touch no disk say their ``.rehuco`` is: nothing is there, and nothing is written (#735)."""
 
 ROOT_IDS: Final = (
     "a41b9c3d-0000-4000-8000-000000000001",
@@ -577,6 +584,240 @@ def test_an_unreadable_root_takes_no_label_or_location(tmp_path: Path) -> None:
 
     assert labels(rehuco) == ["discs", "discs", "refs", "refs (2)"]
     assert rehuco.roots[row].file == tmp_path / "refs--more.rehuroot"
+
+
+# endregion
+
+
+# region A root file whose temporary folder cannot be used (#735)
+
+
+@fixture(name="listing")
+def fixture_listing(mocker: MockerFixture) -> Callable[..., tuple[RehucoFile, dict[str, RehurootFile]]]:
+    """Builds ``HOME`` on no disk: each root file is handed to the catalog as read, and nothing is read or written.
+
+    :param mocker: pytest-mock fixture.
+    :returns: a callable taking, by a root file's stem, the keys it stores over its own -- or ``None`` for a file that
+        is missing -- and returning the catalog at :data:`ON_NO_DISK` with each root file read, by its stem.
+    """
+
+    def build(**stored: dict[str, Any] | None) -> tuple[RehucoFile, dict[str, RehurootFile]]:
+        files: dict[str, RehurootFile] = {}
+        for file, root_id, label, location in ROOTS:
+            path = ON_NO_DISK.parent / file
+            changes = stored.get(path.stem, {})
+            if changes is not None:
+                data = {**root_data(root_id, label, location), **changes}
+                files[path.stem] = RehurootFile(data, path, loaded_text=json.dumps(data))
+
+        def read(path: Path) -> RehurootFile:
+            if path.stem not in files:
+                raise FileNotFoundError(path)
+            return files[path.stem]
+
+        mocker.patch("rehuco_core.rehuco_file.RehurootFile.load", side_effect=read)
+        return RehucoFile(json.loads(json.dumps(HOME)), ON_NO_DISK), files
+
+    return build
+
+
+@mark.parametrize(
+    "name, reason",
+    [
+        param("a/b", '"a/b" is not one folder name: a temporary folder sits at its root\'s top.', id="two-segments"),
+        param(7, "It is not a name.", id="not-a-string"),
+    ],
+)
+def test_a_root_whose_temporary_folder_cannot_be_used_is_shown_as_it_is_and_fixable(
+    listing: Callable[..., tuple[RehucoFile, dict[str, RehurootFile]]], name: Any, reason: str
+) -> None:
+    """A root file storing a temporary folder that cannot name one was read: its root is itself -- id, label, location,
+    layouts and fallbacks -- with the reason as its problem, so it is not usable, and it is one the Roots view can fix.
+
+    **Test steps:**
+
+    * build ``HOME`` with the ``discs`` file storing a broken temporary folder and a fallback
+    * verify that root's id, label, location, layouts, fallbacks and file are the file's own
+    * verify its problem is the reason, it names no temporary folder, and it is fixable and not readable
+    * verify the other roots are readable and not fixable
+    """
+    rehuco, files = listing(discs={"temporary_folder": name, "fallbacks": {"authors": "Unknown"}})
+
+    discs = rehuco.roots[1]
+
+    assert (discs.root_id, discs.label, discs.location) == (UUID(ROOT_IDS[1]), "discs", "//ryzen-5600/e/discs")
+    assert (dict(discs.layouts), dict(discs.fallbacks)) == (dict(files["discs"].layouts), {"authors": "Unknown"})
+    assert discs.file == ON_NO_DISK.parent / "discs.rehuroot"
+    assert discs.problem == f"The root's temporary folder cannot be used. {reason}"
+    assert (discs.temporary_folder, discs.fixable, discs.readable) == (None, True, False)
+    assert [(root.readable, root.fixable) for root in (rehuco.roots[0], rehuco.roots[2])] == [(True, False)] * 2
+
+
+def test_a_root_whose_file_was_not_read_is_not_fixable(
+    listing: Callable[..., tuple[RehucoFile, dict[str, RehurootFile]]],
+) -> None:
+    """There is no file to name a temporary folder in: an unread root has a problem the Roots view cannot fix.
+
+    **Test steps:**
+
+    * build ``HOME`` with the ``discs`` file missing
+    * verify that root has a problem, and is neither readable nor fixable
+    """
+    rehuco, _ = listing(discs=None)
+
+    discs = rehuco.roots[1]
+
+    assert "The root file is missing" in discs.problem
+    assert (discs.readable, discs.fixable) == (False, False)
+
+
+def test_the_unreadable_files_include_those_whose_temporary_folder_cannot_be_used(
+    listing: Callable[..., tuple[RehucoFile, dict[str, RehurootFile]]],
+) -> None:
+    """What a cache is to hold a root's rows for is every root file that cannot be used: the unread ones, and the ones
+    read whose temporary folder cannot name one; a root naming a good one is not among them.
+
+    **Test steps:**
+
+    * build ``HOME`` with the ``tutorials`` file naming a temporary folder, ``discs`` storing a broken one and ``refs``
+      missing
+    * verify the ``discs`` and ``refs`` files are listed, in display order
+    """
+    rehuco, _ = listing(tutorials={"temporary_folder": "Staging"}, discs={"temporary_folder": ".tmp"}, refs=None)
+
+    assert rehuco.unreadable_files == (
+        ON_NO_DISK.parent / "discs.rehuroot",
+        ON_NO_DISK.parent / "shared" / "refs.rehuroot",
+    )
+
+
+def test_naming_a_temporary_folder_fixes_a_root_kept_out_of_use(
+    listing: Callable[..., tuple[RehucoFile, dict[str, RehurootFile]]],
+) -> None:
+    """A name set on a root whose stored one cannot be used goes into its root file, for the next save to write, and
+    the root is usable again.
+
+    **Test steps:**
+
+    * build ``HOME`` with the ``discs`` file storing a broken temporary folder, and name ``Staging`` on that root
+    * verify the root is readable, not fixable, with no problem, and carries the name
+    * verify its root file holds the name and is waiting to be saved, and no file is listed as unreadable
+    * verify the other root files were left alone
+    """
+    rehuco, files = listing(discs={"temporary_folder": "a/b"})
+
+    rehuco.set_root_temporary_folder(1, "Staging")
+
+    discs = rehuco.roots[1]
+    assert (discs.readable, discs.fixable, discs.problem, discs.temporary_folder) == (True, False, "", "Staging")
+    assert (files["discs"].temporary_folder, files["discs"].dirty) == ("Staging", True)
+    assert not rehuco.unreadable_files
+    assert [files[stem].dirty for stem in ("tutorials", "refs")] == [False, False]
+
+
+def test_a_temporary_folder_is_named_on_a_root_that_names_none(
+    listing: Callable[..., tuple[RehucoFile, dict[str, RehurootFile]]],
+) -> None:
+    """Naming a root's temporary folder is not only a fix: a root that names none takes one too.
+
+    **Test steps:**
+
+    * build ``HOME`` and name ``Staging`` on its first root
+    * verify the root carries the name and stays readable, and its root file is waiting to be saved
+    """
+    rehuco, files = listing()
+
+    rehuco.set_root_temporary_folder(0, "Staging")
+
+    assert (rehuco.roots[0].temporary_folder, rehuco.roots[0].readable) == ("Staging", True)
+    assert files["tutorials"].dirty
+
+
+@mark.parametrize(
+    "name, match",
+    [
+        param("", "needs a name", id="empty"),
+        param("x/y", "not one folder name", id="two-segments"),
+        param(".tmp", "starts with a dot", id="dot-name"),
+        param("CON", "every platform accepts", id="reserved-name"),
+        param("T", "one character", id="one-character"),
+    ],
+)
+def test_a_name_that_names_no_folder_fixes_nothing(
+    listing: Callable[..., tuple[RehucoFile, dict[str, RehurootFile]]], name: str, match: str
+) -> None:
+    """A name that cannot name a temporary folder is refused, and the root stays as it was: out of use, and fixable.
+
+    **Test steps:**
+
+    * build ``HOME`` with the ``discs`` file storing a broken temporary folder, and set another broken name on it
+    * verify ``ValueError`` with the reason
+    * verify the root keeps its first problem, still fixable, and its root file has nothing to save
+    """
+    rehuco, files = listing(discs={"temporary_folder": "a/b"})
+
+    with raises(ValueError, match=match):
+        rehuco.set_root_temporary_folder(1, name)
+
+    discs = rehuco.roots[1]
+    assert '"a/b" is not one folder name' in discs.problem
+    assert (discs.readable, discs.fixable, files["discs"].dirty) == (False, True, False)
+
+
+@mark.parametrize("at", [param(-1, id="before-the-first"), param(3, id="past-the-last")])
+def test_a_temporary_folder_is_named_on_no_row_the_file_lacks(
+    listing: Callable[..., tuple[RehucoFile, dict[str, RehurootFile]]], at: int
+) -> None:
+    """A row the catalog does not have names no root.
+
+    **Test steps:**
+
+    * build ``HOME`` and name a temporary folder on a row outside its three
+    * verify ``IndexError``, and no root file changed
+    """
+    rehuco, files = listing()
+
+    with raises(IndexError, match=f"No root at row {at}"):
+        rehuco.set_root_temporary_folder(at, "Staging")
+
+    assert not any(file.dirty for file in files.values())
+
+
+def test_a_temporary_folder_is_not_named_on_a_root_whose_file_was_not_read(
+    listing: Callable[..., tuple[RehucoFile, dict[str, RehurootFile]]],
+) -> None:
+    """There is no file to write a name into.
+
+    **Test steps:**
+
+    * build ``HOME`` with the ``discs`` file missing, and name a temporary folder on that root
+    * verify ``ValueError`` with the reason, and the root as unreadable as before
+    """
+    rehuco, _ = listing(discs=None)
+
+    with raises(ValueError, match="could not be read: The root file is missing"):
+        rehuco.set_root_temporary_folder(1, "Staging")
+
+    assert (rehuco.roots[1].readable, rehuco.roots[1].fixable) == (False, False)
+
+
+def test_a_temporary_folder_is_not_named_in_a_read_only_root_file(
+    listing: Callable[..., tuple[RehucoFile, dict[str, RehurootFile]]],
+) -> None:
+    """A root file stamped newer than this build is not edited, so its broken name stays.
+
+    **Test steps:**
+
+    * build ``HOME`` with the ``discs`` file stamped newer and storing a broken temporary folder
+    * name a temporary folder on that root
+    * verify ``ValueError`` saying the file is read-only, and the root still out of use
+    """
+    rehuco, files = listing(discs={"format_version": 2, "temporary_folder": "a/b"})
+
+    with raises(ValueError, match="read-only"):
+        rehuco.set_root_temporary_folder(1, "Staging")
+
+    assert (rehuco.roots[1].readable, rehuco.roots[1].fixable, files["discs"].dirty) == (False, True, False)
 
 
 # endregion

@@ -42,6 +42,7 @@ from .prefix_buckets import (
 from .record_file_lock import is_lock_name
 from .rehu_rename import files_of_record, is_named_after
 from .rehu_screenshot_ordering import DEFAULT_DELETER, Deleter
+from .temporary_folders import PassedOverFolders
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -132,7 +133,7 @@ class BucketJunk:
         LOG.info("Deleted %s, left in a bucket being joined.", path)
 
 
-class BucketJoiner:
+class BucketJoiner:  # pylint: disable=too-many-instance-attributes
     """Joins the folders whose whole subtree no longer needs its buckets, from the disk alone (#681).
 
     :param limit: how few entries a split folder's whole subtree holds to be joined, clamped by the caller
@@ -142,9 +143,10 @@ class BucketJoiner:
     :param checkpoint: called before every move and while a folder is surveyed; what it raises stops the join there.
     :param exclusively: entered around the marker's removal, so that nothing lands in a bucket between the last look
         and the removal; what entering it raises stops the join there.
+    :param passed_over: the folders that are no entry: the root's temporary folder, never counted (#735).
     """
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments
         self,
         limit: int | None,
         mover: BucketMover,
@@ -152,9 +154,11 @@ class BucketJoiner:
         junk: BucketJunk | None = None,
         checkpoint: Callable[[], None] = lambda: None,
         exclusively: Callable[[], AbstractContextManager[object]] = nullcontext,
+        passed_over: PassedOverFolders = PassedOverFolders(),
     ) -> None:
         self.__limit: Final[float] = math.inf if limit is None else limit
         self.__mover: Final = mover
+        self.__passed_over: Final = passed_over
         self.__junk: Final = junk if junk is not None else BucketJunk()
         self.__checkpoint: Final = checkpoint
         self.__exclusively: Final = exclusively
@@ -231,7 +235,7 @@ class BucketJoiner:
         :param depth: its depth.
         :returns: the survey; ``None`` for a folder with no buckets, or holding more than the limit.
         """
-        listing = BucketListing.of(folder, depth)
+        listing = BucketListing.of(folder, depth, self.__passed_over)
         if not is_split(folder) and not listing.temporaries:
             return None
         survey = BucketSurvey()
