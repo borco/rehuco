@@ -4,8 +4,10 @@
 :meth:`~rehuco_core.MoveRecordJob.reserving` and asks :meth:`~rehuco_core.MoveRecordJob.reserve_queued`; a rename that
 falls back to a copy, and a retry of one that gave its place back, reserve as they go. Each run finds the reservation
 again by its name and the folders there are, since a split may have carried it deeper while the job waited, and fails
-without copying when it is gone or another's. Taking the copy back gives the reservation back; once the original is
-detached only the ``.rehumove`` goes, and the folder is the record's.
+without copying when it is gone or another's. The reservation also names the copy's staged folder
+(:class:`~rehuco_core.StagedCopy`, #737), in the same claim. Taking the copy back gives the reservation back; the
+promote clears it by its token just before the copy is renamed in. A copy made straight at its place, saved before
+#737, keeps its folder once the original is detached, and only the ``.rehumove`` goes.
 
 Split from :mod:`~rehuco_core.move_record_job`, whose module is at pylint's line cap. Each function works on the move's
 own members (:class:`ReservedMove`), as the job has them.
@@ -13,6 +15,7 @@ own members (:class:`ReservedMove`), as the job has them.
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Protocol, cast
 from uuid import uuid4
@@ -23,6 +26,7 @@ from .move_reservation import MoveReservation
 from .prefix_buckets import BucketChain
 from .record_move_host import BUCKETS_GUARD
 from .rehumove_file import RehumoveHolder
+from .staged_copy import StagedCopy
 from .tasks import JobFailed
 from .verified_copy import CopyJournal
 
@@ -42,6 +46,7 @@ class ReservedMove(Protocol):
     record_id: str
     journal: CopyJournal
     reservation: MoveReservation | None
+    staged: StagedCopy | None
 
 
 def resolve_place(move: ReservedMove, root: Path) -> None:
@@ -69,8 +74,9 @@ def reclaim_place(
     move: ReservedMove, record: Path, root: Path, source: dict[str, Any], claim: Callable[[], None]
 ) -> None:
     """Find a copy's reservation again as a run starts, its destination answering. A copy holding none -- given back
-    by a refusal or a cancel, or saved before reservations -- reserves its place now (:func:`reserve_place`), unless it
-    wrote there already, as a move queued before reservations did.
+    by a refusal or a cancel, cleared by a promote that failed, or saved before reservations -- reserves its place now
+    (:func:`reserve_place`), unless it wrote there already, as a move queued before its copy was staged did: a staged
+    copy's files are in the temporary folder, never at the place (#737).
 
     :param move: the move.
     :param record: the record's ``.rehu`` file.
@@ -82,14 +88,15 @@ def reclaim_place(
     :raises OSError: the place could not be read or made.
     """
     if move.reservation is None:
-        if not (move.journal.written or move.journal.made):
+        if move.staged is not None or not (move.journal.written or move.journal.made):
             with BUCKETS_GUARD:
                 reserve_place(move, record, root, source, claim)
         return
     if not (held := found_again(move, root)):
         whose = "gone" if held is None else "held by another move now"
         where = root.joinpath(*move.into.parts)
-        raise JobFailed(f'The place it reserved for "{move.new_name}" in {where} is {whose}; nothing was copied.')
+        copied = "its copy is kept" if move.staged is not None and move.journal.written else "nothing was copied"
+        raise JobFailed(f'The place it reserved for "{move.new_name}" in {where} is {whose}; {copied}.')
 
 
 def reserve_place(
@@ -109,17 +116,22 @@ def reserve_place(
     :raises OSError: it could not be made; nothing made stays.
     """
     into, chains = resolved_place(root, move.into, move.new_name, move.bucketed, move.chains)
+    token, staged = uuid4().hex, move.staged
     holder = RehumoveHolder.current(
-        uuid4().hex,
+        token,
         move.new_name,
         record_id=move.record_id,
         source_root=source[STATE_SOURCE_ROOT_KEY],
         source=source[STATE_SOURCE_KEY],
     )
+    # the folder the copy is staged in, a copy kept from a promote that failed among them (#737)
+    holder = replace(holder, staged=(StagedCopy.named(move.new_name, token) if staged is None else staged).name)
 
     def claimed(planned: MoveReservation) -> None:
-        """Name the place and the reservation, then have them written down."""
+        """Name the place, the reservation and the folder the copy is staged in, then have them written down."""
         move.into, move.chains, move.bucketed, move.reservation = into, chains, (), planned
+        if staged is None:
+            move.staged = StagedCopy.named(move.new_name, planned.token)
         claim()
 
     try:
@@ -127,7 +139,7 @@ def reserve_place(
             record, root, into=into, name=move.new_name, holder=holder, claim=claimed
         )
     except BaseException:
-        move.reservation = None
+        move.reservation, move.staged = None, staged
         raise
     LOG.info("%s: reserved its place in %s.", move.label, root.joinpath(*into.parts))
 
@@ -135,7 +147,8 @@ def reserve_place(
 def found_again(move: ReservedMove, root: Path) -> bool | None:
     """Find the move's reservation again by its name and the folders there are now, the buckets read under
     :data:`~rehuco_core.BUCKETS_GUARD`; the move's place follows it. **One no longer holding its token drops the
-    reservation and the journal**: nothing there is provably the copy's any more, so nothing is taken back.
+    reservation and the journal**: nothing there is provably the copy's any more, so nothing is taken back. A staged
+    copy keeps its journal: its files are in the temporary folder, the move's by their folder's token (#737).
 
     :param move: the move, holding a reservation.
     :param root: the destination root's folder.
@@ -151,5 +164,7 @@ def found_again(move: ReservedMove, root: Path) -> bool | None:
     if not held:
         # says whose it is, and removes nothing there: at most the empty folders this reservation made on the way
         reservation.give_back(root, move.into, move.new_name, move.label)
-        move.reservation, move.journal = None, CopyJournal()
+        move.reservation = None
+        if move.staged is None:
+            move.journal = CopyJournal()
     return held

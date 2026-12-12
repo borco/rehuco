@@ -290,7 +290,7 @@ def test_a_retry_of_a_move_that_left_files_removes_only_those(
     assert job.phase is MovePhase.DONE and job.leftover is not None
     mocker.stop(cleanup)
     verify = mocker.patch(f"{MODULE}.verify_checksums")
-    copy = mocker.patch(f"{MODULE}.VerifiedCopy")
+    copy = mocker.patch("rehuco_core.move_places.VerifiedCopy")
 
     job.reset()
     assert job.phase is MovePhase.CLEANUP

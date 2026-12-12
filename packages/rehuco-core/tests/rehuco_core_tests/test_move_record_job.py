@@ -2,6 +2,10 @@
 request. What the queue asks of the job, how it is written down and the host the app lends it are
 `test_move_record_job_state`'s, which imports this module's fixtures."""
 
+# the copy's phases, its refusals and its cancels read as one story, and the other move modules import its fixtures and
+# helpers by name; one cohesive module reads better than an arbitrary split, so the module-length cap is lifted here.
+# pylint: disable=too-many-lines
+
 import errno
 import logging
 from datetime import UTC, datetime
@@ -10,11 +14,13 @@ from typing import Any, Final
 from unittest.mock import MagicMock, Mock
 from uuid import UUID, uuid4
 
+from borco_core import remove_file
 from freezegun.api import FrozenDateTimeFactory
 from pytest import LogCaptureFixture, fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     DEFAULT_TEMPORARY_FOLDER,
+    REHUMOVE_SUFFIX,
     ChecksumRecordError,
     ChecksumReport,
     ChecksumTrust,
@@ -34,7 +40,6 @@ from rehuco_core import (
     MoveRecordJob,
     RecordFileLock,
     RecordMoveHost,
-    Relocation,
     RenameCoordinator,
     RenameYieldTimeout,
     SourceChangedError,
@@ -44,6 +49,7 @@ from rehuco_core import (
     generate_checksums,
     lock_path_for,
     move_record_job,
+    move_reservation,
 )
 
 from rehuco_core_tests.real_links import directory_link
@@ -151,6 +157,25 @@ def target_of(roots: dict[UUID, Path]) -> Path:
     return roots[DESTINATION_ROOT].joinpath(*INTO.parts) / NEW_NAME
 
 
+def holds_nothing(root: Path) -> bool:
+    """Whether a destination root holds nothing but its temporary folder, empty: what a copy taken back leaves (#737).
+
+    :param root: the root's folder.
+    :returns: whether it does.
+    """
+    return all(entry.name == DEFAULT_TEMPORARY_FOLDER and not any(entry.iterdir()) for entry in root.iterdir())
+
+
+def staged_of(roots: dict[UUID, Path]) -> Path:
+    """The one folder a copy is staged in under the destination root's temporary folder (#737).
+
+    :param roots: the roots' folders.
+    :returns: the staged folder.
+    """
+    (staged,) = (roots[DESTINATION_ROOT] / DEFAULT_TEMPORARY_FOLDER).iterdir()
+    return staged
+
+
 # region a copy across volumes
 def test_a_copy_moves_the_record_and_removes_the_original(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock
@@ -192,7 +217,7 @@ def test_a_record_with_no_checksums_is_not_moved(roots: dict[UUID, Path], host: 
     with raises(VerifiedCopyError, match="has no checksum record"):
         mover(record, host).run(control)
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
 
 
 def test_a_missing_record_is_made_first_when_allowed(
@@ -252,7 +277,7 @@ def test_an_original_that_does_not_verify_is_not_moved(
     with raises(VerifiedCopyError, match="The original did not verify"):
         mover(record, host).run(control)
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
 
 
 def test_a_corrupted_copy_keeps_the_original(
@@ -282,7 +307,7 @@ def test_a_corrupted_copy_keeps_the_original(
 
     assert job.phase is MovePhase.TARGET
     assert (record.parent / "content.zip").read_bytes() == CONTENT
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
 
 
 def test_a_paused_copy_comes_back_from_its_saved_state_and_finishes(
@@ -327,7 +352,7 @@ def test_a_canceled_copy_takes_back_what_it_wrote(roots: dict[UUID, Path], host:
     with raises(JobCanceled):
         job.run(control)
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
     assert (record.parent / "content.zip").read_bytes() == CONTENT
 
 
@@ -338,18 +363,27 @@ def test_a_cancel_that_cannot_take_everything_back_logs_what_stayed(
 
     **Test steps:**
 
-    * make taking a copy back leave one item, and cancel a move once its copy reported progress
-    * check the cancel came out and the item was logged
+    * make the staged copy's content file refuse to go, and cancel a move once its copy reported progress
+    * check the cancel came out, the file was logged, and the staged folder still says whose it is
     """
     record = make_record(roots[SOURCE_ROOT])
-    mocker.patch.object(VerifiedCopy, "remove_copy", return_value=["kept.txt (Access is denied)"])
+    remove = remove_file
+
+    def refusing(path: Path, **options: Any) -> None:
+        """Refuse the content file, as a file another program holds open is."""
+        if path.name == "content.zip":
+            raise PermissionError(errno.EACCES, "Access is denied")
+        remove(path, **options)
+
+    mocker.patch.object(move_reservation, "remove_file", side_effect=refusing)
     job = mover(record, host, check_source=False)
     control.report.side_effect = lambda done, total=None: job.cancel() if done else None
 
     with caplog.at_level(logging.WARNING), raises(JobCanceled):
         job.run(control)
 
-    assert "kept.txt (Access is denied)" in caplog.text
+    assert "content.zip (Access is denied) from its staged copy" in caplog.text
+    assert (staged_of(roots) / REHUMOVE_SUFFIX).is_file()
 
 
 def test_a_move_with_nothing_to_move_or_nowhere_to_go_is_refused(
@@ -389,7 +423,7 @@ def test_a_paused_copy_given_up_on_takes_back_what_it_wrote(
 
     job.abandon()
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
     assert (record.parent / "content.zip").read_bytes() == CONTENT
 
 
@@ -536,19 +570,20 @@ def test_the_original_is_removed_with_its_lock_held(
 
     **Test steps:**
 
-    * move a record, noting whether its lock is there when the original is detached, and when the move is announced
+    * move a record, noting whether its lock is there when the original is checked in the step, and when the move is
+      announced
     * check it was there for the one and gone for the other, before the cleanup removed the folder
     """
     record = make_record(roots[SOURCE_ROOT])
-    detach = VerifiedCopy.detach_source
+    check = VerifiedCopy.check_unchanged
     locked: list[bool] = []
 
-    def detach_noting_the_lock(copy: VerifiedCopy, listing: SourceListing) -> Relocation:
-        """Note whether the lock is held, then detach."""
+    def check_noting_the_lock(copy: VerifiedCopy, listing: SourceListing) -> None:
+        """Note whether the lock is held, then check."""
         locked.append(lock_path_for(record).is_file())
-        return detach(copy, listing)
+        check(copy, listing)
 
-    mocker.patch.object(VerifiedCopy, "detach_source", detach_noting_the_lock)
+    mocker.patch.object(VerifiedCopy, "check_unchanged", check_noting_the_lock)
     coordinator = RenameCoordinator()
     coordinator.add_rename_listener(lambda _relocation: locked.append(lock_path_for(record).is_file()))
     job = mover(record, host, coordinator=coordinator)
@@ -661,7 +696,7 @@ def test_a_record_holding_a_link_is_not_moved_and_leaves_nothing(
     with raises(LinkInRecordError):
         mover(record, host, check_source=False).run(control)
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
     assert record.exists()
 
 
@@ -673,7 +708,7 @@ def test_a_copy_stopped_by_anything_but_a_refusal_is_kept_to_resume_from(
     **Test steps:**
 
     * make the copy's check fail with an I/O error, and move a record
-    * check the error came out and the copy is still at the destination
+    * check the error came out and the copy is still in its staged folder
     """
     record = make_record(roots[SOURCE_ROOT])
     mocker.patch.object(VerifiedCopy, "verify_target", side_effect=OSError(errno.EIO, "the share went away"))
@@ -681,7 +716,7 @@ def test_a_copy_stopped_by_anything_but_a_refusal_is_kept_to_resume_from(
     with raises(OSError, match="went away"):
         mover(record, host).run(control)
 
-    assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
+    assert (staged_of(roots) / "content.zip").read_bytes() == CONTENT
 
 
 def test_a_reader_that_does_not_let_go_makes_the_move_wait(
@@ -720,16 +755,16 @@ def test_an_original_that_changed_is_compared_again(
     * check the copy was brought level twice, and the move landed
     """
     record = make_record(roots[SOURCE_ROOT])
-    real = VerifiedCopy.detach_source
+    real = VerifiedCopy.check_unchanged
     calls: list[int] = []
 
-    def changed_once(self: VerifiedCopy, listing: Any) -> Any:
+    def changed_once(self: VerifiedCopy, listing: Any) -> None:
         calls.append(1)
         if len(calls) == 1:
             raise SourceChangedError("The record changed while being moved.")
-        return real(self, listing)
+        real(self, listing)
 
-    mocker.patch.object(VerifiedCopy, "detach_source", autospec=True, side_effect=changed_once)
+    mocker.patch.object(VerifiedCopy, "check_unchanged", autospec=True, side_effect=changed_once)
     reconcile = mocker.spy(VerifiedCopy, "reconcile")
 
     mover(record, host).run(control)

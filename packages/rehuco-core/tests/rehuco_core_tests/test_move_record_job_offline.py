@@ -37,8 +37,10 @@ from rehuco_core_tests.test_move_record_job import (  # noqa: F401  # pylint: di
     fixture_control,
     fixture_host,
     fixture_roots,
+    holds_nothing,
     make_record,
     mover,
+    staged_of,
     synchronous_threads,
     target_of,
 )
@@ -47,7 +49,7 @@ GONE_AWAY = OSError(errno.EIO, "the share went away")
 
 
 def offline(mocker: MockerFixture, *folders: Path) -> MagicMock:
-    """Make every path under ``folders`` read as on a share that does not answer, every other as present.
+    """Make every path under ``folders`` read as on a share that does not answer, every other as it is on disk.
 
     :param mocker: pytest-mock fixture.
     :param folders: the folders whose share is off.
@@ -55,7 +57,9 @@ def offline(mocker: MockerFixture, *folders: Path) -> MagicMock:
     """
 
     def presence(path: Path, *_: Any, **__: Any) -> Presence:
-        return Presence.OFFLINE if any(path.is_relative_to(folder) for folder in folders) else Presence.PRESENT
+        if any(path.is_relative_to(folder) for folder in folders):
+            return Presence.OFFLINE
+        return Presence.PRESENT if path.exists() else Presence.GONE
 
     return mocker.patch(f"{MODULE}.presence_of", side_effect=presence)
 
@@ -145,7 +149,7 @@ def test_a_copy_whose_destination_goes_away_waits_and_resumes(
 
     assert job.phase is MovePhase.MOVE
     assert job.journal.written
-    assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
+    assert (staged_of(roots) / "content.zip").read_bytes() == CONTENT
     mocker.stop(copy_file)
     away.clear()
 
@@ -179,7 +183,7 @@ def test_a_target_check_that_could_not_read_a_dead_share_waits_and_keeps_the_cop
 
     assert "did not match" not in waiting.value.reason
     assert job.phase is MovePhase.TARGET
-    assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
+    assert (staged_of(roots) / "content.zip").read_bytes() == CONTENT
 
 
 def test_a_reconcile_whose_source_goes_away_waits(
@@ -211,19 +215,21 @@ def test_a_detach_whose_source_goes_away_waits(
 
     **Test steps:**
 
-    * make the detach fail with the source's share not answering, and move a record
-    * check the move waits in its finish phase, the original still a record
+    * make the step's check of the original fail with the source's share not answering, and move a record
+    * check the move waits in its finish phase, the original still a record and its copy still staged
     """
     record = make_record(roots[SOURCE_ROOT])
     offline(mocker, roots[SOURCE_ROOT])
-    mocker.patch.object(VerifiedCopy, "detach_source", side_effect=GONE_AWAY)
+    mocker.patch.object(VerifiedCopy, "check_unchanged", side_effect=GONE_AWAY)
     job = mover(record, host)
 
     with raises(JobWaiting, match="Waiting for the source"):
         job.run(control)
 
     assert job.phase is MovePhase.FINISH
+    assert job.pending is None
     assert record.exists()
+    assert (staged_of(roots) / "content.zip").read_bytes() == CONTENT
 
 
 def test_a_cleanup_whose_source_is_away_removes_nothing_and_finishes_later(
@@ -423,7 +429,7 @@ def test_a_refusal_with_both_ends_answering_still_fails(
     with raises(PermissionError):
         mover(record, host, check_source=False).run(control)
 
-    assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
+    assert (staged_of(roots) / "content.zip").read_bytes() == CONTENT
 
 
 def test_a_verdict_with_both_ends_answering_still_refuses_and_takes_the_copy_back(
@@ -443,7 +449,7 @@ def test_a_verdict_with_both_ends_answering_still_refuses_and_takes_the_copy_bac
     with raises(VerifiedCopyError):
         mover(record, host).run(control)
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
 
 
 # endregion

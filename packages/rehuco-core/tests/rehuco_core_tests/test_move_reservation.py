@@ -896,3 +896,88 @@ def test_whether_a_place_holds_a_copy_reads_its_folder(disk: FakeDisk, record: P
 
 
 # endregion
+
+
+# region vacated for a promote
+
+
+def test_a_folder_record_s_place_is_vacated_and_the_folders_made_for_it_stay(disk: FakeDisk, record: Path) -> None:
+    """A staged copy's promote clears the place by its token (#737): the ``.rehumove`` and the reserved folder go, the
+    folders made on the way stay, since the record lands in them.
+
+    **Test steps:**
+
+    * reserve a folder record's place under folders it makes
+    * vacate it
+    * check it said so, the reserved folder is gone, and the folder it lands in is still there
+    """
+    reservation = reserve(record)
+    assert reservation.made
+
+    assert reservation.vacate(place(), NAME) is True
+
+    assert not disk.exists(RESERVED)
+    assert disk.names(place()) == []
+
+
+def test_a_file_record_s_place_is_vacated_by_its_stem_alone(disk: FakeDisk, file_record: Path) -> None:
+    """A file record's place is its ``<stem>.rehumove``: vacating it removes that file, and nothing else of the folder.
+
+    **Test steps:**
+
+    * reserve a file record's place, and put another record's file beside it
+    * vacate it
+    * check it said so, and only the other file is left
+    """
+    disk.mkdir(place(), parents=True)
+    reservation = reserve(file_record)
+    disk.write(place() / "Other.zip")
+
+    assert reservation.vacate(place(), NAME) is True
+
+    assert disk.names(place()) == ["Other.zip"]
+
+
+@mark.parametrize("found", ["another's", "gone", "holding a file"])
+def test_a_place_that_is_not_only_the_reservation_is_not_vacated(disk: FakeDisk, record: Path, found: str) -> None:
+    """A place holding another move's token, none, or anything beside its ``.rehumove`` is not the move's to clear:
+    it is left as found, for the promote to refuse.
+
+    **Test steps:**
+
+    * reserve a folder record's place, then swap its ``.rehumove`` for another's, remove it, or put a file beside it
+    * vacate it
+    * check it said no, and the place holds what it did
+    """
+    reservation = reserve(record)
+    path = rehumove_path(place(), NAME, folder_record=True)
+    if found == "holding a file":
+        disk.write(RESERVED / "info.rehu", "{}")
+    else:
+        disk.unlink(path)
+        if found == "another's":
+            disk.write(path, holder("theirs").to_text())
+    before = disk.names(RESERVED)
+
+    assert reservation.vacate(place(), NAME) is False
+
+    assert disk.names(RESERVED) == before
+
+
+def test_a_reserved_folder_that_will_not_go_is_not_vacated(disk: FakeDisk, record: Path) -> None:
+    """A reserved folder that would not be removed once its ``.rehumove`` went leaves the place unclear: the promote
+    then refuses, and writes nothing there.
+
+    **Test steps:**
+
+    * reserve a folder record's place, and make removing its folder fail
+    * vacate it
+    * check it said no
+    """
+    reservation = reserve(record)
+    disk.remove_folder.side_effect = failing_for(disk.rmdir, RESERVED, PermissionError(13, "denied"))
+
+    assert reservation.vacate(place(), NAME) is False
+
+
+# endregion

@@ -194,8 +194,10 @@ class AppMoveHost(QObject):
         """
         ended = state in FINISHED_JOB_STATES
         into = job.destination_root == root_id and bool(job.chains) and job.phase is not MovePhase.DONE
-        if job.reservation is not None and job.partial is None and state is not JobState.RUNNING:
-            # a copy only holding its place (#744): found again by its name wherever a rebalance carries it
+        held_only = job.staged is not None or (job.reservation is not None and job.partial is None)
+        if held_only and state is not JobState.RUNNING:
+            # a copy only holding its place (#744), or keeping its copy in the root's temporary folder, which a
+            # rebalance never touches (#737): found again by its name wherever a rebalance carries it
             into = False
         out = job.source_root == root_id and job.phase in (MovePhase.FINISH, MovePhase.CLEANUP)
         # a move that failed, or was canceled with its copy kept, has a half record there until its row is cleared

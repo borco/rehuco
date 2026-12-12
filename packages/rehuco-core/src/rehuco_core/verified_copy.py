@@ -634,9 +634,29 @@ class VerifiedCopy:
         :raises SourceChangedError: the source is not as it was reconciled; nothing was removed.
         :raises OSError: the source could not be listed, or its ``.rehu`` not removed -- it is then still whole.
         """
+        self.check_unchanged(reconciled)
+        return self.remove_record(reconciled)
+
+    def check_unchanged(self, reconciled: SourceListing) -> None:
+        """List the source once more, and refuse it unless it is exactly as it was reconciled: the same files, each of
+        the same size and date.
+
+        :param reconciled: what :meth:`reconcile` answered.
+        :raises SourceChangedError: the source is not as it was reconciled.
+        :raises OSError: the source could not be listed.
+        """
         now = self.listing()
         if (now.record, now.files, now.folders) != (reconciled.record, reconciled.files, reconciled.folders):
             raise SourceChangedError("The record changed while being moved.")
+
+    @staticmethod
+    def remove_record(reconciled: SourceListing) -> Relocation:
+        """Make the source stop being a record: its ``.rehu`` goes, then its ``.checksum``.
+
+        :param reconciled: what :meth:`reconcile` answered, checked unchanged (:meth:`check_unchanged`).
+        :returns: what moved -- the listing's pairs, to where the copy is.
+        :raises OSError: its ``.rehu`` could not be removed -- it is then still whole.
+        """
         ours = reconciled.record.parent in {Path(folder) for folder in reconciled.folders}
         remove_file(reconciled.record, parent_is_ours=ours)
         try:
@@ -644,6 +664,14 @@ class VerifiedCopy:
         except OSError:
             LOG.warning("Could not remove the checksum record of %s yet.", reconciled.record, exc_info=True)
         return Relocation(reconciled.pairs)
+
+    def absent(self, journal: CopyJournal) -> list[str]:
+        """What the journal names that is not there: named before a crash, never written or made (#736).
+
+        :param journal: what the copy wrote and made.
+        :returns: the entries, as the journal spells them.
+        """
+        return [entry for entry in (*journal.written, *journal.made) if not self.__place(entry).exists()]
 
     def remove_copy(self, journal: CopyJournal, absent: list[str] | None = None) -> list[str]:
         """Take away what a copy wrote and made -- a canceled copy's undo, the source untouched.

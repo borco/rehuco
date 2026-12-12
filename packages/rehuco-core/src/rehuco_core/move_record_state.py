@@ -17,6 +17,7 @@ from .move_pending import PendingStep
 from .move_phases import MoveMode, MovePhase
 from .move_reservation import MoveReservation
 from .prefix_buckets import BucketChain, restored_buckets
+from .staged_copy import StagedCopy
 from .verified_copy import CopyJournal
 
 STATE_SOURCE_ROOT_KEY: Final = "source_root"
@@ -42,13 +43,15 @@ STATE_LEFTOVER_KEY: Final = "leftover"
 STATE_PENDING_KEY: Final = "pending"
 STATE_RECORD_ID_KEY: Final = "record_id"
 STATE_RESERVATION_KEY: Final = "reservation"
+STATE_STAGED_KEY: Final = "staged"
 """The keys this job writes itself down under; read back by it and by nothing else.
 
 The source is its root's id and the path under it, or with no root the absolute path; the destination is always a root
 and a path under it. The settings are captured, so a restored job is the job that was queued. Where the record was once
 it left, and what of the original its cleanup could not remove, are absolute paths, as the cleanup's are (#712). The
 pending step is the one the move said it was about to take (:class:`~rehuco_core.PendingStep`, #736). A copy's
-reservation and the record's id it names are #744's; a state saved before them reads as holding none."""
+reservation and the record's id it names are #744's, and the folder its copy is staged in #737's; a state saved before
+them reads as holding none -- a copy saved before #737 copies straight to its place."""
 
 
 # the move's own members, one for one: a protocol so this module never imports the job it describes
@@ -76,6 +79,7 @@ class MoveFields(Protocol):
     chains: tuple[BucketChain, ...]
     record_id: str
     reservation: MoveReservation | None
+    staged: StagedCopy | None
 
 
 def saved_root_id(value: Any, what: str) -> UUID | None:
@@ -166,6 +170,7 @@ def captured_move(move: MoveFields, origin: Path | None) -> dict[str, Any]:
         STATE_CHAINS_KEY: [chain.to_state() for chain in move.chains],
         STATE_RECORD_ID_KEY: move.record_id,
         STATE_RESERVATION_KEY: None if move.reservation is None else move.reservation.to_state(),
+        STATE_STAGED_KEY: None if move.staged is None else move.staged.to_state(),
     }
 
 
@@ -196,6 +201,7 @@ class SavedMove:
     :param chains: the buckets the place went into.
     :param record_id: the record's id, as its reservation names it.
     :param reservation: the place a copy holds.
+    :param staged: the folder a copy is staged in.
     """
 
     destination_root: UUID
@@ -219,6 +225,7 @@ class SavedMove:
     chains: tuple[BucketChain, ...]
     record_id: str = ""
     reservation: MoveReservation | None = None
+    staged: StagedCopy | None = None
 
     @classmethod
     def read(cls, state: dict[str, Any]) -> SavedMove:
@@ -271,6 +278,7 @@ class SavedMove:
             chains=chains,
             record_id=record_id if isinstance(record_id, str) else "",
             reservation=MoveReservation.from_state(state.get(STATE_RESERVATION_KEY)),
+            staged=StagedCopy.from_state(state.get(STATE_STAGED_KEY)),
         )
 
     def restore(self, move: MoveFields) -> None:
@@ -284,6 +292,6 @@ class SavedMove:
         move.check_source, move.check_renamed = self.check_source, self.check_renamed
         move.create_if_missing, move.remove_empty_folders = self.create_if_missing, self.remove_empty_folders
         move.algorithm, move.bucketed, move.chains = self.algorithm, self.bucketed, self.chains
-        move.record_id, move.reservation = self.record_id, self.reservation
+        move.record_id, move.reservation, move.staged = self.record_id, self.reservation, self.staged
         if self.excluded_patterns is not None:
             move.excluded_patterns = self.excluded_patterns

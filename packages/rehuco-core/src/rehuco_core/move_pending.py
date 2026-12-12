@@ -1,10 +1,11 @@
 """The step of a move that cannot be taken back, written down before it is taken (#736): the original stopping being
-a record, and the rename.
+a record -- for a staged copy, in the one step that promotes the copy to its place (#737) -- and the rename.
 
 Both change the disk first and the saved queue after, so a crash between the two leaves a saved move that reads as
 *before the step* over a disk that is after it. The move therefore says which step it is about to take, has that
 saved, and only then takes it; one restored with a step still pending looks at the disk to find out which side of it
-the crash fell on.
+the crash fell on. A promote is read off the disk by :func:`~rehuco_core.move_promote.settle_promote`, which may also
+finish what the crash left half made.
 
 Split from :mod:`~rehuco_core.move_record_job`, whose module is at pylint's line cap.
 """
@@ -36,6 +37,10 @@ class MoveStep(StrEnum):
 
     RENAME = "rename"
     """The record is renamed to its new place."""
+
+    PROMOTE = "promote"
+    """A staged copy is renamed into its place and its original stops being a record, in one step (#737); read off
+    the disk by :func:`~rehuco_core.move_promote.promote_state`."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +78,7 @@ class PendingStep:
             raise ValueError("A saved move's pending step is not one a move takes.")
         step = MoveStep(state[PENDING_STEP_KEY])
         cleanup = MoveCleanup.from_state(state.get(PENDING_CLEANUP_KEY))
-        if (cleanup is None) is (step is MoveStep.DETACH):
+        if (cleanup is None) is (step is not MoveStep.RENAME):
             raise ValueError("A saved move's pending step does not go with its cleanup.")
         return cls(step, cleanup)
 
