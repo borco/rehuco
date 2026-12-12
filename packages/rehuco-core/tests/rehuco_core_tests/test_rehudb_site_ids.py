@@ -190,6 +190,7 @@ def test_the_lookup_reads_the_ids_through_their_index(stores: tuple[CatalogCache
         if "FROM resources r" in statement
     ]
 
-    assert len(plans) == 8  # the rows, the five value tables, the sources' ids and the license checks
+    # the rows, the five value tables, the sources' ids, the alternate titles and the license checks
+    assert len(plans) == 9
     assert all(any("resource_sources_site (site=? AND site_id=?)" in step for step in steps) for steps in plans)
     assert not [step for steps in plans for step in steps if re.fullmatch(r"SCAN r( .*)?", step)]

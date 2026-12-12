@@ -258,7 +258,8 @@ sources:
   replacing tc4's scalar `title` / `publisher` / `url` (the "Homepage").
 - The item flagged **`primary: true`** is canonical (an inline marker, not a positional index).
   Its **title** is the display title and the basis for the folder/file-name suggestion widget
-  ([[data-model#rehu-format]]).
+  ([[data-model#rehu-format]]). Every other source's title is an **alternate title**: a browser's search finds the
+  record by it as by the primary's ([[plugins#rehuco-dock]], #756).
 - **Resolution is permissive.** Normally exactly one item is flagged. If **none** is, the
   **first item** is primary; if **several** are, the **first** flagged one wins. Neither should
   happen — `.rehu` is not hand-written — but the reader tolerates it rather than erroring.

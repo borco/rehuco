@@ -54,7 +54,15 @@ from uuid import UUID
 from borco_core import fold
 
 from .constants import REHUDB_SUFFIX
-from .migrations.rehudb import BASE_VERSION, CHAIN, FOLD_STAMP_VERSION, FORMATS_VERSION, LICENSES_VERSION, SchemaChain
+from .migrations.rehudb import (
+    ALTERNATE_TITLES_VERSION,
+    BASE_VERSION,
+    CHAIN,
+    FOLD_STAMP_VERSION,
+    FORMATS_VERSION,
+    LICENSES_VERSION,
+    SchemaChain,
+)
 from .migrations.runner import chain_head
 from .path_keys import path_key
 from .plugins import ASSET_FIELD_NAMES, ASSET_PLUGIN, DEFAULT_PLUGIN_REGISTRY, PluginRegistry
@@ -200,6 +208,8 @@ class CatalogRecord:  # pylint: disable=too-many-instance-attributes
     :param uuid: the resource's id; empty for a legacy record, which has none until converted.
     :param type: the resource type.
     :param title: the primary source's title.
+    :param alternate_titles: every other source's title, in order, each once -- none empty, none the primary's
+        (#756). A search finds the record by any of them; a browser shows only :attr:`title`.
     :param publisher: the primary source's publisher.
     :param url: the primary source's URL.
     :param released: the partial-precision release date, or ``None``.
@@ -250,6 +260,7 @@ class CatalogRecord:  # pylint: disable=too-many-instance-attributes
     uuid: str = ""
     type: str = ""
     title: str = ""
+    alternate_titles: tuple[str, ...] = ()
     publisher: str = ""
     url: str = ""
     released: str | None = None
@@ -477,8 +488,9 @@ class CatalogQuery:
     The structure a filter line parses into (#398); parsing ``field:"value"`` and splitting the free text into terms
     is the line's business, so this takes them already split.
 
-    :param terms: each matched anywhere in any place of ``scope`` -- part of a title, a root-relative path, or one
-        author, publisher or tag name -- ignoring case and diacritics (:func:`borco_core.fold`, #475); none matches all.
+    :param terms: each matched anywhere in any place of ``scope`` -- part of any source's title (#756), a root-relative
+        path, or one author, publisher or tag name -- ignoring case and diacritics (:func:`borco_core.fold`, #475);
+        none matches all.
     :param tokens: ``(field, value)`` pairs. ``folder`` is a ``<label>/<relative path>`` prefix; ``authors``,
         ``tags``, ``publishers``, ``formats`` and ``licenses`` match one value whole, ignoring case and diacritics;
         ``type`` matches the type as ASCII folds it; ``kind`` matches an asset's kind the same way,
@@ -509,6 +521,10 @@ token (#678), though never by a free-text term."""
 LICENSES_JOIN: Final = ("licenses", "resource_licenses")
 """The ids of an asset's licenses and their join table (schema v12, #705): kept as formats are, and searched by the
 ``licenses`` token, though never by a free-text term."""
+
+ALTERNATE_TITLES_TABLE: Final = "alternate_titles"
+"""Every source's title but the primary's, a row each, owned by its resource (schema v16, #756) -- no value table, since
+a title is seldom shared; read beside the value tables' names, under this key."""
 
 VALUE_JOINS: Final = (*JOINS, FORMATS_JOIN, LICENSES_JOIN)
 """Every value table and its join table, in the order a row is written and read with them."""
@@ -543,7 +559,11 @@ FOLD_STAMP_KEY: Final = "fold"
 """The ``cache_meta`` key the fingerprint lives under."""
 
 TERM_CLAUSES: Final = {
-    CatalogTextField.TITLE: "r.folded_title LIKE ? ESCAPE '\\'",
+    # the alternates' subquery is not correlated with r either, so it is read once per statement
+    CatalogTextField.TITLE: (
+        "(r.folded_title LIKE ? ESCAPE '\\' "
+        "OR r.id IN (SELECT t.resource_id FROM alternate_titles t WHERE t.folded LIKE ? ESCAPE '\\'))"
+    ),
     CatalogTextField.PATH: "r.folded_path LIKE ? ESCAPE '\\'",
     **{
         # not correlated with r, so SQLite lists the matching names once per statement, not once per resource, and
@@ -555,8 +575,9 @@ TERM_CLAUSES: Final = {
         for table, join in JOINS
     },
 }
-"""Where one free-text term may be found, per place (#647), each with exactly one parameter, the term's pattern: the
-folded title, the folded path (schema v5, #475), or part of one folded author, publisher or tag name. A term ORs those
+"""Where one free-text term may be found, per place (#647), each with one parameter per placeholder, every one the
+term's pattern: the folded title or one folded alternate title (schema v16, #756), the folded path (schema v5, #475), or
+part of one folded author, publisher or tag name. A term ORs those
 of its query's scope. Folded columns are stored, since folding every row through a Python SQL function per read
 measured 10-30x slower."""
 
@@ -1202,6 +1223,7 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         with self.__read():
             values = {table: self.__values(table, join, where, parameters) for table, join in VALUE_JOINS}
             site_ids = self.__site_ids(where, parameters)
+            values[ALTERNATE_TITLES_TABLE] = self.__alternate_titles(where, parameters)
             license_checks = self.__license_checks(where, parameters)
             cursor = self.__connection.execute(
                 f"SELECT r.id, r.root_id, roots.label, r.scanned_at, {SELECTED_COLUMNS} "  # nosec  # B608: fixed names
@@ -1223,7 +1245,8 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
 
         :param cursor: the statement, its columns the id, the root's id and label, when scanned, then
             :data:`RESOURCE_COLUMNS`.
-        :param values: each value table's names, by resource id (:meth:`__values`).
+        :param values: each value table's names, and the alternate titles under :data:`ALTERNATE_TITLES_TABLE`, by
+            resource id (:meth:`__values`, :meth:`__alternate_titles`).
         :param site_ids: the sources' ids, by resource id (:meth:`__site_ids`).
         :param license_checks: the license checks, by resource id (:meth:`__license_checks`).
         :returns: the rows, in the statement's order.
@@ -1386,7 +1409,8 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
 
         :param resource_id: the row's id.
         :param fields: its columns, in :data:`RESOURCE_COLUMNS` order.
-        :param values: each value table's names, by resource id (:meth:`__values`).
+        :param values: each value table's names, and the alternate titles under :data:`ALTERNATE_TITLES_TABLE`, by
+            resource id (:meth:`__values`, :meth:`__alternate_titles`).
         :param site_ids: its ``(site, site_id)`` pairs, in order (:meth:`__site_ids`).
         :param license_checks: its licenses' checks, in order (:meth:`__license_checks`).
         :returns: the record.
@@ -1404,6 +1428,7 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             publishers=values["publishers"].get(resource_id, ()),
             formats=values["formats"].get(resource_id, ()),
             licenses=values["licenses"].get(resource_id, ()),
+            alternate_titles=values[ALTERNATE_TITLES_TABLE].get(resource_id, ()),
             site_ids=site_ids,
             license_checks=license_checks,
         )
@@ -1524,6 +1549,12 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
                 connection.executemany(
                     f"UPDATE {table} SET folded = ? WHERE id = ?",  # nosec  # B608: fixed names
                     [(fold(name), value_id) for value_id, name in names],
+                )
+            if version >= ALTERNATE_TITLES_VERSION:
+                titles = connection.execute("SELECT resource_id, position, title FROM alternate_titles").fetchall()
+                connection.executemany(
+                    "UPDATE alternate_titles SET folded = ? WHERE resource_id = ? AND position = ?",
+                    [(fold(title), resource_id, position) for resource_id, position, title in titles],
                 )
             connection.execute(
                 "INSERT INTO cache_meta (key, value) VALUES (?, ?) "
@@ -1664,6 +1695,11 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         connection.executemany(
             "INSERT INTO resource_sources (resource_id, position, site, site_id) VALUES (?, ?, ?, ?)",
             ((resource_id, position, site, site_id) for position, (site, site_id) in enumerate(record.site_ids)),
+        )
+        connection.execute("DELETE FROM alternate_titles WHERE resource_id = ?", (resource_id,))
+        connection.executemany(
+            "INSERT INTO alternate_titles (resource_id, position, title, folded) VALUES (?, ?, ?, ?)",
+            ((resource_id, position, title, fold(title)) for position, title in enumerate(record.alternate_titles)),
         )
         connection.execute("DELETE FROM resource_license_checks WHERE resource_id = ?", (resource_id,))
         connection.executemany(
@@ -1862,7 +1898,7 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             # escaped after folding, since a compatibility form can fold into a wildcard (``％`` to ``%``)
             pattern = f"%{CatalogCache.__escaped(fold(term))}%"
             clauses.append(f"({' OR '.join(places)})" if places else "0")
-            parameters += [pattern] * len(places)
+            parameters += [pattern] * sum(place.count("?") for place in places)
         for field, value in query.tokens:
             if field is CatalogField.FOLDER:
                 clause, folder_parameters = CatalogCache.__folder_clause(value)
@@ -1961,6 +1997,22 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         for resource_id, site, site_id in cursor:
             pairs.setdefault(resource_id, []).append((site, site_id))
         return {resource_id: tuple(found) for resource_id, found in pairs.items()}
+
+    def __alternate_titles(self, where: str, parameters: Sequence[object]) -> dict[int, tuple[str, ...]]:
+        """Every matching resource's alternate titles, in each resource's own order (#756).
+
+        :returns: the titles, keyed by resource id; a resource with none is absent.
+        """
+        cursor = self.__connection.execute(
+            "SELECT t.resource_id, t.title FROM alternate_titles t "
+            f"WHERE t.resource_id IN (SELECT r.id FROM resources r JOIN roots ON roots.id = r.root_id WHERE {where}) "
+            "ORDER BY t.resource_id, t.position",  # nosec  # B608: fixed fragments, values are parameters
+            parameters,
+        )
+        titles: dict[int, list[str]] = {}
+        for resource_id, title in cursor:
+            titles.setdefault(resource_id, []).append(title)
+        return {resource_id: tuple(found) for resource_id, found in titles.items()}
 
     def __license_checks(self, where: str, parameters: Sequence[object]) -> dict[int, tuple[CatalogLicenseCheck, ...]]:
         """Every matching resource's license checks, in each resource's own order (#724).

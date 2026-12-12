@@ -129,6 +129,10 @@ LICENSES_VERSION: Final = 12
 """The first version whose file has the ``licenses`` value table (#705), so the first whose folded names include
 licenses."""
 
+ALTERNATE_TITLES_VERSION: Final = 16
+"""The first version whose file has the ``alternate_titles`` table (#756), so the first whose folded columns include
+them."""
+
 
 def create_schema_v1(connection: sqlite3.Connection) -> None:
     """0 -> 1: the first schema -- roots, the resources under them, and the three value tables with their joins.
@@ -443,6 +447,36 @@ def add_root_temporary_folder_v15(connection: sqlite3.Connection) -> None:
     connection.execute("ALTER TABLE roots ADD COLUMN temporary_folder TEXT")
 
 
+V16_STATEMENTS: Final = (
+    """
+    CREATE TABLE alternate_titles (
+        resource_id INTEGER NOT NULL REFERENCES resources (id) ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        folded TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (resource_id, position)
+    )
+    """,
+    "UPDATE resources SET mtime_ns = 0, content_hash = ''",
+)
+"""Version 16's statements -- frozen, like :data:`V1_STATEMENTS`."""
+
+
+def add_alternate_titles_v16(connection: sqlite3.Connection) -> None:
+    """15 -> 16: every source's title but the primary's (#756, [[field-schema#sources]]), folded, so a search finds a
+    record by any of them.
+
+    A table owned by its resource, as ``resource_sources`` is, rather than a value table with a join: a value table
+    keeps a name many records repeat once, and a title is seldom repeated. Its ``folded`` is not indexed, since a
+    ``LIKE`` looking for a term anywhere in it cannot use one. As in version 3, nothing on disk says a row written
+    before this step lacks them, so its stat signature is cleared and the next scan reads it again.
+
+    :param connection: the cache, inside the transaction the caller opened.
+    """
+    for statement in V16_STATEMENTS:
+        connection.execute(statement)
+
+
 CHAIN: Final[SchemaChain] = (
     (1, create_schema_v1),
     (2, add_join_spellings_v2),
@@ -459,6 +493,7 @@ CHAIN: Final[SchemaChain] = (
     (13, add_license_checks_v13),
     (14, mirror_every_license_v14),
     (15, add_root_temporary_folder_v15),
+    (16, add_alternate_titles_v16),
 )
 """This target's ordered ``(target, step)`` chain."""
 

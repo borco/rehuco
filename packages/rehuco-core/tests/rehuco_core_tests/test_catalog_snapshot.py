@@ -65,6 +65,9 @@ ONLY_IN: Final = {
 }
 """A name per place no title, path or other name holds: the rows carrying them are found by that name alone (#647)."""
 
+ONLY_ALTERNATE: Final = "Wrenfield Atlas"
+"""An alternate title no other title, path or name holds: the row carrying it is found by it alone (#756)."""
+
 SCOPES: Final = (
     *(frozenset({place}) for place in CatalogTextField),
     frozenset({CatalogTextField.TITLE, CatalogTextField.PATH}),
@@ -146,6 +149,8 @@ def record(index: int, rng: random.Random) -> CatalogRecord:
         formats=tuple(rng.sample(FORMATS, rng.randint(0, 3))) if scraped else (),
         advertised_triangles=rng.choice(RANGES) if scraped else None,
         advertised_texture_size=rng.choice(RANGES) if scraped else None,
+        # drawn last of all, for the same reason (#756)
+        alternate_titles=tuple(rng.sample(WORDS, rng.randint(0, 2))),
     )
 
 
@@ -171,6 +176,7 @@ def fixture_catalog(tmp_path_factory: TempPathFactory) -> Generator[Catalog]:
             "Art/named 1/r.rehu", RecordKind.REHU, title="named", publishers=(ONLY_IN[CatalogTextField.PUBLISHERS],)
         ),
         CatalogRecord("Art/named 2/r.rehu", RecordKind.REHU, title="named", tags=(ONLY_IN[CatalogTextField.TAGS],)),
+        CatalogRecord("Art/named 3/r.rehu", RecordKind.REHU, title="named", alternate_titles=("other", ONLY_ALTERNATE)),
     ]
     with CatalogCache.open(path) as cache:
         cache.reconcile_roots(roots)
@@ -318,6 +324,29 @@ def test_free_text_finds_a_row_by_part_of_one_name_alone(catalog: Catalog, place
     assert found == [([named.resource_id],) * 2, ([named.resource_id],) * 2, ([],) * 2]
 
 
+def test_free_text_finds_a_row_by_part_of_an_alternate_title_alone(catalog: Catalog) -> None:
+    """A word found only in a record's second alternate title finds that row, by default and kept to titles, and not
+    kept to authors (#756).
+
+    **Test steps:**
+
+    * look for the alternate title's last word, in capitals, through the cache and the snapshot: by default, in titles
+      only, and in authors only
+    * verify the first two find the one row naming it and the last finds none
+    """
+    word = ONLY_ALTERNATE.split()[-1].upper()
+    (named,) = (row for row in catalog.snapshot.rows if ONLY_ALTERNATE in row.record.alternate_titles)
+    queries = (
+        CatalogQuery(terms=(word,)),
+        CatalogQuery(terms=(word,), scope=frozenset({CatalogTextField.TITLE})),
+        CatalogQuery(terms=(word,), scope=frozenset({CatalogTextField.AUTHORS})),
+    )
+
+    found = [(catalog.sql(query), [row.resource_id for row in catalog.snapshot.select(query)]) for query in queries]
+
+    assert found == [([named.resource_id],) * 2, ([named.resource_id],) * 2, ([],) * 2]
+
+
 def test_matches_tests_one_key(catalog: Catalog) -> None:
     """One key is tested by the same rule a whole list is.
 
@@ -399,7 +428,7 @@ def test_a_snapshot_tells_its_rows_their_count_and_its_roots(catalog: Catalog) -
     snapshot = catalog.snapshot
 
     assert [row.resource_id for row in snapshot.rows] == catalog.sql(CatalogQuery())
-    assert len(snapshot) == 2 * RECORDS_PER_ROOT + len(ONLY_IN)
+    assert len(snapshot) == 2 * RECORDS_PER_ROOT + len(ONLY_IN) + 1  # and the one named by ONLY_ALTERNATE
     assert snapshot.root_ids == catalog.root_ids
     assert set(snapshot.ids) == {row.resource_id for row in snapshot.rows}
 

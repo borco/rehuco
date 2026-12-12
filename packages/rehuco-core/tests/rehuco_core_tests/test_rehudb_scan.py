@@ -213,6 +213,38 @@ def test_every_sources_publisher_is_kept_the_primarys_first(tree: FakeTree) -> N
     assert record.publishers == ("First", "Second")
 
 
+def test_every_other_sources_title_is_an_alternate_title(tree: FakeTree) -> None:
+    """``alternate_titles`` is every source's title but the primary's, in order, each once (#756); ``title`` is the
+    primary's.
+
+    **Test steps:**
+
+    * declare a ``.rehu`` whose primary is its second source, among sources that repeat a title, repeat the primary's,
+      hold an empty one, a non-string one and none, and an entry that is not a source
+    * scan the root
+    * verify ``title`` is the primary's
+    * verify ``alternate_titles`` holds each other title once, in source order
+    """
+    content = payload()
+    content["core"]["sources"] = [
+        {"title": "Drawing Birds"},
+        {"title": "Sketching", "primary": True},
+        {"title": "Café Owls"},
+        {"title": "Drawing Birds"},
+        {"title": "Sketching"},
+        {"title": ""},
+        {"title": 42},
+        {"publisher": "P"},
+        "not a source",
+    ]
+    tree.file("foo.rehu", content)
+
+    (record,) = scan().records
+
+    assert record.title == "Sketching"
+    assert record.alternate_titles == ("Drawing Birds", "Café Owls")
+
+
 def test_every_sources_store_id_is_kept_with_its_publisher_the_primarys_first(tree: FakeTree) -> None:
     """``site_ids`` pairs each source's publisher with its store id, primary first, each pair once (#675).
 

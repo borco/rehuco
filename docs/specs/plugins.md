@@ -780,8 +780,10 @@ file. A third, the **Tag Browser**, lists the values its records share ([[plugin
   - **The filter line** (#398) is GitHub-style: free text plus `field:value` or `field:"quoted value"` tokens
     (`folder`, `authors`, `tags`, `publishers`, `type`, and an asset's `kind`, `licenses` and `formats`), all ANDed.
     Free text is **one term per word**, each found in a title, a path, or part of any author, publisher or tag name (any
-    one of them), so `foo bar` finds "bar then foo"; a `"quoted run"` is one term, the phrase (#475). **`in:` says where
-    free text looks** (#647), as GitHub's search does: a comma list of `title`, `path`, `authors`, `publishers`, `tags`
+    one of them), so `foo bar` finds "bar then foo"; a `"quoted run"` is one term, the phrase (#475). A title is **any
+    source's** ([[field-schema#sources]], #756): a course sold under another name elsewhere is found by that name too,
+    though the table shows the primary's. **`in:` says where free text
+    looks** (#647), as GitHub's search does: a comma list of `title`, `path`, `authors`, `publishers`, `tags`
     (`ann in:authors,publishers`), several `in:` words adding up, an unknown place reported like an unknown field. There
     is no `title:` token: `in:title` is how a search is kept to titles. Field tokens stay exact — `authors:ann` finds an
     author named Ann, never Annette. A repeated field must match both values. **An asset's two advertised ranges are

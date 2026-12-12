@@ -299,6 +299,7 @@ class CatalogRecordReader:  # pylint: disable=too-few-public-methods
             uuid=document.id,
             type=document.type,
             title=document.title,
+            alternate_titles=CatalogRecordReader.__alternate_titles(document),
             publisher=document.publisher,
             url=document.url,
             released=document.released,
@@ -352,6 +353,15 @@ class CatalogRecordReader:  # pylint: disable=too-few-public-methods
                 for entry in document.licenses
             )
         return fields
+
+    @staticmethod
+    def __alternate_titles(document: RehuDocument) -> tuple[str, ...]:
+        """Every other source's title, in order, each named once (#756) -- not the primary's, and none that is empty or
+        not a string, which only the primary's is checked for."""
+        names = (source.get("title") for source in document.source_records if isinstance(source, dict))
+        titles = dict.fromkeys(name for name in names if isinstance(name, str) and name)
+        titles.pop(document.title, None)
+        return tuple(titles)
 
     @staticmethod
     def __publishers(document: RehuDocument) -> tuple[str, ...]:
