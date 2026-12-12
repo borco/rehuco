@@ -215,13 +215,40 @@ class MoveReservation:
         except OSError as error:
             LOG.warning("%s: could not remove its reservation %s: %s", label, path, error)
 
-    def give_back(self, root: Path, into: PurePosixPath, name: str, label: str) -> GivenBack:
+    def vacate(self, destination: Path, name: str) -> bool:
+        """Clear the place for the staged copy's promote (#737): the ``.rehumove``, and a folder record's reserved
+        folder while it holds nothing else. **The folders made on the way stay**: the record lands in them.
+
+        :param destination: the folder the record's own entry lands in.
+        :param name: the record's name there.
+        :returns: whether the place was this reservation's and is now clear; ``False`` leaves it as found, but for a
+            ``.rehumove`` of this token removed from a folder that would not then be removed.
+        :raises OSError: the ``.rehumove`` could not be read or removed.
+        """
+        if not self.held_at(destination, name):
+            return False
+        if self.folder_record and not self.holds_only_itself(destination, name):
+            return False
+        remove_file(rehumove_path(destination, name, self.folder_record), missing_ok=True, parent_is_ours=True)
+        if self.folder_record:
+            try:
+                remove_folder(destination / name)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return False
+        return True
+
+    def give_back(  # pylint: disable=too-many-arguments
+        self, root: Path, into: PurePosixPath, name: str, label: str, *, kind: str = "reservation"
+    ) -> GivenBack:
         """Give the place back: only when it holds this token, and nothing but what is this reservation's.
 
         :param root: the destination root's folder.
         :param into: the folder the record's own entry lands in, under the root, as found again by name.
         :param name: the record's name there.
         :param label: the move's name, for the log.
+        :param kind: what the log calls it: a reservation, or a staged copy (#737).
         :returns: what was found, and done.
         :raises OSError: the ``.rehumove`` could not be read or removed; nothing else was removed.
         """
@@ -229,8 +256,9 @@ class MoveReservation:
         held = self.held_at(destination, name)
         if not held:
             LOG.warning(
-                "%s: its reservation in %s was gone%s, so nothing there was removed.",
+                "%s: its %s in %s was gone%s, so nothing there was removed.",
                 label,
+                kind,
                 destination,
                 "" if held is None else ", another holding the place",
             )
@@ -243,17 +271,17 @@ class MoveReservation:
         # the .rehumove goes last: until the folder is empty, it is what proves the folder the job's
         stayed = self.__clear(destination / name) if self.folder_record else []
         for line in stayed:
-            LOG.warning("%s: could not remove %s from its reservation.", label, line)
+            LOG.warning("%s: could not remove %s from its %s.", label, line, kind)
         if stayed:
             return GivenBack.STAYED
         remove_file(reservation, missing_ok=True, parent_is_ours=True)
         if self.folder_record:
             left = self.__remove_empty(destination / name)
             if left is not None:
-                LOG.warning("%s: could not remove %s from its reservation.", label, left)
+                LOG.warning("%s: could not remove %s from its %s.", label, left, kind)
                 return GivenBack.STAYED
         self.__remove_made(root)
-        LOG.info("%s: gave back its reservation of %s.", label, destination / name)
+        LOG.info("%s: gave back its %s of %s.", label, kind, destination / name)
         return GivenBack.GIVEN
 
     def __remove_made(self, root: Path) -> None:

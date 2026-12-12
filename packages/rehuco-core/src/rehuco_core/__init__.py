@@ -187,6 +187,7 @@ from .migrations import (
 from .move_cleanup import MoveCleanup
 from .move_pending import MoveStep, PendingStep
 from .move_phases import MoveMode, MovePhase
+from .move_promote import PromoteRefusedError, PromoteState
 from .move_record_job import RECORD_MOVE_KIND, MoveRecordJob
 from .move_reservation import GivenBack, MoveReservation, PlaceTakenError
 from .natural_sort import natural_path_sort_key, natural_sort_key
@@ -527,6 +528,7 @@ from .sanitized_names import (
     temporary_folder_problem,
 )
 from .save_record_job import SAVE_RECORD_KIND, SaveOutcome, SavePayload, SaveRecordJob, rebase_payload
+from .staged_copy import StagedCopy, StagedFolderError
 from .staged_images import (
     StagedImageName,
     parse_staged_name,
@@ -996,6 +998,8 @@ __all__ = [
     "PluginRegistry",
     "PluginSpec",
     "ProgressEntry",
+    "PromoteRefusedError",
+    "PromoteState",
     "RECORD_MOVE_KIND",
     "RECORD_SUFFIXES",
     "REFERENCE_IMAGES_FIELD_NAMES",
@@ -1088,6 +1092,8 @@ __all__ = [
     "ScreenshotSlotMatch",
     "SourceChangedError",
     "SourceListing",
+    "StagedCopy",
+    "StagedFolderError",
     "StagedImageName",
     "StopRequest",
     "StrandedManifestPlan",

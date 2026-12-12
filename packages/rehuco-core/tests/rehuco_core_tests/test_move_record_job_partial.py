@@ -33,8 +33,10 @@ from rehuco_core_tests.test_move_record_job import (  # noqa: F401  # pylint: di
     fixture_control,
     fixture_host,
     fixture_roots,
+    holds_nothing,
     make_record,
     mover,
+    staged_of,
     synchronous_threads,
     target_of,
 )
@@ -60,13 +62,12 @@ def paused_copy(record: Path, host: MagicMock, control: MagicMock) -> MoveRecord
 def test_a_copy_part_way_says_where_its_partial_copy_is(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock
 ) -> None:
-    """A copy with files at the destination names their folder; before it wrote anything, and once done, there is
-    none.
+    """A copy with files staged names their folder (#737); before it wrote anything, and once done, there is none.
 
     **Test steps:**
 
     * check a move not started has no partial copy, and is one that offers it
-    * pause a copy part-way: its partial copy is the record's folder at the destination
+    * pause a copy part-way: its partial copy is its staged folder
     * run it to the end: it has none
     """
     record = make_record(roots[SOURCE_ROOT])
@@ -75,7 +76,7 @@ def test_a_copy_part_way_says_where_its_partial_copy_is(
 
     job = paused_copy(record, host, control)
 
-    assert job.partial == target_of(roots)
+    assert job.partial == staged_of(roots)
     job.resume()
     job.run(control)
     assert job.partial is None
@@ -84,12 +85,13 @@ def test_a_copy_part_way_says_where_its_partial_copy_is(
 def test_a_file_record_partial_copy_is_the_folder_its_files_go_into(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock
 ) -> None:
-    """A file record's copy is a set of files beside others: its partial copy is named by their folder.
+    """A file record's copy is a set of files, staged in a folder of their own (#737): its partial copy is that folder,
+    never the folder they land in beside others.
 
     **Test steps:**
 
     * make a file record, and pause its copy part-way
-    * check its partial copy is the destination folder
+    * check its partial copy is its staged folder, holding its files under their new name
     """
     folder = roots[SOURCE_ROOT] / "Loose"
     folder.mkdir(parents=True)
@@ -100,7 +102,8 @@ def test_a_file_record_partial_copy_is_the_folder_its_files_go_into(
 
     job = paused_copy(record, host, control)
 
-    assert job.partial == roots[DESTINATION_ROOT].joinpath(*INTO.parts)
+    assert job.partial == staged_of(roots)
+    assert (staged_of(roots) / f"{NEW_NAME}.mp4").is_file()
 
 
 def test_a_rename_has_no_partial_copy(roots: dict[UUID, Path], host: MagicMock) -> None:
@@ -164,7 +167,7 @@ def test_an_idle_copy_given_up_on_with_its_copy_kept_leaves_it(
     job.abandon()
 
     assert target_of(roots).exists()
-    assert job.partial == target_of(roots)
+    assert job.partial == staged_of(roots)
 
 
 def test_a_refused_copy_is_taken_back_even_when_asked_to_keep_it(
@@ -188,7 +191,7 @@ def test_a_refused_copy_is_taken_back_even_when_asked_to_keep_it(
     with raises(VerifiedCopyError):
         job.run(control)
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
 
 
 def test_a_checksum_record_this_build_cannot_read_fails_the_move_as_a_refusal(
@@ -232,7 +235,7 @@ def test_a_copy_whose_checksum_record_cannot_be_read_is_taken_back(
     with raises(JobFailed, match="Not JSON"):
         job.run(control)
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
 
 
 @mark.parametrize("mode", [MoveMode.RENAME, MoveMode.COPY])
@@ -273,7 +276,7 @@ def test_a_retry_forgets_a_kept_copy_choice(roots: dict[UUID, Path], host: Magic
     with raises(JobCanceled):
         job.run(control)
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
 
 
 def test_a_retried_copy_given_up_on_before_it_copies_again_is_still_named_and_taken_back(
@@ -294,11 +297,11 @@ def test_a_retried_copy_given_up_on_before_it_copies_again_is_still_named_and_ta
     job.reset()
 
     assert job.phase is MovePhase.SOURCE
-    assert job.partial == target_of(roots)
+    assert job.partial == staged_of(roots)
 
     job.abandon()
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
     assert job.partial is None
 
 
@@ -340,7 +343,7 @@ def test_a_discarded_partial_copy_is_removed(
 
     job.discard_partial()
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
     assert (record.parent / "content.zip").read_bytes() == CONTENT
     assert job.partial is None
 
@@ -366,4 +369,4 @@ def test_a_copy_whose_destination_does_not_answer_is_left_and_said_so(
 
     assert target_of(roots).exists()
     assert "the destination does not answer" in caplog.text
-    assert job.partial == target_of(roots)
+    assert job.partial == staged_of(roots)

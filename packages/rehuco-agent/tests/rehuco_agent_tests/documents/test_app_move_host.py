@@ -29,6 +29,7 @@ from rehuco_core import (
     MoveReservation,
     RebalanceBucketsJob,
     ReplacementRule,
+    StagedCopy,
     TaskJob,
     TaskQueue,
     TemporaryFolderNaming,
@@ -40,6 +41,8 @@ from .test_name_suggestion_model import RootsSignals, catalog_of
 ROOT_ID: Final = UUID("00000000-0000-0000-0000-000000000001")
 RESERVED: Final = MoveReservation("token", folder_record=True)
 """A copy's reservation of its place (#744)."""
+STAGED: Final = StagedCopy("Intro_token", "token")
+"""A copy staged in the root's temporary folder (#737)."""
 
 # a root's folder, and a mappings file never read, for the tests that read no disk (#735): asking for a temporary
 # folder reads the open catalog alone
@@ -231,6 +234,7 @@ def bucketed_mover(phase: MovePhase = MovePhase.MOVE, **options: Any) -> Mock:
         "chains": (BucketChain(PurePosixPath("fab"), ("0",)),),
         "partial": None,
         "reservation": None,
+        "staged": None,
     }
     return Mock(spec=MoveRecordJob, phase=phase, **(attributes | options))
 
@@ -260,6 +264,27 @@ def mover_out(phase: MovePhase) -> Mock:
             True,
             id="reserved-paused-half-copied",
         ),
+        param(
+            bucketed_mover(reservation=RESERVED, staged=STAGED, partial=Path("/r/__TMP/Intro_token")),
+            JobState.PAUSED,
+            RECORD_MOVE_KIND,
+            False,
+            id="staged-paused-half-copied",
+        ),
+        param(
+            bucketed_mover(reservation=RESERVED, staged=STAGED, partial=Path("/r/__TMP/Intro_token")),
+            JobState.RUNNING,
+            RECORD_MOVE_KIND,
+            True,
+            id="staged-running",
+        ),
+        param(
+            bucketed_mover(staged=STAGED, partial=Path("/r/__TMP/Intro_token")),
+            JobState.FAILED,
+            RECORD_MOVE_KIND,
+            False,
+            id="staged-failed-copy-kept",
+        ),
         param(bucketed_mover(), JobState.FAILED, RECORD_MOVE_KIND, False, id="failed"),
         param(bucketed_mover(partial=Path("/r")), JobState.FAILED, RECORD_MOVE_KIND, True, id="failed-half-copied"),
         param(bucketed_mover(partial=Path("/r")), JobState.CANCELED, RECORD_MOVE_KIND, True, id="canceled-copy-kept"),
@@ -279,7 +304,8 @@ def test_a_move_whose_files_a_rebalance_would_take_is_told(
 ) -> None:
     """A rebalance waits for a move that read its buckets under the root until it ends, or while part of its copy is
     there, and for one out of the root about to remove its original (#681) -- but not for a copy only holding its
-    reservation, which is found again by name wherever the rebalance carries it, until it runs (#744).
+    reservation, which is found again by name wherever the rebalance carries it, until it runs (#744) -- nor for one
+    whose copy waits in the root's temporary folder, which a rebalance never touches (#737).
 
     **Test steps:**
 

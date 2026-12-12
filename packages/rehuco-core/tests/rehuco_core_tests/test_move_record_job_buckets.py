@@ -418,7 +418,7 @@ def test_a_copy_goes_on_into_the_bucket_its_reservation_is_in(
     * verify the buckets were read once a run, and each run went into the bucket holding the reservation
     """
     resolve = mocker.spy(move_record_buckets, "resolve_buckets")
-    copy = mocker.patch(f"{MODULE}.VerifiedCopy")
+    copy = mocker.patch("rehuco_core.move_places.VerifiedCopy")
     copy.return_value.copy.side_effect = OSError("stopped")
     job = bucketed_mover(make_record(roots[SOURCE_ROOT]), host, mode=MoveMode.COPY, check_source=False)
     mocker.patch(f"{MODULE}.check_move_source", return_value=False)

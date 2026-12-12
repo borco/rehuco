@@ -50,8 +50,10 @@ from rehuco_core_tests.test_move_record_job import (  # noqa: F401  # pylint: di
     fixture_control,
     fixture_host,
     fixture_roots,
+    holds_nothing,
     make_record,
     mover,
+    staged_of,
     synchronous_threads,
     target_of,
 )
@@ -288,7 +290,7 @@ def test_a_copy_that_crashed_and_is_given_up_on_at_once_takes_back_what_its_rese
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
 ) -> None:
     """A copy restored after a crash and given up on before it runs again takes back the file the crashed run wrote
-    unnamed: its folder is proven the move's by the reservation's token (#744), so all in it is the copy's.
+    unnamed: its staged folder is proven the move's by its token (#737), so all in it is the copy's.
 
     **Test steps:**
 
@@ -299,11 +301,11 @@ def test_a_copy_that_crashed_and_is_given_up_on_at_once_takes_back_what_its_rese
     synchronous_threads(mocker)
     record = make_record(roots[SOURCE_ROOT])
     states = crashing_run(mover(record, host, check_source=False), control)
-    assert (target_of(roots) / "content.zip").exists()
+    assert (staged_of(roots) / "content.zip").exists()
 
     restored_from(states[-1], host).abandon()
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
     assert (record.parent / "content.zip").read_bytes() == CONTENT
 
 
@@ -327,7 +329,7 @@ def test_a_copy_that_crashed_and_is_canceled_once_it_runs_again_takes_back_all_i
     with raises(JobCanceled):
         restored.run(control)
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
     assert (record.parent / "content.zip").read_bytes() == CONTENT
 
 
@@ -341,7 +343,7 @@ def test_a_copy_whose_original_is_gone_is_not_taken_back(
 
     * move a folder record, crashing once its first bytes are written, and restore a job from the last state
     * delete the original's record by hand, then give the restored job up
-    * check the copy's file is still at the destination, and the log says why
+    * check the copy's file is still in its staged folder, and the log says why
     """
     synchronous_threads(mocker)
     record = make_record(roots[SOURCE_ROOT])
@@ -352,7 +354,7 @@ def test_a_copy_whose_original_is_gone_is_not_taken_back(
     with caplog.at_level(logging.WARNING):
         restored.abandon()
 
-    assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
+    assert (staged_of(roots) / "content.zip").read_bytes() == CONTENT
     assert "the original is gone" in caplog.text
 
 
@@ -377,7 +379,7 @@ def test_a_copy_that_crashed_before_its_reservation_was_made_gives_it_back_quiet
     with caplog.at_level(logging.WARNING):
         restored_from(states[-1], host).abandon()
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
     assert "was gone, so nothing there was removed" in caplog.text
 
 
@@ -389,14 +391,14 @@ def test_a_copy_that_crashed_before_its_reservation_was_made_gives_it_back_quiet
 def test_a_move_hands_its_state_over_at_every_phase_change(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock
 ) -> None:
-    """Each phase change is handed over, the reservation before it is made, and the detaching of the original before
-    it is done.
+    """Each phase change is handed over, the reservation before it is made, and the promote that detaches the original
+    before it is done (#737).
 
     **Test steps:**
 
     * move a folder record, keeping the phase and the pending step of each state handed over
     * check they run through every phase in order, the reservation first (#744) and the finish phase twice -- the
-      second time with the detach pending -- and none is handed over at done: the engine writes the finish down with
+      second time with the promote pending -- and none is handed over at done: the engine writes the finish down with
       its outcome
     """
     record = make_record(roots[SOURCE_ROOT])
@@ -418,7 +420,7 @@ def test_a_move_hands_its_state_over_at_every_phase_change(
         (MovePhase.MOVE.value, None),
         (MovePhase.TARGET.value, None),
         (MovePhase.FINISH.value, None),
-        (MovePhase.FINISH.value, MoveStep.DETACH.value),
+        (MovePhase.FINISH.value, MoveStep.PROMOTE.value),
         (MovePhase.CLEANUP.value, None),
     ]
     assert job.pending is None
@@ -470,13 +472,13 @@ def test_a_crash_after_the_original_was_detached_comes_back_to_the_cleanup(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock
 ) -> None:
     """The original stops being a record before the queue can say so. A crash between the two leaves a saved move
-    still in its finish phase -- with the detach pending, which is what lets it see the record is at the copy now and
-    go on to remove what is left of the original.
+    still in its finish phase -- with the promote pending (#737), which is what lets it see the record is at the copy
+    now and go on to remove what is left of the original.
 
     **Test steps:**
 
     * move a folder record, crashing at the hand-over that follows the detach
-    * check the last state is in the finish phase with the detach pending, the original's record is gone and its
+    * check the last state is in the finish phase with the promote pending, the original's record is gone and its
       content file is not
     * restore a job from it, and check it may start
     * run it, and check it finished: the record is at the copy, the original is gone, and the outcome says moved
@@ -485,7 +487,7 @@ def test_a_crash_after_the_original_was_detached_comes_back_to_the_cleanup(
     job = mover(record, host)
     states = crashing_run(job, control, before=lambda: job.phase is MovePhase.CLEANUP)
 
-    assert (states[-1]["phase"], states[-1]["pending"]["step"]) == ("finish", "detach")
+    assert (states[-1]["phase"], states[-1]["pending"]["step"]) == ("finish", "promote")
     assert not record.exists()
     assert (record.parent / "content.zip").exists()
     restored = restored_from(states[-1], host)
@@ -833,7 +835,7 @@ def test_a_copy_makes_nothing_while_the_queue_cannot_be_saved(
     with raises(JobWaiting, match="could not be saved"):
         job.run(control)
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
     assert job.journal == CopyJournal()
     control.capture.return_value = True
     job.run(control)

@@ -1,0 +1,303 @@
+"""Tests for the folder a copying move stages its copy in (#737): named after the record and the move's token, made
+only where nothing is -- or adopted when it holds that token, or holds nothing -- and taken back whole by its token.
+
+The disk is the :class:`~rehuco_core_tests.test_move_reservation.FakeDisk` the reservation's tests use, its writes
+answered for this module too: taking a staged copy back is a reservation's give-back, aimed at the temporary folder.
+"""
+
+from typing import Any, Final
+
+from pytest import fixture, mark, param, raises
+from pytest_mock import MockerFixture
+from rehuco_core import (
+    DEFAULT_TEMPORARY_FOLDER,
+    REHUMOVE_SUFFIX,
+    GivenBack,
+    RehumoveHolder,
+    StagedCopy,
+    StagedFolderError,
+    read_rehumove,
+)
+
+from rehuco_core_tests.test_move_reservation import LABEL, ROOT, FakeDisk, holder
+
+MODULE: Final = "rehuco_core.staged_copy"
+TOKEN: Final = "ours"
+TEMPORARY: Final = ROOT / DEFAULT_TEMPORARY_FOLDER
+"""The destination root's temporary folder."""
+STAGED: Final = StagedCopy(f"Intro [2024]_{TOKEN}", TOKEN)
+FOLDER: Final = TEMPORARY / STAGED.name
+"""The staged folder."""
+
+
+@fixture(name="disk")
+def fixture_disk(mocker: MockerFixture) -> FakeDisk:
+    """The disk, holding the destination root alone, its writes answered for this module too.
+
+    :param mocker: pytest-mock fixture.
+    :returns: it.
+    """
+    disk = FakeDisk(mocker)
+    disk.mkdir(ROOT, parents=True)
+    mocker.patch(f"{MODULE}.create_rehumove", side_effect=disk.create.side_effect)
+    mocker.patch(f"{MODULE}.remove_file", side_effect=disk.unlink)
+    return disk
+
+
+def ours() -> RehumoveHolder:
+    """What the staged folder's ``.rehumove`` says.
+
+    :returns: the holder.
+    """
+    return STAGED.holder(record_id="id", source_root=None, source="/a/Old/Intro/info.rehu")
+
+
+# region named and written down
+
+
+def test_a_staged_folder_is_named_after_the_record_and_the_token() -> None:
+    """The folder's name is the record's name at its place, then the token.
+
+    **Test steps:**
+
+    * name a staged copy
+    * check its name and token, and that its holder says both
+    """
+    staged = StagedCopy.named("Intro [2024]", TOKEN)
+
+    assert staged == STAGED
+    assert (ours().token, ours().staged) == (TOKEN, STAGED.name)
+
+
+def test_a_long_name_is_cut_to_fit_one_folder_name() -> None:
+    """A name too long for one folder name is cut to fit beside the token, and loses what Windows drops from a name's
+    end -- spaces and dots -- so the folder is made under the name written down.
+
+    **Test steps:**
+
+    * name a staged copy whose cut falls right after a dot and a space
+    * check the name is 255 characters at most, the seed cut and its end trimmed, then the token
+    """
+    token = "t" * 32
+    seed = "a" * 220 + ". " + "b" * 50
+
+    staged = StagedCopy.named(seed, token)
+
+    assert len(staged.name) <= 255
+    assert staged.name == "a" * 220 + "_" + token
+
+
+def test_a_staged_copy_comes_back_as_it_was_written() -> None:
+    """A staged copy written down comes back the same; one never staged comes back as none.
+
+    **Test steps:**
+
+    * write a staged copy down and read it back; read back nothing
+    * check the same copy came back, and none for nothing
+    """
+    assert StagedCopy.from_state(STAGED.to_state()) == STAGED
+    assert StagedCopy.from_state(None) is None
+
+
+def test_a_long_name_is_cut_to_fit_in_bytes_never_inside_a_character() -> None:
+    """The cap is a file system's, in UTF-8 bytes: a name of characters two bytes long is cut to fit by its bytes, and
+    never through a character.
+
+    **Test steps:**
+
+    * name a staged copy from a seed of 200 two-byte characters
+    * check the name fits in 255 bytes, keeps only whole characters, then the token
+    """
+    token = "t" * 32
+
+    staged = StagedCopy.named("é" * 200, token)
+
+    assert len(staged.name.encode()) <= 255
+    assert staged.name == "é" * 111 + "_" + token
+
+
+@mark.parametrize(
+    "state",
+    [
+        param("Intro_ours", id="not an object"),
+        param({"name": "Intro_ours"}, id="no token"),
+        param({"name": "", "token": TOKEN}, id="no name"),
+        param({"name": "Smith/Intro_ours", "token": TOKEN}, id="a path"),
+        param({"name": "..", "token": TOKEN}, id="the parent"),
+    ],
+)
+def test_a_saved_staged_copy_that_is_not_one_is_refused(state: Any) -> None:
+    """A saved staged copy that names no single folder, or no token, is refused: nothing outside the temporary folder
+    may ever be taken for it.
+
+    **Test steps:**
+
+    * read back each shape that is not a staged copy
+    * check it is refused
+    """
+    with raises(ValueError):
+        StagedCopy.from_state(state)
+
+
+# endregion
+
+# region made and adopted
+
+
+def test_a_staged_folder_is_made_with_its_token_and_its_temporary_folder(disk: FakeDisk) -> None:
+    """The temporary folder is made when it is not there, then the staged folder, holding a ``.rehumove`` that says
+    whose it is.
+
+    **Test steps:**
+
+    * make the staged folder on a root with no temporary folder
+    * check both folders are there, and the staged one holds the token alone
+    """
+    STAGED.make(TEMPORARY, ours())
+
+    assert disk.names(TEMPORARY) == [STAGED.name]
+    assert disk.names(FOLDER) == [REHUMOVE_SUFFIX]
+    assert STAGED.held(TEMPORARY) is True
+
+
+@mark.parametrize("token", [True, False], ids=["holding the token", "empty"])
+def test_a_staged_folder_already_the_move_s_is_adopted(disk: FakeDisk, token: bool) -> None:
+    """A folder holding the token is the move's, run again; an empty one is what a crash between the folder and its
+    ``.rehumove`` leaves. Both are adopted, what the first holds left alone.
+
+    **Test steps:**
+
+    * make the staged folder, holding the token and a file -- or empty
+    * make it again
+    * check it holds the token, and the file is still there
+    """
+    if token:
+        STAGED.make(TEMPORARY, ours())
+        disk.write(FOLDER / "content.zip")
+    else:
+        disk.mkdir(FOLDER, parents=True)
+
+    STAGED.make(TEMPORARY, ours())
+
+    assert STAGED.held(TEMPORARY) is True
+    assert disk.names(FOLDER) == ([REHUMOVE_SUFFIX, "content.zip"] if token else [REHUMOVE_SUFFIX])
+
+
+@mark.parametrize("found", ["another's token", "files and no token"])
+def test_a_staged_folder_that_is_not_the_move_s_is_refused(disk: FakeDisk, found: str) -> None:
+    """A folder of the staged name holding another token, or files and no token, is not the move's: the copy is
+    refused, and nothing is written in it.
+
+    **Test steps:**
+
+    * put a folder of the staged name holding another's ``.rehumove`` -- or a file alone
+    * make the staged folder
+    * check it was refused, and the folder holds what it did
+    """
+    if found == "another's token":
+        disk.write(FOLDER / REHUMOVE_SUFFIX, holder("theirs").to_text())
+    else:
+        disk.write(FOLDER / "content.zip")
+    before = disk.names(FOLDER)
+
+    with raises(StagedFolderError):
+        STAGED.make(TEMPORARY, ours())
+
+    assert disk.names(FOLDER) == before
+
+
+# endregion
+
+# region promoted and taken back
+
+
+def test_a_token_is_removed_for_the_promote_only_when_it_is_the_move_s(disk: FakeDisk) -> None:
+    """The promote removes the staged ``.rehumove`` only while it holds the token: a folder another holds is not the
+    move's to promote.
+
+    **Test steps:**
+
+    * make the staged folder, and swap its ``.rehumove`` for another's; remove the token
+    * check it was refused, and the other's still there
+    * put the move's back, and remove the token
+    * check it is gone
+    """
+    STAGED.make(TEMPORARY, ours())
+    disk.unlink(FOLDER / REHUMOVE_SUFFIX)
+    disk.write(FOLDER / REHUMOVE_SUFFIX, holder("theirs").to_text())
+
+    with raises(StagedFolderError):
+        STAGED.remove_token(TEMPORARY)
+    assert STAGED.held(TEMPORARY) is False
+
+    disk.unlink(FOLDER / REHUMOVE_SUFFIX)
+    disk.write(FOLDER / REHUMOVE_SUFFIX, ours().to_text())
+    STAGED.remove_token(TEMPORARY)
+
+    assert disk.names(FOLDER) == []
+
+
+def test_a_token_is_written_back_only_into_the_move_s_folder_that_lost_it(disk: FakeDisk) -> None:
+    """A promote that failed, or that a crash stopped before its rename, writes the token back into the staged folder
+    that lost it -- never over another's, and never into a folder that is gone.
+
+    **Test steps:**
+
+    * restore the token with no staged folder, and check nothing was made
+    * make the staged folder, remove its token, restore it, and check it is back
+    * swap it for another's, restore it, and check the other's is still there
+    """
+    STAGED.restore_token(TEMPORARY, ours())
+    assert not disk.exists(FOLDER)
+
+    STAGED.make(TEMPORARY, ours())
+    disk.unlink(FOLDER / REHUMOVE_SUFFIX)
+    STAGED.restore_token(TEMPORARY, ours())
+    assert STAGED.held(TEMPORARY) is True
+
+    disk.unlink(FOLDER / REHUMOVE_SUFFIX)
+    disk.write(FOLDER / REHUMOVE_SUFFIX, holder("theirs").to_text())
+    STAGED.restore_token(TEMPORARY, ours())
+    written = read_rehumove(FOLDER / REHUMOVE_SUFFIX)
+    assert written is not None and written.token == "theirs"
+
+
+def test_a_staged_copy_is_taken_back_whole_and_its_temporary_folder_stays(disk: FakeDisk) -> None:
+    """Everything in a folder holding the token is the copy's, what no journal named included: a cancel takes it all
+    back, the ``.rehumove`` last. The temporary folder is the root's, and stays.
+
+    **Test steps:**
+
+    * make the staged folder, and write files and a folder in it
+    * clear it
+    * check it was given back, the staged folder is gone, and the temporary folder is still there, empty
+    """
+    STAGED.make(TEMPORARY, ours())
+    disk.write(FOLDER / "content.zip")
+    disk.write(FOLDER / "sub" / "unnamed.bin")
+
+    assert STAGED.clear(ROOT, DEFAULT_TEMPORARY_FOLDER, LABEL) is GivenBack.GIVEN
+
+    assert disk.names(TEMPORARY) == []
+
+
+def test_a_staged_folder_another_holds_is_never_taken_back(disk: FakeDisk) -> None:
+    """A folder of the staged name holding another token is left exactly as found.
+
+    **Test steps:**
+
+    * make the staged folder with a file in it, and swap its ``.rehumove`` for another's
+    * clear it
+    * check it was not the move's, and everything in it stays
+    """
+    STAGED.make(TEMPORARY, ours())
+    disk.write(FOLDER / "content.zip")
+    disk.unlink(FOLDER / REHUMOVE_SUFFIX)
+    disk.write(FOLDER / REHUMOVE_SUFFIX, holder("theirs").to_text())
+
+    assert STAGED.clear(ROOT, DEFAULT_TEMPORARY_FOLDER, LABEL) is GivenBack.NOT_OURS
+
+    assert disk.names(FOLDER) == [REHUMOVE_SUFFIX, "content.zip"]
+
+
+# endregion

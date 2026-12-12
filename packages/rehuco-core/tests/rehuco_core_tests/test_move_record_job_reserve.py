@@ -14,6 +14,7 @@ from borco_core import Presence
 from pytest import LogCaptureFixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
+    DEFAULT_TEMPORARY_FOLDER,
     REHUMOVE_SUFFIX,
     JobCanceled,
     JobFailed,
@@ -36,6 +37,7 @@ from rehuco_core_tests.test_move_record_job import (  # noqa: F401  # pylint: di
     fixture_control,
     fixture_host,
     fixture_roots,
+    holds_nothing,
     make_record,
     mover,
     synchronous_threads,
@@ -116,7 +118,7 @@ def test_a_rename_reserves_nothing_as_it_is_queued(roots: dict[UUID, Path], host
     assert queued(job) is None
 
     assert job.reservation is None
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
 
 
 @mark.parametrize(
@@ -168,7 +170,7 @@ def test_a_copy_refused_as_it_was_queued_and_canceled_makes_nothing(
     with raises(JobCanceled):
         job.run(control)
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
 
 
 # endregion
@@ -240,12 +242,14 @@ def test_a_reservation_swapped_for_another_s_is_never_removed(  # pylint: disabl
     how: str,
 ) -> None:
     """A place that holds another move's token by the time this move gives it back is left as found -- whether the
-    move is canceled idle or running, refused, discarded or its row cleared -- what its journal names there included.
+    move is canceled idle or running, refused, discarded or its row cleared. The copy is not there but in its staged
+    folder, the move's by a token of its own, so it is taken back all the same (#737).
 
     **Test steps:**
 
     * reserve a copy's place; swap its reservation for another's before it is given back, each way
-    * check the other's reservation is still there, nothing was removed, and the log says so
+    * check the other's reservation is still there, nothing of it was removed, and the log says so
+    * for a copy that ran, check its staged folder was taken back
     """
     synchronous_threads(mocker)
     job = mover(make_record(roots[SOURCE_ROOT]), host, check_source=False)
@@ -280,7 +284,8 @@ def test_a_reservation_swapped_for_another_s_is_never_removed(  # pylint: disabl
     assert job.reservation is None
     assert "another holding the place, so nothing there was removed" in caplog.text
     if how in ("running cancel", "refusal"):
-        assert (target_of(roots) / "content.zip").exists()
+        assert [entry.name for entry in target_of(roots).iterdir()] == [REHUMOVE_SUFFIX]
+        assert not any((roots[DESTINATION_ROOT] / DEFAULT_TEMPORARY_FOLDER).iterdir())
 
 
 # endregion
@@ -309,7 +314,7 @@ def test_a_row_cleared_with_no_copy_gives_its_place_back(
 
     job.release()
 
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
     assert job.reservation is None
 
 
@@ -349,7 +354,7 @@ def test_a_reservation_that_cannot_be_read_back_leaves_everything(
     synchronous_threads(mocker)
     job = mover(make_record(roots[SOURCE_ROOT]), host)
     queued(job)
-    mocker.patch(f"{MODULE}.found_again", side_effect=OSError("share gone"))
+    mocker.patch("rehuco_core.move_take_back.found_again", side_effect=OSError("share gone"))
 
     with caplog.at_level(logging.WARNING):
         job.abandon()
@@ -388,7 +393,7 @@ def test_a_copy_queued_before_reservations_goes_on_without_one(
     if cancels:
         with raises(JobCanceled):
             job.run(control)
-        assert not any(roots[DESTINATION_ROOT].iterdir())
+        assert holds_nothing(roots[DESTINATION_ROOT])
     else:
         job.run(control)
         assert job.phase is MovePhase.DONE

@@ -523,12 +523,14 @@ a crash adopts it and goes on. That is a handful of writes per job, O(phases) an
 never O(work units).
 
 **A step that changes the disk before the file can say so is written down as pending first.** A move has
-two: its original stopping being a record, and a rename. Saved only afterward, a crash between the step and
+two: its original stopping being a record -- for a staged copy, in the one step that promotes the copy to its
+place ([[mounts-and-storage#staged-move]], #737) -- and a rename. Saved only afterward, a crash between the step and
 the save leaves a file that reads as *before* over a disk that is *after* -- a move that fails as *no longer
 exists*, or worse, a cancel that takes back a copy that is by then the only record. So the move says which
 step it is about to take, has that saved, and takes it; restored with a step still pending, it reads off the
 disk which side the crash fell on -- the record gone from where it was and present where it was going is
-*taken* -- and goes on from there. An end that does not answer leaves it pending, and the move waits.
+*taken* -- and goes on from there, finishing what a promote left half made. An end that does not answer leaves it
+pending, and the move waits.
 
 **A move does none of this unrecorded.** When the queue could not be written (§6.1), the move waits and tries
 again, having made, written, detached or renamed nothing.

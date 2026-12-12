@@ -11,7 +11,15 @@ from uuid import UUID
 
 from pytest import LogCaptureFixture, mark, raises
 from pytest_mock import MockerFixture
-from rehuco_core import JobCanceled, JobPaused, Leftover, LeftoversRemoved, MoveMode, MovePhase
+from rehuco_core import (
+    DEFAULT_TEMPORARY_FOLDER,
+    JobCanceled,
+    JobPaused,
+    Leftover,
+    LeftoversRemoved,
+    MoveMode,
+    MovePhase,
+)
 from rehuco_core.move_step_log import (
     MAX_NAMED_LEFTOVERS,
     MoveStepLog,
@@ -24,12 +32,15 @@ from rehuco_core.move_step_log import (
 from rehuco_core_tests.test_move_record_job import (  # noqa: F401  # pylint: disable=unused-import
     DESTINATION_ROOT,
     MODULE,
+    NEW_NAME,
     SOURCE_ROOT,
     fixture_control,
     fixture_host,
     fixture_roots,
+    holds_nothing,
     make_record,
     mover,
+    staged_of,
     target_of,
 )
 
@@ -80,9 +91,13 @@ def test_a_copy_says_each_of_its_steps(
         job.run(control)
 
     target = target_of(roots)
-    assert said(caplog) == [
+    lines = said(caplog)
+    staged = roots[DESTINATION_ROOT] / DEFAULT_TEMPORARY_FOLDER / f"{NEW_NAME}_"
+    assert lines[1].startswith(f"copied 4 files ({size_of(target)} bytes) to {staged}")  # its staged folder (#737)
+    lines[1] = "copied"
+    assert lines == [
         "verified the checksums of 1 file before copying: 1 matched",
-        f"copied 4 files ({size_of(target)} bytes) to {target.parent}",
+        "copied",
         "verified the checksums of 1 file after copying: 1 matched",
         "compared 2 files no checksum covers, byte for byte: info00.jpg, info.rehu",
         f"removed 4 files and 1 folder from {original}",
@@ -160,9 +175,9 @@ def test_a_canceled_copy_says_it_took_the_copy_back(
     canceled, last = said(caplog)
     assert canceled == "canceled"
     assert last.startswith("took back the copy: 1 file and 0 folders of it from ")
-    assert last.endswith(str(roots[DESTINATION_ROOT] / "Smith" / "2024"))
+    assert f"of it from {roots[DESTINATION_ROOT] / DEFAULT_TEMPORARY_FOLDER / NEW_NAME}_" in last  # staged (#737)
     assert f"{LABEL}: gave back its reservation of {roots[DESTINATION_ROOT] / 'Smith' / '2024'}" in caplog.text
-    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert holds_nothing(roots[DESTINATION_ROOT])
 
 
 def test_a_cancel_keeping_the_copy_says_where_it_stays_and_a_retry_says_it_starts_over(
@@ -184,7 +199,7 @@ def test_a_cancel_keeping_the_copy_says_where_it_stays_and_a_retry_says_it_start
     with caplog.at_level(logging.INFO), raises(JobCanceled):
         job.run(control)
 
-    assert said(caplog) == [f"canceled; the copy in {target_of(roots)} was kept"]
+    assert said(caplog) == [f"canceled; the copy in {staged_of(roots)} was kept"]
     caplog.clear()
     control.report.side_effect = None
     job.reset()

@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 from uuid import UUID
 
 from pytest_mock import MockerFixture
-from rehuco_core import MovePhase, Relocation, RenameCoordinator, SaveRecordJob, SourceListing, VerifiedCopy
+from rehuco_core import MovePhase, RenameCoordinator, SaveRecordJob, SourceListing, VerifiedCopy
 
 from rehuco_core_tests.access.test_records import on_disk, tutorial_data, write_record
 from rehuco_core_tests.concurrency import SETTLE
@@ -40,7 +40,7 @@ class LateSave:
         self.job: Final = SaveRecordJob(snapshot(record, description="edited"), coordinator=coordinator)
         self.thread: Final = Thread(target=self.job.write, daemon=True)
         self.__holding: Final = coordinator.holding
-        self.__detach: Final = VerifiedCopy.detach_source
+        self.__check: Final = VerifiedCopy.check_unchanged
         self.__barrier_up: Final = Event()
         self.__asked: Final = Event()
 
@@ -62,16 +62,15 @@ class LateSave:
             self.__asked.set()
         return self.__holding()
 
-    def detach(self, copy: VerifiedCopy, listing: SourceListing) -> Relocation:
-        """Let the save ask to hold, then detach the original.
+    def check(self, copy: VerifiedCopy, listing: SourceListing) -> None:
+        """Let the save ask to hold, then check the original, as the step does first.
 
         :param copy: the move's copy.
         :param listing: the original as reconciled.
-        :returns: what moved.
         """
         self.__barrier_up.set()
         assert self.__asked.wait(SETTLE)
-        return self.__detach(copy, listing)
+        self.__check(copy, listing)
 
 
 def test_a_save_queued_between_the_check_and_the_removal_lands_at_the_copy(
@@ -93,7 +92,7 @@ def test_a_save_queued_between_the_check_and_the_removal_lands_at_the_copy(
     save = LateSave(record, coordinator)
     host.save_pending.side_effect = save.queue
     mocker.patch.object(coordinator, "holding", side_effect=save.holding)
-    mocker.patch.object(VerifiedCopy, "detach_source", autospec=True, side_effect=save.detach)
+    mocker.patch.object(VerifiedCopy, "check_unchanged", autospec=True, side_effect=save.check)
     job = mover(record, host, coordinator=coordinator)
 
     job.run(control)
