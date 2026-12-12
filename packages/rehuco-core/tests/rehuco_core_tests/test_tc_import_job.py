@@ -49,7 +49,7 @@ when something is genuinely wrong."""
 # mirrors `test_checksum_jobs`'s own FakeControl/FinishedListener/fixtures exactly -- kept as a
 # separate copy rather than shared, this codebase's job-test convention
 # pylint: disable=duplicate-code
-class FakeControl:  # pylint: disable=too-few-public-methods  # the protocol has exactly one method
+class FakeControl:
     """A stand-in for the engine's :class:`~rehuco_core.JobControl`, recording what it was told."""
 
     def __init__(self) -> None:
@@ -62,6 +62,10 @@ class FakeControl:  # pylint: disable=too-few-public-methods  # the protocol has
         :param total: units expected in all.
         """
         self.reports.append((done, total))
+
+    def capture(self) -> bool:
+        """Ignore a state handed over: these tests are not about writing the queue down."""
+        return True
 
 
 class FinishedListener:

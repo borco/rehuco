@@ -48,6 +48,11 @@ work rather than running it all at once."*
 synchronously, on whichever thread the change happened on, the same contract `logging` gives a handler.
 A queue in front of a queue would be one more place for records — and rows — to be lost.
 
+**A running job's own checkpoint is told only to whoever keeps the queue on disk** (#736): a listener that is also a
+`PersistingTaskQueueListener` hears `job_captured`, a second protocol beside the five calls rather than a sixth, since
+a capture changes nothing a row shows (§6.1). It answers whether the queue is now on disk, and the engine hands that
+answer back to the job: a listener that says no, or fails while being told, counts as *not written*.
+
 > [!NOTE]
 > This means a job hashing a large tree calls `job_updated` once per file, on the worker thread. The
 > coalescing that turns that into one repaint belongs to the observer, which is the only layer that
@@ -170,9 +175,10 @@ and has no opinion about one, and it does not hold the stop request either — b
 middle of something it cannot be right about. Stated as a rule because it is what keeps the protocol
 from growing: **a new kind of resumable work is a new class, not a new engine feature.**
 
-This is why `JobControl` has exactly one method. Progress is the only thing the engine genuinely needs
-from a running job, because it cannot observe it and a view cannot draw without it. Everything else a
-job might want to say, it says by returning or raising.
+This is why `JobControl` has only two methods. Progress is the only thing the engine genuinely needs
+from a running job, because it cannot observe it and a view cannot draw without it; the other, `capture`
+(#736), is a written-down job saying *my state is worth writing now*, which only the job can know (§6.1).
+Everything else a job might want to say, it says by returning or raising.
 
 Exactly one bit crosses that boundary, and it is named for a *consequence* rather than a mechanism:
 `resumes_where_it_stopped`. Nothing outside the class may assume there is a cursor at all, and the only
@@ -450,7 +456,12 @@ that is mutating on the worker thread. The engine keeps the last state it captur
 *while* a job runs still holds that job — as of the last moment it could safely be asked. **The one other
 moment is the job's own checkpoint** (#736): a running job may hand its state over from its worker thread,
 between two of its phases, where nothing in it is changing because the thread that changes it is the one
-asking; the engine keeps that state and writes the queue (§6.2).
+asking — it calls `JobControl.capture()`. The engine calls `capture_state()` there, keeps the state with the
+progress of the same moment, and tells the listener that writes the queue (§1.1, §6.2). A job not written down
+may call it too, and a job removed while it ran is neither asked nor announced. **`capture()` answers whether
+the queue was written**, `True` also when nobody keeps the job on disk: a job about to make something a crash
+must find named reads the answer and waits on a `False`, rather than go on unrecorded; one only marking a
+phase change may ignore it.
 
 **`kind` is a stable string, not a class path.** A class path bakes today's module layout into the
 user's saved queue, and this repo has already moved its packages once (#157). `TaskJobRegistry` is the
@@ -496,10 +507,22 @@ SMB mount) and the page cache cannot absorb it.
 ran and not again, so after a crash in the middle of a copy the file held the phase and journal from
 before the copy began: the move resumed, met its own partial copy, did not find it in its journal and
 refused it as *already exists*. A persistable job now hands its state over at **every phase change**,
-and a move also **before it makes anything it will later claim as its own** -- its reservation, its
-staged folder ([[mounts-and-storage#staged-move]]) -- so whatever is on disk is in the file first, and a
-move resumed after a crash adopts it and goes on. That is a handful of writes per job, still O(phases),
+and a move also **before it makes anything it will later claim as its own** -- its copy's folders, once,
+and each file of a file record, whose files are few; with [[mounts-and-storage#staged-move]] its
+reservation and its staged folder -- so whatever is on disk is in the file first, and a move resumed after
+a crash adopts it and goes on. That is a handful of writes per job, O(phases) and a file set at most,
 never O(work units).
+
+**A step that changes the disk before the file can say so is written down as pending first.** A move has
+two: its original stopping being a record, and a rename. Saved only afterward, a crash between the step and
+the save leaves a file that reads as *before* over a disk that is *after* -- a move that fails as *no longer
+exists*, or worse, a cancel that takes back a copy that is by then the only record. So the move says which
+step it is about to take, has that saved, and takes it; restored with a step still pending, it reads off the
+disk which side the crash fell on -- the record gone from where it was and present where it was going is
+*taken* -- and goes on from there. An end that does not answer leaves it pending, and the move waits.
+
+**A move does none of this unrecorded.** When the queue could not be written (§6.1), the move waits and tries
+again, having made, written, detached or renamed nothing.
 
 The file is **JSON in the app's own config folder** — `task-queue.json` in `rehuco-agent/` beside the
 settings file, not loose in the organization folder every borco app shares (#361), written
@@ -556,8 +579,9 @@ stop leaves the previous one untouched) and they **start over** on resume — th
 defect* the section describes.
 
 One thing they needed that the engine deliberately does not provide: **a run's findings**. `JobControl`
-carries progress and nothing else, and a status carries an outcome — so the surface that *built* the job
-reads the report off it once it has finished, which is the same discipline `capture_state` is under. The
+carries progress and a running job's state (#736), never a result, and a status carries an outcome — so
+the surface that *built* the job reads the report off it once it has finished, which is the same
+discipline `capture_state` is under. The
 engine stays free of a payload type it would have to know the shape of.
 
 **A finished job can say what it found, in one line** (#457). A job that satisfies `ReportingTaskJob` has an

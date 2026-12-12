@@ -58,7 +58,7 @@ from .task_queue import (
     RESTORED_UNFINISHED_STATES,
     TaskQueue,
 )
-from .task_queue_listener import TaskQueueListener
+from .task_queue_listener import PersistingTaskQueueListener, TaskQueueListener
 
 __all__ = [
     "AbandonableTaskJob",
@@ -84,6 +84,7 @@ __all__ = [
     "PROGRESS_UNIT_RESOURCES",
     "PartialOutputJob",
     "PersistableTaskJob",
+    "PersistingTaskQueueListener",
     "RESTORED_UNFINISHED_STATES",
     "ReportingTaskJob",
     "StopRequest",

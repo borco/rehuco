@@ -109,6 +109,29 @@ class GateJob(TaskJobBase):
         self.__proceed.set()
 
 
+class CapturingJob(CounterJob):
+    """A counter that gets halfway, hands its state over from its own run (#736), and waits to be let go."""
+
+    def __init__(self) -> None:
+        super().__init__("capturing", units=4)
+        self.answer: bool | None = None
+        """Whether the queue was written at the capture, as the engine answered; ``None`` before it was asked."""
+        self.captured: Final = Event()
+        self.release: Final = Event()
+
+    def run(self, control: JobControl) -> None:
+        """Count to two, hand the state over, wait, then count on.
+
+        :param control: the engine's face to this job.
+        """
+        self.restore_state({"cursor": 2})
+        control.report(2, 4)
+        self.answer = control.capture()
+        self.captured.set()
+        self.release.wait(TIMEOUT)
+        super().run(control)
+
+
 class FakeDisk:
     """The one file these tests have, held in memory.
 
@@ -508,6 +531,55 @@ def test_a_reorder_is_written(store: TaskQueueStore, queue: TaskQueue, disk: Fak
     assert [item["label"] for item in disk.items()] == ["second", "first"]
 
     gate.let_finish()
+
+
+def test_a_running_job_s_own_checkpoint_is_written(store: TaskQueueStore, queue: TaskQueue, disk: FakeDisk) -> None:
+    """A job handing its state over while it runs is written then (#736), so a crash comes back to that state.
+
+    **Test steps:**
+
+    * attach the store, and run a job that counts halfway, hands its state over and waits
+    * verify the file was written once more at the capture and holds the job running, halfway
+    * let the job finish
+    """
+    store.restore([])
+    job = CapturingJob()
+    queue.enqueue(job)
+    assert job.captured.wait(TIMEOUT)
+
+    try:
+        ((item,), writes) = disk.items(), disk.writes
+        assert (item["job_state"], item["state"]) == (JobState.RUNNING.value, {"cursor": 2})
+        # the enqueue, the start, and the capture
+        assert writes == 3
+        assert job.answer is True
+    finally:
+        job.release.set()
+
+
+def test_a_checkpoint_that_could_not_be_written_is_said_to_the_job(
+    store: TaskQueueStore, queue: TaskQueue, mocker: MockerFixture
+) -> None:
+    """A job handing its state over is told when the file could not be written (#736), so one about to make
+    something a crash must find named can wait instead.
+
+    **Test steps:**
+
+    * attach the store, make writing the file raise, and run a job that hands its state over and waits
+    * verify the job was answered ``False``, and a direct save answers the same
+    * let the job finish
+    """
+    store.restore([])
+    mocker.patch.object(store_module, "atomic_write_text", side_effect=OSError("the disk is full"))
+    job = CapturingJob()
+    queue.enqueue(job)
+    assert job.captured.wait(TIMEOUT)
+
+    try:
+        assert job.answer is False
+        assert store.save() is False
+    finally:
+        job.release.set()
 
 
 def test_a_write_that_fails_is_logged_rather_than_raised(

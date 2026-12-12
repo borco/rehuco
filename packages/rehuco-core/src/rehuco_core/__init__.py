@@ -185,6 +185,7 @@ from .migrations import (
     migrate_rehuco_data,
 )
 from .move_cleanup import MoveCleanup
+from .move_pending import MoveStep, PendingStep
 from .move_phases import MoveMode, MovePhase
 from .move_record_job import RECORD_MOVE_KIND, MoveRecordJob
 from .natural_sort import natural_path_sort_key, natural_sort_key
@@ -565,6 +566,7 @@ from .tasks import (
     JobWaiting,
     PartialOutputJob,
     PersistableTaskJob,
+    PersistingTaskQueueListener,
     ReportingTaskJob,
     StopRequest,
     TaskJob,
@@ -954,6 +956,7 @@ __all__ = [
     "MoveMode",
     "MovePhase",
     "MoveRecordJob",
+    "MoveStep",
     "Moved",
     "NOTES_KEY",
     "NOTHING_TO_REBALANCE",
@@ -971,7 +974,9 @@ __all__ = [
     "PUBLIC_USERNAME",
     "PartialOutputJob",
     "PartialRenameError",
+    "PendingStep",
     "PersistableTaskJob",
+    "PersistingTaskQueueListener",
     "PassedOverFolders",
     "Placement",
     "PluginBlock",

@@ -72,3 +72,25 @@ class TaskQueueListener(Protocol):
 
         :param paused: whether the queue now reads as paused.
         """
+
+
+@runtime_checkable
+class PersistingTaskQueueListener(TaskQueueListener, Protocol):
+    """A listener that keeps the queue on disk, and so must hear when a running job hands its state over (#736).
+
+    **A second protocol rather than a wider one**, as :class:`~rehuco_core.tasks.PersistableTaskJob` is to
+    :class:`~rehuco_core.tasks.TaskJob`: a capture changes nothing a row shows, so a row model, a dialog or a
+    test's list has no business with it, and only the listener that writes the queue down implements it. The
+    engine asks each listener whether it is one before telling it.
+    """
+
+    def job_captured(self, status: JobStatus) -> bool:  # pyright: ignore[reportReturnType]
+        """A running job handed its state over (:meth:`~rehuco_core.tasks.JobControl.capture`).
+
+        Called on the worker thread, with the queue's lock held, like every other call: what the queue would
+        write down now holds the job as of this moment.
+
+        :param status: the job as it now is.
+        :returns: whether the queue is now on disk with it; ``False`` lets a job that was about to make something a
+            crash must find named wait rather than go on unrecorded.
+        """

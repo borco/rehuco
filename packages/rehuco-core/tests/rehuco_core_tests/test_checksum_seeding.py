@@ -268,7 +268,7 @@ class FakeDisk:
 # pylint: enable=duplicate-code
 
 
-class FakeControl:  # pylint: disable=too-few-public-methods  # the protocol has exactly one method
+class FakeControl:
     """A stand-in for the engine's :class:`~rehuco_core.JobControl`, recording what it was told."""
 
     def __init__(self) -> None:
@@ -281,6 +281,10 @@ class FakeControl:  # pylint: disable=too-few-public-methods  # the protocol has
         :param total: bytes expected in all.
         """
         self.reports.append((done, total))
+
+    def capture(self) -> bool:
+        """Ignore a state handed over: these tests are not about writing the queue down."""
+        return True
 
 
 def digest_of(payload: bytes, algorithm: str = DEFAULT_CHECKSUM_ALGORITHM) -> str:
