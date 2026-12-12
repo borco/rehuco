@@ -12,6 +12,7 @@ the worker -- so what is written is reached through :class:`ScrapeTarget`, which
 import logging
 from collections.abc import Callable, Collection
 from typing import Any, Final, Protocol, cast
+from urllib.parse import urlsplit
 
 from rehuco_core import SITE_ID_KEY, AssetLicense
 
@@ -84,7 +85,8 @@ class ScrapeApplication:
         than a field: a scraper that recognizes a canonical URL for the page it read (ArtStation's store host, #366)
         hands it over, and it goes through :meth:`add_source` ahead of the page itself -- so it fills an empty
         primary, or is kept beside the sources already there, never overwriting one; a scraped ``site_id`` goes with
-        it onto that source, else onto the page's ([[assets#site-id]]).
+        it onto that source, else onto the page's ([[assets#site-id]]). The page is not added when it is the canonical
+        URL's own, apart from a query or fragment (:meth:`is_same_page`, #758).
 
         :param target: what to write onto.
         :param result: a validated result.
@@ -122,8 +124,24 @@ class ScrapeApplication:
             description = substitute_image_stem(description, image_stem)
         if description is not None and "description" in declared:
             write_field("description", description)
-        ScrapeApplication.add_source(target, publisher, page_url, site_id)
+        if not ScrapeApplication.is_same_page(canonical_url, page_url):
+            ScrapeApplication.add_source(target, publisher, page_url, site_id)
         return result.images
+
+    @staticmethod
+    def is_same_page(canonical_url: object, page_url: str) -> bool:
+        """Whether the fetched page is the canonical URL's own page, apart from a query or fragment (#758).
+
+        Such a page is no source of its own: a link with a coupon (``?couponCode=...``) reads the course the clean
+        address names, and keeping it would store the coupon beside it.
+
+        :param canonical_url: the URL the scraper named for the page, if any.
+        :param page_url: the page the result was read from.
+        :returns: whether they differ at most by query and fragment.
+        """
+        if not isinstance(canonical_url, str) or not canonical_url:
+            return False
+        return urlsplit(page_url)._replace(query="", fragment="").geturl() == canonical_url
 
     @staticmethod
     def merge_licenses(
