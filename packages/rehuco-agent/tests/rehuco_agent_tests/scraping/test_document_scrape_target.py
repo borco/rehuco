@@ -109,6 +109,24 @@ def test_a_canonical_url_leads_and_takes_the_site_id(tmp_path: Path) -> None:
     assert SITE_ID_KEY not in second
 
 
+def test_a_page_that_is_the_canonical_url_with_a_query_is_not_a_second_source(tmp_path: Path) -> None:
+    """A page read from a link with a query, whose canonical URL is the same address without it, adds no source (#758).
+
+    **Test steps:**
+
+    * apply a result naming the clean address, read from the same address with a coupon
+    * verify the record has one source, the clean address
+    """
+    document = asset_document(tmp_path)
+    canonical = "https://www.udemy.com/course/unreal-fps/"
+
+    DocumentScrapeTarget(document).apply(
+        ScrapeResult({"url": canonical}, None, ()), publisher="Udemy", page_url=canonical + "?couponCode=KEEPLEARNING"
+    )
+
+    assert [source["url"] for source in document.source_records] == [canonical]
+
+
 @pytest.mark.parametrize(
     ("markdown", "field", "expected"),
     [

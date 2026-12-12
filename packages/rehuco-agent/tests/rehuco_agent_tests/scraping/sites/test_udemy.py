@@ -78,6 +78,27 @@ def test_scrape_page_reads_title_and_authors() -> None:
     ]
 
 
+@mark.parametrize(
+    "final_url",
+    [
+        param(COURSE_URL + "?couponCode=KEEPLEARNING", id="coupon"),
+        param(COURSE_URL + "?couponCode=A#reviews", id="query-and-fragment"),
+        param(COURSE_URL, id="already-clean"),
+    ],
+)
+def test_scrape_page_names_the_course_address_without_query_or_fragment(final_url: str) -> None:
+    """The record's `url` is the page's address with its query and fragment dropped (#758).
+
+    **Test steps:**
+
+    * scrape a course page fetched from an address with a coupon, one with a fragment too, and a clean one
+    * verify `url` is the clean course address each time
+    """
+    result = Udemy().scrape_page(Page(url=final_url, final_url=final_url, html=COURSE_HTML))
+
+    assert result.fields["url"] == COURSE_URL
+
+
 def test_scrape_page_reads_released_and_duration() -> None:
     """`Last updated M/YYYY` becomes `YYYY-MM`; `courseWorkload` becomes seconds."""
     result = Udemy().scrape_page(Page(url=COURSE_URL, final_url=COURSE_URL, html=COURSE_HTML))
@@ -133,6 +154,22 @@ def test_scrape_page_without_ld_json_sets_no_title_or_duration() -> None:
     assert "authors" not in result.fields
     assert "advertised_duration" not in result.fields
     assert not result.images
+
+
+def test_scrape_page_without_ld_json_still_names_the_clean_address() -> None:
+    """A page read by its description blocks alone names its address without the query too (#758).
+
+    **Test steps:**
+
+    * scrape a page with a description block and no `Course` object, fetched from an address with a coupon
+    * verify `url` is the clean course address
+    """
+    html = '<div class="component-margin"><div data-purpose="objective">Learn things.</div></div>'
+    fetched = COURSE_URL + "?couponCode=KEEPLEARNING"
+
+    result = Udemy().scrape_page(Page(url=fetched, final_url=fetched, html=html))
+
+    assert result.fields["url"] == COURSE_URL
 
 
 def test_scrape_page_ld_json_without_course_workload_leaves_duration_absent() -> None:

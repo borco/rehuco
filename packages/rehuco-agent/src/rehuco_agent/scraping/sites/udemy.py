@@ -58,7 +58,8 @@ class Udemy:
         """Parse a Udemy course landing page.
 
         :param page: the page :meth:`matches` accepted.
-        :returns: whatever fields, description and images the page has; an unrelated page (no
+        :returns: whatever fields, description and images the page has, with the page's address, less its query
+            and fragment, as ``url`` (#758); an unrelated page (no
             recognizable ``Course`` object) yields an empty result rather than an exception.
         """
         soup = BeautifulSoup(page.html, "html.parser")
@@ -85,6 +86,9 @@ class Udemy:
                 images = (ScrapedImage(slot=0, url=url, referrer=None),)
 
         description = self.__scrape_description(soup, course)
+        if course is not None or description is not None:
+            # the address without its query or fragment, so a coupon link is stored as the course's own (#758)
+            fields["url"] = urlparse(page.final_url)._replace(query="", fragment="").geturl()
         return ScrapeResult(fields=fields, description=description, images=images)
 
     @staticmethod
