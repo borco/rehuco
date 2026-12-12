@@ -11,7 +11,7 @@ from borco_pyside.file_browser import reveal_in_file_browser
 from borco_pyside.theming import ActionIconThemeHandler
 from borco_pyside.widgets import MessageBanner, MessageBannerSeverity
 from PySide6.QtCore import QItemSelectionModel, QModelIndex, QPersistentModelIndex, QPoint, Qt, QUrl, Signal
-from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QDialog, QLabel, QLineEdit, QMenu, QMessageBox, QWidget
 from rehuco_core import (
     CHECKSUM_RECORD_SUFFIX,
@@ -33,6 +33,7 @@ from ..logged_banner import LoggedBanner, Notice
 from ..resource_events import ResourceEvents
 from ..settings.catalog_state_store import CatalogStateStore
 from .add_roots_dialog import AddRootsDialog
+from .copied_paths import CopiedPath, quoted_paths
 from .rehuco_roots_panel_ui import Ui_RehucoRootsPanel
 from .root_catalog import RootCatalog
 from .root_holds import RootHolds
@@ -337,6 +338,11 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         return self.__roots_ui.open_explorer_action
 
     @property
+    def copy_path_action(self) -> QAction:
+        """Copies the selected row's full path, in double quotes, to the clipboard (#759)."""
+        return self.__roots_ui.copy_path_action
+
+    @property
     def open_record_action(self) -> QAction:
         """Opens the selected ``.rehu`` or ``.tc`` file in Documents."""
         return self.__roots_ui.open_record_action
@@ -476,6 +482,7 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         ui.filter_folder_action.triggered.connect(self.__on_filter_folder)
         ui.open_record_action.triggered.connect(self.__on_open_record)
         ui.open_explorer_action.triggered.connect(self.__on_open_explorer)
+        ui.copy_path_action.triggered.connect(self.__on_copy_path)
         ui.open_file_action.triggered.connect(self.__on_open_file)
         ui.open_lightbox_action.triggered.connect(self.__on_open_lightbox)
         ui.open_companion_action.triggered.connect(self.__on_companion)
@@ -661,6 +668,10 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         """Show the current row in the system file manager: a folder opened, a file shown selected in its folder."""
         self.__run(self.__roots_ui.open_explorer_action, self.__acting_index())
 
+    def __on_copy_path(self) -> None:
+        """Put the current row's full path on the clipboard, quoted as a browser's *Copy paths* writes it (#646)."""
+        self.__run(self.__roots_ui.copy_path_action, self.__acting_index())
+
     def __on_companion(self) -> None:
         """Ask for the rehu that describes the current folder or file: a folder's ``info.rehu``, a file's same-name
         ``.rehu``. The main window opens the one there is or starts a new, unsaved one, which is why opening and
@@ -686,6 +697,11 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
                 action.trigger()
         elif action is ui.open_explorer_action:
             reveal_in_file_browser(path)
+        elif action is ui.copy_path_action:
+            clipboard = QGuiApplication.clipboard()
+            # optional in the binding, never absent in a running GUI application
+            if clipboard is not None:  # pragma: no branch
+                clipboard.setText(quoted_paths([CopiedPath(path)]))
         elif action is ui.open_file_action:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
         elif action is ui.open_lightbox_action:

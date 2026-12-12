@@ -28,7 +28,7 @@ import PySide6QtAds as QtAds
 from borco_pyside.qtads import tab_close_button, tab_label, tab_maximize_button
 from borco_pyside.widgets import MessageBanner, RowBandDelegate
 from PySide6.QtCore import QItemSelectionModel, QModelIndex, QPoint, Qt, QUrl
-from PySide6.QtGui import QAction, QContextMenuEvent
+from PySide6.QtGui import QAction, QContextMenuEvent, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -1890,16 +1890,16 @@ def test_focus_browser_brings_a_background_tab_to_the_front_and_makes_it_current
 
 @mark.usefixtures("served")
 def test_a_root_row_menu_leads_with_the_folder_actions_then_the_moves_then_remove(dock: CatalogDocks) -> None:
-    """A root's right-click menu offers the folder filter and Open in file explorer, then the four moves, then Remove
-    Root -- the action the title bar and the Root Catalog menu hold (#402) -- last and apart, since it is the one that
-    cannot be undone; the view asks for it itself.
+    """A root's right-click menu offers the folder filter, Open in file explorer and Copy path, then the four moves,
+    then Remove Root -- the action the title bar and the Root Catalog menu hold (#402) -- last and apart, since it is
+    the one that cannot be undone; the view asks for it itself.
 
     **Test steps:**
 
     * open a catalog and read the view's context menu policy
     * ask for the actions of the first root's row
     * verify the policy is custom, and the actions are in that order, in three groups,
-      Refresh under Open in file explorer (#644)
+      Copy path under Open in file explorer (#759), Refresh under it (#644)
     """
     dock.catalog.open_rehuco(REHUCO_PATH)
 
@@ -1907,7 +1907,7 @@ def test_a_root_row_menu_leads_with_the_folder_actions_then_the_moves_then_remov
 
     assert dock.roots.roots_view.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
     assert [action.isSeparator() for action in actions] == [
-        *[False] * 5,
+        *[False] * 6,
         True,
         *[False] * 4,
         True,
@@ -1916,9 +1916,10 @@ def test_a_root_row_menu_leads_with_the_folder_actions_then_the_moves_then_remov
     roots = dock.roots
     assert actions[0] is roots.filter_folder_action
     assert actions[1] is roots.open_explorer_action
-    assert actions[2:5] == [roots.scan_root_action, roots.rebalance_root_action, roots.refresh_roots_action]
-    assert actions[6:10] == list(roots.move_root_actions)
-    assert actions[11] is roots.remove_root_action
+    assert actions[2] is roots.copy_path_action
+    assert actions[3:6] == [roots.scan_root_action, roots.rebalance_root_action, roots.refresh_roots_action]
+    assert actions[7:11] == list(roots.move_root_actions)
+    assert actions[12] is roots.remove_root_action
 
 
 @mark.usefixtures("served")
@@ -3607,6 +3608,7 @@ def test_the_context_menu_of_each_kind_of_row(qtbot: QtBot, dock: CatalogDocks, 
         dock.roots.open_companion_action,
         dock.roots.filter_folder_action,
         dock.roots.open_explorer_action,
+        dock.roots.copy_path_action,
         dock.roots.refresh_roots_action,
         dock.roots.generate_record_action,
     ]
@@ -3615,6 +3617,7 @@ def test_the_context_menu_of_each_kind_of_row(qtbot: QtBot, dock: CatalogDocks, 
         dock.roots.create_companion_action,
         dock.roots.filter_folder_action,
         dock.roots.open_explorer_action,
+        dock.roots.copy_path_action,
         dock.roots.refresh_roots_action,
     ]
     assert dock.roots.create_companion_action.text() == "Create a rehu for this folder"
@@ -3622,6 +3625,7 @@ def test_the_context_menu_of_each_kind_of_row(qtbot: QtBot, dock: CatalogDocks, 
     assert without_separators(dock.roots.roots_context_actions(record)) == [
         dock.roots.open_record_action,
         dock.roots.open_explorer_action,
+        dock.roots.copy_path_action,
         dock.roots.refresh_roots_action,
         dock.roots.generate_record_action,
     ]
@@ -3631,6 +3635,7 @@ def test_the_context_menu_of_each_kind_of_row(qtbot: QtBot, dock: CatalogDocks, 
         dock.roots.open_file_action,
         dock.roots.create_companion_action,
         dock.roots.open_explorer_action,
+        dock.roots.copy_path_action,
         dock.roots.refresh_roots_action,
     ]
     assert dock.roots.create_companion_action.text() == "Create a rehu for this file"
@@ -3639,11 +3644,47 @@ def test_the_context_menu_of_each_kind_of_row(qtbot: QtBot, dock: CatalogDocks, 
         dock.roots.open_file_action,
         dock.roots.open_companion_action,
         dock.roots.open_explorer_action,
+        dock.roots.copy_path_action,
         dock.roots.refresh_roots_action,
         dock.roots.generate_record_action,
     ]
     assert bold() == [False, True, False, False, False, False]
     assert not dock.roots.roots_context_actions(QModelIndex())
+
+
+@mark.usefixtures("served", "clipboard")
+def test_copy_path_puts_the_rows_full_path_on_the_clipboard_in_quotes(
+    qtbot: QtBot, dock: CatalogDocks, folders: Path
+) -> None:
+    """*Copy path* writes the current row's full path in double quotes, as a browser's *Copy paths* does (#759, #646).
+
+    **Test steps:**
+
+    * select a root, then a folder in it, and trigger Copy path each time
+    * verify the clipboard holds the row's path in double quotes, replaced by the second
+    * clear the current row and trigger it again
+    * verify a row with no path leaves the clipboard as it was
+    """
+    add_files_to_a_folder(folders)
+    dock.catalog.open_rehuco(REHUCO_PATH)
+    dock.roots.show()
+    board = QGuiApplication.clipboard()
+
+    select_root(dock, 0)
+    root_path = dock.roots.roots_model.path_of(dock.roots.roots_view.currentIndex())
+    dock.roots.copy_path_action.trigger()
+    assert root_path is not None
+    assert board.text() == f'"{root_path}"'
+
+    folder = open_root_folder(qtbot, dock, "my folder")
+    dock.roots.copy_path_action.trigger()
+    assert board.text() == f'"{dock.roots.roots_model.path_of(folder)}"'
+    assert board.text() != f'"{root_path}"'
+
+    held = board.text()
+    dock.roots.roots_view.setCurrentIndex(QModelIndex())
+    dock.roots.copy_path_action.trigger()
+    assert board.text() == held
 
 
 @mark.usefixtures("served")
@@ -4121,11 +4162,12 @@ def test_a_checksum_file_offers_verify_and_it_needs_its_rehu(qtbot: QtBot, dock:
     assert without_separators(with_rehu) == [
         dock.roots.open_companion_action,
         dock.roots.open_explorer_action,
+        dock.roots.copy_path_action,
         dock.roots.refresh_roots_action,
         dock.roots.verify_old_checksums_action,
         dock.roots.verify_checksums_action,
     ]
-    assert with_rehu[3].isSeparator()
+    assert with_rehu[4].isSeparator()
     assert dock.roots.verify_old_checksums_action.isEnabled()
     assert dock.roots.verify_checksums_action.isEnabled()
     enabled_tip = dock.roots.verify_checksums_action.toolTip()
@@ -4134,6 +4176,7 @@ def test_a_checksum_file_offers_verify_and_it_needs_its_rehu(qtbot: QtBot, dock:
     assert without_separators(without) == [
         dock.roots.create_companion_action,
         dock.roots.open_explorer_action,
+        dock.roots.copy_path_action,
         dock.roots.refresh_roots_action,
         dock.roots.verify_old_checksums_action,
         dock.roots.verify_checksums_action,
@@ -4751,6 +4794,7 @@ def test_a_screenshot_never_offers_to_create_a_rehu_and_opens_the_record_it_belo
         dock.roots.open_file_action,
         dock.roots.open_companion_action,
         dock.roots.open_explorer_action,
+        dock.roots.copy_path_action,
         dock.roots.refresh_roots_action,
         dock.roots.generate_record_action,
     ]
@@ -4759,6 +4803,7 @@ def test_a_screenshot_never_offers_to_create_a_rehu_and_opens_the_record_it_belo
         dock.roots.open_file_action,
         dock.roots.create_companion_action,
         dock.roots.open_explorer_action,
+        dock.roots.copy_path_action,
         dock.roots.refresh_roots_action,
     ]
     assert dock.roots.create_companion_action.text() == "Create a rehu for this file"
@@ -5159,6 +5204,7 @@ def test_the_empty_part_of_a_column_opens_its_folders_menu_and_leaves_the_select
         "Open associated rehu",
         "Show only rehu in this folder",
         "Open in file explorer",
+        "Copy path",
         "Refresh",
         "Verify all files in the folder",
     ]

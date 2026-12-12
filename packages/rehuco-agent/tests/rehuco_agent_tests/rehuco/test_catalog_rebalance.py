@@ -222,7 +222,7 @@ def test_the_roots_view_asks_for_the_root_it_is_on(dock: CatalogDocks, qtbot: Qt
 
     for row in (0, 1):
         actions = roots.roots_context_actions(model.index(row, 0))
-        assert actions[2:5] == [roots.scan_root_action, roots.rebalance_root_action, roots.refresh_roots_action]
+        assert actions[3:6] == [roots.scan_root_action, roots.rebalance_root_action, roots.refresh_roots_action]
     assert not roots.rebalance_root_action.isEnabled()
 
     select_root(dock, 1)

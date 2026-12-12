@@ -610,13 +610,15 @@ file. A third, the **Tag Browser**, lists the values its records share ([[plugin
   ([[plugins#files-subdock]]) but with no `..` row, which a column view has no use for. It is **navigation, not
   membership**: what the catalog holds is still decided by records, never by the tree ([[plugins#grouping-entities]]).
   The `Root Catalog` menu holds **Scan all roots**, **Add Roots** and **Remove Root**; a root's context menu holds, in
-  four groups, the folder filter, Open in file explorer, **Scan root** (that root alone; disabled on a root this
-  machine does not map), **Balance Buckets...** on one it does (#681, in `Root Catalog` too:
+  four groups, the folder filter, Open in file explorer, **Copy path** (#759), **Scan root** (that root alone; disabled
+  on a root this machine does not map), **Balance Buckets...** on one it does (#681, in `Root Catalog` too:
   [[mounts-and-storage#bucket-rebalance]]) and Refresh (#644); the four moves — top, up, down, bottom, with the ordering
   icons the settings lists use but not their list editor, whose inline insert, rename, duplicate and reset have no
   meaning for a root; Remove Root, apart; and, last, the catalog's own **Scan all roots** and **Add Roots**, which
   the empty part of the roots column offers too, with Refresh, enabled alike — the roots can fill the column and leave
-  none (#543). **Refresh sits under Open in file explorer on every row's menu**, F5 working in every column (#644).
+  none (#543). **Copy path sits under Open in file explorer on every row's menu**, putting the row's full path on the
+  clipboard in double quotes as a browser's *Copy paths* writes it (#646), a menu entry and no pane button; **Refresh
+  sits under Copy path**, F5 working in every column (#644).
   A root row is two lines, its name and under it its folder,
   smaller and fainter and elided to fit, with its storage glyph centered beside both. Its details pane has no move
   buttons, the grip being the way to move one. A folder's menu holds the folder filter and the folder's rehu: **Open
