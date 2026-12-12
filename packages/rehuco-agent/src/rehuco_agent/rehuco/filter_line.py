@@ -7,9 +7,9 @@ word that starts with a name and a colon is a token -- ``name:value`` or ``name:
 word is a free-text term: ``foo bar`` finds what holds both, in any order, and ``"foo bar"`` the phrase. Every term and
 every token must match.
 
-A term is looked for in a title, a path, and part of any author, publisher or tag name, unless ``in:`` says where
-(#647): ``in:title`` keeps every term to titles, ``in:authors,publishers`` to those names, and several ``in:`` words add
-their places up. A field token still matches one value whole.
+A term is looked for in any source's title (#756), a path, and part of any author, publisher or tag name, unless ``in:``
+says where (#647): ``in:title`` keeps every term to titles, ``in:authors,publishers`` to those names, and several
+``in:`` words add their places up. A field token still matches one value whole.
 
 **A comparison** (#678, [[assets#ranges]]) is a word of a range field, an operator and a whole number, with no space:
 ``advertised_triangles<15``, ``advertised_texture_size>=2048``. A range matches when **any** value of it does, so

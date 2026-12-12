@@ -53,7 +53,7 @@ TEXT_SEPARATOR: Final = "\n"
 found in one of the parts; one that does hold it -- which a filter line never types -- is looked for part by part."""
 
 PLACE_TEXTS: Final = {
-    CatalogTextField.TITLE: attrgetter("title"),
+    CatalogTextField.TITLE: attrgetter("title_text"),
     CatalogTextField.PATH: attrgetter("path"),
     CatalogTextField.AUTHORS: attrgetter("author_text"),
     CatalogTextField.PUBLISHERS: attrgetter("publisher_text"),
@@ -62,7 +62,7 @@ PLACE_TEXTS: Final = {
 """Each place a free-text term is found in, and the key's text for it -- names joined by :data:`TEXT_SEPARATOR`."""
 
 PLACE_PARTS: Final[dict[CatalogTextField, Callable[[CatalogSearchKey], tuple[str, ...]]]] = {
-    CatalogTextField.TITLE: lambda key: (key.title,),
+    CatalogTextField.TITLE: attrgetter("titles"),
     CatalogTextField.PATH: lambda key: (key.path,),
     CatalogTextField.AUTHORS: attrgetter("authors"),
     CatalogTextField.PUBLISHERS: attrgetter("publishers"),
@@ -84,7 +84,9 @@ class CatalogSearchKey:  # pylint: disable=too-many-instance-attributes
     """One row's text as a query compares it, folded once, with the row it was folded from.
 
     :param row: the row.
-    :param title: the title, folded (:func:`borco_core.fold`) and then ASCII-lowered, as ``LIKE`` compares it.
+    :param titles: the primary source's title, then every alternate title (#756), folded (:func:`borco_core.fold`).
+    :param title_text: the same titles, folded and then ASCII-lowered, as ``LIKE`` compares each, joined by
+        :data:`TEXT_SEPARATOR` so a term is looked for in all of them at once.
     :param path: the root-relative path, the same way.
     :param type: the type, ASCII-lowered, as ``NOCASE`` compares it.
     :param label: the root's label, the same way.
@@ -110,7 +112,8 @@ class CatalogSearchKey:  # pylint: disable=too-many-instance-attributes
     """
 
     row: CatalogRow
-    title: str
+    titles: tuple[str, ...]
+    title_text: str
     path: str
     type: str
     label: str
@@ -141,7 +144,8 @@ class CatalogSearchKey:  # pylint: disable=too-many-instance-attributes
         authors = tuple(fold(name) for name in record.authors)
         tags = tuple(fold(name) for name in record.tags)
         publishers = tuple(fold(name) for name in record.publishers)
-        title = fold(record.title).translate(ASCII_LOWER)
+        titles = tuple(fold(name) for name in (record.title, *record.alternate_titles))
+        title_text = TEXT_SEPARATOR.join(titles).translate(ASCII_LOWER)
         path = fold(record.path).translate(ASCII_LOWER)
         author_text = TEXT_SEPARATOR.join(authors).translate(ASCII_LOWER)
         tag_text = TEXT_SEPARATOR.join(tags).translate(ASCII_LOWER)
@@ -150,7 +154,8 @@ class CatalogSearchKey:  # pylint: disable=too-many-instance-attributes
         textures = ValueRange.bounds(record.advertised_texture_size)
         return cls(
             row,
-            title,
+            titles,
+            title_text,
             path,
             record.type.translate(ASCII_LOWER),
             row.root_label.translate(ASCII_LOWER),
@@ -166,7 +171,7 @@ class CatalogSearchKey:  # pylint: disable=too-many-instance-attributes
             tuple(fold(name) for name in record.licenses),
             *triangles,
             *textures,
-            TEXT_SEPARATOR.join((title, path, author_text, publisher_text, tag_text)),
+            TEXT_SEPARATOR.join((title_text, path, author_text, publisher_text, tag_text)),
         )
 
 
@@ -237,10 +242,10 @@ class CatalogMatcher:
     """A :class:`~rehuco_core.CatalogQuery` compiled to test :class:`CatalogSearchKey` objects -- the cache's ``WHERE``
     (:meth:`~rehuco_core.CatalogCache.rows`) in Python.
 
-    Every term must be found in one of the query's places -- part of the title or the path, or of one author,
-    publisher or tag -- and every token must match. A whole list is narrowed one condition at a time (:meth:`pick`): a
-    comprehension per condition measured 6-17 ms per query at 100k rows, against 50-120 ms testing each row against
-    every condition.
+    Every term must be found in one of the query's places -- part of one source's title or of the path, or of one
+    author, publisher or tag -- and every token must match. A whole list is narrowed one condition at a time
+    (:meth:`pick`): a comprehension per condition measured 6-17 ms per query at 100k rows, against 50-120 ms testing
+    each row against every condition.
 
     :param query: what to match.
     """
