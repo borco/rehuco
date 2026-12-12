@@ -16,9 +16,9 @@ The class object grades a class in four tiers, ``Beginner``, ``Basic``, ``Advanc
 page names 入門, 基礎, 中級 and 高級: so ``Advanced`` is an intermediate level. A class taught in a language other than
 English is tagged with that language, and with ``english subtitles`` when it has any, machine-made ones included.
 
-Three pictures are downloaded, in this order, each when the page has it: the poster of the first YouTube video the
+Two pictures are downloaded, in this order, each when the page has it: the poster of the first YouTube video the
 page embeds (the class preview, on most pages), at the largest size YouTube has
-(:class:`~.youtube_posters.YoutubePosters`); the wide banner the page opens with; and the share card.
+(:class:`~.youtube_posters.YoutubePosters`), and the share card. The wide banner the page opens with is left out.
 
 The description is :class:`~.coloso_description.ColosoDescription`'s.
 """
@@ -153,7 +153,7 @@ class Coloso:
 
     @staticmethod
     def __scrape_images(soup: BeautifulSoup) -> tuple[ScrapedImage, ...]:
-        """The poster of the first YouTube video the page embeds, the page's banner, then the class's share card.
+        """The poster of the first YouTube video the page embeds, then the class's share card.
 
         A page lacking the class's card (the Spanish one of a class seen 2026-12-09) shares the site's default card,
         served from the site's own host, where a class's pictures are uploads on another one: that card is left out.
@@ -163,12 +163,10 @@ class Coloso:
         """
         videos = (YoutubePosters.video_id(str(frame["src"])) for frame in soup.select("iframe[src]"))
         video = next((video for video in videos if video is not None), None)
-        banner = soup.select_one(".catalog-cover__image img[src]")
         card = soup.find("meta", attrs={"property": "og:image"})
         shared = card.get("content") if card is not None else None
         found = (
             YoutubePosters.largest(video) if video is not None else None,
-            banner.get("src") if banner is not None else None,
             shared if isinstance(shared, str) and urlparse(shared).netloc != SITE_ASSETS else None,
         )
         urls = dict.fromkeys(url for url in found if isinstance(url, str) and url)

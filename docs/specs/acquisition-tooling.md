@@ -389,11 +389,12 @@ the page's `data-course-id` names, where it is language-neutral: the title, the 
 plain names (Coloso has no page of an instructor's own), the level from the site's four tiers (`Beginner` and `Basic`
 are beginner, `Advanced` intermediate and `Pro` advanced, as the zh-TW page names them), the advertised duration, the
 category and keyword chips as tags, and for a class not taught in English its language and `english subtitles` when it
-has any, machine-made ones included. Three pictures are downloaded, in this order, each when the page has it: the
-largest poster YouTube has for the first YouTube video the page embeds (the class preview, on most pages), the wide
-banner the page opens with, and the share card, unless it is the site's default one. The description is rebuilt by structure, never by wording, since the page sets a section's title as
+has any, machine-made ones included. Two pictures are downloaded, in this order, each when the page has it: the
+largest poster YouTube has for the first YouTube video the page embeds (the class preview, on most pages), and the
+share card, unless it is the site's default one; the wide banner the page opens with is left out. The description is
+rebuilt by structure, never by wording, since the page sets a section's title as
 a small label over a headline in whatever size: each title block is a `##`, its label and headline joined by a colon, a
-sub-title a `###`, a grid of captions a list, a card with text a heading over it, a lesson an item with its points, and
+sub-title a `###`, a grid of captions a list, a card with text a heading over it, a lesson a `####` over its points, and
 the sections the page renders itself (the instructor, the interview, what the class teaches, the curriculum, the tools)
 are read by their type styles. The class preview, the portfolio, the students' reviews, the recommended classes and
 every picture are left out, and so is any heading with nothing under it. **Cubebrush** (#751) is served whole to a

@@ -243,17 +243,17 @@ A card with no title.
 
 ### SECTION 01
 
-* **Lesson 1**
+#### Lesson 1
 
-  Intro line{HARD_BREAK}
-  More line
-  * A point
-  1) First step
+Intro line{HARD_BREAK}
+More line
+* A point
+1) First step
 
-* **Lesson 2**
+#### Lesson 2
 
-  * Bulleted
-  Plain item
+* Bulleted
+Plain item
 
 ## Part 03. Motion
 
@@ -288,12 +288,12 @@ A lone label
 
 ### Section 02: Polish
 
-* **Lesson A**
+#### Lesson A
 
-  * First point
-  * Second point
+* First point
+* Second point
 
-* **Lesson B**
+#### Lesson B
 
 Untitled lesson text
 
@@ -402,32 +402,31 @@ def test_reads_the_fields() -> None:
     }
 
 
-def test_downloads_the_banner_then_the_share_card() -> None:
+def test_downloads_the_share_card_but_not_the_banner() -> None:
     """
-    Test that a page embedding no YouTube video gives its banner, then its share card, and no other picture.
+    Test that a page embedding no YouTube video gives only its share card: not its banner, nor any other picture.
 
     **Test steps:**
 
     * scrape a page with a banner, a share card, videos from another host and pictures in its text
-    * verify the banner at slot 0 and the share card at slot 1
+    * verify the share card alone, at slot 0
     """
     images = scrape(CLASS_HTML).images
 
     assert [(image.slot, image.url, image.referrer) for image in images] == [
-        (0, "https://img.example.test/banners/42.jpg", None),
-        (1, SHARE_CARD, None),
+        (0, SHARE_CARD, None),
     ]
 
 
-def test_downloads_the_first_youtube_poster_before_the_banner(mocker: MockerFixture) -> None:
+def test_downloads_the_first_youtube_poster_before_the_share_card(mocker: MockerFixture) -> None:
     """
-    Test that the first YouTube video the page embeds gives its largest poster, ahead of the banner and the card.
+    Test that the first YouTube video the page embeds gives its largest poster, ahead of the card; the banner none.
 
     **Test steps:**
 
     * patch the request YouTube is asked with, to have the 1280x720 poster
     * scrape a page with a banner, a share card, a video from another host and two YouTube videos
-    * verify the first video's poster at slot 0, the banner at slot 1, the share card at slot 2
+    * verify the first video's poster at slot 0 and the share card at slot 1
     * verify YouTube was asked once
     """
     head = mocker.patch("rehuco_agent.scraping.youtube_posters.requests.head", return_value=mocker.Mock(ok=True))
@@ -442,8 +441,7 @@ def test_downloads_the_first_youtube_poster_before_the_banner(mocker: MockerFixt
 
     assert [(image.slot, image.url) for image in images] == [
         (0, "https://i.ytimg.com/vi/made-UP_1/maxresdefault.jpg"),
-        (1, "https://img.example.test/banner.jpg"),
-        (2, SHARE_CARD),
+        (1, SHARE_CARD),
     ]
     head.assert_called_once()
 
@@ -454,7 +452,7 @@ def test_downloads_the_first_youtube_poster_before_the_banner(mocker: MockerFixt
         param(
             '<meta property="og:image" content="https://cdn.coloso.global/default.png">',
             '<div class="catalog-cover__image"><img src="https://img.example.test/banner.jpg"></div>',
-            ["https://img.example.test/banner.jpg"],
+            [],
             id="default card, banner",
         ),
         param(
@@ -468,7 +466,7 @@ def test_downloads_the_first_youtube_poster_before_the_banner(mocker: MockerFixt
 )
 def test_leaves_out_the_default_share_card(head: str, body: str, expected: list[str]) -> None:
     """
-    Test that a page sharing the site's default card gives only its banner, and one with neither no image.
+    Test that a page sharing the site's default card gives no image, its banner none either.
 
     **Test steps:**
 

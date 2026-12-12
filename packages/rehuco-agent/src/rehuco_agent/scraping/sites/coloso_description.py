@@ -13,9 +13,10 @@ rebuilt by structure, never by a title's wording, since a class is served in the
   tab's anchor (899) comes just before it; one that is only a footnote starting with ``*`` (*These images are an
   example...*) is left out; the questions after an interview block (103) are ``###``;
 * a sub-title block (002) is a ``###``; a block of **cards** is a list of their captions, or a heading per card over
-  its text, or, for the lessons of a curriculum (214), an item per lesson with its points under it;
+  its text, or, for the lessons of a curriculum (214), a heading per lesson with its points under it;
 * the page's own sections are read by their type style: a small label joins the heading after it, a headline is a
-  ``##``, a profile's name (``h4``) too, and a title a ``###``; the curriculum list is read by its BEM classes;
+  ``##``, a profile's name (``h4``) too, and a title a ``###``; the curriculum list is read by its BEM classes, a
+  ``###`` per section and a ``####`` per lesson;
 * a heading with no text under it before the next one at its level is left out, a subtitle not counting: that is how
   the portfolio's image and video grids and the recommended classes' heading go, with the embedded videos (301,
   302), the pictures (201) and the promotion (909) never read; the page's own review and recommendation sections are
@@ -369,11 +370,18 @@ class ColosoDescription:  # pylint: disable=too-few-public-methods,too-many-inst
             return
         for name, card in read:
             if layout == LESSONS and name:
-                self.__text(self.__lesson(name, self.__lines(card)))
+                self.__text(self.__lesson(name, self.__lines(card), self.__card_level()))
                 continue
             if name:
-                self.__heading(min(self.__level + 1, DEEPEST) if self.__level else 2, name, nests=False)
+                self.__heading(self.__card_level(), name, nests=False)
             self.__text(self.__markdown(card))
+
+    def __card_level(self) -> int:
+        """The level of a card's heading, a lesson's included.
+
+        :returns: one level below the current heading, at most :data:`DEEPEST`, or ``2`` before any heading.
+        """
+        return min(self.__level + 1, DEEPEST) if self.__level else 2
 
     def __captions(self, names: list[str]) -> None:
         """Add a list of captions, onto the list just before it when nothing came between: the site splits one list
@@ -473,7 +481,7 @@ class ColosoDescription:  # pylint: disable=too-few-public-methods,too-many-inst
         return {"subtitle": "label", "caption": "label", "headline": "section", "title": "title"}.get(style, "text")
 
     def __read_curriculum(self, curriculum: Tag) -> None:
-        """Read the curriculum's list: a ``###`` per section, an item per lesson with its points under it.
+        """Read the curriculum's list: a ``###`` per section, a ``####`` per lesson with its points under it.
 
         :param curriculum: the ``ul.catalog-curriculum__list``.
         """
@@ -489,16 +497,18 @@ class ColosoDescription:  # pylint: disable=too-few-public-methods,too-many-inst
                     name.extract()
                 points = [line.strip() for line in lesson.get_text().splitlines()]
                 if lesson_title or any(points):
-                    lessons.append(self.__lesson(lesson_title, points))
+                    lessons.append(self.__lesson(lesson_title, points, DEEPEST))
             self.__text("\n\n".join(lessons))
 
     @staticmethod
-    def __lesson(name: str, lines: list[str]) -> str:
-        """A lesson as a list item, its text under it: its points a list, its numbered lines a numbered list, and
+    def __lesson(name: str, lines: list[str], level: int) -> str:
+        """A lesson as a heading, its text under it: its points a list, its numbered lines a numbered list, and
         its other lines kept as lines.
 
         :param name: the lesson's title; without one, its text is given as plain lines.
         :param lines: the lines of its text.
+        :param level: its heading's level. The heading is part of the lesson's text, so a lesson with no other
+            text is still shown.
         :returns: the Markdown.
         """
         body: list[str] = []
@@ -506,13 +516,13 @@ class ColosoDescription:  # pylint: disable=too-few-public-methods,too-many-inst
             if not line:
                 continue
             listed = POINT.match(line) is not None or NUMBERED.match(line) is not None
-            if body and not listed and not body[-1].startswith(("* ", "  ")) and NUMBERED.match(body[-1]) is None:
+            if body and not listed and not body[-1].startswith("* ") and NUMBERED.match(body[-1]) is None:
                 body[-1] += "  "  # a hard break between two plain lines
             body.append(f"* {POINT.sub('', line)}" if POINT.match(line) else line)
         if not name:
             return "\n".join(body)  # an untitled lesson's text, as plain lines
-        title = f"* **{name}**"
-        return "\n\n".join([title, "\n".join(f"  {line}" for line in body)]) if body else title
+        title = f"{'#' * level} {name}"
+        return "\n\n".join([title, "\n".join(body)]) if body else title
 
     # endregion
 
