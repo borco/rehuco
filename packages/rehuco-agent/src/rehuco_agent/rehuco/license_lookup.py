@@ -11,8 +11,8 @@ from typing import Final
 
 from PySide6.QtCore import QObject, Signal
 
+from ..copied_paths import CopiedPath, PathsWriter
 from ..pool_relay import PoolRelay
-from .copied_paths import CopiedPath, PathsWriter
 
 LOG: Final = logging.getLogger(__name__)
 

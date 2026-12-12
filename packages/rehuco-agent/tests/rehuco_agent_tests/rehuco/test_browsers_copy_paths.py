@@ -15,7 +15,7 @@ from PySide6.QtGui import QClipboard, QGuiApplication
 from pytest import LogCaptureFixture, fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.rehuco.copied_paths import CopiedPath, CopyFormat, json_paths, quoted_paths
+from rehuco_agent.copied_paths import CopiedPath, CopyFormat, json_paths, quoted_paths
 from rehuco_core import CatalogRecord, CatalogRow, LicenseTerms, LicenseTermsSet, RecordKind, write_license_terms
 
 from .test_catalog_docks import (  # noqa: F401  # pylint: disable=unused-import

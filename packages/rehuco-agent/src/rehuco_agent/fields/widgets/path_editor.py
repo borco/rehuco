@@ -173,6 +173,13 @@ class PathEditor(QWidget):  # pylint: disable=too-many-instance-attributes
         """
         self.__name_line.set_openable(openable)
 
+    def set_path(self, path: str) -> None:
+        """Name the full location the current name's *Copy path* copies (#760).
+
+        :param path: the location, in the system's separators; empty for none.
+        """
+        self.__name_line.set_path(path)
+
     def set_conflict_check(self, conflicts: Callable[[str], bool] | None) -> None:
         """Supply the predicate deciding whether a candidate name is already taken (#162).
 

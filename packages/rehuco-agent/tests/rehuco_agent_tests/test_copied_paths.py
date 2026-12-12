@@ -4,7 +4,7 @@ import json
 from pathlib import PureWindowsPath
 from typing import Final, cast
 
-from rehuco_agent.rehuco.copied_paths import CopiedPath, json_paths, quoted_paths
+from rehuco_agent.copied_paths import CopiedPath, json_paths, quoted_paths
 
 PATHS: Final = (
     PureWindowsPath("T:/TUTORIALS/Foo"),

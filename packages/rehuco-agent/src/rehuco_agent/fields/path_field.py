@@ -118,6 +118,7 @@ class PathField(Field[str]):  # pylint: disable=too-many-instance-attributes
             editor.destination_selected.connect(self.__on_destination_selected)
 
         editor.set_openable(bool(binding.value))
+        editor.set_path(self.__native(binding.value))
         self.__refresh(editor)
         self.bind_external(binding.changed, lambda value: self.__on_value_changed(editor, value))
         if self.__suggestions_changed is not None:
@@ -171,6 +172,7 @@ class PathField(Field[str]):  # pylint: disable=too-many-instance-attributes
         :param value: the new location.
         """
         editor.set_openable(bool(value))
+        editor.set_path(self.__native(value))
         self.__refresh(editor)
 
     def __refresh(self, editor: PathEditor) -> None:
@@ -186,6 +188,15 @@ class PathField(Field[str]):  # pylint: disable=too-many-instance-attributes
         editor.set_destinations(self.__destinations() if self.__destinations is not None else ())
 
     @staticmethod
+    def __native(value: str) -> str:
+        """A stored location as the system writes it.
+
+        :param value: the location, stored posix-style; empty for none.
+        :returns: it with the native separators, or an empty string.
+        """
+        return str(Path(value)) if value else ""
+
+    @staticmethod
     def __render_line(line: LocationLine, value: str) -> None:
         """Show ``value`` as a middle-elided link with native-separator display -- or nothing when empty,
         since there is nothing to reveal.
@@ -193,5 +204,6 @@ class PathField(Field[str]):  # pylint: disable=too-many-instance-attributes
         :param line: the viewer line to update.
         :param value: the new path (stored posix-style; displayed OS-native).
         """
-        line.set_location(str(Path(value)) if value else "")
+        line.set_location(PathField.__native(value))
+        line.set_path(PathField.__native(value))
         line.set_openable(bool(value))

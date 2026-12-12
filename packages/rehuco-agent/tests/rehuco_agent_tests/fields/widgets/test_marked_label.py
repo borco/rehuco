@@ -1,6 +1,7 @@
 """Tests for MarkedLabel: a line of text with icons right after it (#649)."""
 
 from borco_pyside.widgets import ElidedLabel
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QLabel
 from pytestqt.qtbot import QtBot
@@ -163,3 +164,19 @@ def test_a_disabled_row_draws_its_icons_in_the_disabled_text_color(qtbot: QtBot)
     label.setEnabled(False)
 
     assert icon_colors(label) == {(0, 0, 255)}
+
+
+def test_a_row_has_no_context_menu_of_its_own(qtbot: QtBot) -> None:
+    """A row's link gets none of Qt's menu, whose *Copy Link Location* copies a placeholder target (#760).
+
+    **Test steps:**
+
+    * build a row with a text that is a link
+    * verify its text label's context menu policy is none
+    """
+    label = MarkedLabel()
+    qtbot.addWidget(label)
+
+    label.set_text("Tutorials: Jane/Foo", href="#")
+
+    assert text_label(label).contextMenuPolicy() == Qt.ContextMenuPolicy.NoContextMenu

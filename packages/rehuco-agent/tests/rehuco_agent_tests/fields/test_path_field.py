@@ -5,9 +5,10 @@ expand toggle, and the live suggestion/current-name wiring.
 from pathlib import Path
 
 from borco_pyside.widgets import ElidedLabel
-from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QObject, QPoint, Qt, Signal
+from PySide6.QtGui import QColor, QContextMenuEvent, QGuiApplication, QPalette
 from PySide6.QtWidgets import QLabel, QWidget
+from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
@@ -429,6 +430,120 @@ def test_set_text_on_a_location_line_is_set_location(qtbot: QtBot) -> None:
     assert 'href="#open"' in line.text()
     assert "#other" not in line.text()
     assert line.toolTip() == "Show in Explorer"
+
+
+# region Copy path (#760)
+@mark.usefixtures("clipboard")
+def test_the_location_offers_copy_path_alone_and_copies_it_quoted(qtbot: QtBot, mocker: MockerFixture) -> None:
+    """A right-click on the location shows one *Copy path*, not Qt's *Copy Link Location*, and it puts the full path
+    on the clipboard in double quotes (#760, #646).
+
+    **Test steps:**
+
+    * build an openable line with a path and send it a context menu event, with the menu class replaced
+    * verify the menu is shown at the event's position, deletes itself once closed, and holds the one action,
+      enabled
+    * trigger the action
+    * verify the clipboard holds the path in double quotes
+    """
+    menu_class = mocker.patch("rehuco_agent.fields.widgets.location_line.QMenu")
+    path = str(Path("tutorials") / "my folder")
+    line = LocationLine()
+    qtbot.addWidget(line)
+    line.set_location(path)
+    line.set_path(path)
+    line.set_openable(True)
+
+    line.contextMenuEvent(QContextMenuEvent(QContextMenuEvent.Reason.Mouse, QPoint(1, 2), QPoint(3, 4)))
+
+    menu = menu_class.return_value
+    menu.addAction.assert_called_once_with(line.copy_path_action)
+    menu.setAttribute.assert_called_once_with(Qt.WidgetAttribute.WA_DeleteOnClose)
+    menu.popup.assert_called_once_with(QPoint(3, 4))
+    assert line.copy_path_action.isEnabled()
+    line.copy_path_action.trigger()
+    assert QGuiApplication.clipboard().text() == f'"{path}"'
+
+
+def test_copy_path_is_enabled_only_while_the_text_is_a_link_over_a_path(qtbot: QtBot) -> None:
+    """*Copy path* is disabled with no text, no path or nothing to open, and enabled once all three are there (#760).
+
+    **Test steps:**
+
+    * build a line and verify the action is disabled
+    * give it a location and a path, still not openable, and verify it is disabled
+    * make it openable and verify it is enabled
+    * clear the path and verify it is disabled again
+    """
+    line = LocationLine()
+    qtbot.addWidget(line)
+    assert not line.copy_path_action.isEnabled()
+
+    line.set_location("foo")
+    line.set_path("foo")
+    assert not line.copy_path_action.isEnabled()
+
+    line.set_openable(True)
+    assert line.copy_path_action.isEnabled()
+
+    line.set_path("")
+    assert not line.copy_path_action.isEnabled()
+
+
+@mark.usefixtures("clipboard")
+def test_the_viewer_copies_the_native_path_and_follows_the_location(qtbot: QtBot, model: RehuDocumentModel) -> None:
+    """The viewer's *Copy path* copies the location as the system writes it, and the new one after a change (#760).
+
+    **Test steps:**
+
+    * seed a posix-style location, build the viewer and trigger Copy path
+    * change the location and trigger it again
+    * verify the clipboard held each path quoted, with the native separators
+    """
+    model.location = "C:/tutorials/foo"
+    field = PathField("location")
+    viewer = location_line(field.make_viewer(model.bind(field)).viewer)
+    qtbot.addWidget(viewer)
+
+    viewer.copy_path_action.trigger()
+    assert QGuiApplication.clipboard().text() == f'"{Path("C:/tutorials/foo")}"'
+
+    model.location = "C:/tutorials/bar"
+    viewer.copy_path_action.trigger()
+    assert QGuiApplication.clipboard().text() == f'"{Path("C:/tutorials/bar")}"'
+
+
+@mark.usefixtures("clipboard")
+def test_the_editors_name_copies_the_whole_location_not_the_name(qtbot: QtBot, model: RehuDocumentModel) -> None:
+    """The editor shows only the record's name, but its *Copy path* copies the full location, kept current as the
+    location changes; with none it is disabled (#760).
+
+    **Test steps:**
+
+    * build an editor over a location, with a current name, and trigger the name's Copy path
+    * change the location and trigger it again
+    * clear the location
+    * verify the clipboard held each full path quoted, and the action is disabled once there is none
+    """
+    model.location = "C:/tutorials/foo"
+    field = PathField("location", suggestions=lambda: [], current_name=lambda: "foo")
+    editor = field.make_editor(model.bind(field)).editor
+    assert isinstance(editor, PathEditor)
+    qtbot.addWidget(editor)
+    action = editor_name_label(editor).copy_path_action
+
+    action.trigger()
+    assert QGuiApplication.clipboard().text() == f'"{Path("C:/tutorials/foo")}"'
+
+    model.location = "C:/tutorials/bar"
+    action.trigger()
+    assert QGuiApplication.clipboard().text() == f'"{Path("C:/tutorials/bar")}"'
+
+    model.location = ""
+    assert not action.isEnabled()
+
+
+# endregion
 
 
 # region the roots' places (#579, #339)
