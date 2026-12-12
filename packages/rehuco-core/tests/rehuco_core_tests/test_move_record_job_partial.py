@@ -188,7 +188,7 @@ def test_a_refused_copy_is_taken_back_even_when_asked_to_keep_it(
     with raises(VerifiedCopyError):
         job.run(control)
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
 
 
 def test_a_checksum_record_this_build_cannot_read_fails_the_move_as_a_refusal(
@@ -232,7 +232,7 @@ def test_a_copy_whose_checksum_record_cannot_be_read_is_taken_back(
     with raises(JobFailed, match="Not JSON"):
         job.run(control)
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
 
 
 @mark.parametrize("mode", [MoveMode.RENAME, MoveMode.COPY])
@@ -273,7 +273,7 @@ def test_a_retry_forgets_a_kept_copy_choice(roots: dict[UUID, Path], host: Magic
     with raises(JobCanceled):
         job.run(control)
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
 
 
 def test_a_retried_copy_given_up_on_before_it_copies_again_is_still_named_and_taken_back(
@@ -298,7 +298,7 @@ def test_a_retried_copy_given_up_on_before_it_copies_again_is_still_named_and_ta
 
     job.abandon()
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
     assert job.partial is None
 
 
@@ -340,7 +340,7 @@ def test_a_discarded_partial_copy_is_removed(
 
     job.discard_partial()
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
     assert (record.parent / "content.zip").read_bytes() == CONTENT
     assert job.partial is None
 

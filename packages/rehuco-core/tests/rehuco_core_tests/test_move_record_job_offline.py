@@ -7,6 +7,7 @@ Split from :mod:`test_move_record_job`, whose fixtures and helpers are imported 
 import errno
 import logging
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -59,12 +60,31 @@ def offline(mocker: MockerFixture, *folders: Path) -> MagicMock:
     return mocker.patch(f"{MODULE}.presence_of", side_effect=presence)
 
 
-def failing_after(real: Callable[..., Any], calls: int, error: OSError) -> Callable[..., Any]:
+def going_away(mocker: MockerFixture) -> list[Path]:
+    """Make every path read as present until its folder is put in the returned list: a run reads its reservation with
+    the share answering (#744), and loses it mid-way.
+
+    :param mocker: pytest-mock fixture.
+    :returns: the folders whose share does not answer, none yet.
+    """
+    away: list[Path] = []
+
+    def presence(path: Path, *_: Any, **__: Any) -> Presence:
+        return Presence.OFFLINE if any(path.is_relative_to(gone) for gone in away) else Presence.PRESENT
+
+    mocker.patch(f"{MODULE}.presence_of", side_effect=presence)
+    return away
+
+
+def failing_after(
+    real: Callable[..., Any], calls: int, error: Exception, before: Callable[[], None] = lambda: None
+) -> Callable[..., Any]:
     """A stand-in for ``real`` that does what it does ``calls`` times, then raises ``error``.
 
     :param real: the patched function, unbound.
     :param calls: how many calls go through.
     :param error: what every later call raises.
+    :param before: called before each of those raises.
     :returns: the stand-in, for an ``autospec`` patch.
     """
     made: list[int] = []
@@ -72,6 +92,7 @@ def failing_after(real: Callable[..., Any], calls: int, error: OSError) -> Calla
     def stand_in(*args: Any, **kwargs: Any) -> Any:
         made.append(1)
         if len(made) > calls:
+            before()
             raise error
         return real(*args, **kwargs)
 
@@ -114,10 +135,9 @@ def test_a_copy_whose_destination_goes_away_waits_and_resumes(
     * let the share answer again and run the move: it lands, the original gone
     """
     record = make_record(roots[SOURCE_ROOT])
-    probe = offline(mocker, roots[DESTINATION_ROOT])
-    copy_file = mocker.patch.object(
-        VerifiedCopy, "copy_file", autospec=True, side_effect=failing_after(VerifiedCopy.copy_file, 1, GONE_AWAY)
-    )
+    away = going_away(mocker)
+    failing = failing_after(VerifiedCopy.copy_file, 1, GONE_AWAY, partial(away.append, roots[DESTINATION_ROOT]))
+    copy_file = mocker.patch.object(VerifiedCopy, "copy_file", autospec=True, side_effect=failing)
     job = mover(record, host, check_source=False)
 
     with raises(JobWaiting, match="Waiting for the destination"):
@@ -127,7 +147,7 @@ def test_a_copy_whose_destination_goes_away_waits_and_resumes(
     assert job.journal.written
     assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
     mocker.stop(copy_file)
-    mocker.stop(probe)
+    away.clear()
 
     job.run(control)
 
@@ -148,8 +168,10 @@ def test_a_target_check_that_could_not_read_a_dead_share_waits_and_keeps_the_cop
     * check the move waits in its target phase, the copy still there, the reason naming no mismatch
     """
     record = make_record(roots[SOURCE_ROOT])
-    offline(mocker, roots[DESTINATION_ROOT])
-    mocker.patch.object(VerifiedCopy, "verify_target", side_effect=VerifiedCopyError("The copy did not match."))
+    away = going_away(mocker)
+    refusal = VerifiedCopyError("The copy did not match.")
+    refusing = failing_after(VerifiedCopy.verify_target, 0, refusal, partial(away.append, roots[DESTINATION_ROOT]))
+    mocker.patch.object(VerifiedCopy, "verify_target", autospec=True, side_effect=refusing)
     job = mover(record, host)
 
     with raises(JobWaiting, match="Waiting for the destination") as waiting:
@@ -421,7 +443,7 @@ def test_a_verdict_with_both_ends_answering_still_refuses_and_takes_the_copy_bac
     with raises(VerifiedCopyError):
         mover(record, host).run(control)
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
 
 
 # endregion

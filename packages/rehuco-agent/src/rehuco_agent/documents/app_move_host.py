@@ -147,7 +147,8 @@ class AppMoveHost(QObject):
 
     def blocking_move(self, root_id: UUID) -> str | None:
         """The move whose files a rebalance of a root would take from under it (#681): one into its buckets not ended,
-        or stopped with part of its copy there, and one out of it about to remove what is left of the original. Safe
+        or stopped with part of its copy there, and one out of it about to remove what is left of the original. A copy
+        that only reserved its place does not count until it runs (#744). Safe
         from a worker: the queue is, and a move's own state is read, not kept.
 
         :param root_id: the root.
@@ -193,6 +194,9 @@ class AppMoveHost(QObject):
         """
         ended = state in FINISHED_JOB_STATES
         into = job.destination_root == root_id and bool(job.chains) and job.phase is not MovePhase.DONE
+        if job.reservation is not None and job.partial is None and state is not JobState.RUNNING:
+            # a copy only holding its place (#744): found again by its name wherever a rebalance carries it
+            into = False
         out = job.source_root == root_id and job.phase in (MovePhase.FINISH, MovePhase.CLEANUP)
         # a move that failed, or was canceled with its copy kept, has a half record there until its row is cleared
         return (out and not ended) or (into and (not ended or job.partial is not None))

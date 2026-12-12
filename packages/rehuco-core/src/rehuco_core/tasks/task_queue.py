@@ -37,6 +37,7 @@ from .task_job import (
     JobState,
     JobStatus,
     JobWaiting,
+    ReleasableTaskJob,
     ReportingTaskJob,
     StopRequest,
     TaskJob,
@@ -555,7 +556,8 @@ class TaskQueue:
 
         Removing the *running* job cancels it first, and it goes on running until it notices --
         stopping is cooperative, so a detached job may outlive its row. An unfinished job that is not running is
-        told it was given up on, when it asked to be (:class:`~rehuco_core.tasks.AbandonableTaskJob`). The engine
+        told it was given up on, when it asked to be (:class:`~rehuco_core.tasks.AbandonableTaskJob`); a finished one
+        that holds something is told to give it back (:class:`~rehuco_core.tasks.ReleasableTaskJob`, #744). The engine
         drops its terminal notification rather than announce a job the caller has already removed.
 
         Serials belonging to nothing are ignored, so a caller never has to filter its selection.
@@ -573,9 +575,24 @@ class TaskQueue:
                         self.__ask_stop(entry, StopRequest.CANCEL)
                     elif entry.serial in wanted and entry.unfinished():
                         self.__abandon(entry)
+                    elif entry.serial in wanted:
+                        self.__release(entry)
                 self.__entries = [entry for entry in self.__entries if entry.serial not in wanted]
                 self.__notify(lambda listener: listener.jobs_removed(removed))
             self.__condition.notify_all()
+
+    def keep(self, serial: int) -> bool:
+        """Take a job's state now and have the queue written, for a step its enqueuer takes on its behalf before it
+        runs -- a move reserving its place (#744) -- the way a running job asks through its
+        :meth:`~rehuco_core.tasks.JobControl.capture`.
+
+        :param serial: the job, as returned by :meth:`enqueue`.
+        :returns: ``False`` when the job is no longer in the queue, or a listener that keeps the queue on disk could
+            not write it; the step is then not to be taken.
+        """
+        with self.__condition:
+            entry = self.__entry(serial)
+            return entry is not None and self.__keep_running(entry)
 
     def retry(self, serial: int) -> None:
         """Put a finished job back in line and run it **from the top**.
@@ -1130,6 +1147,19 @@ class TaskQueue:
             entry.job.abandon()
         except Exception:  # pylint: disable=broad-exception-caught
             LOG.exception("%s could not take back what it left.", entry.label)
+
+    @staticmethod
+    def __release(entry: TaskQueue.Entry) -> None:
+        """Tell a finished job whose row was removed, if it holds something (#744); what it raises is logged.
+
+        :param entry: the job removed.
+        """
+        if not isinstance(entry.job, ReleasableTaskJob):
+            return
+        try:
+            entry.job.release()
+        except Exception:  # pylint: disable=broad-exception-caught
+            LOG.exception("%s could not give back what it held.", entry.label)
 
     def __ask_resume(self, entry: TaskQueue.Entry) -> bool:
         """Tell one job to carry on, and find out whether its stop was taken back in time.

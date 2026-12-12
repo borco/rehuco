@@ -8,7 +8,8 @@ record, the original removed only once the copy matched. So is a bucketed place 
 buckets are read off the disk, and the folder it crowds split, on the task's thread.
 
 A task's end is told on the document's banner: a failure, or a move that left part of the original behind, as the
-rename failures are. A landing needs no document: the record is read again where it now is by
+rename failures are, and so is a copy whose place could not be reserved as it was queued (#744), which is then not
+queued at all. A landing needs no document: the record is read again where it now is by
 :class:`~rehuco_agent.documents.move_landings.MoveLandings` (#633), and a failure is counted in the status bar
 whether this document is open or not. Its progress is the Tasks dock's. **A move this document did not queue is told
 the same way** -- one the queue restored after a restart, or queued from another view of the record: every unfinished
@@ -16,7 +17,10 @@ move of the record is taken up when the document opens.
 """
 
 import logging
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Final
 
@@ -37,6 +41,7 @@ from rehuco_core import (
 )
 
 from ..fields.widgets.place_marker import NO_MARKERS, PlaceMarker
+from ..pool_relay import PoolRelay
 from ..settings.checksum_settings import shared_checksum_settings
 from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.move_settings import MoveSettings, shared_move_settings
@@ -163,7 +168,8 @@ class RecordMoves(QObject):
         self.__enqueue(place, target, settings, MoveMode.COPY if PlaceMarker.COPY in plan else MoveMode.RENAME)
 
     def __enqueue(self, place: RootDestination, target: str, settings: MoveSettings, mode: MoveMode) -> None:
-        """Queue the move, unless the same one is already waiting, inside the record's own log scope.
+        """Queue the move, unless the same one is already waiting, inside the record's own log scope; a copy on a thread
+        of its own, which reserves its place as it queues it (#744).
 
         :param place: the place.
         :param target: how the place reads.
@@ -187,13 +193,85 @@ class RecordMoves(QObject):
             algorithm=checksums.algorithm,
             excluded_patterns=shared_excluded_files_settings().excluded_file_patterns,
             label=f"Move to {target} - {self.__model.label}",
+            record_id=self.__model.document.id,
         )
         if job_already_queued(self.__queue, label=job.label, source=job.source):
             LOG.info("%s is already in the task queue; it was not queued again.", job.label)
             return
-        with LogScope.open(path):
-            serial = self.__queue.enqueue(job)
+        if mode is MoveMode.RENAME:
+            with LogScope.open(path):
+                serial = self.__queue.enqueue(job)
+            self.__queued(serial, job)
+            return
+        # a copy reserves its place as it is queued (#744), reading a disk that may be a share that does not answer
+        answer = RecordMoves.Answer(PoolRelay.instance(), self, self.__queued, self.__refused)
+        arguments = (answer, self.__queue, job, path)
+        threading.Thread(target=RecordMoves.__reserve, args=arguments, name="move-reserve", daemon=True).start()
+
+    @dataclass(frozen=True, slots=True)
+    class Answer:
+        """Where a copy queued on a thread of its own answers: through the relay, on the GUI thread.
+
+        :param relay: the application's relay.
+        :param owner: the moves the answer is for.
+        :param queued: takes up the move queued.
+        :param refused: tells the banner why it was not.
+        """
+
+        relay: PoolRelay
+        owner: QObject
+        queued: Callable[[int, MoveRecordJob], None]
+        refused: Callable[[str], None]
+
+    @staticmethod
+    def __reserve(answer: RecordMoves.Answer, queue: TaskQueue, job: MoveRecordJob, path: Path) -> None:
+        """Queue a copy and reserve its place, on a thread of its own, inside the record's log scope: the job held still
+        meanwhile (:meth:`~rehuco_core.MoveRecordJob.reserving`), so its run waits and no split moves a folder. A place
+        that cannot be reserved leaves nothing queued, and the banner says why.
+
+        :param answer: where to answer.
+        :param queue: the queue.
+        :param job: the copy, built on the GUI thread.
+        :param path: the record's ``.rehu`` file.
+        """
+        serial: int | None = None
+        refused: str | None = None
+        try:
+            with LogScope.open(path), job.reserving():
+                if job_already_queued(queue, label=job.label, source=job.source):
+                    LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+                    return
+                serial = queue.enqueue(job)
+                refused = job.reserve_queued(partial(queue.keep, serial))
+                if refused is not None:
+                    queue.remove(serial)  # under the hold: its run, were it started, sees the cancel before anything
+                    serial = None
+        # a thread of its own: anything escaping would be printed and lost, and the banner never told; a job queued
+        # before it stays queued, and reserves its place as it runs
+        except Exception as error:  # pylint: disable=broad-exception-caught
+            LOG.exception("%s could not reserve its place as it was queued.", job.label)
+            refused = str(error)
+        if serial is not None:
+            answer.relay.post(answer.owner, answer.queued, serial, job)
+            return
+        reason = f"{job.label} was not queued: {refused}"
+        answer.relay.post(answer.owner, answer.refused, reason, orphaned=partial(LOG.warning, "%s", reason))
+
+    def __queued(self, serial: int, job: MoveRecordJob) -> None:
+        """Take up a move just queued (GUI thread).
+
+        :param serial: its serial.
+        :param job: the move.
+        """
         self.__pending[serial] = job  # pylint: disable=unsupported-assignment-operation
+        self.__on_queue_changed()  # it may have finished already, its news posted before it was ours
+
+    def __refused(self, reason: str) -> None:
+        """Say on the banner why a move was not queued (GUI thread).
+
+        :param reason: the sentence.
+        """
+        self.__model.move_failed(reason)
 
     # region TaskQueueListener -- only a move of ours finishing is news here
 

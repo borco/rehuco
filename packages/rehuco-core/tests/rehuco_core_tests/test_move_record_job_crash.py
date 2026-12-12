@@ -242,7 +242,7 @@ def test_a_copy_that_crashed_comes_back_from_its_saved_state_and_finishes(
     **Test steps:**
 
     * move a folder record, crashing once the copy has written its first bytes, keeping each state handed over
-    * check the last state names the record's own folder among those made, in the move phase
+    * check the last state names the reservation of the record's own folder, in the move phase
     * restore a new job from it and run it
     * check the record moved whole and the original is gone
     """
@@ -250,7 +250,8 @@ def test_a_copy_that_crashed_comes_back_from_its_saved_state_and_finishes(
     states = crashing_run(mover(record, host, check_source=False), control)
 
     assert states[-1]["phase"] == MovePhase.MOVE.value
-    assert NEW_NAME in states[-1]["journal"]["made"]
+    assert states[-1]["reservation"]["folder_record"]
+    assert NEW_NAME not in states[-1]["journal"]["made"]  # the reservation's, never the copy's to name (#744)
     restored_from(states[-1], host).run(control)
 
     assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
@@ -283,26 +284,26 @@ def test_a_file_record_s_copy_that_crashed_comes_back_and_finishes(
     assert not record.exists()
 
 
-def test_a_copy_that_crashed_and_is_given_up_on_at_once_leaves_what_it_never_named(
+def test_a_copy_that_crashed_and_is_given_up_on_at_once_takes_back_what_its_reservation_holds(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
 ) -> None:
-    """A copy restored after a crash and given up on before it runs again takes back only what its journal names:
-    the file the crashed run wrote unnamed stays, with its folder, never removed unproven (the owner's choice until
-    #744).
+    """A copy restored after a crash and given up on before it runs again takes back the file the crashed run wrote
+    unnamed: its folder is proven the move's by the reservation's token (#744), so all in it is the copy's.
 
     **Test steps:**
 
     * move a folder record, crashing once its first bytes are written, and restore a job from the last state
     * give the restored job up while it is idle
-    * check the crashed run's file is still at the destination and the original is whole
+    * check the destination root holds nothing and the original is whole
     """
     synchronous_threads(mocker)
     record = make_record(roots[SOURCE_ROOT])
     states = crashing_run(mover(record, host, check_source=False), control)
+    assert (target_of(roots) / "content.zip").exists()
 
     restored_from(states[-1], host).abandon()
 
-    assert (target_of(roots) / "content.zip").exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
     assert (record.parent / "content.zip").read_bytes() == CONTENT
 
 
@@ -326,7 +327,7 @@ def test_a_copy_that_crashed_and_is_canceled_once_it_runs_again_takes_back_all_i
     with raises(JobCanceled):
         restored.run(control)
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
     assert (record.parent / "content.zip").read_bytes() == CONTENT
 
 
@@ -355,28 +356,29 @@ def test_a_copy_whose_original_is_gone_is_not_taken_back(
     assert "the original is gone" in caplog.text
 
 
-def test_a_copy_taken_back_counts_only_the_folders_that_were_made(
+def test_a_copy_that_crashed_before_its_reservation_was_made_gives_it_back_quietly(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture, caplog: LogCaptureFixture
 ) -> None:
-    """A crash between the folders being written down and being made leaves a journal naming folders that are not
-    there; taking that copy back says it removed none.
+    """A crash between the reservation being written down and being made leaves a state naming a place with nothing
+    there (#744); giving that move up removes nothing, and says so.
 
     **Test steps:**
 
-    * move a folder record, crashing right after the hand-over that names its folders, before any is made
+    * move a folder record, crashing right after the hand-over that names its reservation, before it is made
     * restore a job from the last state and give it up
-    * check the line says no file and no folder was taken back
+    * check the destination root holds nothing, and the log says the reservation was gone
     """
     synchronous_threads(mocker)
     record = make_record(roots[SOURCE_ROOT])
     job = mover(record, host, check_source=False)
-    states = crashing_run(job, control, after=lambda: bool(job.journal.made))
-    assert len(states[-1]["journal"]["made"]) > 1
+    states = crashing_run(job, control, after=lambda: job.reservation is not None)
+    assert states[-1]["reservation"] is not None
 
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(logging.WARNING):
         restored_from(states[-1], host).abandon()
 
-    assert "took back the copy: 0 files and 0 folders" in caplog.text
+    assert not any(roots[DESTINATION_ROOT].iterdir())
+    assert "was gone, so nothing there was removed" in caplog.text
 
 
 # endregion
@@ -387,15 +389,15 @@ def test_a_copy_taken_back_counts_only_the_folders_that_were_made(
 def test_a_move_hands_its_state_over_at_every_phase_change(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock
 ) -> None:
-    """Each phase change is handed over, the copy's folders once more before they are made, and the detaching of the
-    original before it is done.
+    """Each phase change is handed over, the reservation before it is made, and the detaching of the original before
+    it is done.
 
     **Test steps:**
 
     * move a folder record, keeping the phase and the pending step of each state handed over
-    * check they run through every phase in order, the move phase twice and the finish phase twice -- the second
-      time with the detach pending -- and none is handed over at done: the engine writes the finish down with its
-      outcome
+    * check they run through every phase in order, the reservation first (#744) and the finish phase twice -- the
+      second time with the detach pending -- and none is handed over at done: the engine writes the finish down with
+      its outcome
     """
     record = make_record(roots[SOURCE_ROOT])
     job = mover(record, host)
@@ -412,7 +414,7 @@ def test_a_move_hands_its_state_over_at_every_phase_change(
     job.run(control)
 
     assert handed == [
-        (MovePhase.MOVE.value, None),
+        (MovePhase.SOURCE.value, None),
         (MovePhase.MOVE.value, None),
         (MovePhase.TARGET.value, None),
         (MovePhase.FINISH.value, None),
@@ -454,7 +456,8 @@ def test_a_rename_that_becomes_a_copy_hands_over_each_step(
         (MovePhase.MOVE.value, MoveMode.RENAME.value, MoveStep.RENAME.value),
         (MovePhase.SOURCE.value, MoveMode.COPY.value, None),
     ]
-    assert [phase for phase, _, _ in handed[3:]] == ["move", "move", "target", "finish", "finish", "cleanup"]
+    # a copy now: its reservation handed over first (#744), then all a copy hands over
+    assert [phase for phase, _, _ in handed[3:]] == ["source", "move", "target", "finish", "finish", "cleanup"]
     assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
 
 
@@ -830,7 +833,7 @@ def test_a_copy_makes_nothing_while_the_queue_cannot_be_saved(
     with raises(JobWaiting, match="could not be saved"):
         job.run(control)
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
     assert job.journal == CopyJournal()
     control.capture.return_value = True
     job.run(control)
@@ -897,7 +900,8 @@ def test_a_copy_restored_from_the_file_a_crash_left_finishes(tmp_path: Path, mak
 
     * run a move in a queue kept in a file, copying the disk aside when the copy has written its first bytes: the
       image a crash at that moment would leave
-    * check the image's file holds the move running, in its move phase, its journal naming what it had claimed
+    * check the image's file holds the move running, in its move phase, its journal or its reservation naming what it
+      had claimed
     * restore a new queue from the image's file, over the image's roots, and let it run
     * check the move is done, the record is at the destination, and the original is gone
     """
@@ -912,7 +916,7 @@ def test_a_copy_restored_from_the_file_a_crash_left_finishes(tmp_path: Path, mak
 
     (saved,) = json.loads((image / "queue.json").read_text())
     assert (saved["job_state"], saved["state"]["phase"]) == (JobState.RUNNING.value, MovePhase.MOVE.value)
-    assert saved["state"]["journal"]["made"] or saved["state"]["journal"]["written"]
+    assert saved["state"]["reservation"] is not None or saved["state"]["journal"]["written"]
     crashed_roots, crashed_host = host_of(image)
     registry = TaskJobRegistry()
     registry.register(RECORD_MOVE_KIND, lambda: MoveRecordJob(coordinator=RenameCoordinator(), host=crashed_host))

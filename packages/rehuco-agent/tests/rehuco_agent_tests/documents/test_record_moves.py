@@ -1,6 +1,8 @@
 """Tests for RecordMoves (#339): which move a click on a root's place makes -- a rename at once, or a task -- and how
 a task's end reaches the document's banner."""
 
+import logging
+import threading
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Final
@@ -8,7 +10,7 @@ from unittest.mock import MagicMock, Mock
 from uuid import UUID
 
 from PySide6.QtCore import QCoreApplication
-from pytest import fixture, mark
+from pytest import LogCaptureFixture, fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.name_suggestion_model import RootDestination
@@ -75,7 +77,18 @@ def fixture_job_class(mocker: MockerFixture) -> MagicMock:
     job_class.return_value.label = "Move to Archive: Jane/Foo - Foo"
     job_class.return_value.source = RECORD
     job_class.return_value.outcome = None
+    job_class.return_value.reserve_queued.return_value = None
     return job_class
+
+
+def taken_up(qtbot: QtBot, moves: RecordMoves) -> None:
+    """Wait for a copy queued on a thread of its own to be taken up on the GUI thread (#744).
+
+    :param qtbot: pytest-qt fixture.
+    :param moves: the moves that queued it.
+    """
+    pending = moves._RecordMoves__pending  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    qtbot.waitUntil(lambda: SERIAL in pending, timeout=1000)
 
 
 def volume(mocker: MockerFixture, *, same: bool, storage: RootStorage = RootStorage.LOCAL) -> None:
@@ -242,15 +255,17 @@ def test_a_place_on_another_volume_is_a_copy_naming_both_roots(
 
     * make the place on another volume, turn checking the original off, and move there
     * check the job is a copy of the record from its root into ``Jane`` under the other, as ``Foo``, the original
-      unchecked
+      unchecked, naming the record's id for its reservation
     """
-    del qtbot
     volume(mocker, same=False)
     shared_move_settings().verify_original_before_copy = False
+    moves = RecordMoves(model, queue)
 
-    RecordMoves(model, queue).move(PLACE)
+    moves.move(PLACE)
+    taken_up(qtbot, moves)
 
     job_class.assert_called_once()
+    assert job_class.call_args.kwargs["record_id"] == model.document.id
     assert job_class.call_args.args == (RECORD,)
     kwargs = job_class.call_args.kwargs
     assert (kwargs["source_root"], kwargs["destination_root"]) == (ROOT_ID, ARCHIVE_ID)
@@ -324,6 +339,113 @@ def test_nothing_moves_to_where_the_record_is_or_without_a_record(
 # endregion
 
 
+# region a copy reserving its place as it is queued (#744)
+def test_a_copy_is_queued_and_reserved_on_a_thread_of_its_own(
+    qtbot: QtBot, model: Mock, queue: Mock, job_class: MagicMock, mocker: MockerFixture
+) -> None:
+    """A copy reads its place off a disk that may be a share, so it is queued and reserved away from the GUI thread,
+    held still meanwhile, in the record's log scope; its reservation has the queue written down first.
+
+    **Test steps:**
+
+    * move to another volume, and wait for the copy to be taken up
+    * check it was queued and reserved inside its hold and the log scope, and that the reservation's save writes the
+      queue down with this job
+    """
+    volume(mocker, same=False)
+    scope = mocker.patch(f"{MODULE}.LogScope.open")
+    job = job_class.return_value
+    moves = RecordMoves(model, queue)
+
+    moves.move(PLACE)
+    taken_up(qtbot, moves)
+
+    scope.assert_called_once_with(RECORD)
+    job.reserving.assert_called_once_with()
+    queue.enqueue.assert_called_once_with(job)
+    (keep,) = job.reserve_queued.call_args.args
+    keep()
+    queue.keep.assert_called_once_with(SERIAL)
+    queue.remove.assert_not_called()
+    model.move_failed.assert_not_called()
+
+
+def test_a_copy_whose_place_cannot_be_reserved_is_not_queued(
+    qtbot: QtBot, model: Mock, queue: Mock, job_class: MagicMock, mocker: MockerFixture
+) -> None:
+    """A place that is taken, or whose share does not answer, leaves nothing queued, and the banner says why.
+
+    **Test steps:**
+
+    * make the reservation refuse, and move to another volume
+    * check the job was taken off the queue again, and the banner names the move and the reason
+    """
+    volume(mocker, same=False)
+    job_class.return_value.reserve_queued.return_value = '"Foo" already exists in Jane.'
+    moves = RecordMoves(model, queue)
+
+    moves.move(PLACE)
+    qtbot.waitUntil(lambda: model.move_failed.called, timeout=1000)
+
+    queue.remove.assert_called_once_with(SERIAL)
+    model.move_failed.assert_called_once_with(
+        f'{job_class.return_value.label} was not queued: "Foo" already exists in Jane.'
+    )
+    assert SERIAL not in moves._RecordMoves__pending  # type: ignore[attr-defined]  # pylint: disable=protected-access
+
+
+def test_a_copy_queued_meanwhile_by_another_click_is_not_queued_again(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    qtbot: QtBot, model: Mock, queue: Mock, job_class: MagicMock, mocker: MockerFixture, caplog: LogCaptureFixture
+) -> None:
+    """Two clicks race to their threads; the second finds the first queued once it holds the move still.
+
+    **Test steps:**
+
+    * have the queue read empty on the GUI thread and hold the same move on the copy's thread, and move there
+    * check nothing was queued, and the banner said nothing
+    """
+    volume(mocker, same=False)
+    same = (JobStatus(1, job_class.return_value.label, JobState.QUEUED, source=RECORD),)
+    queue.jobs.side_effect = lambda: () if threading.current_thread() is threading.main_thread() else same
+
+    with caplog.at_level(logging.INFO):
+        RecordMoves(model, queue).move(PLACE)
+        qtbot.waitUntil(lambda: any(record.threadName == "move-reserve" for record in caplog.records), timeout=1000)
+
+    queue.enqueue.assert_not_called()
+    model.move_failed.assert_not_called()
+
+
+@mark.parametrize("queued", [False, True], ids=["before-queuing", "after-queuing"])
+def test_a_copy_whose_thread_fails_says_so_or_stays_queued(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    qtbot: QtBot, model: Mock, queue: Mock, job_class: MagicMock, mocker: MockerFixture, queued: bool
+) -> None:
+    """Anything unexpected on the copy's thread is never lost: one that came before the job was queued is on the
+    banner; one after leaves it queued, to reserve its place as it runs.
+
+    **Test steps:**
+
+    * make the queue, or the reservation, raise, and move to another volume
+    * check the banner names the error, or the copy was taken up with nothing said
+    """
+    volume(mocker, same=False)
+    failing = job_class.return_value.reserve_queued if queued else queue.enqueue
+    failing.side_effect = RuntimeError("boom")
+    moves = RecordMoves(model, queue)
+
+    moves.move(PLACE)
+
+    if queued:
+        taken_up(qtbot, moves)
+        model.move_failed.assert_not_called()
+    else:
+        qtbot.waitUntil(lambda: model.move_failed.called, timeout=1000)
+        model.move_failed.assert_called_once_with(f"{job_class.return_value.label} was not queued: boom")
+
+
+# endregion
+
+
 # region a task's end
 def finish(qtbot: QtBot, moves: RecordMoves, queue: Mock, status: JobStatus) -> None:
     """Have the queue report ``status`` and wait for the GUI thread to have read it back.
@@ -340,9 +462,10 @@ def finish(qtbot: QtBot, moves: RecordMoves, queue: Mock, status: JobStatus) -> 
 
 
 @fixture(name="queued")
-def fixture_queued(model: Mock, queue: Mock, job_class: MagicMock, mocker: MockerFixture) -> RecordMoves:
-    """Moves that have queued one copy, as :data:`SERIAL`.
+def fixture_queued(qtbot: QtBot, model: Mock, queue: Mock, job_class: MagicMock, mocker: MockerFixture) -> RecordMoves:
+    """Moves that have queued one copy, as :data:`SERIAL`, and taken it up.
 
+    :param qtbot: pytest-qt fixture.
     :param model: the document.
     :param queue: the queue.
     :param job_class: the job class.
@@ -353,6 +476,7 @@ def fixture_queued(model: Mock, queue: Mock, job_class: MagicMock, mocker: Mocke
     volume(mocker, same=False)
     moves = RecordMoves(model, queue)
     moves.move(PLACE)
+    taken_up(qtbot, moves)
     return moves
 
 

@@ -54,6 +54,7 @@ from .record_file_lock import is_lock_name
 from .rehu_checksums import ChecksumCheckpoint, ChecksumProgress, ChecksumReport, verify_checksums
 from .rehu_content_files import MAX_NAMED_UNREADABLE, enumerate_content_files
 from .rehu_rename import RehuRenamer
+from .rehumove_file import is_rehumove_name
 from .relocation import Relocation
 from .rename_coordination import RenameCoordinator, ResourceLocation
 from .resource_scoping import is_directory_scoped
@@ -375,9 +376,11 @@ class VerifiedCopy:
     :param new_name: the record's name there: its folder's, or its files' stem.
     :param coordinator: the rename barrier the reads go through.
     :param excluded_patterns: the globs deciding which files are content.
+    :param reserved: whether a folder record's own folder at the target is the move's reservation (#744), proven by
+        its token: the copy writes into it, and never names it as made, since giving the reservation back removes it.
     """
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments
         self,
         source: Path,
         into: Path,
@@ -385,12 +388,14 @@ class VerifiedCopy:
         *,
         coordinator: RenameCoordinator,
         excluded_patterns: tuple[str, ...] = EXCLUDED_FILE_PATTERNS,
+        reserved: bool = False,
     ) -> None:
         self.__location: Final = coordinator.track(source)
         self.__into: Final = into
         self.__new_name: Final = new_name
         self.__coordinator: Final = coordinator
         self.__excluded_patterns: Final = excluded_patterns
+        self.__reserved: Final = reserved and is_directory_scoped(source)
 
     @property
     def source(self) -> Path:
@@ -416,7 +421,9 @@ class VerifiedCopy:
         :raises OSError: a folder of the record would not list.
         """
         source = self.source
-        pairs = tuple(RehuRenamer(source, self.__new_name, into=self.__into).plan())
+        # a move's reservation is never carried (#744), even one left beside the record
+        plan = RehuRenamer(source, self.__new_name, into=self.__into).plan()
+        pairs = tuple((path, target) for path, target in plan if not is_rehumove_name(path.name))
         files: dict[str, Signature] = {}
         if not is_directory_scoped(source):
             for path, _ in pairs:
@@ -436,7 +443,7 @@ class VerifiedCopy:
                     if entry.is_dir():
                         folders.append(entry.path)
                         pending.append(entry.path)
-                    elif not is_lock_name(entry.name):
+                    elif not (is_lock_name(entry.name) or is_rehumove_name(entry.name)):
                         stat = entry.stat()
                         files[entry.path] = (stat.st_size, stat.st_mtime_ns)
         return SourceListing(source, files, tuple(folders), pairs)
@@ -656,6 +663,8 @@ class VerifiedCopy:
         :returns: what could not be removed, as a sentence per item.
         """
         made_here = {self.__place(made) for made in journal.made}
+        if self.__reserved:
+            made_here.add(self.__into / self.__new_name)
         left: list[str] = []
         for written in reversed(journal.written):
             path = self.__place(written)
@@ -786,9 +795,12 @@ class VerifiedCopy:
 
         :param carried: the record's set.
         :param journal: what this copy wrote and made.
-        :raises FileExistsError: the record's own entry is at the target, and this copy never wrote or made it.
+        :raises FileExistsError: the record's own entry is at the target, and this copy never wrote or made it -- a
+            folder record's reserved folder aside (#744).
         """
         ours = set(journal.written) | set(journal.made)
+        if self.__reserved:
+            ours.add(self.__new_name)
         for _, target in carried.pairs:
             if target.exists() and self.__entry(target) not in ours:
                 raise FileExistsError(f'"{target.name}" already exists in {target.parent}.')

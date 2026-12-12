@@ -37,6 +37,7 @@ from .checksum_trust import DEFAULT_CHECKSUM_TRUST, ChecksumTrust
 from .path_keys import path_key
 from .record_file_lock import RecordFileLock, is_lock_name
 from .rehu_screenshot_ordering import DEFAULT_DELETER, Deleter, NoTrashBinError, UnlinkDeleter
+from .rehumove_file import REHUMOVE_SUFFIX, is_rehumove_name
 from .relocation import Relocation
 from .resource_scoping import is_directory_scoped, is_record_name
 
@@ -193,13 +194,17 @@ def files_of_record(names: Iterable[str], document_name: str) -> list[str]:
     everything under that longer stem -- a **bare prefix**, deliberately wider than the membership rule it undoes: the
     two asymmetries err the same way, toward leaving a file alone.
 
+    **A move's reservation is a record to come** (#744): ``foo2.rehumove`` claims ``foo2``'s names as ``foo2.rehu``
+    would, so ``foo``'s set never takes it, nor the copy written beside it. The record's own ``<stem>.rehumove`` is in
+    its set, so a split carries it with the record (:mod:`~rehuco_core.prefix_buckets`).
+
     :param names: the folder's files, by name; no folder among them.
-    :param document_name: the record's own file.
+    :param document_name: the record's own file -- or a ``<stem>.rehumove``, for a reservation's set.
     :returns: the files, the record's own among them.
     """
     stem = Path(document_name).stem
     named_after = [name for name in names if not is_lock_name(name) and is_named_after(name, stem)]
-    stems = (path_key(Path(name).stem) for name in named_after if is_record_name(name))
+    stems = (path_key(Path(name).stem) for name in named_after if is_record_name(name) or is_rehumove_name(name))
     foreign = [other for other in stems if other != path_key(stem)]
     return [name for name in named_after if not any(path_key(name).startswith(other) for other in foreign)]
 
@@ -347,6 +352,7 @@ class RehuRenamer:
         RecordFileLock(checksum_record_path(self.__path)).refuse_if_held()
         plan = self.__plan()
         self.__check_no_collisions(plan)
+        self.__check_not_reserved(plan)
         made = self.__make_folder()
         try:
             self.__execute(plan)
@@ -463,7 +469,10 @@ class RehuRenamer:
         source, destination = self.__own_pair()
         if self.__is_itself(source, destination):
             return None
-        return destination if destination.exists() else None
+        if destination.exists():
+            return destination
+        reserved = self.__reservation()
+        return reserved if reserved is not None and reserved.exists() else None
 
     def plan(self) -> list[tuple[Path, Path]]:
         """The ``(source, destination)`` pairs this rename would carry out, read from the disk and checked as
@@ -685,6 +694,27 @@ class RehuRenamer:
             other = taken.setdefault(path_key(destination), source)
             if str(other) != str(source):
                 raise FileExistsError(f'"{other.name}" and "{source.name}" would both become "{destination.name}".')
+
+    def __reservation(self) -> Path | None:
+        """The ``<stem>.rehumove`` a move would hold this file record's new name by (#744); ``None`` for a folder
+        record, whose reserved folder is its own destination."""
+        if self.__directory_scoped:
+            return None
+        return self.__folder / f"{self.__new_name}{REHUMOVE_SUFFIX}"
+
+    def __check_not_reserved(self, plan: Sequence[tuple[Path, Path]]) -> None:
+        """Refuse a file record's new name that a move reserved (#744), unless the reservation is in this record's own
+        set, moving with it.
+
+        :param plan: the planned renames.
+        :raises FileExistsError: a move holds the name.
+        """
+        reserved = self.__reservation()
+        if reserved is None or not reserved.exists():
+            return
+        if any(path_key(source) == path_key(reserved) for source, _ in plan):
+            return
+        raise FileExistsError(f'"{self.__new_name}" is reserved by a move in {self.__folder}.')
 
     @staticmethod
     def __is_itself(source: Path, destination: Path) -> bool:

@@ -387,6 +387,12 @@ keeps both, and one past its point of no return finishes removing the original (
 [[mounts-and-storage#staged-move]]). Every other job is untroubled, as before; the
 running job still hears through `cancel`.
 
+**A finished job that holds something gives it back when its row is cleared** (#744). Being finished, it is never
+abandoned, yet a failed or canceled move still holds the place it reserved. A job satisfying `ReleasableTaskJob` --
+a protocol of its own, like `AbandonableTaskJob` -- gets one call, `release()`, as `remove` drops its finished row,
+with the queue's lock held; it does its giving back elsewhere, and what it raises is logged. A move with no copy kept
+gives its reservation back; one whose copy was kept keeps it ([[mounts-and-storage#staged-move]]).
+
 **What a job left part-way is asked about before it is given up** (#634). A job satisfying `PartialOutputJob` — a
 third protocol, the engine never calls it — names where its partial output is (`partial`, read without touching a
 file), and is told before a cancel whether to keep it (`keep_partial`) or, as a finished row is cleared, to remove it
@@ -461,7 +467,10 @@ progress of the same moment, and tells the listener that writes the queue (§1.1
 may call it too, and a job removed while it ran is neither asked nor announced. **`capture()` answers whether
 the queue was written**, `True` also when nobody keeps the job on disk: a job about to make something a crash
 must find named reads the answer and waits on a `False`, rather than go on unrecorded; one only marking a
-phase change may ignore it.
+phase change may ignore it. **Its enqueuer can ask the same for a job not yet running** -- `keep(serial)`, with
+the same answer, and `False` also for a job no longer queued -- for a step it takes on the job's behalf before the job
+runs: a move reserving its place as it is queued ([[mounts-and-storage#staged-move]], #744), which is made only once
+the queue holding it is written.
 
 **`kind` is a stable string, not a class path.** A class path bakes today's module layout into the
 user's saved queue, and this repo has already moved its packages once (#157). `TaskJobRegistry` is the

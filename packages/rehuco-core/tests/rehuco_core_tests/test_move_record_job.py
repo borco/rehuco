@@ -77,12 +77,16 @@ def make_record(root: Path, *, checksums: bool = True) -> Path:
 
 @fixture(name="roots")
 def fixture_roots(tmp_path: Path) -> dict[UUID, Path]:
-    """Two roots' folders, by id.
+    """Two roots' folders, by id, each there as a mapped root is: a reservation makes folders under a root, never the
+    root itself (#744).
 
     :param tmp_path: pytest's folder.
     :returns: the source root's and the destination root's.
     """
-    return {SOURCE_ROOT: tmp_path / "a", DESTINATION_ROOT: tmp_path / "b"}
+    roots = {SOURCE_ROOT: tmp_path / "a", DESTINATION_ROOT: tmp_path / "b"}
+    for folder in roots.values():
+        folder.mkdir()
+    return roots
 
 
 @fixture(name="host")
@@ -188,7 +192,7 @@ def test_a_record_with_no_checksums_is_not_moved(roots: dict[UUID, Path], host: 
     with raises(VerifiedCopyError, match="has no checksum record"):
         mover(record, host).run(control)
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
 
 
 def test_a_missing_record_is_made_first_when_allowed(
@@ -248,7 +252,7 @@ def test_an_original_that_does_not_verify_is_not_moved(
     with raises(VerifiedCopyError, match="The original did not verify"):
         mover(record, host).run(control)
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
 
 
 def test_a_corrupted_copy_keeps_the_original(
@@ -278,7 +282,7 @@ def test_a_corrupted_copy_keeps_the_original(
 
     assert job.phase is MovePhase.TARGET
     assert (record.parent / "content.zip").read_bytes() == CONTENT
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
 
 
 def test_a_paused_copy_comes_back_from_its_saved_state_and_finishes(
@@ -323,7 +327,7 @@ def test_a_canceled_copy_takes_back_what_it_wrote(roots: dict[UUID, Path], host:
     with raises(JobCanceled):
         job.run(control)
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
     assert (record.parent / "content.zip").read_bytes() == CONTENT
 
 
@@ -381,11 +385,11 @@ def test_a_paused_copy_given_up_on_takes_back_what_it_wrote(
     control.report.side_effect = lambda done, total=None: job.pause() if done else None
     with raises(JobPaused):
         job.run(control)
-    assert roots[DESTINATION_ROOT].exists()
+    assert any(roots[DESTINATION_ROOT].iterdir())
 
     job.abandon()
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
     assert (record.parent / "content.zip").read_bytes() == CONTENT
 
 
@@ -657,7 +661,7 @@ def test_a_record_holding_a_link_is_not_moved_and_leaves_nothing(
     with raises(LinkInRecordError):
         mover(record, host, check_source=False).run(control)
 
-    assert not roots[DESTINATION_ROOT].exists()
+    assert not any(roots[DESTINATION_ROOT].iterdir())
     assert record.exists()
 
 

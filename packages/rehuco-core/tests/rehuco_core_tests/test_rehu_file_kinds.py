@@ -186,6 +186,24 @@ def test_a_record_claims_only_its_own_directory(mocker: MockerFixture) -> None:
     assert kinds(DIRECTORY / "sub")["info00.jpg"] is FileKind.CONTENT
 
 
+def test_a_move_s_reservation_claims_its_stem_as_the_record_to_come(mocker: MockerFixture) -> None:
+    """A ``<stem>.rehumove`` in a folder record's directory reserves a file record's place (#744): it and what the
+    copy writes beside it are that record's, never this one's content; a bare ``.rehumove`` claims no stem.
+
+    **Test steps:**
+
+    * classify a folder record's directory holding a reservation, a file its copy wrote, and an unrelated file
+    * verify the reservation and the copy's file are foreign content, and the unrelated file is content
+    """
+    mock_tree(mocker, {DIRECTORY: ["info.rehu", "bar.rehumove", "bar.zip", "barn.zip", ".rehumove"]})
+
+    found = kinds(DIRECTORY)
+
+    assert found["bar.rehumove"] is FileKind.FOREIGN_CONTENT
+    assert found["bar.zip"] is FileKind.FOREIGN_CONTENT
+    assert found["barn.zip"] is FileKind.CONTENT
+
+
 def test_a_file_scoped_neighbor_claims_nothing_below_its_directory(mocker: MockerFixture) -> None:
     """``foo.rehu`` beside ``info.rehu`` owns ``foo.*`` and ``fooNN.*`` in its own directory only: a
     ``sub/foo01.jpg`` and a ``sub/foo.checksum`` are this resource's content.

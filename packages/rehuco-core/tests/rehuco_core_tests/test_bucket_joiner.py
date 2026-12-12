@@ -16,6 +16,7 @@ from rehuco_core import (
     BUCKETS_MARKER,
     DEFAULT_DELETER,
     EXCLUDED_FILE_PATTERNS,
+    REHUMOVE_SUFFIX,
     TEMPORARY_BUCKET_PREFIX,
     BucketJoiner,
     BucketJunk,
@@ -181,6 +182,28 @@ def test_a_bucket_within_the_limit_is_joined_at_its_own_depth(layout: Path) -> N
 
     assert names_under(layout / "a") == {"a/info.rehu", "ab/info.rehu", "abc.rehu", "abc00.jpg", "abd/info.rehu"}
     assert is_split(layout)
+
+
+def test_a_join_carries_a_move_s_reservations_back(layout: Path) -> None:
+    """A move's reservation is an entry (#744): a join moves a reserved folder whole and a ``<stem>.rehumove`` with the
+    file its copy wrote beside it, as it moves a record, and neither keeps the folder split as a stray would.
+
+    **Test steps:**
+
+    * put a reserved folder and a file record's reservation, with one file of its copy, in the bucket ``a``
+    * join the folder
+    * verify both are in the folder with what they held, and no bucket is left
+    """
+    (layout / "a" / "ax").mkdir()
+    (layout / "a" / "ax" / REHUMOVE_SUFFIX).write_text("{}", encoding="utf-8")
+    (layout / "a" / f"ay{REHUMOVE_SUFFIX}").write_text("{}", encoding="utf-8")
+    (layout / "a" / "ay.zip").write_bytes(b"zip")
+    joiner = make_joiner()
+
+    assert joiner.join(layout, 0) is JoinResult.JOINED
+
+    assert names_under(layout) == JOINED | {f"ax/{REHUMOVE_SUFFIX}", f"ay{REHUMOVE_SUFFIX}", "ay.zip"}
+    assert not joiner.left
 
 
 def test_a_folder_over_the_limit_is_left_as_it_is(layout: Path) -> None:

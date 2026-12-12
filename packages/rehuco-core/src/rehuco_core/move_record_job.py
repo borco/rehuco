@@ -23,13 +23,12 @@ queue can say so -- the original detached, the rename -- are saved as pending fi
 
 A rename runs *source* (when its setting asks), the rename itself, then *target* (the same setting).
 
+**A copy reserves its place when it is queued** ([[mounts-and-storage#staged-move]], #744), and finds it again as it
+runs (:mod:`~rehuco_core.move_record_reservation`).
+
 **A move to a bucketed place** ([[mounts-and-storage#buckets]], #680) reads its buckets off the disk as it first
-enters *move*, and keeps them once it has files there, so a stopped copy goes on into the same folder. A place that
-leads into a folder split where its layout has no buckets pauses the move until a balance joins it (#681). Once the
-record is there, a *split* phase settles each bucketed level the place went into: a folder it crowded past the limit
-splits (:class:`~rehuco_core.BucketSplitter`), every record and folder that moves going through the rename barrier.
-The limit is the host's, asked then. A split stopped anywhere is finished by settling again, from the disk alone; a
-cancel then takes nothing back, since every record is whole wherever it is.
+enters *move*, and keeps them once it has files there, so a stopped copy goes on into the same folder; once there, a
+*split* phase settles each level it went into (:mod:`~rehuco_core.move_record_buckets`).
 
 **An end that goes away makes the move wait, not fail** (#634): whatever a phase fails with -- an I/O error, or a
 check that could not read what it checked -- the source and the destination are asked whether they answer
@@ -61,6 +60,8 @@ does.
 
 import logging
 import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, cast
@@ -77,41 +78,12 @@ from .move_cleanup import MoveCleanup
 from .move_ends import DESTINATION_SIDE, SOURCE_SIDE, MoveEnds
 from .move_pending import MoveStep, PendingStep
 from .move_phases import COPYING_PHASES, MoveMode, MovePhase
-from .move_record_state import (
-    STATE_ALGORITHM_KEY,
-    STATE_BUCKETED_KEY,
-    STATE_CHAINS_KEY,
-    STATE_CHECK_RENAMED_KEY,
-    STATE_CHECK_SOURCE_KEY,
-    STATE_CLEANUP_KEY,
-    STATE_CREATE_IF_MISSING_KEY,
-    STATE_DESTINATION_ROOT_KEY,
-    STATE_EXCLUDED_PATTERNS_KEY,
-    STATE_INTO_KEY,
-    STATE_JOURNAL_KEY,
-    STATE_LEFTOVER_KEY,
-    STATE_MODE_KEY,
-    STATE_NAME_KEY,
-    STATE_ORIGIN_KEY,
-    STATE_PENDING_KEY,
-    STATE_PHASE_KEY,
-    STATE_REMOVE_EMPTY_FOLDERS_KEY,
-    STATE_SOURCE_KEY,
-    STATE_SOURCE_ROOT_KEY,
-    STATE_VERIFIED_KEY,
-    SavedMove,
-    saved_root_id,
-    saved_source,
-)
+from .move_record_buckets import LOCK_HELD_RETRY, READERS_BUSY_RETRY, move_splitter, settle_chain
+from .move_record_reservation import found_again, reclaim_place, reserve_place, resolve_place
+from .move_record_state import SavedMove, captured_move, restored_source, saved_source
+from .move_reservation import MoveReservation
 from .move_step_log import MoveStepLog, leftovers_text
-from .prefix_buckets import (
-    BucketChain,
-    BucketSplitter,
-    resolve_buckets,
-    ungoverned_reason,
-    unresolve_buckets,
-)
-from .record_bucket_mover import RecordBucketMover
+from .prefix_buckets import BucketChain
 from .record_file_lock import RecordFileLock, RecordLockedError, held_for_removal
 from .record_move_host import (
     BUCKETS_GUARD,
@@ -120,7 +92,7 @@ from .record_move_host import (
     SOURCE_UNMAPPED_REASON,
     RecordMoveHost,
 )
-from .rehu_checksums import verify_checksums
+from .rehu_checksums import ChecksumReport, verify_checksums
 from .rehu_rename import RenameRefusedError, is_cross_device, remove_empty_parents
 from .rehu_screenshot_ordering import Deleter
 from .relocation import Relocation
@@ -142,7 +114,6 @@ from .tasks import (
     TaskJobBase,
 )
 from .tc_backups_jobs import DEFAULT_DELETER_PROVIDER
-from .temporary_folders import PassedOverFolders
 from .verified_copy import (
     CopyJournal,
     SourceChangedError,
@@ -161,14 +132,8 @@ RECORD_MOVE_KIND: Final = "record-move"
 SAVE_PENDING_RETRY: Final = 1.0
 """How long a move waits before looking again for a save of its record to land, in seconds."""
 
-LOCK_HELD_RETRY: Final = 5.0
-"""How long a move waits before looking again at a record another process holds the lock of, in seconds."""
-
 UNSAVED_RETRY: Final = 5.0
 """How long a move waits before trying again to have the task queue written down, in seconds (#736)."""
-
-READERS_BUSY_RETRY: Final = 2.0
-"""How long a move waits before asking again the readers that did not let go of its record in time, in seconds."""
 
 
 # a move's members are what it was asked and where it has got; grouping them would put a second shape between the
@@ -202,6 +167,7 @@ class MoveRecordJob(TaskJobBase):
     :param deleter: how an excluded file left in a folder the record left is deleted (#714); the app's provider answers
         when ``None``, a move restored after a restart too.
     :param label: the row's name; derived from the record when ``None``.
+    :param record_id: the record's id, which its reservation names (#744); empty when unknown.
     """
 
     kind = RECORD_MOVE_KIND
@@ -229,6 +195,7 @@ class MoveRecordJob(TaskJobBase):
         host: RecordMoveHost | None = None,
         deleter: Deleter | None = None,
         label: str | None = None,
+        record_id: str = "",
     ) -> None:
         super().__init__()
         self.__deleter: Final = deleter
@@ -261,6 +228,9 @@ class MoveRecordJob(TaskJobBase):
         self.pending: PendingStep | None = None
         """The step this move said it was about to take, while a crash could still fall on either side of it (#736):
         set and saved before the step, dropped after it, so only a move restored after a crash comes back with one."""
+        self.record_id = record_id
+        self.reservation: MoveReservation | None = None
+        """The place a copy holds (#744): named before it is made, dropped once given back or the record is there."""
         self.__origin: Path | None = None
         """Where the record was, once it left there."""
         self.__outcome: JobOutcome | None = None
@@ -348,6 +318,45 @@ class MoveRecordJob(TaskJobBase):
         """Take the copy back on a thread of its own: this job failed or was canceled with its copy kept, and its row
         is being cleared."""
         threading.Thread(target=self.__undo_copy, name="move-undo", daemon=True).start()
+
+    def release(self) -> None:
+        """Give the reservation back on a thread of its own: this job's finished row was cleared
+        (:class:`~rehuco_core.tasks.ReleasableTaskJob`, #744). A copy kept at the place keeps it too."""
+        threading.Thread(target=self.__release, name="move-release", daemon=True).start()
+
+    def __release(self) -> None:
+        """Give back a reservation no copy is in; one holding a kept copy stays with it."""
+        if not self.__holds_a_copy():
+            self.__undo_copy()
+
+    @contextmanager
+    def reserving(self) -> Iterator[None]:
+        """Hold this move still for its enqueuer (#744): its run waits, and no split moves a folder, while the place is
+        read, the job queued and saved, and the place reserved (:meth:`reserve_queued`).
+
+        :returns: the hold, released on leaving.
+        """
+        with self.__working, BUCKETS_GUARD:
+            yield
+
+    def reserve_queued(self, keep: Callable[[], bool]) -> str | None:
+        """Reserve a copy's place for the queue that just took it, inside :meth:`reserving`: read its buckets, have
+        ``keep`` save the state naming the reservation, then make it ([[mounts-and-storage#staged-move]] step 1).
+
+        :param keep: has the queue written down with this job as it is now; ``False`` when it could not be.
+        :returns: ``None`` once reserved, or for a rename, which reserves nothing; else why the place could not be --
+            taken, its root not answering, the queue not saved -- with nothing made.
+        """
+        if self.mode is not MoveMode.COPY:
+            return None
+        offline = self.__ends().offline(DESTINATION_SIDE)
+        if offline is not None:
+            return f"{offline[1]} does not answer."
+        try:
+            reserve_place(self, self.__path(), self.__root_folder(), self.__saved_source(), partial(self.__keep, keep))
+        except (JobWaiting, JobPaused, JobFailed, OSError, ValueError) as error:
+            return str(error)
+        return None
 
     def validate(self) -> str | None:
         """Say whether this move can still start: whether the record is there, and a look at the roots. A record whose
@@ -443,13 +452,16 @@ class MoveRecordJob(TaskJobBase):
             inside the record's own folder.
         :raises OSError: with both ends answering, a file could not be read, written, renamed or removed.
         """
-        refused = False
+        refused, reclaimed = False, False
         self.__steps.resumed(self.phase, self.journal)
         try:
             with self.__working:
                 self.__settle()
                 while self.phase is not MovePhase.DONE:
                     try:
+                        if not reclaimed:
+                            self.__reclaim(control)
+                            reclaimed = True
                         self.__run_phase(control)
                         # every phase that returns has moved on: a crash from here comes back to the next one (#736);
                         # the last is the engine's to write down, with the outcome a state does not carry
@@ -519,16 +531,7 @@ class MoveRecordJob(TaskJobBase):
         )
         if not (verifies or incomplete):
             return
-        report = verify_checksums(
-            path,
-            coordinator=self.__coordinator,
-            algorithm=self.algorithm,
-            create_if_missing=self.create_if_missing,
-            excluded_patterns=self.excluded_patterns,
-            trust=self.__trust,
-            progress=control.report,
-            checkpoint=self.checkpoint,
-        )
+        report = self.__verify(path, control, create_if_missing=self.create_if_missing)
         self.__steps.verified(report, "before", self.mode)
         if not checksum_report_is_clean(report):
             raise VerifiedCopyError(
@@ -541,11 +544,11 @@ class MoveRecordJob(TaskJobBase):
 
         :param control: the engine's face to this job.
         """
-        self.__resolve_buckets()
+        resolve_place(self, self.__root_folder())
         destination = self.__destination()
         if self.mode is MoveMode.COPY:
             copy = self.__copy(destination)
-            keep = partial(self.__keep, control)
+            keep = partial(self.__keep, control.capture)
             tally = copy.copy(self.journal, progress=control.report, checkpoint=self.checkpoint, claim=keep)
             self.__steps.copied(tally, destination)
             self.phase = MovePhase.TARGET
@@ -554,7 +557,7 @@ class MoveRecordJob(TaskJobBase):
         self.checkpoint()
         self.pending = PendingStep(MoveStep.RENAME)
         try:
-            self.__keep(control)
+            self.__keep(control.capture)
             self.__coordinator.rename(path, self.new_name, into=destination)
         except RenameYieldTimeout as error:
             raise JobWaiting(str(error), READERS_BUSY_RETRY) from error
@@ -568,6 +571,8 @@ class MoveRecordJob(TaskJobBase):
             self.__renamed(path, destination)
         finally:
             self.pending = None  # dropped only once the phase says what the step did
+        if self.mode is MoveMode.COPY:
+            self.__reclaim(control)  # a copy now: it reserves its place before it copies anything (#744)
 
     def __renamed(self, path: Path, destination: Path) -> None:
         """Go on from a rename that was made: by this run, or by one a crash ended before it could say so (#736).
@@ -581,13 +586,13 @@ class MoveRecordJob(TaskJobBase):
         self.__outcome = JobOutcome(f"Moved to {destination}")
         self.phase = MovePhase.TARGET if self.check_renamed else self.__landed()
 
-    def __keep(self, control: JobControl) -> None:
+    def __keep(self, capture: Callable[[], bool]) -> None:
         """Have this move written down as it is, before it makes or removes what a crash must find named (#736).
 
-        :param control: the engine's face to this job.
+        :param capture: writes the queue down; ``False`` when it could not.
         :raises JobWaiting: the queue could not be written; nothing was made or removed.
         """
-        if not control.capture():
+        if not capture():
             raise JobWaiting("The task queue could not be saved, so the move waits before it goes on.", UNSAVED_RETRY)
 
     def __taken(self, path: Path) -> bool | None:
@@ -625,30 +630,22 @@ class MoveRecordJob(TaskJobBase):
         self.__origin, self.cleanup, self.phase = path, pending.cleanup, MovePhase.CLEANUP
         self.__trust.forget(path)
 
-    def __resolve_buckets(self) -> None:
-        """Read a bucketed place's buckets off the disk: :attr:`into` holds them from then on, and the chains are kept
-        for the split phase. **A move with nothing there yet reads them again**, since a rebalance may have joined the
-        ones read before it failed (#681); a copy with files there goes on into the folder they are in.
+    def __reclaim(self, control: JobControl) -> None:
+        """Find a copy's reservation again as a run starts, or reserve its place
+        (:func:`~rehuco_core.move_record_reservation.reclaim_place`, #744).
 
-        :raises JobPaused: the place leads into a folder split where its layout has no buckets.
-        :raises JobFailed: the destination root is not mapped here.
-        :raises OSError: a folder of the place could not be read.
+        :param control: the engine's face to this job; the state is saved before anything is made.
+        :raises JobWaiting: the destination does not answer, or the queue could not be saved.
         """
-        if self.mode is MoveMode.COPY and (self.journal.written or self.journal.made):
+        if self.mode is not MoveMode.COPY or self.phase not in COPYING_PHASES:
             return
-        if self.chains:
-            place, bucketed = unresolve_buckets(self.into / self.new_name, self.chains)
-            self.into, self.bucketed, self.chains = place.parent, bucketed, ()
-        root = self.__root_folder()
-        with BUCKETS_GUARD:
-            resolved = resolve_buckets(root, self.into / self.new_name, self.bucketed)
-            if resolved.ungoverned is not None:
-                raise JobPaused(ungoverned_reason(resolved.ungoverned))
-            self.into = resolved.relative.parent
-            self.chains = resolved.chains
-        if self.bucketed:
-            LOG.info("%s: the buckets put it in %s.", self.label, root.joinpath(*self.into.parts))
-        self.bucketed = ()
+        with self.__state_lock:
+            canceled = self.__cancel_asked
+        if canceled:
+            self.checkpoint()  # a move refused as it was queued, and removed, makes nothing; a pause may wait a step
+        self.__ends().wait(DESTINATION_SIDE)
+        claim = partial(self.__keep, control.capture)
+        reclaim_place(self, self.__path(), self.__root_folder(), self.__saved_source(), claim)
 
     def __landed(self) -> MovePhase:
         """The phase after the record is at its place: its buckets settled, when it went into any.
@@ -658,29 +655,16 @@ class MoveRecordJob(TaskJobBase):
         return MovePhase.SPLIT if self.chains else MovePhase.DONE
 
     def __split(self) -> None:
-        """Settle each bucketed level the place went into, the innermost first, with the limit as it is now; a level
-        settled is not settled again by a retry. A level whose layout folder is gone from a root that answers was moved
-        by another move's split while this one waited: it is left to the next record that arrives there.
+        """Settle each bucketed level the place went into, the innermost first, with the limit as it is now
+        (:func:`~rehuco_core.move_record_buckets.settle_chain`); a level settled is not settled again by a retry.
 
         :raises JobWaiting: a record to move is locked by a write elsewhere, or a reader did not let go in time.
         """
         root = self.__root_folder()
-        mover = RecordBucketMover(self.__coordinator, self.checkpoint)
         temporary = None if self.destination_root is None else self.__host.temporary_folder(self.destination_root)
-        passed_over = PassedOverFolders.at(root, temporary)  # a split never moves the temporary folder (#735)
-        splitter = BucketSplitter(self.__host.split_limit(), mover, self.checkpoint, passed_over)
+        splitter = move_splitter(self.__host, root, temporary, self.__coordinator, self.checkpoint)
         while self.chains:
-            chain = self.chains[0]
-            folder = root.joinpath(*chain.folder.parts)
-            try:
-                if folder.is_dir() or self.__ends().offline(DESTINATION_SIDE) is not None:
-                    splitter.settle(folder, chain.chain)
-                else:
-                    LOG.info("%s: %s is no longer there, so its buckets were not settled.", self.label, folder)
-            except RecordLockedError as error:
-                raise JobWaiting(str(error), LOCK_HELD_RETRY) from error
-            except RenameYieldTimeout as error:
-                raise JobWaiting(str(error), READERS_BUSY_RETRY) from error
+            settle_chain(root, self.chains[0], splitter, self.__destination_answers, self.label)
             self.chains = self.chains[1:]
         self.phase = MovePhase.DONE
 
@@ -698,15 +682,7 @@ class MoveRecordJob(TaskJobBase):
             self.__steps.verified(report, "after", self.mode)
             self.phase = MovePhase.FINISH
             return
-        report = verify_checksums(
-            self.__path(),
-            coordinator=self.__coordinator,
-            algorithm=self.algorithm,
-            excluded_patterns=self.excluded_patterns,
-            trust=self.__trust,
-            progress=control.report,
-            checkpoint=self.checkpoint,
-        )
+        report = self.__verify(self.__path(), control, create_if_missing=False)
         self.__steps.verified(report, "after", self.mode)
         if not checksum_report_is_clean(report):
             # the phase is left to the run: a check that could not read a dead share is waited for and made again
@@ -714,6 +690,25 @@ class MoveRecordJob(TaskJobBase):
                 f"The record was moved, but did not verify there ({checksum_report_summary(report)})."
             )
         self.phase = self.__landed()
+
+    def __verify(self, path: Path, control: JobControl, *, create_if_missing: bool) -> ChecksumReport:
+        """Verify the record at ``path`` with this move's settings.
+
+        :param path: its ``.rehu`` file.
+        :param control: the engine's face to this job.
+        :param create_if_missing: whether a missing record or missing entries may be made.
+        :returns: the report.
+        """
+        return verify_checksums(
+            path,
+            coordinator=self.__coordinator,
+            algorithm=self.algorithm,
+            create_if_missing=create_if_missing,
+            excluded_patterns=self.excluded_patterns,
+            trust=self.__trust,
+            progress=control.report,
+            checkpoint=self.checkpoint,
+        )
 
     def __renamed_and_refused(self, error: Exception) -> bool:
         """Whether ``error`` is the check after a rename refusing the record, both ends answering: a verdict, or a
@@ -737,10 +732,13 @@ class MoveRecordJob(TaskJobBase):
         :raises JobWaiting: a save has not landed, another process holds the record's lock, or a reader did not let
             go in time.
         """
-        copy = self.__copy(self.__destination())
+        destination = self.__destination()
+        copy = self.__copy(destination)
         while self.phase is MovePhase.FINISH:
             compared: list[str] = []
-            reconciled = copy.reconcile(self.journal, self.verified, compared, claim=partial(self.__keep, control))
+            reconciled = copy.reconcile(
+                self.journal, self.verified, compared, claim=partial(self.__keep, control.capture)
+            )
             self.__steps.compared(compared)
             path = reconciled.record
             cleanup = MoveCleanup(
@@ -755,6 +753,9 @@ class MoveRecordJob(TaskJobBase):
                 copy alone."""
                 with held_for_removal(listing.record):
                     relocation = copy.detach_source(listing)
+                if self.reservation is not None:
+                    # the copy is the record now: only its .rehumove goes, until #737 stages the copy elsewhere
+                    self.reservation.release_file(destination, self.new_name, self.label)
                 self.__origin = listing.record
                 self.cleanup = after
                 self.phase = MovePhase.CLEANUP
@@ -766,7 +767,7 @@ class MoveRecordJob(TaskJobBase):
             self.pending = PendingStep(MoveStep.DETACH, cleanup)
             try:
                 # said and saved first: a crash from here on comes back knowing the original may be detached (#736)
-                self.__keep(control)
+                self.__keep(control.capture)
                 # asked first as well, ours included, so a lock makes the move wait without a video being paused for it
                 RecordFileLock(path).refuse_if_held(ours_too=True)
                 self.__coordinator.run(path, detach)
@@ -791,6 +792,11 @@ class MoveRecordJob(TaskJobBase):
         """
         cleanup = cast(MoveCleanup, self.cleanup)
         destination = self.__destination()
+        if self.reservation is not None and (landed := self.source) is not None:
+            # once more, where the record is now: a crash or a split may have come between the detach and its removal
+            name = landed.parent.name if is_directory_scoped(landed) else landed.stem
+            self.reservation.release_file(MoveEnds.entry_folder(landed), name, self.label)
+            self.reservation = None
         self.__ends().wait(SOURCE_SIDE)
         removal = remove_leftovers(cleanup.files, cleanup.folders)
         self.__ends().wait(SOURCE_SIDE)
@@ -805,12 +811,15 @@ class MoveRecordJob(TaskJobBase):
             self.__outcome = JobOutcome(f"Moved to {destination}")
 
     def __undo_copy(self) -> None:
-        """Remove what a canceled or refused copy wrote, while the original is still whole; log what would not go.
+        """Remove what a canceled or refused copy wrote, while the original is still whole, and give its reservation
+        back (#744); log what would not go. **A place no longer holding this job's token is left as found**, what the
+        journal names there included: nothing proves it the copy's.
 
         Runs at the end of a canceled or refused run, or on a thread of its own for a job given up on while idle.
         """
         with self.__working:
-            if not self.__holds_a_copy():
+            reserved = self.reservation is not None and self.mode is MoveMode.COPY and self.phase in COPYING_PHASES
+            if not (reserved or self.__holds_a_copy()):
                 return
             if self.pending is not None:
                 # the original may be detached already (#736): nothing is taken back until the disk has said
@@ -826,16 +835,39 @@ class MoveRecordJob(TaskJobBase):
                     "%s: the destination does not answer, so the copy in %s was left in place.", self.label, destination
                 )
                 return
-            if presence_of(path) is Presence.GONE:
-                # only ever taken back beside a whole original: with that gone, the copy may be all there is (#736)
+            held = self.reservation
+            empty = held is not None and held.holds_only_itself(self.__destination(), self.new_name)
+            if (self.__holds_a_copy() or not empty) and presence_of(path) is Presence.GONE:
+                # only ever taken back beside a whole original: with that gone, the copy may be all there is (#736);
+                # a reservation holding nothing but itself is given back all the same (#744)
                 LOG.warning("%s: the original is gone, so the copy in %s was left in place.", self.label, destination)
                 return
+            if reserved and not self.__still_reserved():
+                return
+            destination = self.__destination()  # where the reservation was found again
             absent: list[str] = []
             stayed = self.__copy(destination).remove_copy(self.journal, absent)
             for line in stayed:
                 LOG.warning("Could not remove %s from a canceled move's copy.", line)
-            self.__steps.took_back(self.journal, destination, len(stayed), absent)
+            if self.journal.written or self.journal.made:
+                self.__steps.took_back(self.journal, destination, len(stayed), absent)
             self.journal = CopyJournal()
+            if self.reservation is not None:
+                self.reservation.give_back(self.__root_folder(), self.into, self.new_name, self.label)
+                self.reservation = None
+
+    def __still_reserved(self) -> bool:
+        """Whether the reservation, found again (:func:`~rehuco_core.move_record_reservation.found_again`), still holds
+        this job's token; one that does not, or could not be read, is dropped with the journal.
+
+        :returns: whether the place is still this job's.
+        """
+        try:
+            return bool(found_again(self, self.__root_folder()))
+        except (JobPaused, JobFailed, OSError) as error:
+            LOG.warning("%s: its reservation could not be read, so nothing there was removed: %s", self.label, error)
+            self.reservation, self.journal = None, CopyJournal()
+            return False
 
     def __ends(self) -> MoveEnds:
         """Each end of the move by the folder it is asked through: a root's folder, or for a record under no root the
@@ -850,6 +882,10 @@ class MoveRecordJob(TaskJobBase):
             source = MoveEnds.entry_folder(path)
         destination = None if self.destination_root is None else self.__host.root_folder(self.destination_root)
         return MoveEnds(source, destination, presence_of)
+
+    def __destination_answers(self) -> bool:
+        """Whether the destination's share or drive answers; one this machine cannot name is taken to."""
+        return self.__ends().offline(DESTINATION_SIDE) is None
 
     def __remove_left(self, folder: Path, root: Path | None) -> None:
         """Remove the folders the record left while empty, up to its root, when that is asked for.
@@ -873,6 +909,7 @@ class MoveRecordJob(TaskJobBase):
             self.new_name,
             coordinator=self.__coordinator,
             excluded_patterns=self.excluded_patterns,
+            reserved=self.reservation is not None,
         )
 
     def __path(self) -> Path:
@@ -912,6 +949,10 @@ class MoveRecordJob(TaskJobBase):
         """The source root's folder, or ``None`` for a record under no root, or one this machine does not map."""
         return None if self.source_root is None else self.__host.root_folder(self.source_root)
 
+    def __saved_source(self) -> dict[str, Any]:
+        """The source end as the state writes it down (:func:`~rehuco_core.move_record_state.saved_source`)."""
+        return saved_source(self.source, self.source_root, self.__source_root_folder(), self.__unresolved)
+
     # endregion
 
     # region Being written down
@@ -921,28 +962,7 @@ class MoveRecordJob(TaskJobBase):
 
         :returns: the state, JSON primitives only.
         """
-        return {
-            **saved_source(self.source, self.source_root, self.__source_root_folder(), self.__unresolved),
-            STATE_DESTINATION_ROOT_KEY: None if self.destination_root is None else str(self.destination_root),
-            STATE_INTO_KEY: self.into.as_posix(),
-            STATE_NAME_KEY: self.new_name,
-            STATE_MODE_KEY: self.mode.value,
-            STATE_PHASE_KEY: self.phase.value,
-            STATE_JOURNAL_KEY: self.journal.to_state(),
-            STATE_VERIFIED_KEY: list(self.verified),
-            STATE_CLEANUP_KEY: None if self.cleanup is None else self.cleanup.to_state(),
-            STATE_LEFTOVER_KEY: None if self.leftover is None else self.leftover.to_state(),
-            STATE_ORIGIN_KEY: None if self.__origin is None else str(self.__origin),
-            STATE_PENDING_KEY: None if self.pending is None else self.pending.to_state(),
-            STATE_CHECK_SOURCE_KEY: self.check_source,
-            STATE_CHECK_RENAMED_KEY: self.check_renamed,
-            STATE_CREATE_IF_MISSING_KEY: self.create_if_missing,
-            STATE_REMOVE_EMPTY_FOLDERS_KEY: self.remove_empty_folders,
-            STATE_ALGORITHM_KEY: self.algorithm,
-            STATE_EXCLUDED_PATTERNS_KEY: list(self.excluded_patterns),
-            STATE_BUCKETED_KEY: list(self.bucketed),
-            STATE_CHAINS_KEY: [chain.to_state() for chain in self.chains],
-        }
+        return {**self.__saved_source(), **captured_move(self, self.__origin)}
 
     def restore_state(self, state: dict[str, Any]) -> None:
         """Become the move that captured ``state``.
@@ -955,37 +975,17 @@ class MoveRecordJob(TaskJobBase):
         """
         saved = SavedMove.read(state)
         self.__restore_source(state)
-        self.cleanup, self.pending, self.leftover = saved.cleanup, saved.pending, saved.leftover
+        saved.restore(self)
         self.__origin = saved.origin
-        self.destination_root, self.into, self.new_name = saved.destination_root, saved.into, saved.name
-        self.mode, self.phase, self.journal, self.verified = saved.mode, saved.phase, saved.journal, saved.verified
-        self.check_source, self.check_renamed = saved.check_source, saved.check_renamed
-        self.create_if_missing, self.remove_empty_folders = saved.create_if_missing, saved.remove_empty_folders
-        self.algorithm, self.bucketed, self.chains = saved.algorithm, saved.bucketed, saved.chains
-        if saved.excluded_patterns is not None:
-            self.excluded_patterns = saved.excluded_patterns
         self.label = self.__derived_label()
 
     def __restore_source(self, state: dict[str, Any]) -> None:
-        """Track the source a state names, resolving its root through the host.
+        """Track the source a state names (:func:`~rehuco_core.move_record_state.restored_source`).
 
         :param state: the saved state.
-        :raises ValueError: the state names no source.
         """
-        source = state.get(STATE_SOURCE_KEY)
-        if not isinstance(source, str) or not source:
-            raise ValueError("A saved move names no record.")
-        self.source_root = saved_root_id(state.get(STATE_SOURCE_ROOT_KEY), "source root")
-        self.__unresolved = None
-        if self.source_root is None:
-            self.__location = self.__coordinator.track(Path(source))
-            return
-        root = self.__host.root_folder(self.source_root)
-        if root is None:
-            self.__location = None
-            self.__unresolved = PurePosixPath(source)
-            return
-        self.__location = self.__coordinator.track(root.joinpath(*PurePosixPath(source).parts))
+        self.source_root, path, self.__unresolved = restored_source(state, self.__host.root_folder)
+        self.__location = None if path is None else self.__coordinator.track(path)
 
     # endregion
 

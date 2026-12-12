@@ -548,8 +548,9 @@ The system chooses *how* to perform a move/rename rather than assuming:
   mapped elsewhere. **What it is about to make is written down first** (#736): the folders, and each file of a file
   record, join that list, and the job's state is saved, before they are made, so
   a move resumed after a crash finds them its own. A file the crashed run wrote after that is named as the resume
-  goes over it; a cancel before the move ran again removes only what the list names, and says what stayed, since
-  nothing proves an unnamed file is the copy's until the reservation does. **Detaching the original, and a rename,
+  goes over it. A cancel before the move ran again removes what the list names and, for a folder record, everything in
+  its reserved folder, which the token proves the move's (#744); a file record's unnamed file stays, and the cancel
+  says so. **Detaching the original, and a rename,
   are written down as pending before they are done** (#736, [[appendices.task-queue#lifetime]]): a move restored
   with one pending reads off the disk whether it was done, and goes on from that side. While the queue cannot be
   saved the move waits, having made or removed nothing. **A copy is taken back only beside a whole original**: with
@@ -631,11 +632,14 @@ record. This is `COPY` mode, a rename's fallback to a copy (`EXDEV`) included; a
 1. **Reserve**, when the move is **queued**, not when it starts, so the place is held on disk for as long as the job
    waits, the way a checkout holds a file. The reservation is written into the job's state, and the state saved, before
    it is made, off the GUI thread, with the folders it makes on the way (a layout level, a bucket). A move whose place
-   cannot be reserved -- taken, or its root not answering -- is not queued: the job written down first is taken out
+   cannot be reserved -- taken, its root not answering, inside the original itself, or the queue not saved -- is not
+   queued: the job written down first is taken out
    again, and the reason is reported. **A root with no `temporary_folder` key is written one next**, still at enqueue
    ([[mounts-and-storage#rehuroot]]): a move that cannot write it stays in the queue as failed, its reservation kept,
    and a Retry writes the key and goes on. A queued move that is removed, canceled or replaced gives its reservation
-   back; one restored after a restart still holds it; one that starts and finds it gone fails without copying. A queued
+   back, and so does a finished one whose row is cleared, unless it kept its copy; one restored after a restart still
+   holds it; one that starts and finds it gone, or another's, fails without copying, and one that gave it back --
+   canceled, then retried -- reserves it again. A queued
    rename that falls back to a copy reserves at that moment, and fails without copying when it cannot. Giving a
    reservation back removes the folders it made too, each only while empty.
 2. **Check the original**, as before.
@@ -676,7 +680,9 @@ checksummed, never carried by a move, never left in a record.
 
 **A reservation is given back by its token, and nothing else is removed with it.** Wherever one is removed, the job
 reads the `.rehumove` at that path and goes on only if the token is its own; it then removes that file, and a reserved
-folder by a plain removal that fails on anything else inside. A path that now holds something else -- another move's
+folder with everything in it -- a folder holding the token is the move's, what a crashed run wrote there after its
+last save included -- one file at a time, then each folder while empty, the deepest first (#744). A path that now
+holds something else -- another move's
 reservation, a record that landed there, a folder made by hand -- is left exactly as found, and the job notes that its
 reservation was gone. Nothing in a move removes a destination folder recursively. **The promote never replaces what
 landed in the gap**: a place taken, as the table says for each kind of record, makes the promote fail; the job does
@@ -790,7 +796,9 @@ all layouts the owner uses:
   folder**: the bucket is resolved at enqueue, under the buckets guard, and the reservation made there, while the
   split stays the move's last step. A split of another record's may carry the reservation deeper while the job waits,
   so the job finds it again from its name and the folders there are, at its start and at its promote, never from the
-  path it stored.
+  path it stored. A split holds the same guard over each folder it splits, from its first look to its last move, so a
+  reservation is made either before the folder is listed, and carried, or after it is split, into its bucket -- never
+  beside the buckets of a folder already listed.
 - **Names compare case-folded**, as root folders do. A prefix no folder may be named by -- one ending in a dot or a
   space, or one the sanitize step would change -- makes no bucket: its entries stay where they are.
 - **The limits are on the Files page**, under *Moving records*: a folder splits **above** 200 entries by default,
