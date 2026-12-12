@@ -40,6 +40,9 @@ def ld_script(data: object) -> str:
     return f'<script type="application/ld+json">{json.dumps(data)}</script>'
 
 
+PROFILE_ICON: Final = '<ul><li><a href="/en/teachers/annauthor"><svg><title>Domestika</title></svg></a></li></ul>'
+"""The teacher's profile linked a second time, under an icon whose title is the link's only text."""
+
 COURSE_HTML: Final = f"""
 {ld_script({"@type": "Organization", "name": "Domestika"})}
 {ld_script(COURSE_LD_JSON)}
@@ -77,7 +80,7 @@ COURSE_HTML: Final = f"""
   <section><h3>Projects by course students</h3><ul><li>A student's project</li></ul></section>
   <section id="reviews"><h2>Reviews</h2><div class="markdown"><p>A review.</p></div></section>
   <section id="course-teacher">
-    <div><div><h2><a href="/en/teachers/annauthor">Ann Author</a></h2><p>Illustrator</p></div></div>
+    <div><div><h2><a href="/en/teachers/annauthor">Ann Author</a></h2><p>Illustrator</p></div>{PROFILE_ICON}</div>
     <div>Her first paragraph.<br><br>Her second.</div>
   </section>
   <section id="contents">
@@ -219,7 +222,8 @@ def test_reads_the_fields() -> None:
     **Test steps:**
 
     * scrape a page with a course object, a level badge, chips, another course's card and site furniture
-    * verify every field, with neither the other card's level nor the furniture's links
+    * verify every field, with neither the other card's level, the furniture's links nor the teacher's profile icon
+      as a second author
     """
     assert scrape(COURSE_HTML).fields == {
         "title": "Made-Up Course",
@@ -339,6 +343,28 @@ def test_specialization_layout() -> None:
     """
 
     assert scrape(html).description == "*Summary.*\n\n## Requirements\n\nPaper."
+
+
+def test_specialization_reads_every_teacher() -> None:
+    """
+    Test that the teachers the course object leaves out are read from the cards of the teacher section.
+
+    **Test steps:**
+
+    * scrape a page whose course object names one teacher and whose teacher section has a text-less card for each of two
+    * verify both teachers, the first once, each with their profile link
+    """
+    course = {"@type": "Course", "hasCourseInstance": {"instructor": [{"name": "Ann  Author"}]}}
+    cards = "".join(
+        f'<div><a aria-label="{name}" href="/en/teachers/{slug}"></a><p>{name}</p></div>'
+        for name, slug in (("Ann  Author", "annauthor"), ("Bob  Builder", "bobbuilder"))
+    )
+    html = f'{ld_script(course)}<div><section id="course-teacher"><h2>Your teachers</h2>{cards}</section></div>'
+
+    assert scrape(html).fields["authors"] == [
+        {"name": "Ann Author", "url": "https://www.domestika.org/en/teachers/annauthor"},
+        {"name": "Bob Builder", "url": "https://www.domestika.org/en/teachers/bobbuilder"},
+    ]
 
 
 def test_skips_empty_blocks_and_broken_questions() -> None:
