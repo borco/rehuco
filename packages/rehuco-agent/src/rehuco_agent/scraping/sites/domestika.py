@@ -17,7 +17,8 @@ teacher's biography under their name, ``## Content`` with a ``###`` per unit and
 with a ``###`` per question. Students' projects, reviews and *What to expect from a Domestika course* are left out,
 as is every picture inside the text: the only image downloaded is the cover.
 
-A specialization shares the address shape but not the layout: its fields and titled text blocks are read, its
+A specialization shares the address shape but not the layout: its ``Course`` names only its first teacher, so the
+others are read from the cards of its teacher section; its fields and titled text blocks are read, its
 modules are not.
 """
 
@@ -165,21 +166,30 @@ class Domestika:
         :param soup: the parsed page.
         :param course: the page's course object.
         :param referrer: the page's URL, which a relative profile link is resolved against.
-        :returns: the instructors in page order, a ``{name, url}`` record or a plain name each.
+        :returns: the object's instructors, then the other teachers of the page's teacher section, a ``{name, url}``
+            record or a plain name each.
         """
         instance = course.get("hasCourseInstance")
         raw = instance.get("instructor") if isinstance(instance, dict) else None
         raw = raw or course.get("author")
         profiles: dict[str, str] = {}
         for link in soup.select('a[href*="/teachers/"]'):
-            if link.find_parent(SITE_CHROME) is None and cls.__fold(link):
-                profiles.setdefault(cls.__fold(link), urljoin(referrer, str(link["href"])))
-        authors: list[object] = []
+            name = cls.__fold(link) or cls.__fold(link.get("aria-label"))  # a teacher's card is a link with no text
+            if link.find_parent(SITE_CHROME) is None and name:
+                profiles.setdefault(name, urljoin(referrer, str(link["href"])))
+        names: list[str] = []
         for person in raw if isinstance(raw, list) else [raw]:
             name = cls.__fold(person.get("name")) if isinstance(person, dict) else ""
             if name:
-                authors.append({"name": name, "url": profiles[name]} if name in profiles else name)
-        return authors
+                names.append(name)
+        # a specialization's object names only its first teacher: the others are the cards of its teacher section,
+        # known by their profile, since a listed teacher's own section links to it again under an icon's title
+        listed = {profiles[name] for name in names if name in profiles}
+        for link in soup.select('section#course-teacher a[href*="/teachers/"]'):
+            name = cls.__fold(link) or cls.__fold(link.get("aria-label"))
+            if name and name not in names and profiles.get(name) not in listed:
+                names.append(name)
+        return [{"name": name, "url": profiles[name]} if name in profiles else name for name in names]
 
     @staticmethod
     def __scrape_duration(course: dict[str, object]) -> int | None:
