@@ -31,6 +31,7 @@ from rehuco_core import (
     server_of,
 )
 
+from ..copied_paths import CopiedPath, CopyFormat
 from ..dock_maximize import attach_maximize_handler
 from ..filter_urls import filter_url_token
 from ..glyphs import TAB_CLOSE_GLYPH
@@ -38,7 +39,6 @@ from ..settings.catalog_state_store import BrowserState, CatalogStateStore
 from .browser_presets import DEFAULT_PRESET, BrowserPreset, browser_presets
 from .catalog_rows_loader import CatalogRowsLoad, CatalogRowsLoader
 from .catalog_table_model import RowKey
-from .copied_paths import CopiedPath, CopyFormat
 from .file_reveals import reveal_places
 from .license_lookup import LicenseLookup
 from .root_catalog import RootCatalog
@@ -527,7 +527,7 @@ class BrowsersDock(QMainWindow):  # pylint: disable=too-many-instance-attributes
 
         :param rows: the rows' ``(root_id, relative)`` keys, in the table's order, as the object-typed relay carried
             them.
-        :param copy_format: the :class:`~.copied_paths.CopyFormat` turning the paths into the text.
+        :param copy_format: the :class:`~rehuco_agent.copied_paths.CopyFormat` turning the paths into the text.
         :param assets: which of the rows are assets, for a format that names licenses.
         """
         chosen = cast(CopyFormat, copy_format)

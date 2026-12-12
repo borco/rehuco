@@ -5,7 +5,7 @@ from typing import Final, override
 
 from borco_pyside.theming import read_resource_bytes, recolored_svg_icon
 from borco_pyside.widgets import ElidedLabel
-from PySide6.QtCore import QEvent, QSize, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QWidget
 
@@ -34,6 +34,8 @@ class MarkedLabel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.__label = ElidedLabel()
+        # Qt's own menu for a link offers *Copy Link Location*, which copies a placeholder (#760)
+        self.__label.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self.__label.linkActivated.connect(self.linkActivated)
         self.__icons: list[QLabel] = []
         self.__paths: tuple[str, ...] = ()

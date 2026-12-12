@@ -14,6 +14,7 @@ from PySide6.QtGui import QIcon, QStandardItemModel
 from PySide6.QtWidgets import QLineEdit, QMenu, QTableView, QWidget
 from rehuco_core import CatalogField, CatalogQuery, CatalogRangeField, CatalogRow, CatalogTextField
 
+from ..copied_paths import CopyFormat, json_paths, quoted_paths
 from ..glyphs import FILTER_PROBLEM_GLYPH
 from ..settings.catalog_state_store import TABLE_BROWSER_KIND, BrowserState
 from .browser_presets import DEFAULT_BROWSER_NAME, DEFAULT_PRESET, BrowserPreset
@@ -26,7 +27,6 @@ from .catalog_table_model import (
     CatalogTotals,
     RowKey,
 )
-from .copied_paths import CopyFormat, json_paths, quoted_paths
 from .file_reveals import OPEN_IN_FILE_BROWSER_TEXT
 from .filter_line import SCOPE_SEPARATOR, SCOPE_TOKEN, parse_filter, with_token, without_retired_tokens
 from .rehuco_browser_panel_ui import Ui_RehucoBrowserPanel
@@ -117,9 +117,9 @@ class TableBrowser(QWidget):  # pylint: disable=too-many-instance-attributes
     copy_paths_requested: Signal = Signal(object, object, object)
     """Emitted when *Copy paths* or *Copy paths as JSON* is chosen (#646), with the selected rows'
     :data:`~rehuco_agent.rehuco.catalog_table_model.RowKey` tuple in the table's order, the
-    :class:`~.copied_paths.CopyFormat` that writes their paths and, for a format that names licenses, which of the rows
-    are assets (#688): the browser cannot resolve a key to a path, the catalog can. Typed as plain ``object`` for the
-    reason ``BrowsersDock.open_requested`` is."""
+    :class:`~rehuco_agent.copied_paths.CopyFormat` that writes their paths and, for a format that names licenses,
+    which of the rows are assets (#688): the browser cannot resolve a key to a path, the catalog can. Typed as plain
+    ``object`` for the reason ``BrowsersDock.open_requested`` is."""
 
     refresh_license_requested: Signal = Signal(object)
     """Emitted when *Refresh License* is chosen (#688), with the selected rows'

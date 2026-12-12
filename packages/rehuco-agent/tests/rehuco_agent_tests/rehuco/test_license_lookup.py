@@ -1,7 +1,7 @@
 """Tests for the license lookup behind *Copy paths as JSON* (#688): on a daemon thread, the last copy asked for alone
 answered, and nothing delivered once stopped.
 
-What is written is :mod:`~rehuco_agent.rehuco.copied_paths`' subject: here a format answers what it was handed.
+What is written is :mod:`~rehuco_agent.copied_paths`' subject: here a format answers what it was handed.
 """
 
 import threading
@@ -14,8 +14,8 @@ from PySide6.QtCore import QCoreApplication
 from pytest import LogCaptureFixture, fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.copied_paths import CopiedPath
 from rehuco_agent.pool_relay import PoolRelay
-from rehuco_agent.rehuco.copied_paths import CopiedPath
 from rehuco_agent.rehuco.license_lookup import LicenseLookup
 from shiboken6 import delete
 

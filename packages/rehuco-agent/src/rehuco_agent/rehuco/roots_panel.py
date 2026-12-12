@@ -29,11 +29,11 @@ from rehuco_core import (
 )
 from rehuco_core.access import KeyRelocation, Records, ResourceKey
 
+from ..copied_paths import CopiedPath, quoted_paths
 from ..logged_banner import LoggedBanner, Notice
 from ..resource_events import ResourceEvents
 from ..settings.catalog_state_store import CatalogStateStore
 from .add_roots_dialog import AddRootsDialog
-from .copied_paths import CopiedPath, quoted_paths
 from .rehuco_roots_panel_ui import Ui_RehucoRootsPanel
 from .root_catalog import RootCatalog
 from .root_holds import RootHolds

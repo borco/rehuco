@@ -1,15 +1,15 @@
 """Tests for a table browser's selection entries (#646, #679, #688): which menu offers them, in what order, and what
 choosing one asks for -- *Refresh License* and the two copies. What the paths are and how they read is the dock's and
-:mod:`~.copied_paths`' to test."""
+:mod:`~rehuco_agent.copied_paths`' to test."""
 
 from dataclasses import replace
 
 from borco_pyside.file_browser import FILE_BROWSER_NAME
 from pytest import MonkeyPatch
 from pytestqt.qtbot import QtBot
+from rehuco_agent.copied_paths import CopyFormat, json_paths, quoted_paths
 from rehuco_agent.rehuco import TableBrowser
 from rehuco_agent.rehuco.catalog_table_model import CatalogColumn
-from rehuco_agent.rehuco.copied_paths import CopyFormat, json_paths, quoted_paths
 from rehuco_core import CatalogRow
 
 from .test_table_browser import (  # noqa: F401  # pylint: disable=unused-import
