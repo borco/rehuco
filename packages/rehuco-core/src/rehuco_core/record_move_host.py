@@ -15,11 +15,13 @@ from uuid import UUID
 from .prefix_buckets import DEFAULT_SPLIT_LIMIT
 from .replacement_rule import ReplacementRule
 
-BUCKETS_GUARD: Final = threading.Lock()
+BUCKETS_GUARD: Final = threading.RLock()
 """Held by a move while it reads its buckets and says which it read, and by a rebalance while it asks for such a move
 and takes one step (#681): neither can come between the other's two halves, so no record lands in a bucket a join is
-removing. Never taken on the GUI thread, which a step held under it may wait on for a video player to let go
-(:meth:`~rehuco_core.RenameCoordinator.add_before_rename_listener`)."""
+removing. A split holds it over each folder it splits, from its listing to its last move, so a move reserving its place
+meanwhile (#744) never lands beside the buckets of a folder already listed. Reentrant: a rebalance's step is taken
+inside its split's hold. Never taken on the GUI thread, which a step held under it may wait on for a video player to
+let go (:meth:`~rehuco_core.RenameCoordinator.add_before_rename_listener`)."""
 
 SOURCE_UNMAPPED_REASON: Final = "The record's root is not mapped on this machine."
 DESTINATION_UNMAPPED_REASON: Final = "The root this record moves to is not mapped on this machine."

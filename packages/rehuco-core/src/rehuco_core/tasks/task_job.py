@@ -465,6 +465,23 @@ class AbandonableTaskJob(TaskJob, Protocol):
 
 
 @runtime_checkable
+class ReleasableTaskJob(TaskJob, Protocol):
+    """A job that holds something for as long as its row is in the queue, finished or not -- a move's reservation of
+    its place (#744) -- and gives it back when the row is cleared.
+
+    Separate from :class:`AbandonableTaskJob`, which is told only of an unfinished job given up on: a failed or
+    canceled row the user clears is told here, and a job with nothing held is unchanged.
+    """
+
+    def release(self) -> None:
+        """Hear that this job's finished row was removed from the queue, so it will never run again.
+
+        Called on whichever thread asked, with the queue's lock held: return at once, and do the giving back
+        elsewhere.
+        """
+
+
+@runtime_checkable
 class PartialOutputJob(TaskJob, Protocol):
     """A job whose stop part-way leaves output somewhere the user may want back or gone -- a move's partial copy
     (#634) -- so whoever gives it up asks which first.

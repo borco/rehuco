@@ -26,6 +26,7 @@ import logging
 import os
 import secrets
 from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Protocol
@@ -33,6 +34,7 @@ from typing import Any, Final, Protocol
 from .constants import REHU_SUFFIX
 from .path_keys import path_key
 from .record_file_lock import is_lock_name
+from .rehumove_file import REHUMOVE_SUFFIX, rehumove_owner
 from .resource_scoping import DIRECTORY_SCOPED_FILENAMES, is_record_name
 from .sanitized_names import HIDDEN_NAME_PREFIX, location_name_problem, sanitize_name
 from .temporary_folders import PassedOverFolders
@@ -196,12 +198,13 @@ def is_never_split(folder: Path) -> bool:
 
 def is_record_folder(folder: Path) -> bool:
     """Whether a folder is a folder record, and so never a bucket however it is named (#681): put there by hand, its
-    own folders would otherwise be split as a bucket's entries.
+    own folders would otherwise be split as a bucket's entries. A move's reserved folder, holding a bare ``.rehumove``,
+    is one to come (#744).
 
     :param folder: the folder.
-    :returns: whether it holds a record describing it.
+    :returns: whether it holds a record describing it, or a move's reservation of it.
     """
-    return any((folder / name).is_file() for name in DIRECTORY_SCOPED_FILENAMES)
+    return any((folder / name).is_file() for name in (*DIRECTORY_SCOPED_FILENAMES, REHUMOVE_SUFFIX))
 
 
 def temporary_prefix(name: str) -> str | None:
@@ -318,7 +321,8 @@ class BucketListing:
                 self.buckets[bucket_key(name)] = path
             else:
                 self.entries.append(BucketEntry(name, path, is_folder=True))
-        elif is_record_name(name) and name not in DIRECTORY_SCOPED_FILENAMES:
+        elif (is_record_name(name) and name not in DIRECTORY_SCOPED_FILENAMES) or rehumove_owner(name):
+            # a file record's reservation is an entry, moved with its stem's set (#744); a bare one is its folder's
             if name.startswith(HIDDEN_NAME_PREFIX):
                 return
             self.entries.append(BucketEntry(Path(name).stem, path, is_folder=False))
@@ -554,7 +558,7 @@ class BucketMover(Protocol):
     def move_record(self, record: Path, into: Path) -> None:
         """Move a file record, keeping its name.
 
-        :param record: its ``.rehu``.
+        :param record: its ``.rehu``, or a move's ``<stem>.rehumove`` (#744), moved with its stem's set.
         :param into: the folder it lands in, made when missing.
         """
 
@@ -575,6 +579,10 @@ class BucketSplitter:
     :param mover: how a record or a folder is moved.
     :param checkpoint: called before every move; what it raises stops the split there.
     :param passed_over: the folders that are no entry: the root's temporary folder, never moved (#735).
+    :param exclusively: entered around each folder's split, from its first look to its last move, so that whoever
+        reads a place's buckets under the same guard -- a move reserving its place (#744) -- sees the folder either
+        before the split or after it, never between its listing and its marker; what entering it raises stops the
+        split there.
     """
 
     def __init__(
@@ -583,11 +591,14 @@ class BucketSplitter:
         mover: BucketMover,
         checkpoint: Callable[[], None] = lambda: None,
         passed_over: PassedOverFolders = PassedOverFolders(),
+        *,
+        exclusively: Callable[[], AbstractContextManager[object]] = nullcontext,
     ) -> None:
         self.__limit: Final = clamped_limits(limit, 0)[0]
         self.__mover: Final = mover
         self.__checkpoint: Final = checkpoint
         self.__passed_over: Final = passed_over
+        self.__exclusively: Final = exclusively
         self.__left: Final[list[str]] = []
 
     @property
@@ -626,17 +637,30 @@ class BucketSplitter:
         :param depth: its depth, 0 for the layout's own.
         :raises OSError: a folder could not be read, or a move failed.
         """
+        with self.__exclusively():
+            filled = self.__split(folder, depth)
+        for buckets in sorted(filled, key=lambda buckets: (len(buckets), buckets)):
+            self.settle_folder(folder.joinpath(*buckets), depth + len(buckets))
+
+    def __split(self, folder: Path, depth: int) -> set[tuple[str, ...]]:
+        """Split one folder when it is over the limit or a split of it is under way.
+
+        :param folder: the folder.
+        :param depth: its depth.
+        :returns: the buckets that took entries, each by the buckets from ``folder`` down to it.
+        :raises OSError: a folder could not be read, or a move failed.
+        """
         if is_never_split(folder):
-            return
+            return set()
         listing = BucketListing.of(folder, depth, self.__passed_over)
         split = is_split(folder)
         if not split:
             if not listing.temporaries and len(listing.entries) <= self.__limit:
-                return
+                return set()
             LOG.info("%s holds %d entries, more than %d: splitting it.", folder, len(listing.entries), self.__limit)
         # in a folder already split, only a folder record put there by hand is named so
         if not self.__set_aside(folder, depth, listing):
-            return
+            return set()
         if not split:
             (folder / BUCKETS_MARKER).touch()
         filled: set[tuple[str, ...]] = set()
@@ -646,8 +670,7 @@ class BucketSplitter:
             prefix = bucket_prefix(entry.name, depth)
             if prefix is not None:
                 filled |= self.__sweep(entry, folder, depth, prefix)
-        for buckets in sorted(filled, key=lambda buckets: (len(buckets), buckets)):
-            self.settle_folder(folder.joinpath(*buckets), depth + len(buckets))
+        return filled
 
     def __set_aside(self, folder: Path, depth: int, listing: BucketListing) -> bool:
         """Move every folder named like a bucket into a temporary bucket, so the marker never makes one look like a

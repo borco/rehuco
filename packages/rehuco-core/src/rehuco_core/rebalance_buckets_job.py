@@ -362,7 +362,9 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
             LOG.info("%s: %s is no longer there.", self.label, layout_folder)
             return
         split_limit, join_limit = self.limits
-        splitter = BucketSplitter(split_limit, mover, self.checkpoint, self.__passed_over)
+        splitter = BucketSplitter(
+            split_limit, mover, self.checkpoint, self.__passed_over, exclusively=lambda: BUCKETS_GUARD
+        )
         joiner = self.__joiner(join_limit, mover)
 
         def walk(folder: Path, depth: int) -> None:

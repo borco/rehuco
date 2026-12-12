@@ -22,6 +22,7 @@ from uuid import UUID
 from borco_core import Presence, device_of, presence_of
 from rehuco_core import (
     ASSET_PLUGIN,
+    BUCKETS_GUARD,
     DEFAULT_RECORD_MOVE_HOST,
     DEFAULT_RENAME_COORDINATOR,
     INFO_REHU_FILENAME,
@@ -162,6 +163,8 @@ class LibraryRecordWriter:
             self.__checkpoint,
             # a split never moves the root's temporary folder (#735)
             PassedOverFolders.at(root, DEFAULT_RECORD_MOVE_HOST.temporary_folder(self.__root_id)),
+            # a move reserving its place meanwhile (#744) sees each folder before its split or after it
+            exclusively=lambda: BUCKETS_GUARD,
         )
         try:
             for chain in written.chains:

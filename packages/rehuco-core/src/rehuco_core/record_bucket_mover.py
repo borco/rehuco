@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Final
 
 from .prefix_buckets import records_beneath
+from .rehu_rename import RehuRenamer
+from .rehumove_file import is_rehumove_name
 from .rename_coordination import RenameCoordinator
 
 
@@ -29,12 +31,17 @@ class RecordBucketMover:
         self.__checkpoint: Final = checkpoint
 
     def move_record(self, record: Path, into: Path) -> None:
-        """Move a file record and its sidecars into a folder, keeping its name.
+        """Move a file record and its sidecars into a folder, keeping its name -- or a move's ``<stem>.rehumove`` and
+        what its copy wrote beside it (#744), a record to come: renamed as one set, with nobody holding a path in it to
+        tell.
 
-        :param record: its ``.rehu``.
+        :param record: its ``.rehu``, or the reservation.
         :param into: the folder, made when missing.
         """
         self.__checkpoint()
+        if is_rehumove_name(record.name):
+            RehuRenamer(record, record.stem, into=into).rename()
+            return
         self.__coordinator.rename(record, record.stem, into=into)
 
     def move_folder(self, folder: Path, into: Path, name: str) -> None:

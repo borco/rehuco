@@ -53,6 +53,7 @@ from .constants import (
 from .directory_entries import is_walkable_directory
 from .license_terms import license_terms_owner
 from .record_file_lock import is_lock_name
+from .rehumove_file import rehumove_owner
 from .resource_scoping import is_directory_scoped, is_directory_scoped_name, is_record_name
 from .tc_conversion_backups import is_conversion_backup
 from .user_sidecars import user_sidecar_owner
@@ -459,9 +460,12 @@ class DirectoryClassifier:
 
         :param filenames: the directory's file names.
         :returns: the stems of the file-scoped records, lower-cased; a directory-scoped ``info.rehu``
-            claims its directory rather than the ``info.*`` siblings sitting in it, so it is not one.
+            claims its directory rather than the ``info.*`` siblings sitting in it, so it is not one. A move's
+            ``<stem>.rehumove`` claims its stem as the record it reserves the place of will (#744): what its copy
+            writes beside it is that record's, never this folder's content.
         """
-        return {
+        reserved = {owner.lower() for name in filenames if (owner := rehumove_owner(name))}
+        return reserved | {
             os.path.splitext(name)[0].lower()
             for name in filenames
             if is_record_name(name) and not is_directory_scoped_name(name)

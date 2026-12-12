@@ -188,6 +188,7 @@ from .move_cleanup import MoveCleanup
 from .move_pending import MoveStep, PendingStep
 from .move_phases import MoveMode, MovePhase
 from .move_record_job import RECORD_MOVE_KIND, MoveRecordJob
+from .move_reservation import GivenBack, MoveReservation, PlaceTakenError
 from .natural_sort import natural_path_sort_key, natural_sort_key
 from .path_keys import path_key
 from .plugins import (
@@ -424,6 +425,14 @@ from .rehudb_jobs import (
 )
 from .rehudb_scan import CatalogRecordReader, CatalogRootScan, RootScanOutcome, RootScanResult, ScanProgress
 from .rehudb_updates import CatalogRecordUpdater, RecordCheck, RecordFinding, RecordsChecked, check_records
+from .rehumove_file import (
+    REHUMOVE_SUFFIX,
+    RehumoveFileError,
+    RehumoveHolder,
+    is_rehumove_name,
+    read_rehumove,
+    rehumove_path,
+)
 from .rehuroot_file import (
     ANY_TYPE,
     DEFAULT_LAYOUTS,
@@ -567,6 +576,7 @@ from .tasks import (
     PartialOutputJob,
     PersistableTaskJob,
     PersistingTaskQueueListener,
+    ReleasableTaskJob,
     ReportingTaskJob,
     StopRequest,
     TaskJob,
@@ -888,6 +898,7 @@ __all__ = [
     "FileType",
     "FolderChanged",
     "GenerateChecksumsJob",
+    "GivenBack",
     "HardlinkedRecord",
     "IMAGE_EXTENSIONS",
     "INDEX_KEY",
@@ -956,6 +967,7 @@ __all__ = [
     "MoveMode",
     "MovePhase",
     "MoveRecordJob",
+    "MoveReservation",
     "MoveStep",
     "Moved",
     "NOTES_KEY",
@@ -978,6 +990,7 @@ __all__ = [
     "PersistableTaskJob",
     "PersistingTaskQueueListener",
     "PassedOverFolders",
+    "PlaceTakenError",
     "Placement",
     "PluginBlock",
     "PluginRegistry",
@@ -993,6 +1006,7 @@ __all__ = [
     "REHUDB_SCAN_KIND",
     "REHUDB_SUFFIX",
     "REHUROOT_FORMAT_VERSION",
+    "REHUMOVE_SUFFIX",
     "REHUROOT_SUFFIX",
     "REHU_SUFFIX",
     "RELEASE_RETRY_SECONDS",
@@ -1026,12 +1040,15 @@ __all__ = [
     "RehurootChangedError",
     "RehurootFile",
     "RehurootFileError",
+    "RehumoveFileError",
+    "RehumoveHolder",
     "Relocation",
     "RemoveCatalogRootJob",
     "RenameCandidate",
     "RenameCoordinator",
     "RenameRefusedError",
     "RenameYieldTimeout",
+    "ReleasableTaskJob",
     "ReplacementRule",
     "ReportingTaskJob",
     "ResourceKey",
@@ -1221,6 +1238,7 @@ __all__ = [
     "is_named_after",
     "is_never_split",
     "is_record_name",
+    "is_rehumove_name",
     "is_split",
     "is_user_sidecar_name",
     "is_valid_content_key",
@@ -1298,6 +1316,8 @@ __all__ = [
     "read_license_terms",
     "read_notes",
     "read_progress",
+    "read_rehumove",
+    "rehumove_path",
     "read_video_favorites",
     "read_video_format",
     "read_video_notes",

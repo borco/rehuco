@@ -147,8 +147,8 @@ def test_a_canceled_copy_says_it_took_the_copy_back(
     **Test steps:**
 
     * cancel a move once its copy has reported progress
-    * check the lines say it was canceled, then that the copy was taken back, counting the files and folders it
-      had written and made
+    * check the lines say it was canceled, then that the copy was taken back, counting the files it had written --
+      its folders are its reservation's (#744) -- and that the reservation was given back
     """
     record = make_record(roots[SOURCE_ROOT])
     job = mover(record, host, check_source=False)
@@ -159,8 +159,10 @@ def test_a_canceled_copy_says_it_took_the_copy_back(
 
     canceled, last = said(caplog)
     assert canceled == "canceled"
-    assert last.startswith("took back the copy: 1 file and 4 folders of it from ")
+    assert last.startswith("took back the copy: 1 file and 0 folders of it from ")
     assert last.endswith(str(roots[DESTINATION_ROOT] / "Smith" / "2024"))
+    assert f"{LABEL}: gave back its reservation of {roots[DESTINATION_ROOT] / 'Smith' / '2024'}" in caplog.text
+    assert not any(roots[DESTINATION_ROOT].iterdir())
 
 
 def test_a_cancel_keeping_the_copy_says_where_it_stays_and_a_retry_says_it_starts_over(

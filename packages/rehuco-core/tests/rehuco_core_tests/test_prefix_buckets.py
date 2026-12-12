@@ -5,6 +5,8 @@ The splitter moves through a real :class:`~rehuco_core.RecordBucketMover`, over 
 ``tmp_path`` is what a move does: a record's sidecars travel with it and a folder moves whole.
 """
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Final
 
@@ -14,6 +16,7 @@ from rehuco_core import (
     BUCKETS_MARKER,
     MAX_SPLIT_LIMIT,
     MIN_SPLIT_LIMIT,
+    REHUMOVE_SUFFIX,
     TEMPORARY_BUCKET_PREFIX,
     BucketChain,
     BucketedPlace,
@@ -444,6 +447,69 @@ def test_a_crowded_folder_splits_and_so_does_every_crowded_bucket(splitter: Buck
     expected = {f"0/00/{name[:3]}/{name}{suffix}" for name in names for suffix in (".rehu", "00.jpg")}
     markers = {f"{BUCKETS_MARKER}", f"0/{BUCKETS_MARKER}", f"0/00/{BUCKETS_MARKER}"}
     assert names_under(tmp_path) == expected | markers
+
+
+def test_a_move_s_reservation_moves_with_what_its_copy_wrote(splitter: BucketSplitter, tmp_path: Path) -> None:
+    """A ``<stem>.rehumove`` counts as a record to come (#744): it is an entry, and lands in its stem's bucket with
+    the files its copy already wrote beside it.
+
+    **Test steps:**
+
+    * fill a folder to the limit with file records, then reserve one more stem and write a screenshot of its copy
+    * reserve a folder record's place there too: a folder holding a bare ``.rehumove``
+    * settle the folder
+    * verify it split, the reservation and its screenshot are together in their stem's bucket, and the reserved
+      folder moved whole into its own, never taken for a bucket
+    """
+    names = [f"{index:04x}" for index in range(LIMIT)]
+    for name in names:
+        file_record(tmp_path, name)
+    (tmp_path / "y").mkdir()
+    (tmp_path / "y" / REHUMOVE_SUFFIX).write_text("{}", encoding="utf-8")
+    (tmp_path / f"zeta{REHUMOVE_SUFFIX}").write_text("{}", encoding="utf-8")
+    (tmp_path / "zeta00.jpg").write_bytes(b"jpg")
+
+    splitter.settle(tmp_path, ())
+
+    expected = {f"0/{name}{suffix}" for name in names for suffix in (".rehu", "00.jpg")}
+    reserved = {f"z/zeta{REHUMOVE_SUFFIX}", "z/zeta00.jpg", f"y/y/{REHUMOVE_SUFFIX}"}
+    assert names_under(tmp_path) == expected | {BUCKETS_MARKER} | reserved
+
+
+def test_a_folder_is_looked_at_and_split_inside_its_guard(tmp_path: Path, mocker: MockerFixture) -> None:
+    """Every look at a folder and every move of its split happens inside the guard it was given (#744): a move reading
+    the buckets under the same guard sees the folder before its split or after it, never between.
+
+    **Test steps:**
+
+    * crowd a folder, and settle it with a guard that counts how deep it is entered, noting it at each look and move
+    * check the guard was entered, and every look and move was inside it
+    """
+    depth = [0]
+
+    @contextmanager
+    def guard() -> Iterator[None]:
+        depth[0] += 1
+        try:
+            yield
+        finally:
+            depth[0] -= 1
+
+    seen: list[int] = []
+    listing = BucketListing.of
+    mocker.patch.object(BucketListing, "of", side_effect=lambda *args: seen.append(depth[0]) or listing(*args))
+    mover = RecordBucketMover(RenameCoordinator(), lambda: None)
+    moving = mover.move_record
+    mocker.patch.object(mover, "move_record", side_effect=lambda *args: seen.append(depth[0]) or moving(*args))
+    for index in range(LIMIT + 1):
+        file_record(tmp_path, f"{index:04x}")
+
+    BucketSplitter(LIMIT, mover, exclusively=guard).settle(tmp_path, ())
+
+    assert is_split(tmp_path)
+    assert len(seen) > LIMIT
+    assert all(level == 1 for level in seen)
+    assert depth[0] == 0
 
 
 def test_a_folder_named_like_its_bucket_goes_into_it(splitter: BucketSplitter, tmp_path: Path) -> None:
