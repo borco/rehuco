@@ -168,16 +168,18 @@ class MoveStepLog:
             f"removed {counted(removal.files, 'file')} and {counted(removal.folders, 'folder')} from {left}{stayed}"
         )
 
-    def took_back(self, journal: CopyJournal, destination: Path, stayed: int) -> None:
+    def took_back(self, journal: CopyJournal, destination: Path, stayed: int, absent: Sequence[str] = ()) -> None:
         """Say a canceled or refused copy was taken back.
 
         :param journal: what the copy wrote and made.
         :param destination: the folder the record's own entry was to land in.
         :param stayed: how many items could not be removed.
+        :param absent: what the journal names that was never there, and so is not counted (#736).
         """
         rest = f"; {counted(stayed, 'item')} could not be removed" if stayed else ""
+        files, folders = len(set(journal.written) - set(absent)), len(set(journal.made) - set(absent))
         self.__say(
-            f"took back the copy: {counted(len(journal.written), 'file')} and {counted(len(journal.made), 'folder')} "
+            f"took back the copy: {counted(files, 'file')} and {counted(folders, 'folder')} "
             f"of it from {destination}{rest}"
         )
 

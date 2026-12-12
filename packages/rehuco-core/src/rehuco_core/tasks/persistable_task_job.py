@@ -65,7 +65,9 @@ class PersistableTaskJob(TaskJob, Protocol):
         """Hand over everything this job needs to be itself again in a later run.
 
         **Called only when the job is not running**, so it never reads state that is mutating on the
-        worker thread. The engine holds the last state it captured for a job it cannot ask.
+        worker thread -- **or from the job's own run**, on that thread, when the job asks through
+        :meth:`~rehuco_core.tasks.JobControl.capture` between two of its phases (#736). The engine holds the
+        last state it captured for a job it cannot ask.
 
         The same pair as the cursor a paused job already keeps ([[appendices.task-queue#cursor]]),
         which is what keeps in-session resume and across-restart resume one concept rather than two.

@@ -256,7 +256,7 @@ class FakeCatalog:
 # pylint: enable=duplicate-code
 
 
-class FakeControl:  # pylint: disable=too-few-public-methods  # the protocol has exactly one method
+class FakeControl:
     """A stand-in for the engine's :class:`~rehuco_core.JobControl`, recording what it was told.
 
     :param on_report: called after each report, so a test can stop the job part-way through.
@@ -275,6 +275,10 @@ class FakeControl:  # pylint: disable=too-few-public-methods  # the protocol has
         self.reports.append((done, total))
         if self.__on_report is not None:
             self.__on_report(done)
+
+    def capture(self) -> bool:
+        """Ignore a state handed over: these tests are not about writing the queue down."""
+        return True
 
 
 @fixture(name="catalog")

@@ -42,7 +42,7 @@ from .task_job import (
     TaskJob,
 )
 from .task_job_registry import TaskJobRegistry
-from .task_queue_listener import TaskQueueListener
+from .task_queue_listener import PersistingTaskQueueListener, TaskQueueListener
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -213,15 +213,12 @@ class TaskQueue:
             """
             return self.state not in FINISHED_JOB_STATES
 
-    # one method is the design, not an omission: stopping belongs to the job, so progress is all the
-    # engine still has to offer a running one ([[appendices.task-queue#job-responsibility]]).
-    # pylint: disable-next=too-few-public-methods
     class Control:
         """The engine's face to the one running job -- what satisfies
         :class:`~rehuco_core.tasks.JobControl`.
 
-        One method, because stopping is the job's own business now: all the engine offers a running job
-        is somewhere to put its progress.
+        Two methods, because stopping is the job's own business now: all the engine offers a running job
+        is somewhere to put its progress, and a way to have its state written down while it runs (#736).
 
         **Satisfied structurally, not inherited**, like every other protocol implementer in this repo.
         Inheriting bought a checked ``@override`` back when the protocol had three members; with one,
@@ -240,6 +237,8 @@ class TaskQueue:
         :param entry: the job this control belongs to.
         :param notify: tells the queue's listeners that ``entry`` changed; called with the condition
             already held.
+        :param keep: asks ``entry``'s job for its state and tells whoever keeps the queue on disk, answering whether
+            it was written; called with the condition already held.
         """
 
         def __init__(
@@ -247,10 +246,12 @@ class TaskQueue:
             condition: Condition,
             entry: TaskQueue.Entry,
             notify: Callable[[TaskQueue.Entry], None],
+            keep: Callable[[TaskQueue.Entry], bool],
         ) -> None:
             self.__condition: Final = condition
             self.__entry: Final = entry
             self.__notify: Final = notify
+            self.__keep: Final = keep
 
         def report(self, done: int, total: int | None = None) -> None:
             """Record how far this job has got and tell the listeners.
@@ -262,6 +263,15 @@ class TaskQueue:
                 self.__entry.done = done
                 self.__entry.total = total
                 self.__notify(self.__entry)
+
+        def capture(self) -> bool:
+            """Ask this job for its state now, from its own run, and have the queue written (#736).
+
+            :returns: ``False`` when the queue could not be written; see
+                :meth:`~rehuco_core.tasks.JobControl.capture`.
+            """
+            with self.__condition:
+                return self.__keep(self.__entry)
 
     def __init__(self, chains: ChainRegistry = DEFAULT_CHAIN_REGISTRY) -> None:
         self.__chains: Final = chains
@@ -624,9 +634,11 @@ class TaskQueue:
         **The running job is written from what it last gave the queue**, never asked now:
         :meth:`~rehuco_core.tasks.PersistableTaskJob.capture_state` is specified as called only when
         the job is not running, so a queue written mid-run holds the running job as of its last safe
-        moment rather than dropping it. The specified exit sequence -- pause, wait, save, shut down
-        ([[appendices.task-queue#teardown]]) -- has nothing running by the time it saves, and it is
-        the *structural* writes during a run that this is for.
+        moment rather than dropping it -- the last one it handed over itself
+        (:meth:`~rehuco_core.tasks.JobControl.capture`, #736), or failing that the one from before it ran. The
+        specified exit sequence -- pause, wait, save, shut down ([[appendices.task-queue#teardown]]) -- has
+        nothing running by the time it saves, and it is the *structural* writes during a run, and a crash after
+        one, that this is for.
 
         :returns: one item per persistable job, in the queue's own order.
         """
@@ -927,8 +939,9 @@ class TaskQueue:
         """Ask a persistable job for its state, and keep it with the progress of the same moment.
 
         Called only where the job is demonstrably not running -- at enqueue, at restore, on retry, and
-        from :meth:`serialize` for the jobs that are not the running one -- which is the whole of the
-        *called only when the job is not running* contract.
+        from :meth:`serialize` for the jobs that are not the running one -- or where the running job asked
+        for it from its own thread (:meth:`__keep_running`), which is the whole of the *called only when the
+        job is not running, or from its own run* contract.
 
         A job that raises rather than answering keeps whatever was captured before it: the queue is
         still worth writing, and a state it could not produce is not one worth inventing.
@@ -945,6 +958,33 @@ class TaskQueue:
             LOG.exception("Task %r could not say what it would need to carry on; its last state stands.", entry.label)
             return
         entry.captured = TaskQueue.Captured(state=state, done=entry.done, total=entry.total)
+
+    def __keep_running(self, entry: TaskQueue.Entry) -> bool:
+        """Take a running job's state at its own request, and tell whoever keeps the queue on disk (#736).
+
+        A job removed while it ran is no longer written down, so it is neither asked nor announced: telling a
+        listener about a row it deleted would announce a job that, for anyone watching, no longer exists.
+
+        Called on the job's worker thread, with the condition held.
+
+        :param entry: the running job.
+        :returns: ``False`` when a listener that keeps the queue on disk said it could not write it, or failed
+            while being told; ``True`` otherwise, also when there was nothing to write or nobody to write it.
+        """
+        if not entry.persistable or self.__entry(entry.serial) is not entry:
+            return True
+        self.__capture(entry)
+        status = entry.status()
+        written: list[bool] = []
+
+        def tell(listener: TaskQueueListener) -> None:
+            """Tell a listener that keeps the queue on disk, noting its answer -- a failure until it has answered."""
+            if isinstance(listener, PersistingTaskQueueListener):
+                written.append(False)
+                written[-1] = listener.job_captured(status)
+
+        self.__notify(tell)
+        return all(written)
 
     @staticmethod
     def __item(entry: TaskQueue.Entry, captured: TaskQueue.Captured) -> TaskQueueItem:
@@ -1209,7 +1249,7 @@ class TaskQueue:
                     entry.state = JobState.RUNNING
                     self.__running[lane] = entry
                     self.__notify_updated(entry)
-                control = TaskQueue.Control(self.__condition, entry, self.__notify_updated)
+                control = TaskQueue.Control(self.__condition, entry, self.__notify_updated, self.__keep_running)
             self.__run(entry, control)
 
     def __next_queued(self, lane: str | int) -> TaskQueue.Entry | None:

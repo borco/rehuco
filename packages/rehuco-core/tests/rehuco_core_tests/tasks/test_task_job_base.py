@@ -12,9 +12,6 @@ from rehuco_core import JobCanceled, JobControl, JobPaused, StopRequest, TaskJob
 
 # region Sample classes
 
-# a fake job is one method by definition -- ``run`` is the whole of what a subclass owes
-# pylint: disable=too-few-public-methods
-
 
 class CountingJob(TaskJobBase):
     """A job that counts its checkpoints, so a test can see how far it got before it unwound."""
@@ -279,3 +276,7 @@ class NoControl:
     def report(self, done: int, total: int | None = None) -> None:
         """Discard a progress report."""
         del done, total
+
+    def capture(self) -> bool:
+        """Ignore a state handed over: these tests are not about writing the queue down."""
+        return True

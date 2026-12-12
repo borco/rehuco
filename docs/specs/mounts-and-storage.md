@@ -545,7 +545,17 @@ The system chooses *how* to perform a move/rename rather than assuming:
   changed under the copy — nothing unverified is left at the destination. A copy stopped by anything else (an end
   gone, a pause, a quit, a failure) is kept, to resume from. What the copy wrote is kept relative to its staged
   folder, which the job names by its root and the folder's name, so it is still found after the destination root is
-  mapped elsewhere.
+  mapped elsewhere. **What it is about to make is written down first** (#736): the folders, and each file of a file
+  record, join that list, and the job's state is saved, before they are made, so
+  a move resumed after a crash finds them its own. A file the crashed run wrote after that is named as the resume
+  goes over it; a cancel before the move ran again removes only what the list names, and says what stayed, since
+  nothing proves an unnamed file is the copy's until the reservation does. **Detaching the original, and a rename,
+  are written down as pending before they are done** (#736, [[appendices.task-queue#lifetime]]): a move restored
+  with one pending reads off the disk whether it was done, and goes on from that side. While the queue cannot be
+  saved the move waits, having made or removed nothing. **A copy is taken back only beside a whole original**: with
+  the original's record gone, or with a pending detach the disk has not yet answered for, the copy is left, and the
+  log says so. A file record is renamed a file at a time, so a rename a crash left half made fails the move, naming
+  the files still at the old place; once made whole it is checked at its new place, whatever the setting.
 - **Once the source stopped being a record, the cleanup always runs.** The copy verified, so a cancel past that
   point takes nothing back: from the promote on the move says it is **not cancelable**, the Tasks dock disables its
   Cancel ([[appendices.task-queue#dock]]) and a cancel asked anyway is refused (#738); a job removed from the queue

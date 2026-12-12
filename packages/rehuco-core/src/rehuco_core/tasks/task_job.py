@@ -188,15 +188,14 @@ class JobFailed(Exception):
 
 
 @runtime_checkable
-# one method is the design, not an omission -- see the docstring below
-# pylint: disable-next=too-few-public-methods
 class JobControl(Protocol):
-    """What a running job is handed: the way to say how far it has got.
+    """What a running job is handed: the way to say how far it has got, and to have what it keeps written down.
 
-    One method, because **stopping is not the engine's business**
+    Two methods, because **stopping is not the engine's business**
     ([[appendices.task-queue#job-responsibility]]). A job holds its own stop request, decides where
     its work divides, and decides what obeying costs; the engine only needs to be told about progress,
-    which it cannot observe and a view cannot draw without.
+    which it cannot observe and a view cannot draw without -- and, for a job that is written down, when
+    its state is worth writing while it runs (#736), which only the job can know.
 
     Called on the worker thread, from inside the job's own ``run``.
     """
@@ -210,6 +209,23 @@ class JobControl(Protocol):
         :param total: units expected in all, or ``None`` when the job cannot say -- a scan that
             discovers as it walks genuinely does not know, and an honest *indeterminate* is what a
             view can draw. Deliberately not a percentage: only the job knows what it is counting.
+        """
+
+    def capture(self) -> bool:  # pyright: ignore[reportReturnType]
+        """Hand this job's state over now, from its own ``run``, and have the queue written (#736).
+
+        **The one moment a running job is asked for its state**
+        ([[appendices.task-queue#lifetime]]): between two of its phases, or just before it makes something it will
+        later claim as its own, where nothing in it is changing because the thread that changes it is the one
+        asking. The engine calls :meth:`~rehuco_core.tasks.PersistableTaskJob.capture_state` here, on this thread,
+        keeps what it answers with the progress of the same moment, and tells whoever keeps the queue on disk -- so
+        a crash after this call comes back to this state rather than to the one from before the job ran.
+
+        A job that is not written down may call it too; nothing happens.
+
+        :returns: ``False`` when whoever keeps the queue on disk could not write it, so a job about to make
+            something a crash must find named can wait rather than go on unrecorded; ``True`` otherwise, also when
+            nobody keeps this job on disk.
         """
 
 

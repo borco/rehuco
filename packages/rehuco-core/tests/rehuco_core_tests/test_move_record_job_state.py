@@ -225,6 +225,7 @@ def test_a_state_that_describes_no_move_is_refused(roots: dict[UUID, Path], host
         lambda state: state | {"cleanup": {"files": "x", "folders": [], "left": ""}},
         lambda state: state | {"cleanup": {"files": [1], "folders": [], "left": ""}},
         lambda state: state | {"phase": "cleanup"},
+        lambda state: state | {"pending": {"step": "detach", "cleanup": None}},
     ]
 
     for breaking in broken:

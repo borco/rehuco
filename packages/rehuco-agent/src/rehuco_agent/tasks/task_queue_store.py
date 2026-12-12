@@ -49,7 +49,8 @@ class TaskQueueStore:
     """Reads the saved queue at startup, and writes it whenever the queue's *shape* changes.
 
     **Written on structural change, never on progress** ([[appendices.task-queue#lifetime]]): an
-    enqueue, a removal, a reorder, a retry and a state transition each cost one write, so a five
+    enqueue, a removal, a reorder, a retry, a state transition and a running job's own checkpoint
+    (:class:`~rehuco_core.PersistingTaskQueueListener`, #736) each cost one write, so a five
     thousand file checksum sweep writes about twice rather than five thousand times. What is being
     avoided is `atomic_write_text`'s durability barrier landing on the worker thread -- it is an
     ``fsync`` by design, which the page cache cannot absorb, and on an SMB mount it is worse than the
@@ -60,7 +61,7 @@ class TaskQueueStore:
     back -- and whether unfinished ones come back held or running -- belong to the surface that owns
     them, and a sealed ``load()`` would leave them nowhere to stand.
 
-    Attached as a :class:`~rehuco_core.TaskQueueListener`, so it is called on whichever thread made the
+    Attached as a :class:`~rehuco_core.PersistingTaskQueueListener`, so it is called on whichever thread made the
     change; its own bookkeeping is therefore locked, and one write is never interleaved with another.
 
     :param queue: the queue to keep on disk.
@@ -122,7 +123,7 @@ class TaskQueueStore:
 
     # region saving
 
-    def save(self) -> None:
+    def save(self) -> bool:
         """Write the queue down now.
 
         Also the *save* in the exit sequence ([[appendices.task-queue#teardown]]): pause, wait, save,
@@ -136,6 +137,8 @@ class TaskQueueStore:
         ever waited on while the other is held. What that costs is a direct save racing a structural
         change, where the older snapshot can land last -- and the exit sequence this exists for saves a
         queue that has already been paused and waited idle, where there is no change left to race.
+
+        :returns: whether the queue was written.
         """
         items = self.__queue.serialize()
         with self.__lock:
@@ -146,6 +149,8 @@ class TaskQueueStore:
                 atomic_write_text(self.__path, json.dumps(items, indent=2))
             except OSError:
                 LOG.exception("The task queue could not be saved to %s.", self.__path)
+                return False
+        return True
 
     def job_enqueued(self, status: JobStatus, index: int) -> None:
         """Record the new job and save.
@@ -171,6 +176,15 @@ class TaskQueueStore:
                 return
             self.__states[status.serial] = status.state
         self.save()
+
+    def job_captured(self, status: JobStatus) -> bool:
+        """Save: a running job handed its state over (#736), and a crash from here on must come back to it.
+
+        :param status: the job as it now is; unused, since the queue is asked for every job when it is written.
+        :returns: whether the queue was written, for a job that must not go on unrecorded.
+        """
+        del status
+        return self.save()
 
     def jobs_reordered(self, serials: Sequence[int]) -> None:
         """Save the new order.

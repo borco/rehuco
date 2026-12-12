@@ -475,13 +475,20 @@ class VerifiedCopy:
         *,
         progress: ChecksumProgress | None = None,
         checkpoint: ChecksumCheckpoint | None = None,
+        claim: Callable[[], None] | None = None,
     ) -> CopyTally:
         """Write every carried file to the target, skipping a content file already there whose hash matches the record.
+
+        **What a copy claims is in its journal before it is made** (#736): the folders it is about to make -- a folder
+        record's own among them -- and each file of a file record, and ``claim`` is told then, so the caller can write
+        the journal down first. A copy resumed from a journal written before a crash goes on in its own folder over
+        the files it wrote since, naming each as it reaches it; :meth:`remove_copy` takes back only what is named.
 
         :param journal: what this copy has written so far, added to as it writes -- read back by a resumed copy and by
             :meth:`remove_copy`.
         :param progress: told how far the copy has got, in bytes.
         :param checkpoint: the caller's place to stop, called between chunks and never caught.
+        :param claim: told each time the journal names something about to be made where nothing was the copy's yet.
         :returns: how many files this run wrote, their size, and how many an earlier run had written.
         :raises FileExistsError: the target's place holds something this copy did not write.
         :raises OSError: a file could not be read or written.
@@ -500,22 +507,22 @@ class VerifiedCopy:
                 progress(done[0], total)
 
         count(0)
-        self.__make_folders(carried, journal)
-        written = skipped = already = 0
+        self.__make_folders(carried, journal, claim)
+        skipped = already = 0
         for carried_file in carried.files:
             if self.__is_own_record(carried_file):
-                self.__copy_record(carried, carried_file, journal)
+                self.__copy_record(carried, carried_file, journal, claim)
                 count(carried_file.source.stat().st_size)
             elif self.__already_there(carried_file, recorded, checkpoint):
+                # named, so a cancel takes it back too: a crashed run may have written it unnamed (#736)
+                journal.wrote(self.__entry(carried_file.target))
                 there = carried_file.source.stat().st_size
                 count(there)
                 skipped += there
                 already += 1
-                continue
             else:
-                self.copy_file(carried_file, journal, on_chunk=count, checkpoint=checkpoint)
-            written += 1
-        return CopyTally(written, done[0] - skipped, already)
+                self.copy_file(carried_file, journal, on_chunk=count, checkpoint=checkpoint, claim=claim)
+        return CopyTally(len(carried.files) - already, done[0] - skipped, already)
 
     def verify_target(
         self,
@@ -561,7 +568,11 @@ class VerifiedCopy:
         return report
 
     def reconcile(
-        self, journal: CopyJournal, verified: Iterable[str], compared: list[str] | None = None
+        self,
+        journal: CopyJournal,
+        verified: Iterable[str],
+        compared: list[str] | None = None,
+        claim: Callable[[], None] | None = None,
     ) -> SourceListing:
         """Bring the copy level with the source as it is now, once the copy verified -- the slow half of the move's
         last step, done off the GUI thread.
@@ -573,6 +584,7 @@ class VerifiedCopy:
         :param journal: what the copy wrote; a file copied again here joins it.
         :param verified: the names the target check matched, as the copy's record spells them.
         :param compared: told the name of each file no checksum covers that was compared with its copy (#713).
+        :param claim: told as :meth:`copy` tells it, before a folder or a file record's new file is made (#736).
         :returns: the listing the copy now matches -- taken before anything was compared, so a file changing meanwhile
             shows against it (:meth:`detach_source`).
         :raises VerifiedCopyError: a content file appeared that the check did not cover, or a file still differs from
@@ -591,14 +603,14 @@ class VerifiedCopy:
             raise VerifiedCopyError(
                 f"{name_list(late)} appeared in the original while it was being moved; the original was kept."
             )
-        self.__make_folders(carried, journal)
+        self.__make_folders(carried, journal, claim)
         for item in carried.files:
             if item.content is not None or self.__is_own_record(item):
                 continue
             if compared is not None:
                 compared.append(item.source.name)
             if not self.__same(item):
-                self.copy_file(item, journal)
+                self.copy_file(item, journal, claim=claim)
                 if not self.__same(item):
                     raise VerifiedCopyError(f'"{item.source.name}" changed while being moved; the original was kept.')
         return listing
@@ -626,20 +638,29 @@ class VerifiedCopy:
             LOG.warning("Could not remove the checksum record of %s yet.", reconciled.record, exc_info=True)
         return Relocation(reconciled.pairs)
 
-    def remove_copy(self, journal: CopyJournal) -> list[str]:
+    def remove_copy(self, journal: CopyJournal, absent: list[str] | None = None) -> list[str]:
         """Take away what a copy wrote and made -- a canceled copy's undo, the source untouched.
 
         A copy writes its files afresh and makes its folders, so none carries the source's read-only mode or
         attribute; one made read-only since is removed all the same, as the source's leftovers are
         (:func:`remove_leftovers`), the folders the copy made being its own.
 
+        **Only what the journal names is taken** (#736): a file a crashed run wrote after the journal was last written
+        down is left, and so is the folder holding it, said in what could not be removed -- nothing proves it is this
+        copy's rather than something that landed in a folder of the same name since. A resumed copy names such a file
+        as it goes over it (:meth:`copy`), so one taken back after it ran again leaves nothing.
+
         :param journal: what the copy wrote and made.
+        :param absent: told each file and folder the journal names that was not there -- named before a crash,
+            never made (#736) -- so a caller counting what was taken back does not count it.
         :returns: what could not be removed, as a sentence per item.
         """
         made_here = {self.__place(made) for made in journal.made}
         left: list[str] = []
         for written in reversed(journal.written):
             path = self.__place(written)
+            if absent is not None and not path.exists():
+                absent.append(written)
             try:
                 remove_file(path, missing_ok=True, parent_is_ours=path.parent in made_here)
             except OSError as error:
@@ -649,7 +670,8 @@ class VerifiedCopy:
             try:
                 remove_folder(path, parent_is_ours=path.parent in made_here)
             except FileNotFoundError:
-                continue
+                if absent is not None:
+                    absent.append(made)
             except OSError as error:
                 left.append(f"{path} ({error.strerror or error})")
         return left
@@ -661,6 +683,7 @@ class VerifiedCopy:
         *,
         on_chunk: Callable[[int], None] | None = None,
         checkpoint: ChecksumCheckpoint | None = None,
+        claim: Callable[[], None] | None = None,
     ) -> None:
         """Copy one file whole, keeping its modification time, its bytes flushed to the target's disk.
 
@@ -668,11 +691,13 @@ class VerifiedCopy:
         :param journal: noted before the first byte is written.
         :param on_chunk: told how many bytes each chunk held.
         :param checkpoint: called before the first chunk and after each, never caught.
+        :param claim: told once the journal names the file, before its first byte, when it is new there and is a file
+            record's (:meth:`copy`).
         :raises OSError: the file could not be read or written.
         """
         if checkpoint is not None:
             checkpoint()
-        journal.wrote(self.__entry(item.target))
+        self.__note(journal, item.target, claim)
         chunks = read_content_chunks(item.location, self.__coordinator)
         try:
             with item.target.open("wb") as target:
@@ -697,19 +722,40 @@ class VerifiedCopy:
         """
         return str(item.source) == str(checksum_record_path(self.source))
 
-    def __copy_record(self, carried: CarriedSet, item: CarriedFile, journal: CopyJournal) -> None:
+    def __copy_record(
+        self, carried: CarriedSet, item: CarriedFile, journal: CopyJournal, claim: Callable[[], None] | None
+    ) -> None:
         """Write the record's ``.checksum`` at the target, a file record's entries renamed with its files.
 
         :param carried: the record's set, whose pairs say what each file is called at the target.
         :param item: the ``.checksum``.
         :param journal: noted before the record is written.
+        :param claim: see :meth:`copy_file`.
         :raises ChecksumRecordError: the record cannot be read as one.
         :raises OSError: it could not be read or written.
         """
         names = {} if is_directory_scoped(self.source) else {s.name: d.name for s, d in carried.pairs}
         record = load_checksum_record(item.source)
-        journal.wrote(self.__entry(item.target))
+        self.__note(journal, item.target, claim)
         update_checksum_record(item.target, lambda _: rename_checksum_entries(record, names) or record)
+
+    def __note(self, journal: CopyJournal, target: Path, claim: Callable[[], None] | None) -> None:
+        """Name a file in the journal before it is written, and tell ``claim`` when that is new for a file record, whose
+        files are its own entry (#736); a folder record's own folder is claimed instead, its files named as written.
+
+        :param journal: what the copy wrote and made.
+        :param target: the file about to be written.
+        :param claim: told as above; ``None`` tells nobody.
+        """
+        entry = self.__entry(target)
+        new = entry not in journal.written
+        journal.wrote(entry)
+        if new and claim is not None and not is_directory_scoped(self.source):
+            try:
+                claim()
+            except BaseException:
+                journal.written.remove(entry)  # not written down, so not written: the journal names nothing unmade
+                raise
 
     def __recorded(self) -> dict[str, tuple[str, str]]:
         """The source record's hashes, or none when it has no record yet -- nothing is then skipped."""
@@ -747,11 +793,20 @@ class VerifiedCopy:
             if target.exists() and self.__entry(target) not in ours:
                 raise FileExistsError(f'"{target.name}" already exists in {target.parent}.')
 
-    def __make_folders(self, carried: CarriedSet, journal: CopyJournal) -> None:
+    def __make_folders(
+        self, carried: CarriedSet, journal: CopyJournal, claim: Callable[[], None] | None = None
+    ) -> None:
         """Make the target's folders: the missing parents of the record's own entry, and a folder record's own tree.
 
+        Every folder about to be made joins the journal first, and ``claim`` is told once before any is made, when the
+        journal gained one (#736). **The journal keeps only what this copy made**: a folder found made by someone else
+        in between leaves it -- the record's own refuses the copy, as one there before it would -- and a folder that
+        could not be made leaves it too, so a start that made nothing holds no copy and reads its buckets again (#681).
+
         :param carried: the record's set.
-        :param journal: each folder made joins it, the topmost first.
+        :param journal: each folder to make joins it, the topmost first.
+        :param claim: told as above; ``None`` tells nobody.
+        :raises FileExistsError: the record's own folder was made by someone else meanwhile.
         :raises OSError: a folder could not be made.
         """
         (_, own), *_ = carried.pairs
@@ -760,10 +815,23 @@ class VerifiedCopy:
         while not folder.exists() and folder != folder.parent:
             missing.append(folder)
             folder = folder.parent
-        for path in [*reversed(missing), *carried.folders]:
-            if not path.exists():
-                path.mkdir()
-                journal.made.append(self.__entry(path))
+        making = [path for path in [*reversed(missing), *carried.folders] if not path.exists()]
+        new = [entry for path in making if (entry := self.__entry(path)) not in journal.made]
+        journal.made.extend(new)
+        unmade = [self.__entry(path) for path in making]
+        try:
+            if new and claim is not None:
+                claim()
+            for path in making:
+                try:
+                    path.mkdir()
+                except FileExistsError:
+                    if path == own:
+                        raise FileExistsError(f'"{own.name}" already exists in {own.parent}.') from None
+                    continue  # a parent another move made meanwhile: there, and not this copy's to take back
+                unmade.remove(self.__entry(path))
+        finally:
+            journal.made[:] = [entry for entry in journal.made if entry not in unmade]
 
     def __entry(self, path: Path) -> str:
         """A target path as the journal spells it: relative to the folder the record lands in.
