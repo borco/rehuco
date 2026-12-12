@@ -209,6 +209,14 @@
     <string>Show this file or folder in the system's file manager.</string>
    </property>
   </action>
+  <action name="copy_path_action">
+   <property name="text">
+    <string>Copy path</string>
+   </property>
+   <property name="toolTip">
+    <string>Copy this file or folder's full path, in double quotes, to the clipboard.</string>
+   </property>
+  </action>
   <action name="filter_folder_action">
    <property name="text">
     <string>Show only rehu in this folder</string>

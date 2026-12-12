@@ -59,12 +59,13 @@ class RootsRowActions:
     def context_actions(self, index: QModelIndex) -> list[QAction]:
         """What the Roots view's context menu holds for a row (#469).
 
-        A root: the folder filter, Open in file explorer, Scan root, **Balance Buckets** where this machine maps it
-        (#681), and Refresh, then the four moves, and Remove. A folder:
+        A root: the folder filter, Open in file explorer, Copy path, Scan root, **Balance Buckets** where this machine
+        maps it (#681), and Refresh, then the four moves, and Remove. A folder:
         **Open associated rehu** if it has one, **Create a rehu** if nothing manages it, the folder filter and Open in
         file explorer. A rehu record: Open and Open in file explorer. A checksum file: its associated rehu and Open in
         file explorer. Any other file: Open with its application, then its associated rehu or Create likewise, then
-        Open in file explorer. **Refresh sits right under Open in file explorer on every row** (#644). A placeholder:
+        Open in file explorer. **Copy path sits right under Open in file explorer on every row that has it** (#759), and
+        **Refresh right under Copy path** (#644). A placeholder:
         nothing. **The checksum group comes last, under a separator**, from what manages the row
         (:meth:`__checksum_group`) -- a checksum file's own two verbs instead.
         The row's default action, which a double-click runs, is drawn bold.
@@ -79,6 +80,7 @@ class RootsRowActions:
                 actions = [
                     ui.filter_folder_action,
                     ui.open_explorer_action,
+                    ui.copy_path_action,
                     ui.scan_root_action,
                     *([ui.rebalance_root_action] if isinstance(shown, MappedRoot) else []),
                     ui.refresh_roots_action,
@@ -95,6 +97,7 @@ class RootsRowActions:
                     *self.__companion_actions(index),
                     ui.filter_folder_action,
                     ui.open_explorer_action,
+                    ui.copy_path_action,
                     ui.refresh_roots_action,
                     *self.__checksum_group(index),
                 ]
@@ -104,6 +107,7 @@ class RootsRowActions:
                     actions = [
                         ui.open_record_action,
                         ui.open_explorer_action,
+                        ui.copy_path_action,
                         ui.refresh_roots_action,
                         *self.__checksum_group(index),
                     ]
@@ -111,6 +115,7 @@ class RootsRowActions:
                     actions = [
                         *self.__companion_actions(index),
                         ui.open_explorer_action,
+                        ui.copy_path_action,
                         ui.refresh_roots_action,
                         self.__separators[0],
                         *self.__verbs.verify_actions(index),
@@ -120,6 +125,7 @@ class RootsRowActions:
                         *self.__opening.actions(index),
                         *self.__companion_actions(index),
                         ui.open_explorer_action,
+                        ui.copy_path_action,
                         ui.refresh_roots_action,
                         *self.__checksum_group(index, file_verbs=True),
                     ]
