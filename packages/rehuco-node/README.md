@@ -36,7 +36,8 @@ working tree's own code, with no install.
 
 `rehuco-scrape URL [URL ...]` scrapes web pages into resource folders, with the scrapers, scripts folder, browser,
 persona and **Use browser** picks of the agent's profile: `--settings-dir DIR` names it, the agent's own by default, and
-it is only read. Each URL becomes one folder under `--out` (the working folder by default), holding `info.rehu` and its
+it is only read. One argument may hold several URLs, one per line, so a list copied from a browser's tabs is pasted as
+it is, in quotes. Each URL becomes one folder under `--out` (the working folder by default), holding `info.rehu` and its
 screenshots, written whole or not at all and never over a folder already there. `--type` names the record's type
 (`tutorial` by default) and `--format` the folder's name, in the agent's Locations grammar (`{authors} - {title}` by
 default), run through the profile's Location Replacements. The browser runs headless unless `--no-headless`;

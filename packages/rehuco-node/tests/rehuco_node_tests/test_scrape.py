@@ -102,6 +102,22 @@ def test_each_url_is_written_and_the_run_ends_with_its_summary(patched: Patched,
     ]
 
 
+def test_urls_pasted_as_one_argument_are_scraped_one_per_line(patched: Patched, capsys: CaptureFixture[str]) -> None:
+    """One argument holding several URLs, one per line, is scraped as that many URLs, in order, beside the arguments
+    that hold one: a list copied from a browser's tabs is pasted as it is.
+
+    **Test steps:**
+
+    * run the command on one argument of two lines, with a blank line and Windows line endings, and a plain URL
+    * verify the three URLs are scraped in order and summarized
+    """
+    assert main([f"{FIRST}\r\n\r\n  {SECOND}\r\n", THIRD]) == 0
+
+    calls = patched.scrape.call_args_list  # type: ignore[attr-defined]
+    assert [call.args[0] for call in calls] == [FIRST, SECOND, THIRD]
+    assert capsys.readouterr().out.splitlines()[3:] == [f"OK      {FIRST}", f"OK      {SECOND}", f"OK      {THIRD}"]
+
+
 def test_a_failed_url_says_why_and_is_summarized_below_the_written_ones(
     patched: Patched, capsys: CaptureFixture[str]
 ) -> None:
@@ -344,6 +360,8 @@ def test_schema_prints_the_schema_as_checked_in(capsysbinary: CaptureFixture[byt
     [
         param(["--schema", FIRST], "--schema takes no URL", id="schema with a URL"),
         param([], "give at least one URL", id="no URL"),
+        param(["\n \n"], "give at least one URL", id="blank lines only"),
+        param(["--json", f"{FIRST}\n{SECOND}"], "--json takes exactly one URL", id="json with two lines"),
         param(["--json", FIRST, SECOND], "--json takes exactly one URL", id="json with two"),
         param(["--json", FIRST, "--type", "asset"], "do not apply with --json", id="json with a type"),
         param([FIRST, "--format", "{nope}"], "{nope} is not a placeholder", id="bad format"),

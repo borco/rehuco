@@ -13,7 +13,8 @@ Each URL becomes one folder under ``--out``, holding ``info.rehu`` and its scree
 Locations grammar and run through the profile's Location Replacements. The scrapers, their scripts folder, the browser,
 its persona and the **Use browser** picks are those of the agent's profile (``--settings-dir``, else the agent's own
 folders), which is only read. URLs run one after another; one that fails says why on stderr and the run goes on. Each
-folder written is printed on stdout, and the run ends with one line per URL, the ``OK`` ones first.
+folder written is printed on stdout, and the run ends with one line per URL, the ``OK`` ones first. One argument may
+hold several URLs, one per line, so a list copied from a browser's tabs is pasted as it is, in quotes.
 
 A script author tests a scraper with the same command: ``--scrapers-folder DIR`` builds the registry over DIR,
 ``--json`` prints the result instead of writing it, and ``--schema`` prints the JSON schema every result is checked
@@ -145,7 +146,9 @@ def build_parser() -> argparse.ArgumentParser:
         prog="rehuco-scrape",
         description="Scrape pages into resource folders, with the scrapers and the browser of the agent's profile.",
     )
-    parser.add_argument("urls", nargs="*", metavar="URL", help="the pages to scrape")
+    parser.add_argument(
+        "urls", nargs="*", metavar="URL", help="the pages to scrape; one argument may hold several, one per line"
+    )
     parser.add_argument("--out", metavar="PATH", type=Path, help="where to make one folder per URL (default: .)")
     parser.add_argument(
         "--format",
@@ -250,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
+    # one argument may hold many URLs, one per line: a list copied from a browser's tabs and pasted in quotes
+    args.urls = [url for pasted in args.urls for url in pasted.split()]
     checked(parser, args)
     if args.schema:
         # bytes, so a redirect on Windows gives the file as checked in, LF line endings and all

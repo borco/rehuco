@@ -483,7 +483,8 @@ out.
 **Scraping from a terminal** is `rehuco-scrape URL [URL ...]`, shipped with `rehuco-node` and needing neither the agent
 nor Qt (#762): the same lookup, fetch and parse, as the profile in `--settings-dir` scrapes (the agent's own by default)
 — its scripts folder, browser, persona and **Use browser** picks, read from the agent's settings file without Qt
-(`AgentSettingsFile`) and never written. Each URL becomes one folder under `--out` (the working folder by default),
+(`AgentSettingsFile`) and never written. One argument may hold several URLs, one per line, so a list copied from a
+browser's tabs is pasted as it is, in quotes. Each URL becomes one folder under `--out` (the working folder by default),
 holding `info.rehu` and its screenshots, written whole by the rule a library scan writes a record by
 ([[acquisition-tooling#library-scan-job]]): `--type` names the record's type (`tutorial` by default), whose declared
 fields alone are written, as on a drop, and `--format` names the folder in the Locations grammar (`{authors} - {title}`
