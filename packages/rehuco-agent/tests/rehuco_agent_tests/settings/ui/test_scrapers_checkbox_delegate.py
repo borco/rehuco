@@ -13,9 +13,9 @@ from PySide6.QtGui import QColor, QImage, QMouseEvent, QPainter, QPalette
 from PySide6.QtWidgets import QApplication, QStyle, QStyleOptionViewItem
 from pytest import fixture
 from pytest_mock import MockerFixture
-from rehuco_agent.scraping.registry import ScraperRow
 from rehuco_agent.settings.ui.scrapers_checkbox_delegate import ScrapersCheckboxDelegate
 from rehuco_agent.settings.ui.scrapers_table_model import USE_BROWSER_COLUMN, ScrapersTableModel
+from rehuco_core.scraping.registry import ScraperRow
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 

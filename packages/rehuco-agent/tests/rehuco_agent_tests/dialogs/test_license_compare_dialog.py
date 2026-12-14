@@ -30,9 +30,9 @@ from rehuco_agent.dialogs.license_compare_dialog import (
 )
 from rehuco_agent.documents.license_text_reader import LicenseTextReader
 from rehuco_agent.rehuco.text_comparison import TextComparison
-from rehuco_agent.scraping.library_site import StoreLicenseText
 from rehuco_agent.settings.license_compare_dialog_settings import LicenseCompareDialogSettings
 from rehuco_core import LicenseTerms
+from rehuco_core.scraping.library_site import StoreLicenseText
 
 from rehuco_agent_tests.conftest import FakeSettings
 

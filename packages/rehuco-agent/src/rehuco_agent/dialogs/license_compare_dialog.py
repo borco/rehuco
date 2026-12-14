@@ -7,11 +7,11 @@ from typing import Final, cast
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QWidget
 from rehuco_core import LicenseTerms
+from rehuco_core.scraping.library_site import StoreLicenseText
 
 from ..documents.latest_runner import LatestRunner
 from ..documents.license_text_reader import LicenseTextReader
 from ..rehuco.text_comparison import TextComparison
-from ..scraping.library_site import StoreLicenseText
 from ..settings.license_compare_dialog_settings import LicenseCompareDialogSettings
 from ..settings.persistent_settings import persistent_settings
 from .license_compare_dialog_ui import Ui_LicenseCompareDialog

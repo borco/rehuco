@@ -20,8 +20,8 @@ from typing import Final
 from uuid import UUID
 
 from rehuco_core import CatalogCache
+from rehuco_core.scraping.library_site import StoreLicenseText
 
-from .library_site import StoreLicenseText
 from .license_refresh_job import LicenseRecords, RecordLicenses
 
 LOG: Final = logging.getLogger(__name__)

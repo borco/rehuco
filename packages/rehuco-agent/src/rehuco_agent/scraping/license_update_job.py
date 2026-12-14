@@ -22,15 +22,15 @@ from rehuco_core import (
     LicenseTermsSet,
     RenameCoordinator,
 )
+from rehuco_core.scraping.library_site import StoreLicenseText, StoreOfflineError
+from rehuco_core.scraping.protocols import FetchError
 
-from .library_site import StoreLicenseText, StoreOfflineError
 from .license_refresh_job import (
     LicenseRecordsJobBase,
     LicenseRefreshResult,
     LicenseTextReader,
     RecordSettlement,
 )
-from .protocols import FetchError
 
 LOG: Final = logging.getLogger(__name__)
 

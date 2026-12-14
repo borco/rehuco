@@ -1,7 +1,7 @@
 [project]
 name = "rehuco-core"
 dynamic = ["version"]
-description = "rehuco shared library: models, .rehu I/O, checksums, a catalog cache, a task queue"
+description = "rehuco shared library: models, .rehu I/O, checksums, a catalog cache, a task queue, site scrapers"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -23,6 +23,12 @@ dependencies = [
     # with pathvalidate, the sanitize step: a name transliterated to ASCII before it is sanitized (#577). ISC, pure
     # Python -- not Unidecode, whose GPL-2.0+ the licensing policy rules out ([[packaging-deployment#licensing-policy]]).
     "anyascii>=0.3.2",
+    # the scrapers' HTML parsing ([[acquisition-tooling#scraper-registry]], #761). MIT.
+    "beautifulsoup4>=4.13.0",
+    # every scrape's result checked against the bundled schema before it is applied (#761). BSD-3-Clause.
+    "fastjsonschema>=2.21",
+    # a page's HTML description written as Markdown (#761). MIT.
+    "markdownify>=1.2.0",
     # a rendered name made one a filesystem keeps ([[mounts-and-storage#rehuroot]], #577): the rename suggestions and
     # a root's layouts share one sanitize step. MIT, pure Python.
     "pathvalidate>=3.3.1",
@@ -36,6 +42,14 @@ dependencies = [
     # file under LGPL-2.1+, loading nothing until asked: the import is made only by VlcLibrary, by full path.
     "python-vlc",
     "pyyaml",
+    # the scrapers' plain HTTP fetches and image downloads (#761). Apache-2.0.
+    "requests>=2.32.0",
+    # The browser-driven fetcher's persona (#278, [[acquisition-tooling#browser-persona]]). A plain
+    # dependency, not an opt-in extra: Briefcase merges extras into nothing, so an opt-in one would
+    # never reach the packaged exe. What stays optional is having a browser installed -- Selenium
+    # Manager resolves the driver, and a scrape that needs the browser fails with a clear message
+    # naming the browser when neither is present. Apache-2.0.
+    "selenium>=4.30",
     # the file notifier's share backend ([[mounts-and-storage#out-of-band]], #502, #511): CHANGE_NOTIFY on a session
     # of our own, which sees every writer on every client where the OS client's watcher drops events or is blind.
     # MIT, ~0.4 MB; it brings pyspnego and, on Windows, sspilib (MIT, ~1.2 MB) for the logon's credentials, and

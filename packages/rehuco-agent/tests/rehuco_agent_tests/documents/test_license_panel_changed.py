@@ -14,8 +14,8 @@ from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.rehuco.license_update_relay import LicenseUpdateRequest, shared_license_update_relay
-from rehuco_agent.scraping.sites.fab_site import EULA_URL
 from rehuco_core import AssetLicense, LockReason, LockReasonKind
+from rehuco_core.scraping.sites.fab_site import EULA_URL
 
 from .test_license_panel import (  # noqa: F401  # pylint: disable=unused-import
     ID,

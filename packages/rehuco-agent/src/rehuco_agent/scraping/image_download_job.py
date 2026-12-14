@@ -12,9 +12,9 @@ from collections.abc import Callable
 from typing import Final
 
 from PySide6.QtCore import QObject, Signal, SignalInstance
+from rehuco_core.scraping.image_pipeline import acquire
 
 from ..pool_relay import PoolRelay
-from .image_pipeline import acquire
 
 LOG: Final = logging.getLogger(__name__)
 

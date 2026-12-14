@@ -74,7 +74,7 @@ instead.
 packages/borco-core/      # generic non-GUI utilities — temporary guest, moving out ([[packaging-deployment#three-packages]])
 packages/borco-pyside/    # generic PySide widgets/utilities — temporary guest, moving out ([[packaging-deployment#three-packages]])
 packages/rehuco-agent/    # PySide6 desktop GUI
-packages/rehuco-core/     # shared library: models, .rehu I/O, sync primitives
+packages/rehuco-core/     # shared library: models, .rehu I/O, sync primitives, the site scrapers
 packages/rehuco-node/     # the local node: a process the agent runs beside itself
 ```
 

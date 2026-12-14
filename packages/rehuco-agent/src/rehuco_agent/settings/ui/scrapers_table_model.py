@@ -7,10 +7,10 @@ from typing import Any, Final, override
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, Qt
 from PySide6.QtGui import QBrush, QColor
+from rehuco_core.scraping.registry import ScraperRow
+from rehuco_core.scraping.role_report import RoleState
 
 from ...fields.colors import ERROR_COLOR, WARNING_COLOR
-from ...scraping.registry import ScraperRow
-from ...scraping.role_report import RoleState
 
 SCRAPER_NAME_COLUMN: Final = 0
 SOURCE_COLUMN: Final = 1
@@ -47,7 +47,7 @@ ROLE_ICON_ROLE: Final = Qt.ItemDataRole.UserRole + 1
 centered -- ``None`` for a role the row's class does not declare."""
 
 SITE_URL_ROLE: Final = Qt.ItemDataRole.UserRole
-"""Carries a `~rehuco_agent.scraping.registry.ScraperRow.site_url` on a `SCRAPER_NAME_COLUMN` cell, for
+"""Carries a `~rehuco_core.scraping.registry.ScraperRow.site_url` on a `SCRAPER_NAME_COLUMN` cell, for
 `~.scrapers_scraper_column_delegate.ScrapersScraperColumnDelegate` to render and hit-test as a link --
 empty for a row with none."""
 
@@ -56,7 +56,7 @@ type ModelIndex = QModelIndex | QPersistentModelIndex
 
 
 class ScrapersTableModel(QAbstractTableModel):
-    """A view over `rehuco_agent.scraping.registry.ScraperRegistry.rows`, with one staged, checkable
+    """A view over `rehuco_core.scraping.registry.ScraperRegistry.rows`, with one staged, checkable
     edit of its own: which scrapers the **Use browser** column has ticked
     (`~rehuco_agent.settings.scrapers_settings.ScrapersSettings.browser_scrapers`).
 
@@ -84,7 +84,7 @@ class ScrapersTableModel(QAbstractTableModel):
 
     def browser_scrapers(self) -> frozenset[str]:
         """The staged **Use browser** set: keys the user ticked -- a
-        `~rehuco_agent.scraping.registry.ScraperRow.needs_browser` row is checked in the table too, but
+        `~rehuco_core.scraping.registry.ScraperRow.needs_browser` row is checked in the table too, but
         that is forced, not staged, and its key is never in this set (matching
         `~rehuco_agent.settings.scrapers_settings.ScrapersSettings.browser_scrapers`, which only ever
         holds the user's own picks)."""

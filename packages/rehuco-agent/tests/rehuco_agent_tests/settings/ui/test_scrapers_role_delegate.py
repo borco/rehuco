@@ -7,8 +7,6 @@ from PySide6.QtGui import QIcon, QImage, QPainter, QPalette
 from PySide6.QtWidgets import QStyleOptionViewItem
 from pytest import fixture
 from pytest_mock import MockerFixture
-from rehuco_agent.scraping.registry import ScraperRow
-from rehuco_agent.scraping.role_report import RoleState
 from rehuco_agent.settings.ui.scrapers_role_delegate import ROLE_ICON_SIZE, ScrapersRoleDelegate
 from rehuco_agent.settings.ui.scrapers_table_model import (
     ROLE_ICONS,
@@ -17,6 +15,8 @@ from rehuco_agent.settings.ui.scrapers_table_model import (
     ScrapersTableModel,
 )
 from rehuco_agent.svg_icon_cache import SvgIconCache
+from rehuco_core.scraping.registry import ScraperRow
+from rehuco_core.scraping.role_report import RoleState
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 

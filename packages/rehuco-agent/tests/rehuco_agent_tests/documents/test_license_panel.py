@@ -29,8 +29,6 @@ from rehuco_agent.documents.license_text_reader import LicenseTextReader
 from rehuco_agent.documents.licenses_list_editor import LicensesListEditor
 from rehuco_agent.documents.licenses_table_model import LICENSE_COLUMN, PRESET_URLS, URL_COLUMN
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
-from rehuco_agent.scraping.library_site import StoreLicenseText
-from rehuco_agent.scraping.sites.fab_site import EULA_URL
 from rehuco_agent.settings.description_editor_settings import shared_description_editor_settings
 from rehuco_agent.settings.markdown_rendering_settings import shared_markdown_rendering_settings
 from rehuco_core import (
@@ -43,6 +41,8 @@ from rehuco_core import (
     license_terms_path,
     write_license_terms,
 )
+from rehuco_core.scraping.library_site import StoreLicenseText
+from rehuco_core.scraping.sites.fab_site import EULA_URL
 
 from .test_rehu_document_model_conflict import opened
 

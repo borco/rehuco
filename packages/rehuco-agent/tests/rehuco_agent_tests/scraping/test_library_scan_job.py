@@ -6,6 +6,10 @@ protocols), the catalog's cache and its updater, the record writer (`test_librar
 browser (`test_persona_lease.py`) and the records a rescan marks. The wait between pages runs on a patched clock.
 """
 
+# One job's whole run -- where it starts, each item, how it stops, what it keeps -- is one cohesive suite; it reads
+# better whole than split at an arbitrary line, so the module-length cap is lifted here.
+# pylint: disable=too-many-lines
+
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,17 +31,6 @@ from rehuco_agent.scraping.library_scan_job import (
     LibraryScanJob,
     LibraryScanTarget,
 )
-from rehuco_agent.scraping.library_site import (
-    LibraryEntry,
-    LibrarySession,
-    LibrarySite,
-    ScannedItem,
-    StoreOfflineError,
-    StorePausedError,
-)
-from rehuco_agent.scraping.protocols import FetchError
-from rehuco_agent.scraping.results import ScrapeResult
-from rehuco_agent.settings.scrapers_settings import Browser
 from rehuco_core import (
     DEFAULT_RECORD_MOVE_HOST,
     CatalogCache,
@@ -55,6 +48,17 @@ from rehuco_core import (
     RecordLockedError,
     ReportingTaskJob,
 )
+from rehuco_core.scraping.library_site import (
+    LibraryEntry,
+    LibrarySession,
+    LibrarySite,
+    ScannedItem,
+    StoreOfflineError,
+    StorePausedError,
+)
+from rehuco_core.scraping.protocols import FetchError
+from rehuco_core.scraping.results import ScrapeResult
+from rehuco_core.scraping.scrapers_settings import Browser
 
 ROOT_ID: Final = UUID(int=7)
 """The root every scan below fills."""
@@ -74,6 +78,9 @@ NEWER: Final = LibraryEntry("newer", "2024-04-01T00:00:00.000000Z", "Newer", "ht
 
 LISTED_ROOT: Final = CatalogRoot(ROOT_ID, "Assets", Path("assets"), 0, False, True, None)
 """The scanned root's row in the cache, while the catalog lists it."""
+
+PERSONA: Final = Path("persona")
+"""Where the stand-in settings put each browser's persona; nothing is read there."""
 
 
 def target(tmp_path: Path, *, full_rescan: bool = False) -> LibraryScanTarget:
@@ -176,7 +183,7 @@ def fixture_store(mocker: MockerFixture, tmp_path: Path) -> Store:
     browser = mocker.patch.object(job_module, "shared_persona_browser").return_value
     browser.lease.return_value = context(lease)
     mocker.patch.object(job_module, "shared_scrapers_settings").return_value = mocker.Mock(
-        browser=Browser.FIREFOX, show_browser=False
+        browser=Browser.FIREFOX, show_browser=False, persona_folder=lambda browser: PERSONA / browser.value
     )
     mocker.patch.object(job_module, "shared_identity_settings").return_value = mocker.Mock(
         current_username="me", unknown_username="unknown"
@@ -456,7 +463,9 @@ def test_a_challenge_pauses_with_its_reason_and_shows_the_browser_once_the_sessi
         job_of(store, target(tmp_path)).run(Mock(spec=JobControl))
 
     assert paused.value.reason == "Fab asks for a challenge."
-    store.browser.open_for_login.assert_called_once_with(Browser.FIREFOX, "https://fab.example/challenge")
+    store.browser.open_for_login.assert_called_once_with(
+        Browser.FIREFOX, PERSONA / "firefox", "https://fab.example/challenge"
+    )
     assert [name for name, _, _ in order.mock_calls] == ["session_closed", "lease_closed", "browser_opened"]
 
 

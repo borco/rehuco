@@ -12,8 +12,8 @@ from typing import Final
 from pytest import LogCaptureFixture, mark, param
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.image_downloads import ImageDownloads
-from rehuco_agent.scraping.results import ScrapedLicenseText, ScrapeResult
 from rehuco_core import AssetLicense, LicenseTerms, LicenseTermsSet
+from rehuco_core.scraping.results import ScrapedLicenseText, ScrapeResult
 
 from .test_scrape_actions import (  # noqa: F401  # pylint: disable=unused-import
     FakeScraper,

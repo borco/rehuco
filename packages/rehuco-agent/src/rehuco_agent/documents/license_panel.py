@@ -10,13 +10,13 @@ from PySide6.QtCore import QSignalBlocker, QUrl
 from PySide6.QtGui import QAction, QDesktopServices
 from PySide6.QtWidgets import QWidget
 from rehuco_core import AssetLicense, LicenseTerms
+from rehuco_core.scraping.sites.fab_license_texts import FabLicenseTexts
 
 from ..commands import LICENSE_EDIT, shared_command_registry
 from ..dialogs.license_compare_dialog import LicenseCompareDialog
 from ..fields.widgets.markdown_edit import MarkdownEdit
 from ..rehuco.license_update_relay import LicenseUpdateRequest, shared_license_update_relay
 from ..rehuco.web_pages import is_web_page
-from ..scraping.sites.fab_license_texts import FabLicenseTexts
 from ..settings.description_editor_settings import shared_description_editor_settings
 from ..settings.markdown_rendering_settings import shared_markdown_rendering_settings
 from .license_panel_ui import Ui_LicensePanel

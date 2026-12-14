@@ -13,9 +13,9 @@ from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtGui import QAction, QDropEvent, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication, QWidget
 from pyside6_scintilla import Scintilla, ScintillaEdit
+from rehuco_core.scraping.html_markdown import HtmlMarkdown
 
 from ...commands import COMPLETE_IMAGES, shared_command_registry
-from ...scraping.html_markdown import HtmlMarkdown
 from ..image_scanner import ImageScanner
 
 LINE_NUMBER_MARGIN: Final = 0

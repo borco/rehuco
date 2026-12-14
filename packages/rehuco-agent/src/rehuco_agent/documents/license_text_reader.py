@@ -6,11 +6,11 @@ import threading
 from typing import Final
 
 from PySide6.QtCore import QObject, Signal
+from rehuco_core.scraping.library_site import StoreLicenseText, StoreOfflineError
+from rehuco_core.scraping.protocols import FetchError
+from rehuco_core.scraping.sites.fab_license_texts import FabLicenseTexts, fetch_public_json
 
 from ..pool_relay import PoolRelay
-from ..scraping.library_site import StoreLicenseText, StoreOfflineError
-from ..scraping.protocols import FetchError
-from ..scraping.sites.fab_license_texts import FabLicenseTexts, fetch_public_json
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -30,7 +30,7 @@ class LicenseTextReader(QObject):
 
     text_read = Signal(str, str, object)
     """A text was read: the license's id, the address it was read from, and its
-    :class:`~rehuco_agent.scraping.library_site.StoreLicenseText`, the hash of the store's text with it. Emitted on the
+    :class:`~rehuco_core.scraping.library_site.StoreLicenseText`, the hash of the store's text with it. Emitted on the
     GUI thread."""
 
     read_failed = Signal(str, str, str)

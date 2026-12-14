@@ -56,15 +56,8 @@ from rehuco_core import (
     ResourceKey,
     TaskJobBase,
 )
-
-from ..settings.identity_settings import shared_identity_settings
-from ..settings.scrapers_settings import shared_scrapers_settings
-from .browser_fetcher import PersonaLease, shared_persona_browser
-from .library_license_check import check_library_licenses
-from .library_record_link import LibraryRecordLink
-from .library_record_writer import LOCKED_RETRY_SECONDS, LibraryRecordWriter
-from .library_rescan import LibraryRescan
-from .library_site import (
+from rehuco_core.scraping.browser_fetcher import PersonaLease, shared_persona_browser
+from rehuco_core.scraping.library_site import (
     LibraryEntry,
     LibrarySession,
     LibrarySite,
@@ -72,8 +65,15 @@ from .library_site import (
     StoreOfflineError,
     StorePausedError,
 )
+from rehuco_core.scraping.protocols import FetchError
+
+from ..settings.identity_settings import shared_identity_settings
+from ..settings.scrapers_settings import shared_scrapers_settings
+from .library_license_check import check_library_licenses
+from .library_record_link import LibraryRecordLink
+from .library_record_writer import LOCKED_RETRY_SECONDS, LibraryRecordWriter
+from .library_rescan import LibraryRescan
 from .license_refresh_job import LicenseRecords, LicenseRefreshResult
-from .protocols import FetchError
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -396,7 +396,10 @@ class LibraryScanJob(TaskJobBase):
         settings = shared_scrapers_settings()
         with (
             shared_persona_browser().lease(
-                settings.browser, headless=not settings.show_browser, checkpoint=self.checkpoint
+                settings.browser,
+                settings.persona_folder(settings.browser),
+                headless=not settings.show_browser,
+                checkpoint=self.checkpoint,
             ) as lease,
             site.session(lease) as session,
         ):
@@ -659,7 +662,7 @@ class LibraryScanJob(TaskJobBase):
         """
         settings = shared_scrapers_settings()
         try:
-            shared_persona_browser().open_for_login(settings.browser, url)
+            shared_persona_browser().open_for_login(settings.browser, settings.persona_folder(settings.browser), url)
         except FetchError as error:
             LOG.warning("The persona browser could not be opened at %s: %s", url, error)
 

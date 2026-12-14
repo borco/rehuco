@@ -4,15 +4,16 @@ from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
 
-from rehuco_agent.scraping.browser_fetcher import PersonaLease
 from rehuco_agent.scraping.library_scan_job import LibraryScanJob, LibraryScanTarget
-from rehuco_agent.scraping.library_site import LibrarySite
-from rehuco_agent.scraping.registry import BUILTIN_SCRAPERS, ScraperRegistry
-from rehuco_agent.scraping.role_report import RoleState
 from rehuco_agent.scraping.scraper_wizard import ScraperWizard
 from rehuco_agent.scraping.scraper_wizard_registry import BUILTIN_WIZARDS, ScraperWizardRegistry
+from rehuco_agent.scraping.shared_registry import shared_scraper_registry
 from rehuco_agent.scraping.sites.fab_library import KEY, FabLibrary
-from rehuco_agent.scraping.sites.fab_library_session import FabLibrarySession
+from rehuco_core.scraping.browser_fetcher import PersonaLease
+from rehuco_core.scraping.library_site import LibrarySite
+from rehuco_core.scraping.registry import ScraperRegistry
+from rehuco_core.scraping.role_report import RoleState
+from rehuco_core.scraping.sites.fab_library_session import FabLibrarySession
 
 
 def test_fab_is_a_wizard_and_a_site() -> None:
@@ -97,7 +98,7 @@ def test_fab_is_one_row_on_the_scrapers_page() -> None:
     * build the scraper registry over the built-ins and merge the wizard registry's rows into its own
     * verify one row is Fab's, and it is both a scraper and a wizard
     """
-    scrapers = ScraperRegistry(builtins=BUILTIN_SCRAPERS)
+    scrapers = shared_scraper_registry()
 
     rows = ScraperWizardRegistry(scrapers).merged_rows(scrapers.rows)
 

@@ -6,7 +6,6 @@ same rationale) rather than a real one or ``tmp_path``.
 """
 
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -15,13 +14,11 @@ from pytest_mock import MockerFixture
 from rehuco_agent.settings import scrapers_settings
 from rehuco_agent.settings.persistent_settings import config_folder
 from rehuco_agent.settings.scrapers_settings import (
-    Browser,
     ScrapersSettings,
-    default_scripts_folder,
-    persona_folder,
-    scraper_key,
+    current_key,
     shared_scrapers_settings,
 )
+from rehuco_core.scraping.scrapers_settings import Browser
 
 
 # region fixtures
@@ -61,7 +58,7 @@ def settings() -> FakeSettings:
 @fixture(autouse=True)
 def clear_shared_instance_cache(mocker: MockerFixture) -> Iterator[None]:
     """Clear the ``lru_cache``-backed singleton before and after every test, and patch
-    ``persistent_settings`` so :func:`default_scripts_folder` never reaches the developer's real
+    ``persistent_settings`` so the default scripts folder never reaches the developer's real
     config directory (see ``test_markdown_rendering_settings.py`` for the full rationale)."""
     mocker.patch.object(scrapers_settings, "persistent_settings", return_value=FakeSettings())
     shared_scrapers_settings.cache_clear()
@@ -73,29 +70,17 @@ def clear_shared_instance_cache(mocker: MockerFixture) -> Iterator[None]:
 
 
 def test_effective_scripts_folder_falls_back_to_the_default_when_empty() -> None:
-    """An empty ``scripts_folder`` resolves to :func:`default_scripts_folder`, not to a blank path
-    (#269).
+    """An empty ``scripts_folder`` resolves to ``scrapers`` under this app's own config directory -- not
+    to a blank path, and not to the organization directory alone, which every borco app shares (#269).
 
     **Test steps:**
 
     * build a settings object with no configured folder
-    * verify the effective folder is the default one
+    * verify the effective folder is ``scrapers`` under the config folder
     """
     settings_object = ScrapersSettings()
 
-    assert settings_object.effective_scripts_folder == default_scripts_folder()
-
-
-def test_default_scripts_folder_lives_under_this_apps_own_config_directory() -> None:
-    """The default is the ``.ini``'s directory plus this app's own name plus ``scrapers`` -- not the
-    organization directory alone, which every borco app shares (#269).
-
-    **Test steps:**
-
-    * ask for the default scripts folder
-    * verify it is ``scrapers`` under the config folder
-    """
-    assert default_scripts_folder() == config_folder() / "scrapers"
+    assert settings_object.effective_scripts_folder == config_folder() / "scrapers"
 
 
 def test_effective_scripts_folder_returns_the_configured_value() -> None:
@@ -151,63 +136,10 @@ def test_persona_folder_is_nested_under_this_apps_config_directory_per_browser()
     * ask for Firefox's and Chrome's persona folders
     * verify both are nested under the app's config directory, by browser name
     """
-    assert persona_folder(Browser.FIREFOX) == config_folder() / "persona" / "firefox"
-    assert persona_folder(Browser.CHROME) == config_folder() / "persona" / "chrome"
+    settings_object = ScrapersSettings()
 
-
-def test_uses_browser_is_true_for_a_needs_browser_scraper_even_when_not_ticked() -> None:
-    """A scraper declaring `needs_browser` always uses the browser, whether or not it is in
-    :attr:`ScrapersSettings.browser_scrapers` (#278).
-
-    **Test steps:**
-
-    * build settings ticking nothing
-    * verify a `needs_browser` scraper still answers `True`
-    """
-
-    @dataclass
-    class GatedScraper:  # pylint: disable=missing-class-docstring
-        needs_browser: bool = True
-
-    assert ScrapersSettings().uses_browser(GatedScraper()) is True
-
-
-def test_uses_browser_follows_the_ticked_set_for_an_optional_scraper() -> None:
-    """A scraper that does not declare `needs_browser` uses the browser only when its key was ticked
-    (#278).
-
-    **Test steps:**
-
-    * build a scraper and compute its key
-    * verify settings ticking nothing answer `False`, and settings ticking its key answer `True`
-    """
-
-    @dataclass
-    class PlainScraper:  # pylint: disable=missing-class-docstring
-        needs_browser: bool = False
-
-    scraper = PlainScraper()
-    key = scraper_key(scraper)
-
-    assert ScrapersSettings().uses_browser(scraper) is False
-    assert ScrapersSettings(browser_scrapers=frozenset({key})).uses_browser(scraper) is True
-
-
-def test_scraper_key_is_the_classs_module_and_qualname() -> None:
-    """A scraper's key names its class by module and qualname -- stable across reloads for a scripts-
-    folder scraper, whose module is always prefixed the same way (#278).
-
-    **Test steps:**
-
-    * build a scraper
-    * verify its key matches ``<module>.<qualname>``
-    """
-
-    @dataclass
-    class SomeScraper:  # pylint: disable=missing-class-docstring
-        needs_browser: bool = False
-
-    assert scraper_key(SomeScraper()) == f"{SomeScraper.__module__}.{SomeScraper.__qualname__}"
+    assert settings_object.persona_folder(Browser.FIREFOX) == config_folder() / "persona" / "firefox"
+    assert settings_object.persona_folder(Browser.CHROME) == config_folder() / "persona" / "chrome"
 
 
 def test_every_new_value_round_trips_through_storage(settings: FakeSettings) -> None:
@@ -288,3 +220,69 @@ def test_the_shared_instance_is_loaded_once(mocker: MockerFixture, settings: Fak
 
     assert first is second
     assert first.scripts_folder == "/my/scrapers"
+
+
+def test_a_built_in_key_saved_before_the_move_to_core_is_read_as_its_core_spelling(settings: FakeSettings) -> None:
+    """A **Use browser** tick saved under a built-in's old ``rehuco_agent`` module is read under its
+    ``rehuco_core`` one, so the tick is not lost; Fab's library class, which stayed, and a script's key are kept as
+    stored (#761).
+
+    **Test steps:**
+
+    * store three keys: a moved built-in's, Fab's library class's, and a user script's
+    * load a settings object from it
+    * verify only the moved built-in's key was respelled
+    """
+    settings.setValue(
+        "scrapers/browser_scrapers",
+        [
+            "rehuco_agent.scraping.sites.udemy.Udemy",
+            "rehuco_agent.scraping.sites.fab_library.FabLibrary",
+            "rehuco_user_scrapers.mine.Mine",
+        ],
+    )
+
+    loaded = ScrapersSettings()
+    loaded.load(settings)  # type: ignore[arg-type]
+
+    assert loaded.browser_scrapers == frozenset(
+        {
+            "rehuco_core.scraping.sites.udemy.Udemy",
+            "rehuco_agent.scraping.sites.fab_library.FabLibrary",
+            "rehuco_user_scrapers.mine.Mine",
+        }
+    )
+
+
+def test_a_respelled_key_is_saved_in_its_new_spelling(settings: FakeSettings) -> None:
+    """The next save after loading an old key writes the new spelling (#761).
+
+    **Test steps:**
+
+    * store a moved built-in's old key and load it
+    * save the loaded object back
+    * verify storage now holds the ``rehuco_core`` key alone
+    """
+    settings.setValue("scrapers/browser_scrapers", ["rehuco_agent.scraping.sites.gumroad.Gumroad"])
+    loaded = ScrapersSettings()
+    loaded.load(settings)  # type: ignore[arg-type]
+
+    loaded.save(settings)  # type: ignore[arg-type]
+
+    assert settings.value("scrapers/browser_scrapers") == ["rehuco_core.scraping.sites.gumroad.Gumroad"]
+
+
+def test_current_key_names_a_built_in_that_moved_and_nothing_else() -> None:
+    """Only a key under the old sites package, other than Fab's library class, is respelled (#761).
+
+    **Test steps:**
+
+    * ask for the current spelling of a moved built-in's key, Fab's library class's, and a script's
+    * verify only the first changed
+    """
+    assert current_key("rehuco_agent.scraping.sites.wingfox.Wingfox") == "rehuco_core.scraping.sites.wingfox.Wingfox"
+    assert (
+        current_key("rehuco_agent.scraping.sites.fab_library.FabLibrary")
+        == "rehuco_agent.scraping.sites.fab_library.FabLibrary"
+    )
+    assert current_key("rehuco_user_scrapers.a.B") == "rehuco_user_scrapers.a.B"

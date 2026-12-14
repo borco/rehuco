@@ -1,29 +1,22 @@
 """The scraping half of the `rehuco_agent.__main__` CLI: ``--scrape URL`` and ``--scrape-schema PATH``
 ([[acquisition-tooling#scraper-registry]]).
 
-A separate module rather than inline in ``__main__`` so that flag stays free of `ScrapeJob`/registry
+A separate module rather than inline in ``__main__`` so that flag stays free of scrape/registry
 imports until one of these two flags is actually used -- the same reason ``__main__`` imports
 `rehuco_agent.app` lazily.
 """
 
 import json
-import random
 import sys
-import time
 from pathlib import Path
-from typing import cast
 
-from .protocols import RefetchRequestedError
-from .registry import ScraperRegistry
-from .results import SCRAPE_RESULT_SCHEMA_TEXT, ScrapeResult
-from .scrape_job import (
-    MAX_REFETCHES,
-    REFETCH_COUNTDOWN_MESSAGE,
-    REFETCH_GAVE_UP_MESSAGE,
-    ScrapeError,
-    ScrapeJob,
-    refetch_delay,
-)
+from rehuco_core.scraping.refetching import scrape_with_refetches
+from rehuco_core.scraping.registry import ScraperRegistry
+from rehuco_core.scraping.results import SCRAPE_RESULT_SCHEMA_TEXT
+from rehuco_core.scraping.scrape_attempt import ScrapeError
+
+from ..settings.scrapers_settings import shared_scrapers_settings
+from .shared_registry import AGENT_SCRAPERS, shared_scraper_registry
 
 
 def write_scrape_schema(path: Path) -> int:
@@ -41,39 +34,12 @@ def write_scrape_schema(path: Path) -> int:
     return 0
 
 
-def scrape_with_refetches(url: str, registry: ScraperRegistry) -> ScrapeResult:
-    """Run one scrape's attempts synchronously: the first at once, and each re-fetch the scraper asks for
-    (`~.protocols.RefetchRequestedError`) after sleeping a pause that grows with each one
-    (`~.scrape_job.refetch_delay`), up to `~.scrape_job.MAX_REFETCHES` of them ([[acquisition-tooling#scrape-job]]).
+def announce(line: str) -> None:
+    """Say a re-fetch's wait on stderr, which stays free of the JSON stdout carries.
 
-    The CLI's counterpart of `rehuco_agent.documents.scrape_actions.ScrapeActions`' timer-driven loop: a
-    console call has no event loop to wait on and no pool slot to spare, so sleeping here is the plain
-    answer. Each wait is announced on stderr, which stays free of the JSON stdout carries.
-
-    :param url: the page to scrape first.
-    :param registry: where to look up a matching scraper.
-    :returns: the result of the first attempt that produced one.
-    :raises ScrapeError: an attempt failed, or the re-fetches ran out.
+    :param line: the countdown line.
     """
-    attempt = 1
-    while True:
-        try:
-            return ScrapeJob(url, registry).scrape()
-        except RefetchRequestedError as request:
-            if attempt > MAX_REFETCHES:
-                raise ScrapeError(
-                    REFETCH_GAVE_UP_MESSAGE.format(message=request.message, count=MAX_REFETCHES + 1)
-                ) from request
-            # not runtime checks: ScrapeJob.scrape fills both before raising (its own :raises: says so)
-            url = cast(str, request.url)
-            # a jitter between polite retries, not anything security-sensitive
-            delay = refetch_delay(cast(tuple[float, float], request.delay), attempt, random.uniform)  # nosec B311
-            attempt += 1
-            countdown = REFETCH_COUNTDOWN_MESSAGE.format(
-                message=request.message, url=url, seconds=round(delay), attempt=attempt, attempts=MAX_REFETCHES + 1
-            )
-            print(countdown, file=sys.stderr)
-            time.sleep(delay)
+    print(line, file=sys.stderr)
 
 
 def scrape_url_to_json(url: str, *, scrapers_folder: Path | None, output: Path | None) -> int:
@@ -86,11 +52,13 @@ def scrape_url_to_json(url: str, *, scrapers_folder: Path | None, output: Path |
     :param output: write the JSON here instead of stdout.
     :returns: ``0`` on success, ``1`` when no scraper matched, the fetch failed, the result failed the
         scrape-result schema, or the scraper was still asking for a re-fetch after
-        `~.scrape_job.MAX_REFETCHES` of them -- the reason is printed to stderr.
+        `~rehuco_core.scraping.scrape_attempt.MAX_REFETCHES` of them -- the reason is printed to stderr.
     """
-    registry = ScraperRegistry(folder=scrapers_folder) if scrapers_folder is not None else ScraperRegistry()
+    registry = (
+        ScraperRegistry(scrapers_folder, AGENT_SCRAPERS) if scrapers_folder is not None else shared_scraper_registry()
+    )
     try:
-        result = scrape_with_refetches(url, registry)
+        result = scrape_with_refetches(url, registry, shared_scrapers_settings(), announce=announce)
     except ScrapeError as error:
         print(str(error), file=sys.stderr)
         return 1

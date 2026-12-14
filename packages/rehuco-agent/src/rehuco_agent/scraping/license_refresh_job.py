@@ -49,9 +49,8 @@ from rehuco_core import (
     TaskJobBase,
     record_version,
 )
-
-from .library_site import StoreLicenseText, StoreOfflineError
-from .protocols import FetchError
+from rehuco_core.scraping.library_site import StoreLicenseText, StoreOfflineError
+from rehuco_core.scraping.protocols import FetchError
 
 LOG: Final = logging.getLogger(__name__)
 

@@ -5,10 +5,10 @@ Apply/Reset/Defaults header (#278, #342), and the Scraper column's hover cursor.
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from pytestqt.qtbot import QtBot
-from rehuco_agent.scraping.registry import ScraperRow
 from rehuco_agent.settings.ui.scrapers_scraper_column_delegate import ScrapersScraperColumnDelegate
 from rehuco_agent.settings.ui.scrapers_table_model import SCRAPER_NAME_COLUMN, SOURCE_COLUMN, ScrapersTableModel
 from rehuco_agent.settings.ui.scrapers_table_view import ScrapersTableView
+from rehuco_core.scraping.registry import ScraperRow
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 

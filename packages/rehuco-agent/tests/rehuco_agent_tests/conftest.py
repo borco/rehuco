@@ -41,8 +41,8 @@ from rehuco_agent.fields.widgets.markdown_view import render_markdown
 from rehuco_agent.rehuco import browsers_dock, root_catalog, roots_panel
 from rehuco_agent.rehuco.license_update_relay import shared_license_update_relay
 from rehuco_agent.run_log import shared_run_log
-from rehuco_agent.scraping.registry import shared_scraper_registry
 from rehuco_agent.scraping.scraper_executor import ScraperExecutor, shared_scraper_executor
+from rehuco_agent.scraping.shared_registry import shared_scraper_registry
 from rehuco_agent.settings import (
     checksum_settings,
     deletion_settings,

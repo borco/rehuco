@@ -14,9 +14,9 @@ from pytest import raises
 from pytest_mock import MockerFixture
 from rehuco_agent.scraping import library_scan_job as job_module
 from rehuco_agent.scraping.library_scan_job import LibraryScanJob
-from rehuco_agent.scraping.library_site import StoreOfflineError, StorePausedError
 from rehuco_agent.scraping.license_refresh_job import LicenseRefreshResult, RecordLicenses
 from rehuco_core import DEFAULT_RENAME_COORDINATOR, JobControl, JobOutcome, JobPaused, JobWaiting
+from rehuco_core.scraping.library_site import StoreOfflineError, StorePausedError
 
 from rehuco_agent_tests.scraping.test_library_scan_job import (  # noqa: F401  # pylint: disable=unused-import
     NEW,

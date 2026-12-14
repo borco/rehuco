@@ -16,9 +16,9 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.license_text_reader import LicenseTextReader
 from rehuco_agent.pool_relay import PoolRelay
-from rehuco_agent.scraping.library_site import StoreLicenseText, StoreOfflineError
-from rehuco_agent.scraping.protocols import FetchError
 from rehuco_core import LicenseTerms
+from rehuco_core.scraping.library_site import StoreLicenseText, StoreOfflineError
+from rehuco_core.scraping.protocols import FetchError
 from shiboken6 import delete
 
 URL: Final = "https://www.fab.com/eula"

@@ -35,6 +35,7 @@ from rehuco_core import (
     staging_origin,
 )
 from rehuco_core.access import ResourceKey
+from rehuco_core.scraping.image_pipeline import MIME_EXTENSIONS, ImageBytes
 
 from ..app_logging import LOG_VIEW_ICON_RESOURCE, build_log_widget, shared_log_bridge
 from ..asking_deleter import AskingDeleter
@@ -61,7 +62,6 @@ from ..glyphs import FIND_HOLDERS_GLYPH
 from ..logged_banner import LoggedBanner, Notice
 from ..recycle_bin_deleter import configured_deleter
 from ..resource_events import ResourceEvents
-from ..scraping.image_pipeline import MIME_EXTENSIONS, ImageBytes
 from ..scraping.url_drop import UrlDrop
 from ..settings.default_layout_settings import GROUP as DEFAULT_LAYOUT_GROUP
 from ..settings.default_layout_settings import DefaultLayoutSettings, shared_default_layout_settings_in
