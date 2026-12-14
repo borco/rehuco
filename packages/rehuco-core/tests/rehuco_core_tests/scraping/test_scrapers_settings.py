@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from rehuco_core.scraping.scrapers_settings import Browser, ScrapersSettings, scraper_key
+from rehuco_core.scraping.scrapers_settings import Browser, ScrapersSettings, current_key, scraper_key
 
 DATA: Final = Path(Path.cwd().anchor) / "data"
 """A profile's data folder; nothing is read there."""
@@ -116,3 +116,19 @@ def test_scraper_key_is_the_classs_module_and_qualname() -> None:
         needs_browser: bool = False
 
     assert scraper_key(SomeScraper()) == f"{SomeScraper.__module__}.{SomeScraper.__qualname__}"
+
+
+def test_current_key_names_a_built_in_that_moved_and_nothing_else() -> None:
+    """Only a key under the old sites package, other than Fab's library class, is respelled (#761).
+
+    **Test steps:**
+
+    * ask for the current spelling of a moved built-in's key, Fab's library class's, and a script's
+    * verify only the first changed
+    """
+    assert current_key("rehuco_agent.scraping.sites.wingfox.Wingfox") == "rehuco_core.scraping.sites.wingfox.Wingfox"
+    assert (
+        current_key("rehuco_agent.scraping.sites.fab_library.FabLibrary")
+        == "rehuco_agent.scraping.sites.fab_library.FabLibrary"
+    )
+    assert current_key("rehuco_user_scrapers.a.B") == "rehuco_user_scrapers.a.B"

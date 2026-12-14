@@ -47,13 +47,15 @@ def registry_of(mocker: MockerFixture, scraper: FakeScraper) -> ScraperRegistry:
 
 def test_a_refetch_sleeps_a_draw_and_fetches_the_url_it_named(mocker: MockerFixture) -> None:
     """A re-fetch request sleeps a delay drawn from its range and fetches the URL it named; the first attempt that
-    produces a result is the answer, and each wait is announced before it starts (#368).
+    produces a result is the answer, with its scraper's publisher and the page it read (#762), and each wait is
+    announced before it starts (#368).
 
     **Test steps:**
 
     * fetch a 503 then a 200, the scraper asking again on the 503
     * run the scrape with a draw of 1.5 and a recording sleep and announcer
-    * verify one sleep of 1.5, both URLs fetched, the result returned and the wait announced
+    * verify one sleep of 1.5, both URLs fetched, the result returned with the publisher and the re-fetched page,
+      and the wait announced
     """
     scraper = RefetchingScraper(result=ScrapeResult(fields={"title": "T"}, description=None, images=()))
     fetch = mocker.patch(
@@ -65,13 +67,14 @@ def test_a_refetch_sleeps_a_draw_and_fetches_the_url_it_named(mocker: MockerFixt
     )
     sleep, lines = mocker.Mock(), []
 
-    result = scrape_with_refetches(
+    scraped = scrape_with_refetches(
         URL, registry_of(mocker, scraper), SETTINGS, announce=lines.append, sleep=sleep, choose=lambda _lo, _hi: 1.5
     )
 
     sleep.assert_called_once_with(1.5)
     assert [entry.args[0] for entry in fetch.call_args_list] == [URL, f"{URL}?retry"]
-    assert result.fields == {"title": "T"}
+    assert scraped.result.fields == {"title": "T"}
+    assert (scraped.publisher, scraped.page_url) == ("Fake Co", f"{URL}?retry")
     assert lines == [f"Example answered 503 — trying {URL}?retry in 2 s (attempt 2 of {MAX_REFETCHES + 1})"]
 
 

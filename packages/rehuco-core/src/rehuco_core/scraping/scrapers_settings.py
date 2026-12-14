@@ -22,6 +22,18 @@ SCRIPTS_FOLDER_NAME: Final = "scrapers"
 PERSONA_FOLDER_NAME: Final = "persona"
 """The folder inside the data folder that holds one persona profile per browser."""
 
+MOVED_SITES_PREFIX: Final = "rehuco_agent.scraping.sites."
+"""How a built-in scraper's key began before the scrapers moved to `rehuco_core` (#761)."""
+
+CORE_SITES_PREFIX: Final = "rehuco_core.scraping.sites."
+"""How the same key begins once the scraper lives in `rehuco_core`."""
+
+FAB_LIBRARY_KEY: Final = "rehuco_agent.scraping.sites.fab_library.FabLibrary"
+"""The key of the agent's Fab scraper, which reads a library too and stayed in the agent (#761)."""
+
+KEPT_SITE_KEYS: Final = frozenset({FAB_LIBRARY_KEY})
+"""The keys under :data:`MOVED_SITES_PREFIX` whose class stayed in the agent, so they still name it."""
+
 
 class Browser(StrEnum):
     """A browser the persona can drive -- every one Selenium Manager resolves a driver for and that
@@ -91,6 +103,18 @@ class ScrapersSettings:
         if getattr(scraper, "needs_browser", False):
             return True
         return scraper_key(scraper) in self.browser_scrapers
+
+
+def current_key(key: str) -> str:
+    """A stored **Use browser** key as the scraper's class is named now: a built-in that moved to `rehuco_core` is
+    respelled, so its tick is not lost (#761); any other key is returned as is.
+
+    :param key: the key as stored.
+    :returns: the key to match against.
+    """
+    if key.startswith(MOVED_SITES_PREFIX) and key not in KEPT_SITE_KEYS:
+        return CORE_SITES_PREFIX + key.removeprefix(MOVED_SITES_PREFIX)
+    return key
 
 
 def scraper_key(scraper: object) -> str:

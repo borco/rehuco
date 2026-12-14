@@ -1,14 +1,14 @@
 [project]
 name = "rehuco-node"
 dynamic = ["version"]
-description = "rehuco local node: a heartbeat process the rehuco-agent runs beside itself, and rehuco-verify-checksums, a read-only .checksum check"
+description = "rehuco local node: a heartbeat process the rehuco-agent runs beside itself, rehuco-verify-checksums, a read-only .checksum check, and rehuco-scrape, which scrapes web pages into resource folders"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
     { name = "Ioan Calin", email = "iborco@gmail.com" },
 ]
-keywords = ["rehuco", "resource-management", "rehu", "node", "checksum", "verify"]
+keywords = ["rehuco", "resource-management", "rehu", "node", "checksum", "verify", "scraping"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Intended Audience :: System Administrators",
@@ -19,8 +19,9 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 requires-python = ">=3.14"
-# only what the heartbeat process imports; the web stack (FastAPI, uvicorn, jinja2, python-multipart, zeroconf) joins
-# this list the day the first endpoint is written, not before
+# only what the heartbeat process and the two commands import (rehuco-scrape's scrapers and browser come with
+# rehuco-core); the web stack (FastAPI, uvicorn, jinja2, python-multipart, zeroconf) joins this list the day the first
+# endpoint is written, not before
 dependencies = [
     "rehuco-core>=0.5.0",
     "borco-core>=0.5.0",
@@ -30,6 +31,7 @@ dependencies = [
 rehuco-node = "rehuco_node.__main__:main"
 rehuco-verify-checksums = "rehuco_node.verify_checksums:main"
 rvc = "rehuco_node.verify_checksums:main"
+rehuco-scrape = "rehuco_node.scrape:main"
 
 [project.urls]
 Homepage = "https://borco.github.io/rehuco/"

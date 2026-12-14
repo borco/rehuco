@@ -35,6 +35,7 @@ from rehuco_core import (
     read_license_terms,
     scan_rehu_screenshot_files,
 )
+from rehuco_core.scraping import record_staging
 from rehuco_core.scraping.image_pipeline import AcquiredImage
 from rehuco_core.scraping.library_site import LibraryEntry, ScannedItem, StoreLicenseText
 from rehuco_core.scraping.results import ScrapedImage, ScrapeResult
@@ -104,7 +105,7 @@ def fixture_fetched(mocker: MockerFixture) -> object:
     :param mocker: pytest-mock fixture.
     :returns: the patched fetch.
     """
-    return mocker.patch.object(writer_module, "acquire", return_value=AcquiredImage(b"png", ".png"))
+    return mocker.patch.object(record_staging, "acquire", return_value=AcquiredImage(b"png", ".png"))
 
 
 def writer(root: Path) -> LibraryRecordWriter:
@@ -411,7 +412,7 @@ def test_a_screenshot_that_cannot_be_fetched_is_left_out(
     * write an item with one screenshot
     * verify the record landed without it, and the failure was logged
     """
-    mocker.patch.object(writer_module, "acquire", side_effect=RequestsConnectionError("refused"))
+    mocker.patch.object(record_staging, "acquire", side_effect=RequestsConnectionError("refused"))
 
     written = writer(root).write(ENTRY, item(IMAGE), "Fab", NO_TEXTS)
 
@@ -516,7 +517,7 @@ def test_a_pause_mid_write_leaves_no_record_anywhere(root: Path, mocker: MockerF
         if stop is not None:
             raise stop
 
-    mocker.patch.object(writer_module, "acquire", side_effect=fetch)
+    mocker.patch.object(record_staging, "acquire", side_effect=fetch)
     images = (IMAGE, ScrapedImage(1, "https://cdn.example/1.png", None))
 
     with raises(JobPaused):

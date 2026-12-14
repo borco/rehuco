@@ -1,7 +1,5 @@
 """CLI entry point: ``rehuco-agent [--version] [--info] [--register|--unregister] [--settings-dir DIR] [paths...]``
-(register/unregister: Windows and Linux); ``rehuco-agent --scrape URL [--scrapers-folder DIR]
-[--output PATH]`` and ``rehuco-agent --scrape-schema PATH`` run a scrape from the console, no GUI
-([[acquisition-tooling#scraper-registry]]); ``rehuco-agent --node [--settings-dir DIR]`` runs the local node
+(register/unregister: Windows and Linux); ``rehuco-agent --node [--settings-dir DIR]`` runs the local node
 (#506); ``rehuco-agent --check-playback CLIP`` plays one clip through Qt Multimedia and exits 0 only if it was seen --
 the release workflow's smoke test of a built bundle (#317)."""
 
@@ -13,6 +11,7 @@ from pathlib import Path
 from typing import Final
 
 from rehuco_core import LIBVLC_PROBE_FLAG, PROBE_FLAG, probe, probe_libvlc
+from rehuco_core.agent_settings_file import AGENT_SETTINGS_FILE_NAME
 
 from rehuco_agent import __version__
 from rehuco_agent.archives import ARCHIVE_EXTENSIONS
@@ -132,7 +131,7 @@ def resolve_settings_dir(flag: Path | None, environment: str | None) -> Path | N
 def apply_settings_dir(parser: argparse.ArgumentParser, flag: Path | None) -> None:
     """Put this run's settings, data and cache in the folder :func:`resolve_settings_dir` names, creating it.
 
-    Runs before anything reads a setting -- the scrape CLI and the GUI both do.
+    Runs before anything reads a setting, as the GUI does.
 
     :param parser: reports a path that is not a folder, and exits.
     :param flag: ``--settings-dir``, or ``None`` when absent.
@@ -153,10 +152,10 @@ def apply_settings_dir(parser: argparse.ArgumentParser, flag: Path | None) -> No
 def print_settings_info() -> None:
     """Print where this run's settings file, durable state and cache folder are, for ``--info``."""
     # pylint: disable-next=import-outside-toplevel
-    from rehuco_agent.settings.persistent_settings import APPLICATION_NAME, folders
+    from rehuco_agent.settings.persistent_settings import folders
 
     where = folders()
-    print(f"settings: {where.settings / f'{APPLICATION_NAME}.ini'}")
+    print(f"settings: {where.settings / AGENT_SETTINGS_FILE_NAME}")
     print(f"data: {where.data}")
     print(f"cache: {where.cache}")
 
@@ -176,7 +175,7 @@ def run_node(arguments: list[str]) -> int:
     return node_main([argument for argument in arguments if argument != NODE_FLAG])
 
 
-# pylint: disable-next=too-many-return-statements,too-many-branches,too-many-statements,too-many-locals
+# pylint: disable-next=too-many-return-statements,too-many-branches,too-many-statements
 def main() -> int:
     """Print version/registration info, register/unregister this app as the ``.rehu`` handler, or
     launch the GUI.
@@ -258,18 +257,6 @@ def main() -> int:
             help="remove this app's .rehu/.tc handler registration (Windows: plus the context menus)",
         )
     parser.add_argument("paths", nargs="*", help=".rehu files, resource directories, or archives to open")
-    scrape_group = parser.add_mutually_exclusive_group()
-    scrape_group.add_argument("--scrape", metavar="URL", help="scrape URL and print the result as JSON")
-    parser.add_argument(
-        "--scrapers-folder",
-        metavar="DIR",
-        type=Path,
-        help="build the scraper registry over DIR for this --scrape call only, ignoring the saved Scrapers setting",
-    )
-    parser.add_argument("--output", metavar="PATH", type=Path, help="write --scrape's JSON to PATH instead of stdout")
-    scrape_group.add_argument(
-        "--scrape-schema", metavar="PATH", type=Path, help="write the scrape-result JSON schema to PATH and exit"
-    )
     parser.add_argument(
         "--settings-dir",
         metavar="DIR",
@@ -280,23 +267,12 @@ def main() -> int:
     # not in --help: the release workflow's smoke check of a built bundle, not something a user runs
     parser.add_argument("--check-playback", metavar="CLIP", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.scrape is None and (args.scrapers_folder is not None or args.output is not None):
-        parser.error("--scrapers-folder and --output only apply with --scrape")
     apply_settings_dir(parser, args.settings_dir)
 
-    # Checked first and returns immediately: neither combines with --version/--info/--register/
-    # --unregister, and both need none of the platform machinery below. Imported here, not at module
-    # scope, for the same reason `rehuco_agent.app` is imported lazily further down -- a plain
-    # register/unregister or GUI launch pays nothing for `fastjsonschema` or the scraping package.
-    # pylint: disable-next=import-outside-toplevel
-    from rehuco_agent.scraping import cli as scraping_cli  # noqa: PLC0415
-
+    # Checked first and returns immediately: it combines with none of --version/--info/--register/--unregister, and
+    # needs none of the platform machinery below.
     if args.check_playback is not None:
         return run_playback_check(args.check_playback)
-    if args.scrape_schema is not None:
-        return scraping_cli.write_scrape_schema(args.scrape_schema)
-    if args.scrape is not None:
-        return scraping_cli.scrape_url_to_json(args.scrape, scrapers_folder=args.scrapers_folder, output=args.output)
 
     # Printed before any --register/--unregister action below, so --info reports the *previous*
     # state -- matching how `rehuco-agent --info --register` reads left to right.

@@ -12,9 +12,9 @@ from typing import Any, Final, override
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from rehuco_core import ReplacementRule, rule_problem
+from rehuco_core.replacement_rule import DEFAULT_RULES
 
 from ...fields.colors import WARNING_COLOR
-from ..location_replacements_settings import DEFAULT_RULES
 
 TEXT_COLUMN: Final = 0
 """The text a rule looks for -- the cell an insert opens."""

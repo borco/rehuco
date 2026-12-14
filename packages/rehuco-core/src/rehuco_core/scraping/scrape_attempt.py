@@ -37,7 +37,7 @@ no range of its own -- drawn at random rather than a fixed beat a rate limiter c
 later re-fetch waits longer (:func:`refetch_delay`)."""
 
 REFETCH_COUNTDOWN_MESSAGE: Final = "{message} — trying {url} in {seconds} s (attempt {attempt} of {attempts})"
-"""What a scrape waiting to re-fetch says on the ``--scrape`` CLI's stderr; the document's banner says it in two
+"""What a scrape waiting to re-fetch says on ``rehuco-scrape``'s stderr; the document's banner says it in two
 parts, the seconds apart (`~rehuco_agent.documents.scrape_actions.REFETCH_WAITING_MESSAGE`, #709)."""
 
 REFETCH_GAVE_UP_MESSAGE: Final = "{message} — gave up after {count} failed fetches"
@@ -51,7 +51,7 @@ def refetch_delay(delay: tuple[float, float], refetch: int, choose: Callable[[fl
     wait is more likely to need a longer one than the same one again (#369).
 
     One rule for every loop that schedules attempts -- the document's `ScrapeActions` and the
-    ``--scrape`` CLI alike.
+    ``rehuco-scrape`` alike.
 
     :param delay: the ``(min, max)`` range the request named, already normalized by :meth:`ScrapeAttempt.scrape`.
     :param refetch: which re-fetch this is, ``1`` for the first.
@@ -68,13 +68,13 @@ class ScrapeError(Exception):
 
     Raised by `ScrapeAttempt.scrape`, which both the agent's `~rehuco_agent.scraping.scrape_job.ScrapeJob.run` (which
     hands it to its relay instead of letting it escape a pool thread, the document's banner writing it to the log,
-    #709) and the ``--scrape`` CLI (which prints it and exits 1) consume."""
+    #709) and ``rehuco-scrape`` (which prints it and fails the URL) consume."""
 
 
 class NoScraperError(ScrapeError):
     """No scraper matches the URL's host -- the one refusal that means a script is missing rather than
     broken, so a drop reports it by host ([[acquisition-tooling#drag-drop-aids]]) in the same words the
-    ``--scrape`` CLI prints.
+    ``rehuco-scrape`` prints.
 
     :param url: the URL nothing matched.
     """

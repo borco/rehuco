@@ -164,7 +164,7 @@ SCRAPE_RESULT_SCHEMA_TEXT: Final = (importlib.resources.files(__package__) / SCH
     encoding="utf-8"
 )
 """The schema file's text as checked in (line endings normalized to LF by the read) -- what
-``rehuco-agent --scrape-schema PATH`` writes out for a script author to point their editor's JSON validation
+``rehuco-scrape --schema`` prints for a script author to point their editor's JSON validation
 at: the same text, not a re-serialization, so its key order, indentation and descriptions survive."""
 
 SCRAPE_RESULT_SCHEMA: Final[dict[str, object]] = json.loads(SCRAPE_RESULT_SCHEMA_TEXT)
@@ -221,7 +221,7 @@ class ScrapeResult:
     def to_json(self) -> dict[str, object]:
         """This result's JSON-shaped mapping ([[acquisition-tooling#scraper-protocols]]): what a scraper
         may return directly, what `to_json`/`from_mapping` round-trip, and what
-        ``rehuco-agent --scrape`` prints.
+        ``rehuco-scrape --json`` prints.
 
         :returns: ``{"fields": {...}, "description": str|None, "images": [{"slot", "url", "referrer"}]}``, and
             ``"license_terms": {id: {"title", "url", "text", "source_hash"}}`` when the result carries any.
@@ -265,7 +265,7 @@ class ScrapeResult:
     @classmethod
     def coerce(cls, result: object) -> ScrapeResult:
         """Normalize whatever a `~.protocols.SiteScraper.scrape_page` call returned into a validated
-        `ScrapeResult` -- the one path both `~.scrape_attempt.ScrapeAttempt` and the ``--scrape`` CLI use.
+        `ScrapeResult` -- the one path both `~.scrape_attempt.ScrapeAttempt` and ``rehuco-scrape`` use.
 
         A scraper is user code, so what it returns is treated as input from outside the app: every
         result is checked here, whether it arrived as a `ScrapeResult` or a JSON-shaped mapping, and the

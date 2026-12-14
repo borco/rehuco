@@ -3,6 +3,7 @@
 import random
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import cast
 
 from .protocols import RefetchRequestedError
@@ -19,6 +20,20 @@ from .scrape_attempt import (
 from .scrapers_settings import ScrapersSettings
 
 
+@dataclass(frozen=True)
+class ScrapedPage:
+    """What a scrape run to its end read.
+
+    :param result: the validated result.
+    :param publisher: the publisher of the scraper that read it, which the record's source names.
+    :param page_url: the page it was read from, the record's source.
+    """
+
+    result: ScrapeResult
+    publisher: str
+    page_url: str
+
+
 def scrape_with_refetches(  # pylint: disable=too-many-arguments
     url: str,
     registry: ScraperRegistry,
@@ -27,7 +42,7 @@ def scrape_with_refetches(  # pylint: disable=too-many-arguments
     announce: Callable[[str], None],
     sleep: Callable[[float], None] = time.sleep,
     choose: Callable[[float, float], float] = random.uniform,
-) -> ScrapeResult:
+) -> ScrapedPage:
     """Run one scrape's attempts synchronously: the first at once, and each re-fetch the scraper asks for
     (`~.protocols.RefetchRequestedError`) after sleeping a pause that grows with each one
     (`~.scrape_attempt.refetch_delay`), up to `~.scrape_attempt.MAX_REFETCHES` of them
@@ -42,13 +57,14 @@ def scrape_with_refetches(  # pylint: disable=too-many-arguments
     :param announce: told each wait before it starts, as one line (:data:`~.scrape_attempt.REFETCH_COUNTDOWN_MESSAGE`).
     :param sleep: waits that many seconds -- `time.sleep`, or a test's stand-in.
     :param choose: draws a value from a ``(min, max)`` range -- `random.uniform`, or a test's stand-in.
-    :returns: the result of the first attempt that produced one.
+    :returns: the result of the first attempt that produced one, with its scraper's publisher and the page it read.
     :raises ScrapeError: an attempt failed, or the re-fetches ran out.
     """
     attempt = 1
     while True:
+        scrape = ScrapeAttempt(url, registry, settings=settings)
         try:
-            return ScrapeAttempt(url, registry, settings=settings).scrape()
+            result = scrape.scrape()
         except RefetchRequestedError as request:
             if attempt > MAX_REFETCHES:
                 raise ScrapeError(
@@ -64,3 +80,6 @@ def scrape_with_refetches(  # pylint: disable=too-many-arguments
                 )
             )
             sleep(delay)
+        else:
+            # not runtime checks: ScrapeAttempt.scrape sets both before it returns a result
+            return ScrapedPage(result, cast(str, scrape.publisher), cast(str, scrape.page_url))

@@ -9,7 +9,7 @@ already on screen renders from this, it is read only when the shared registry re
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Final, cast
+from typing import cast
 
 from PySide6.QtCore import QSettings
 from rehuco_core.scraping import scrapers_settings as core
@@ -20,30 +20,10 @@ from rehuco_core.scraping.scrapers_settings import (
     SCRIPTS_FOLDER_KEY,
     SHOW_BROWSER_KEY,
     Browser,
+    current_key,
 )
 
 from .persistent_settings import config_folder, persistent_settings
-
-MOVED_SITES_PREFIX: Final = "rehuco_agent.scraping.sites."
-"""How a built-in scraper's key began before the scrapers moved to `rehuco_core` (#761)."""
-
-CORE_SITES_PREFIX: Final = "rehuco_core.scraping.sites."
-"""How the same key begins once the scraper lives in `rehuco_core`."""
-
-KEPT_SITE_KEYS: Final = frozenset({"rehuco_agent.scraping.sites.fab_library.FabLibrary"})
-"""The keys under :data:`MOVED_SITES_PREFIX` whose class stayed in the agent, so they still name it."""
-
-
-def current_key(key: str) -> str:
-    """A stored **Use browser** key as the scraper's class is named now: a built-in that moved to `rehuco_core` is
-    respelled, so its tick is not lost (#761); any other key is returned as is.
-
-    :param key: the key as stored.
-    :returns: the key to match against.
-    """
-    if key.startswith(MOVED_SITES_PREFIX) and key not in KEPT_SITE_KEYS:
-        return CORE_SITES_PREFIX + key.removeprefix(MOVED_SITES_PREFIX)
-    return key
 
 
 @dataclass(kw_only=True)
