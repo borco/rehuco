@@ -121,8 +121,8 @@ issue for the actual scope; this is only an index.
 ## Web scrapping — remaining work
 
 Scraping itself is built (`packages/rehuco-agent/CHANGELOG.md`). What's left is filed: an image picker for
-a page or selection dropped on the images sub-dock (#275) and a console-only CLI companion app so
-`--scrape`/`--scrape-schema` work from a packaged install (#346).
+a page or selection dropped on the images sub-dock (#275). Scraping from a terminal is `rehuco-scrape`, shipped
+with `rehuco-node` (#762).
 
 ## Cache DB — built; the notifier is next
 

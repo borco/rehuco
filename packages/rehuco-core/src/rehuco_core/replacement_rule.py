@@ -40,6 +40,22 @@ class ReplacementRule(NamedTuple):
 EMPTY_TEXT_PROBLEM: Final = "A rule needs text to look for; an empty one would match everywhere."
 INVALID_REGEX_PROBLEM: Final = "This does not parse as a regular expression."
 
+DEFAULT_RULES: Final = (ReplacementRule(": ", " - "), ReplacementRule(r" *\| *", " - ", is_regex=True))
+"""The shipped seed (#350): a colon-space and a pipe -- with whatever spacing surrounds it -- both read
+as a separator, so both become the same plain one a filesystem name can keep. The pipe rule is a regex
+specifically so ``" | "`` collapses to one `` - ``, not the two spaces a literal ``"|"`` rule would leave
+either side of the replacement."""
+
+SETTINGS_GROUP: Final = "location_replacements"
+"""The agent's settings group holding the user's table (`rehuco_agent.settings.location_replacements_settings`), read
+without Qt by `rehuco_core.scraping.profile_settings` (#762)."""
+CONFIGURED_KEY: Final = "configured"
+"""Whether the table was ever saved: one never saved reads as :data:`DEFAULT_RULES`."""
+RULES_KEY: Final = "rules"
+TEXT_KEY: Final = "text"
+REPLACEMENT_KEY: Final = "replacement"
+IS_REGEX_KEY: Final = "is_regex"
+
 
 def rule_problem(rule: ReplacementRule) -> str:
     """Why ``rule`` is not something :func:`apply_location_replacements` would act on, if it isn't.

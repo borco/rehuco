@@ -47,7 +47,8 @@ rules that keep it trustworthy, the app's panels, and what isn't built.
   image count, a 3D asset's kind, formats and licenses. Open a `.rehu` from the file manager or from the app.
 - **Fills them from a dropped page.** Drop a URL — ArtStation, Udemy, Coloso, Cubebrush, Domestika, Fab, Gumroad,
   The Gnomon Workshop, Learn Squared, LinkedIn Learning, Pluralsight, Wingfox, or a user's own scraper script — on the
-  editor, and review the result as an ordinary edit before saving.
+  editor, and review the result as an ordinary edit before saving. `rehuco-scrape` scrapes a list of URLs from a
+  terminal into new resource folders.
 - **Catalogs your folders.** A `.rehuco` file names the folders to catalog; a scan records every `.rehu` under them in
   a rebuildable cache, and filterable tables list the result. A column view of the folders shows each record's
   details and checksum state, and selecting anything previews it beside the table.
@@ -122,7 +123,7 @@ rehuco is published as three separate packages on PyPI.
 | --- | --- | --- | --- | --- |
 | [rehuco-agent](https://pypi.org/project/rehuco-agent/) | PySide6 desktop GUI | [![PyPI](https://img.shields.io/pypi/v/rehuco-agent)](https://pypi.org/project/rehuco-agent/) | [![Downloads](https://static.pepy.tech/badge/rehuco-agent)](https://pepy.tech/project/rehuco-agent) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-agent)](https://pypi.org/project/rehuco-agent/) |
 | [rehuco-core](https://pypi.org/project/rehuco-core/) | Shared library: models, `.rehu` I/O, `.rehuco` and `.rehudb` cache | [![PyPI](https://img.shields.io/pypi/v/rehuco-core)](https://pypi.org/project/rehuco-core/) | [![Downloads](https://static.pepy.tech/badge/rehuco-core)](https://pepy.tech/project/rehuco-core) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-core)](https://pypi.org/project/rehuco-core/) |
-| [rehuco-node](https://pypi.org/project/rehuco-node/) | The local node: a heartbeat process the agent runs beside itself, and `rehuco-verify-checksums`, a read-only check of `.checksum` records | [![PyPI](https://img.shields.io/pypi/v/rehuco-node)](https://pypi.org/project/rehuco-node/) | [![Downloads](https://static.pepy.tech/badge/rehuco-node)](https://pepy.tech/project/rehuco-node) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-node)](https://pypi.org/project/rehuco-node/) |
+| [rehuco-node](https://pypi.org/project/rehuco-node/) | The local node: a heartbeat process the agent runs beside itself, `rehuco-verify-checksums`, a read-only check of `.checksum` records, and `rehuco-scrape`, which scrapes web pages into resource folders | [![PyPI](https://img.shields.io/pypi/v/rehuco-node)](https://pypi.org/project/rehuco-node/) | [![Downloads](https://static.pepy.tech/badge/rehuco-node)](https://pepy.tech/project/rehuco-node) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-node)](https://pypi.org/project/rehuco-node/) |
 
 ## Generic libraries (temporarily hosted)
 

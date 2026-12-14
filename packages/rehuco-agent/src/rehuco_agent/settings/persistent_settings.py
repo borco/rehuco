@@ -7,8 +7,7 @@ from typing import Final
 
 from PySide6.QtCore import QSettings
 from rehuco_core import AppFolders, app_folders
-
-APPLICATION_NAME: Final = "rehuco-agent"
+from rehuco_core.agent_settings_file import AGENT_SETTINGS_FILE_NAME
 
 __settings_dir: Path | None = None  # pylint: disable=invalid-name
 
@@ -44,7 +43,7 @@ def folders() -> AppFolders:
 
 def persistent_settings() -> QSettings:
     """A ``QSettings`` on rehuco-agent's ``.ini``, in the settings folder."""
-    return QSettings(str(folders().settings / f"{APPLICATION_NAME}.ini"), QSettings.Format.IniFormat)
+    return QSettings(str(folders().settings / AGENT_SETTINGS_FILE_NAME), QSettings.Format.IniFormat)
 
 
 def config_folder() -> Path:

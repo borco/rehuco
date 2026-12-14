@@ -496,7 +496,7 @@ def test_a_job_whose_relay_went_with_its_document_reports_into_nothing(qtbot: Qt
 
 
 def test_a_job_given_no_relay_runs_and_reports_nothing() -> None:
-    """A job given no relay -- the ``--scrape`` CLI only scrapes -- has nowhere to report, and running it raises
+    """A job given no relay -- one that only scrapes -- has nowhere to report, and running it raises
     nothing for that (#529): a job owns no `QObject` of its own.
 
     **Test steps:**

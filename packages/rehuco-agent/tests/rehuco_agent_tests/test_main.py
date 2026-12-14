@@ -15,11 +15,9 @@ import pytest
 from pytest_mock import MockerFixture
 from rehuco_agent import __version__
 from rehuco_agent.__main__ import SETTINGS_DIR_ENVIRONMENT_VARIABLE, main, resolve_settings_dir
-from rehuco_agent.settings.persistent_settings import (
-    APPLICATION_NAME,
-    settings_dir,
-)
+from rehuco_agent.settings.persistent_settings import settings_dir
 from rehuco_core import LIBVLC_PROBE_FLAG, PROBE_FLAG
+from rehuco_core.agent_settings_file import AGENT_SETTINGS_FILE_NAME
 
 FAKE_ARGV0: Final = "/fake/rehuco-agent-dev"
 """No ``.exe``/drive-letter shape -- argv[0] isn't a Windows executable on this path."""
@@ -102,65 +100,32 @@ def test_paths_only_skips_windows_block_on_non_windows(monkeypatch: pytest.Monke
     windll.shell32.SetCurrentProcessExplicitAppUserModelID.assert_not_called()
 
 
-def test_scrape_schema_writes_the_schema_and_never_launches_the_gui(
-    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, tmp_path: Path
+@pytest.mark.parametrize("flag", ["--scrape", "--scrapers-folder", "--output", "--scrape-schema"])
+def test_the_scrape_flags_are_gone(
+    flag: str, monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """``--scrape-schema PATH`` is checked before any platform branch and returns without ``run()`` (#340).
+    """The agent no longer scrapes from the console: ``rehuco-scrape`` does (#762), so each of its four former flags
+    is refused the way argparse refuses any unknown one (exit ``2``), never reaching the GUI, and ``--help`` names none.
 
     **Test steps:**
 
-    * set ``sys.argv`` to argv[0] plus ``--scrape-schema PATH``
-    * mock ``run`` and verify ``main()`` returns ``0``, the file is written, and ``run()`` is never called
+    * set ``sys.argv`` to argv[0] plus the flag and a value
+    * mock ``run`` and verify ``main()`` exits ``2`` naming the flag, and never reaches ``run()``
+    * ask for ``--help`` and verify it does not name the flag
     """
-    path = tmp_path / "schema.json"
-    monkeypatch.setattr("sys.argv", [FAKE_ARGV0, "--scrape-schema", str(path)])
+    monkeypatch.setattr("sys.argv", [FAKE_ARGV0, flag, "value"])
     run = mocker.patch("rehuco_agent.app.run", return_value=0)
 
-    assert main() == 0
-    assert path.exists()
-    run.assert_not_called()
-
-
-def test_output_without_scrape_is_a_usage_error(monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture) -> None:
-    """``--output``/``--scrapers-folder`` qualify ``--scrape``; alone they are refused the way argparse
-    refuses any misuse (exit ``2``), rather than silently ignored on the way to a GUI launch (#340).
-
-    **Test steps:**
-
-    * set ``sys.argv`` to argv[0] plus ``--output PATH`` and no ``--scrape``
-    * mock ``run`` and verify ``main()`` exits ``2`` and never reaches ``run()``
-    """
-    monkeypatch.setattr("sys.argv", [FAKE_ARGV0, "--output", "out.json"])
-    run = mocker.patch("rehuco_agent.app.run", return_value=0)
-
-    with pytest.raises(SystemExit) as excinfo:
+    with pytest.raises(SystemExit) as refused:
         main()
 
-    assert excinfo.value.code == 2
+    assert refused.value.code == 2
+    assert flag in capsys.readouterr().err
     run.assert_not_called()
-
-
-def test_scrape_flag_dispatches_to_the_scraping_cli_and_never_launches_the_gui(
-    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
-) -> None:
-    """``--scrape URL`` dispatches to `rehuco_agent.scraping.cli.scrape_url_to_json` and returns without
-    ``run()`` (#340).
-
-    **Test steps:**
-
-    * set ``sys.argv`` to argv[0] plus ``--scrape URL``
-    * mock ``scrape_url_to_json`` and ``run``
-    * verify ``main()`` returns the mocked exit code, the CLI helper is called with the parsed
-      arguments, and ``run()`` is never called
-    """
-    url = "https://example.com/page"
-    monkeypatch.setattr("sys.argv", [FAKE_ARGV0, "--scrape", url])
-    scrape_url_to_json = mocker.patch("rehuco_agent.scraping.cli.scrape_url_to_json", return_value=0)
-    run = mocker.patch("rehuco_agent.app.run", return_value=0)
-
-    assert main() == 0
-    scrape_url_to_json.assert_called_once_with(url, scrapers_folder=None, output=None)
-    run.assert_not_called()
+    monkeypatch.setattr("sys.argv", [FAKE_ARGV0, "--help"])
+    with pytest.raises(SystemExit):
+        main()
+    assert flag not in capsys.readouterr().out
 
 
 def test_check_playback_plays_the_clip_and_never_launches_the_gui(
@@ -378,7 +343,7 @@ def test_info_reports_where_the_settings_data_and_cache_are(
     assert main() == 0
 
     lines = capsys.readouterr().out.splitlines()
-    assert f"settings: {tmp_path / f'{APPLICATION_NAME}.ini'}" in lines
+    assert f"settings: {tmp_path / AGENT_SETTINGS_FILE_NAME}" in lines
     assert f"data: {tmp_path}" in lines
     assert f"cache: {tmp_path}" in lines
 

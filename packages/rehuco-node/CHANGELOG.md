@@ -9,6 +9,13 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+### Added
+
+- **`rehuco-scrape`** scrapes web pages from a terminal into resource folders, each holding `info.rehu` and its
+  screenshots, with the scrapers, browser and settings of the agent's profile; `--json`, `--scrapers-folder` and
+  `--schema` test a scraper script. It replaces the agent's `--scrape` flags: `uvx --from rehuco-node rehuco-scrape
+  URL` (#762).
+
 ## [0.5.0] - 2026-12-08
 
 ### Added

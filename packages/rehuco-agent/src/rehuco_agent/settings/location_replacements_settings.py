@@ -19,27 +19,21 @@ happened at all, so only a table that was *never* saved reads back as the shippe
 """
 
 from functools import lru_cache
-from typing import Final
 
 from borco_pyside.core import SimpleProperty
 from PySide6.QtCore import QObject, QSettings, Signal
 from rehuco_core import ReplacementRule
+from rehuco_core.replacement_rule import (
+    CONFIGURED_KEY,
+    DEFAULT_RULES,
+    IS_REGEX_KEY,
+    REPLACEMENT_KEY,
+    RULES_KEY,
+    SETTINGS_GROUP,
+    TEXT_KEY,
+)
 
 from .persistent_settings import persistent_settings
-
-GROUP: Final = "location_replacements"
-CONFIGURED_KEY: Final = "configured"
-RULES_KEY: Final = "rules"
-TEXT_KEY: Final = "text"
-REPLACEMENT_KEY: Final = "replacement"
-IS_REGEX_KEY: Final = "is_regex"
-
-
-DEFAULT_RULES: Final = (ReplacementRule(": ", " - "), ReplacementRule(r" *\| *", " - ", is_regex=True))
-"""The shipped seed (#350): a colon-space and a pipe -- with whatever spacing surrounds it -- both read
-as a separator, so both become the same plain one a filesystem name can keep. The pipe rule is a regex
-specifically so ``" | "`` collapses to one `` - ``, not the two spaces a literal ``"|"`` rule would leave
-either side of the replacement."""
 
 
 class LocationReplacementsSettings(QObject):
@@ -74,7 +68,7 @@ class LocationReplacementsSettings(QObject):
 
         :param settings: the ``QSettings`` to read from.
         """
-        settings.beginGroup(GROUP)
+        settings.beginGroup(SETTINGS_GROUP)
         try:
             if not settings.value(CONFIGURED_KEY, False, type=bool):
                 self.rules = DEFAULT_RULES
@@ -99,7 +93,7 @@ class LocationReplacementsSettings(QObject):
 
         :param settings: the ``QSettings`` to write to.
         """
-        settings.beginGroup(GROUP)
+        settings.beginGroup(SETTINGS_GROUP)
         try:
             settings.setValue(CONFIGURED_KEY, True)
             # QSettings' array writer sets the size and writes the entries it is given, but never deletes

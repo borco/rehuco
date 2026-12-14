@@ -18,16 +18,13 @@ already open. Setting both to the same value is a supported configuration -- the
 
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Final, cast
+from typing import cast
 
 from PySide6.QtCore import QSettings
 from rehuco_core import DEFAULT_UNKNOWN_USERNAME, default_username
+from rehuco_core.default_username import CURRENT_USERNAME_KEY, IDENTITY_GROUP, UNKNOWN_USERNAME_KEY
 
 from .persistent_settings import persistent_settings
-
-GROUP: Final = "identity"
-CURRENT_USERNAME_KEY: Final = "username"
-UNKNOWN_USERNAME_KEY: Final = "unknown_username"
 
 
 @dataclass
@@ -48,7 +45,7 @@ class IdentitySettings:
 
         :param settings: the ``QSettings`` to read from.
         """
-        settings.beginGroup(GROUP)
+        settings.beginGroup(IDENTITY_GROUP)
         current = cast(str, settings.value(CURRENT_USERNAME_KEY, "", type=str))
         unknown = cast(str, settings.value(UNKNOWN_USERNAME_KEY, "", type=str))
         settings.endGroup()
@@ -60,7 +57,7 @@ class IdentitySettings:
 
         :param settings: the ``QSettings`` to write to.
         """
-        settings.beginGroup(GROUP)
+        settings.beginGroup(IDENTITY_GROUP)
         settings.setValue(CURRENT_USERNAME_KEY, self.current_username)
         settings.setValue(UNKNOWN_USERNAME_KEY, self.unknown_username)
         settings.endGroup()

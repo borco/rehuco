@@ -6,7 +6,6 @@ from PySide6.QtCore import QSettings
 from pytest import mark
 from pytest_mock import MockerFixture
 from rehuco_agent.settings.persistent_settings import (
-    APPLICATION_NAME,
     cache_folder,
     config_folder,
     folders,
@@ -16,6 +15,7 @@ from rehuco_agent.settings.persistent_settings import (
     settings_dir,
 )
 from rehuco_core import AppFolders
+from rehuco_core.agent_settings_file import AGENT_SETTINGS_FILE_NAME
 
 
 def test_persistent_settings_is_scoped_to_this_app() -> None:
@@ -29,7 +29,7 @@ def test_persistent_settings_is_scoped_to_this_app() -> None:
     settings = persistent_settings()
 
     assert settings.format() == QSettings.Format.IniFormat
-    assert Path(settings.fileName()) == folders().settings / f"{APPLICATION_NAME}.ini"
+    assert Path(settings.fileName()) == folders().settings / AGENT_SETTINGS_FILE_NAME
 
 
 def test_a_stored_list_is_read_back_verbatim() -> None:
@@ -93,7 +93,7 @@ def test_the_folders_are_the_platforms_when_no_settings_dir_is_set(tmp_path: Pat
 
     assert config_folder() == tmp_path / "data"
     assert cache_folder() == tmp_path / "cache"
-    assert Path(persistent_settings().fileName()) == tmp_path / "config" / f"{APPLICATION_NAME}.ini"
+    assert Path(persistent_settings().fileName()) == tmp_path / "config" / AGENT_SETTINGS_FILE_NAME
 
 
 def test_no_settings_dir_is_in_effect_by_default() -> None:
@@ -122,7 +122,7 @@ def test_a_settings_dir_holds_the_ini_the_state_and_the_cache_alike(tmp_path: Pa
 
     assert settings_dir() == tmp_path
     assert settings.format() == QSettings.Format.IniFormat
-    assert Path(settings.fileName()) == tmp_path / f"{APPLICATION_NAME}.ini"
+    assert Path(settings.fileName()) == tmp_path / AGENT_SETTINGS_FILE_NAME
     assert config_folder() == tmp_path
     assert cache_folder() == tmp_path
 
@@ -140,7 +140,7 @@ def test_a_value_saved_under_a_settings_dir_lands_in_its_ini(tmp_path: Path) -> 
     settings.setValue("section/key", "value")
     settings.sync()
 
-    assert (tmp_path / f"{APPLICATION_NAME}.ini").is_file()
+    assert (tmp_path / AGENT_SETTINGS_FILE_NAME).is_file()
     assert persistent_settings().value("section/key") == "value"
 
 

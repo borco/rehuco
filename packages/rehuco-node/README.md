@@ -34,6 +34,21 @@ be read at all. `--help` lists the rest. `rvc` is a shorthand for the same comma
 From a checkout of the repository, `uv run rehuco-verify-checksums PATH [PATH ...]` (or `uv run rvc`) runs the
 working tree's own code, with no install.
 
+`rehuco-scrape URL [URL ...]` scrapes web pages into resource folders, with the scrapers, scripts folder, browser,
+persona and **Use browser** picks of the agent's profile: `--settings-dir DIR` names it, the agent's own by default, and
+it is only read. One argument may hold several URLs, one per line, so a list copied from a browser's tabs is pasted as
+it is, in quotes. Each URL becomes one folder under `--out` (the working folder by default), holding `info.rehu` and its
+screenshots, written whole or not at all and never over a folder already there. `--type` names the record's type
+(`tutorial` by default) and `--format` the folder's name, in the agent's Locations grammar (`{authors} - {title}` by
+default), run through the profile's Location Replacements. The browser runs headless unless `--no-headless`;
+`--persona PATH` drives Firefox on that profile. A URL that fails says why on stderr and the run goes on; it ends with
+one line per URL, every `OK` above every `FAILED` (`--no-summary` leaves it out). The exit status is 0 when every URL
+was written, 1 when one failed. `uvx --from rehuco-node rehuco-scrape URL` runs it on any box with Python 3.14.
+
+The same command tests a scraper script: `--scrapers-folder DIR` loads scripts from DIR for the run, `--json` prints
+one URL's result as JSON instead of writing it, and `--schema` prints the JSON schema every result is checked against
+(`rehuco-scrape --schema > schema.json`). `--help` lists the rest.
+
 ## What it is meant to become
 
 The place where the web pages for a tablet, the long jobs such as checksum runs, and the store for borrowed copies

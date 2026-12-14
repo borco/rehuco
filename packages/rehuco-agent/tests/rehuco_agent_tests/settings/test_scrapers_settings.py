@@ -15,7 +15,6 @@ from rehuco_agent.settings import scrapers_settings
 from rehuco_agent.settings.persistent_settings import config_folder
 from rehuco_agent.settings.scrapers_settings import (
     ScrapersSettings,
-    current_key,
     shared_scrapers_settings,
 )
 from rehuco_core.scraping.scrapers_settings import Browser
@@ -270,19 +269,3 @@ def test_a_respelled_key_is_saved_in_its_new_spelling(settings: FakeSettings) ->
     loaded.save(settings)  # type: ignore[arg-type]
 
     assert settings.value("scrapers/browser_scrapers") == ["rehuco_core.scraping.sites.gumroad.Gumroad"]
-
-
-def test_current_key_names_a_built_in_that_moved_and_nothing_else() -> None:
-    """Only a key under the old sites package, other than Fab's library class, is respelled (#761).
-
-    **Test steps:**
-
-    * ask for the current spelling of a moved built-in's key, Fab's library class's, and a script's
-    * verify only the first changed
-    """
-    assert current_key("rehuco_agent.scraping.sites.wingfox.Wingfox") == "rehuco_core.scraping.sites.wingfox.Wingfox"
-    assert (
-        current_key("rehuco_agent.scraping.sites.fab_library.FabLibrary")
-        == "rehuco_agent.scraping.sites.fab_library.FabLibrary"
-    )
-    assert current_key("rehuco_user_scrapers.a.B") == "rehuco_user_scrapers.a.B"

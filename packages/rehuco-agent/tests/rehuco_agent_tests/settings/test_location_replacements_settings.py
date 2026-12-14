@@ -12,11 +12,11 @@ from pytest import fixture
 from pytest_mock import MockerFixture
 from rehuco_agent.settings import location_replacements_settings
 from rehuco_agent.settings.location_replacements_settings import (
-    DEFAULT_RULES,
     LocationReplacementsSettings,
     shared_location_replacements_settings,
 )
 from rehuco_core import ReplacementRule, apply_location_replacements
+from rehuco_core.replacement_rule import DEFAULT_RULES
 
 
 # region fixtures

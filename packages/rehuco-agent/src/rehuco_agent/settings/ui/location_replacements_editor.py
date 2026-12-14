@@ -22,7 +22,7 @@ class LocationReplacementsEditor(ItemListEditor):
     Built the way :class:`~rehuco_agent.fields.widgets.authors_list_editor.AuthorsListEditor` is: the
     two text columns stretched, the regexp checkbox column sized to its contents, and -- unlike the
     authors editor -- a Reset that is shown, since there genuinely is a shipped default
-    (:data:`~rehuco_agent.settings.location_replacements_settings.DEFAULT_RULES`) to go back to, the
+    (:data:`~rehuco_core.replacement_rule.DEFAULT_RULES`) to go back to, the
     same call
     :class:`~rehuco_agent.settings.ui.location_template_patterns_editor.LocationTemplatePatternsEditor`
     makes for its own list.

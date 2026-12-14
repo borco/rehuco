@@ -3,8 +3,9 @@
 
 **Never half a record.** The screenshots, the license text and, last, the ``.rehu`` are written into a staging folder
 beside the place, its name starting with a dot so a bucket listing does not count it, and renamed into place in one step
-once all of it is there. Until that last write the folder holds no record a catalog scan could read. A pause, a cancel
-or a failure removes it; one a crash left is the scan's own, removed when the same item is written again.
+once all of it is there (`rehuco_core.scraping.record_staging`, the rule a scraped record is written by too). Until that
+last write the folder holds no record a catalog scan could read. A pause, a cancel or a failure removes it; one a crash
+left is the scan's own, removed when the same item is written again.
 
 **The root's layout and the split limit are read again for every record**, since either may change while a scan runs
 for hours; neither is ever kept in the scan's state.
@@ -12,7 +13,6 @@ for hours; neither is ever kept in the scan's state.
 
 import errno
 import logging
-import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,25 +36,18 @@ from rehuco_core import (
     RecordBucketMover,
     RecordLockedError,
     RecordNaming,
-    Records,
     Refusal,
     RehuDocument,
     RehurootFile,
     RehurootFileError,
     RenameYieldTimeout,
-    ResourceKey,
     destinations,
-    locked_record,
     resolve_buckets,
-    save_screenshot,
     ungoverned_reason,
-    write_license_terms,
 )
 from rehuco_core.scraping.document_scrape_target import DocumentScrapeTarget
-from rehuco_core.scraping.image_pipeline import NotAnImageError, acquire
 from rehuco_core.scraping.library_site import LibraryEntry, ScannedItem, StoreLicenseText
-from rehuco_core.scraping.results import ScrapedImage
-from requests import RequestException
+from rehuco_core.scraping.record_staging import write_record_whole
 
 from ..settings.location_replacements_settings import shared_location_replacements_settings
 
@@ -136,21 +129,22 @@ class LibraryRecordWriter:
                 LOG.info("%s was already written at %s.", entry.title, final)
                 return WrittenRecord(landed)
             raise JobPaused(f"{final} is already there, so {entry.title} was not written over it.")
-        staging = final.with_name(f"{STAGING_PREFIX}{final.name}")
-        placed_whole = False
         try:
-            self.__stage(staging, document, images, item, terms)
-            staging.rename(final)
-            placed_whole = True
+            write_record_whole(
+                final,
+                final.with_name(f"{STAGING_PREFIX}{final.name}"),
+                document,
+                images,
+                terms,
+                username=self.__username,
+                page_url=item.page_url,
+                checkpoint=self.__checkpoint,
+            )
         except OSError as error:
             if error.errno == errno.ENOSPC:
                 raise JobPaused(f"The disk holding {root} is full.") from error
             self.__check_reachable(root, error)
             raise
-        finally:
-            # a pause, a cancel or a failure leaves nothing a catalog scan could take for a record
-            if not placed_whole:
-                shutil.rmtree(staging, ignore_errors=True)
         return WrittenRecord(landed, placed.chains)
 
     def settle(self, written: WrittenRecord) -> None:
@@ -232,41 +226,6 @@ class LibraryRecordWriter:
         if place.ungoverned is not None:
             raise JobPaused(ungoverned_reason(place.ungoverned))
         return place
-
-    def __stage(
-        self,
-        staging: Path,
-        document: RehuDocument,
-        images: tuple[ScrapedImage, ...],
-        item: ScannedItem,
-        terms: LicenseTermsSet,
-    ) -> None:
-        """Write the record's screenshots, its license texts and, last, the record itself into the staging folder.
-
-        The ``.rehu`` goes last, so until the very end the folder holds nothing a catalog scan reads as a record.
-
-        :param staging: the folder, removed first if a crash left it.
-        :param document: the record.
-        :param images: its screenshots, to fetch.
-        :param item: the item, whose page names a screenshot that could not be fetched.
-        :param terms: its licenses' texts, by id; none written when empty.
-        """
-        if staging.exists():
-            shutil.rmtree(staging)
-        staging.mkdir(parents=True)
-        rehu = staging / INFO_REHU_FILENAME
-        for image in images:
-            self.__checkpoint()
-            try:
-                fetched = acquire(image.url, image.referrer)
-                save_screenshot(staging, rehu.stem, fetched.data, fetched.extension, image.slot)
-            except (RequestException, NotAnImageError, ValueError) as error:
-                # a slot past the numbered set's end is a ValueError: one image lost, never the record
-                LOG.warning("A screenshot of %s was left out: %s (%s)", item.page_url, image.url, error)
-        if terms.terms:
-            with locked_record(rehu, user=self.__username):
-                write_license_terms(rehu, terms)
-        Records().save(ResourceKey(rehu), document, None, username=self.__username, overwrite=False, new=True)
 
     @staticmethod
     def __holds(landed: Path, publisher: str, site_id: str) -> bool:

@@ -226,8 +226,8 @@ shows; Wingfox: its cover, then its introduction's pictures, each address once).
 **`license_terms`**
 (#703), optional, is the text of each license the result's `licenses` name, by license id: `title`, `url` or `null`,
 `text` as Markdown, and `source_hash`, the hash of the store's own text (#724, [[assets#licenses]]). A result without it
-stays valid, since user scripts return results too; `--scrape` prints it with
-the rest and writes no file.
+stays valid, since user scripts return results too; `rehuco-scrape --json` prints it with the rest, and `rehuco-scrape`
+writes it beside a record that holds the license ([[acquisition-tooling#scraper-registry]]).
 
 A result is a proposal. A field the scraper could not find is absent, never filled with a guess, and the editor shows
 what arrived beside what was there.
@@ -479,14 +479,29 @@ video's length as the page writes it, `mm:ss` (`h:mm:ss` from an hour), and a le
 escaped. Every topic of the chapters is listed (their count is the course's `videosCount`). The hero's one-line
 summary, the price, the testimonials, the bundles, the teacher's biography and the lessons' preview images are left
 out.
-A script author gets the schema every result is validated against ([[acquisition-tooling#scraper-protocols]]) by
-running `rehuco-agent --scrape-schema PATH`, which writes it to a file.
-It writes a file rather than printing because the packaged Windows build prints nothing to a console
-([[appendices.release-runbook#windows-console]]), and it is the same schema the installed app uses. `rehuco-agent
---scrape URL [--scrapers-folder DIR] [--output PATH]` runs the same lookup, fetch and parse from the console:
-`--scrapers-folder` builds the registry over that folder for this call only, without touching the saved Scrapers
-setting, so a script can be developed and tested end to end without opening the GUI; the result prints to stdout, or to
-`--output PATH` when the packaged build's silent console makes that the only way to see it.
+
+**Scraping from a terminal** is `rehuco-scrape URL [URL ...]`, shipped with `rehuco-node` and needing neither the agent
+nor Qt (#762): the same lookup, fetch and parse, as the profile in `--settings-dir` scrapes (the agent's own by default)
+— its scripts folder, browser, persona and **Use browser** picks, read from the agent's settings file without Qt
+(`AgentSettingsFile`) and never written. One argument may hold several URLs, one per line, so a list copied from a
+browser's tabs is pasted as it is, in quotes. Each URL becomes one folder under `--out` (the working folder by default),
+holding `info.rehu` and its screenshots, written whole by the rule a library scan writes a record by
+([[acquisition-tooling#library-scan-job]]): `--type` names the record's type (`tutorial` by default), whose declared
+fields alone are written, as on a drop, and `--format` names the folder in the Locations grammar (`{authors} - {title}`
+by default), rendered from the record and run through the profile's Location Replacements; a folder already there is
+never written over. The browser runs headless unless `--no-headless`, whatever the profile's **Show browser** says, and
+`--persona PATH` drives Firefox on that profile. URLs run one after another, re-fetching as a scraper asks
+([[acquisition-tooling#scrape-job]]); a URL that fails says why on stderr and the run goes on, and the run ends with one
+line per URL, every `OK` above every `FAILED` (`--no-summary` leaves it out). Exit status: 0 every URL written, 1 one
+failed, 130 stopped by Ctrl+C. With only the packaged app installed, `uvx --from rehuco-node rehuco-scrape URL` runs it
+on any box with Python 3.14.
+
+A script author tests a scraper with the same command. `--scrapers-folder DIR` builds the registry over that folder for
+this run only, and `--json` prints one URL's validated result as JSON instead of writing it, so a script is developed
+and tested end to end without opening the GUI. `rehuco-scrape --schema` prints the schema every result is validated
+against ([[acquisition-tooling#scraper-protocols]]) as checked in, LF line endings on every platform, so
+`rehuco-scrape --schema > schema.json` keeps it for an editor's JSON validation; it is the same schema the installed app
+uses. A result that fails it is that URL's failure, naming the scraper and the first violation's path.
 
 ### §15.2.5 The browser fetcher and its persona
 
@@ -572,7 +587,7 @@ still needed, since a pool thread otherwise inherits no context from whoever sub
 with no pause/resume worth the machinery for one fetch-and-parse, a scrape has no row on the Tasks dock. Its trace is
 its log lines, plus one banner on the document while it runs — the inline strip every other condition already uses,
 saying `Scraping <url>…` and, past the first attempt, which one it is — and, if it did not succeed, one more naming why,
-which the reader may dismiss: the no-scraper-matched host, worded exactly as `rehuco-agent --scrape URL` prints it
+which the reader may dismiss: the no-scraper-matched host, worded exactly as `rehuco-scrape URL` prints it
 ([[acquisition-tooling#scraper-registry]]), or the scraper's own failure. Each banner is written to the document's log
 as it appears ([[appendices.logging#what-is-logged]]), so the running banner is the one record of an attempt starting; a
 failure no banner will show (the document moved on or closed) is written where it happened. Its result is applied on the
@@ -592,8 +607,8 @@ counting every attempt the user saw fail — `MAX_REFETCHES + 1` of them (`… �
 a re-fetch waits, the drop's banner is a warning naming it — `ArtStation answered 503 — trying <url> (attempt 2 of
 N)` — with a **Cancel** action and, as its live part on a line of its own, the countdown (`in 4 s`), which is re-said
 each second and never logged; the waiting re-fetch is also dropped when the document closes or its path changes, the
-same staleness a landing result is already checked for. The
-`--scrape` CLI runs the same attempts synchronously, sleeping between them and announcing each wait on stderr.
+same staleness a landing result is already checked for.
+`rehuco-scrape` runs the same attempts synchronously, sleeping between them and announcing each wait on stderr.
 
 ### §15.2.7 The LLM fallback, deferred
 

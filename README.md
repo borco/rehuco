@@ -47,7 +47,8 @@ the rules that keep it trustworthy, the app's panels, and what isn't built.
   image count, a 3D asset's kind, formats and licenses. Open a `.rehu` from the file manager or from the app.
 - **Fills them from a dropped page.** Drop a URL — ArtStation, Udemy, Coloso, Cubebrush, Domestika, Fab, Gumroad,
   The Gnomon Workshop, Learn Squared, LinkedIn Learning, Pluralsight, Wingfox, or a user's own scraper script — on the
-  editor, and review the result as an ordinary edit before saving.
+  editor, and review the result as an ordinary edit before saving. `rehuco-scrape` scrapes a list of URLs from a
+  terminal into new resource folders.
 - **Catalogs your folders.** A `.rehuco` file names the folders to catalog; a scan records every `.rehu` under them in
   a rebuildable cache, and filterable tables list the result. A column view of the folders shows each record's
   details and checksum state, and selecting anything previews it beside the table.
@@ -133,7 +134,8 @@ rehuco/                       # uv virtual-workspace root (no [project] table)
 the same user, and stops when it quits — today it keeps a heartbeat file and a log in the folder the two
 share, and the agent's System Integration settings page turns it on or off and shows whether it runs. It also
 ships `rehuco-verify-checksums` (`rvc`), a command that checks `.checksum` records without the app and writes nothing,
-so it can run on the box that holds the disks.
+so it can run on the box that holds the disks, and `rehuco-scrape`, which scrapes a list of web pages from a terminal
+into resource folders with the agent's scrapers and settings.
 
 | Package | Version | Downloads | Python | Changelog |
 | --- | --- | --- | --- | --- |

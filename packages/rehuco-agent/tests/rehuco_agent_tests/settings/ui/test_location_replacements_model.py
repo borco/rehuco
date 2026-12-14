@@ -4,7 +4,6 @@
 
 from PySide6.QtCore import QModelIndex, Qt
 from pytest import fixture
-from rehuco_agent.settings.location_replacements_settings import DEFAULT_RULES
 from rehuco_agent.settings.ui.location_replacements_model import (
     REGEX_COLUMN,
     REPLACEMENT_COLUMN,
@@ -12,6 +11,7 @@ from rehuco_agent.settings.ui.location_replacements_model import (
     LocationReplacementsModel,
 )
 from rehuco_core import EMPTY_TEXT_PROBLEM, INVALID_REGEX_PROBLEM, ReplacementRule
+from rehuco_core.replacement_rule import DEFAULT_RULES
 
 FIRST = ReplacementRule(":", "-")
 SECOND = ReplacementRule("|", " - ")

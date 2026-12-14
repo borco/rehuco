@@ -3,9 +3,9 @@
 from typing import Final
 
 from PySide6.QtWidgets import QWidget
+from rehuco_core.replacement_rule import DEFAULT_RULES
 
 from ..location_replacements_settings import (
-    DEFAULT_RULES,
     LocationReplacementsSettings,
     shared_location_replacements_settings,
 )
@@ -56,5 +56,5 @@ class LocationReplacementsPage(QWidget):
 
     def seed_defaults(self) -> None:
         """Stage the factory state: the rules an unloaded `LocationReplacementsSettings` resolves to,
-        :data:`~rehuco_agent.settings.location_replacements_settings.DEFAULT_RULES`."""
+        :data:`~rehuco_core.replacement_rule.DEFAULT_RULES`."""
         self.__ui.rules_editor.values = LocationReplacementsSettings().rules
