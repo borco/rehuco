@@ -13,13 +13,10 @@ from PySide6.QtWidgets import QMessageBox
 from pytest import fixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.scraping.browser_fetcher import PersonaAction
-from rehuco_agent.scraping.protocols import FetchError
-from rehuco_agent.scraping.registry import ScraperRow
-from rehuco_agent.scraping.role_report import RoleState
+from rehuco_agent.scraping.persona_action import PersonaAction
 from rehuco_agent.scraping.scraper_wizard_registry import ScraperWizardRegistry
 from rehuco_agent.settings import scrapers_settings
-from rehuco_agent.settings.scrapers_settings import Browser, shared_scrapers_settings
+from rehuco_agent.settings.scrapers_settings import shared_scrapers_settings
 from rehuco_agent.settings.ui import scrapers_page
 from rehuco_agent.settings.ui.scrapers_page import ScrapersPage
 from rehuco_agent.settings.ui.scrapers_role_delegate import ScrapersRoleDelegate
@@ -40,6 +37,10 @@ from rehuco_agent.settings.web_search_settings import (
     WebSearchSettings,
     shared_web_search_settings,
 )
+from rehuco_core.scraping.protocols import FetchError
+from rehuco_core.scraping.registry import ScraperRow
+from rehuco_core.scraping.role_report import RoleState
+from rehuco_core.scraping.scrapers_settings import Browser
 
 HREF_PATTERN = re.compile(r'href="([^"]+)"')
 
@@ -462,7 +463,7 @@ def test_open_the_browser_runs_off_the_gui_thread_and_disables_the_controls_mean
     ui.browser_combo.setCurrentIndex(1)
     release = threading.Event()
     persona_browser = mocker.Mock()
-    persona_browser.open_for_login.side_effect = lambda _browser: release.wait(timeout=5)
+    persona_browser.open_for_login.side_effect = lambda *_: release.wait(timeout=5)
     mocker.patch("rehuco_agent.settings.ui.scrapers_page.shared_persona_browser", return_value=persona_browser)
 
     ui.open_browser_button.click()
@@ -475,7 +476,9 @@ def test_open_the_browser_runs_off_the_gui_thread_and_disables_the_controls_mean
 
     assert ui.reset_persona_button.isEnabled()
     assert ui.browser_combo.isEnabled()
-    persona_browser.open_for_login.assert_called_once_with(Browser.CHROME)
+    persona_browser.open_for_login.assert_called_once_with(
+        Browser.CHROME, shared_scrapers_settings().persona_folder(Browser.CHROME)
+    )
 
 
 def test_open_the_browser_shows_a_warning_on_failure(qtbot: QtBot, mocker: MockerFixture) -> None:
@@ -589,7 +592,9 @@ def test_reset_persona_asks_for_confirmation_and_resets_on_yes(qtbot: QtBot, moc
     ui.reset_persona_button.click()
     qtbot.waitUntil(ui.reset_persona_button.isEnabled)
 
-    persona_browser.reset.assert_called_once_with(Browser.FIREFOX)
+    persona_browser.reset.assert_called_once_with(
+        Browser.FIREFOX, shared_scrapers_settings().persona_folder(Browser.FIREFOX)
+    )
 
 
 def test_reset_persona_does_nothing_on_no(qtbot: QtBot, mocker: MockerFixture) -> None:
@@ -715,7 +720,9 @@ def test_activating_a_scraper_cells_link_opens_it_in_the_persona_browser(qtbot: 
     delegate.link_activated.emit(TICKED_ROW.site_url)
     qtbot.waitUntil(lambda: persona_browser.open_for_login.called)
 
-    persona_browser.open_for_login.assert_called_once_with(Browser.FIREFOX, TICKED_ROW.site_url)
+    persona_browser.open_for_login.assert_called_once_with(
+        Browser.FIREFOX, shared_scrapers_settings().persona_folder(Browser.FIREFOX), TICKED_ROW.site_url
+    )
 
 
 def test_activating_a_path_link_reveals_it_in_the_file_browser(qtbot: QtBot, mocker: MockerFixture) -> None:

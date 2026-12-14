@@ -6,8 +6,6 @@ from PySide6.QtGui import QBrush, QColor
 from pytest import fixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.fields.colors import ERROR_COLOR, WARNING_COLOR
-from rehuco_agent.scraping.registry import ScraperRow
-from rehuco_agent.scraping.role_report import RoleState
 from rehuco_agent.settings.ui.scrapers_table_model import (
     COLUMN_COUNT,
     COLUMN_TITLES,
@@ -23,6 +21,8 @@ from rehuco_agent.settings.ui.scrapers_table_model import (
     WIZARD_ROLE_COLUMN,
     ScrapersTableModel,
 )
+from rehuco_core.scraping.registry import ScraperRow
+from rehuco_core.scraping.role_report import RoleState
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 

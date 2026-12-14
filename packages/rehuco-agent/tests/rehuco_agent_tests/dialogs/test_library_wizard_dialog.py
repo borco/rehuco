@@ -12,13 +12,14 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.dialogs.library_root_delegate import LOCATION_ROLE
 from rehuco_agent.dialogs.library_wizard_dialog import START_TEXT, LibraryWizardDialog
-from rehuco_agent.scraping.browser_fetcher import PersonaBrowser
 from rehuco_agent.scraping.library_scan_job import LibraryScanTarget
-from rehuco_agent.scraping.protocols import FetchError
 from rehuco_agent.scraping.scraper_wizard import ScraperWizard
 from rehuco_agent.settings.library_wizard_settings import LibraryWizardSettings
-from rehuco_agent.settings.scrapers_settings import Browser
+from rehuco_agent.settings.scrapers_settings import shared_scrapers_settings
 from rehuco_core import DEFAULT_LAYOUTS, MappedRoot
+from rehuco_core.scraping.browser_fetcher import PersonaBrowser
+from rehuco_core.scraping.protocols import FetchError
+from rehuco_core.scraping.scrapers_settings import Browser
 
 MODULE = "rehuco_agent.dialogs.library_wizard_dialog"
 SITE_URL = "https://www.fab.com"
@@ -435,9 +436,10 @@ def test_login_opens_the_persona_browser_at_the_sites_page(mocker: MockerFixture
     press_login(dialog)
     qtbot.waitUntil(lambda: persona.open_for_login.call_count == 2)
 
+    folder = shared_scrapers_settings().persona_folder(Browser.FIREFOX)
     assert [call.args for call in persona.open_for_login.call_args_list] == [
-        (Browser.FIREFOX, SITE_URL),
-        (Browser.FIREFOX, None),
+        (Browser.FIREFOX, folder, SITE_URL),
+        (Browser.FIREFOX, folder, None),
     ]
     assert error_label(dialog).isHidden()
 

@@ -50,13 +50,13 @@ from rehuco_core import (
     ungoverned_reason,
     write_license_terms,
 )
+from rehuco_core.scraping.document_scrape_target import DocumentScrapeTarget
+from rehuco_core.scraping.image_pipeline import NotAnImageError, acquire
+from rehuco_core.scraping.library_site import LibraryEntry, ScannedItem, StoreLicenseText
+from rehuco_core.scraping.results import ScrapedImage
 from requests import RequestException
 
 from ..settings.location_replacements_settings import shared_location_replacements_settings
-from .document_scrape_target import DocumentScrapeTarget
-from .image_pipeline import NotAnImageError, acquire
-from .library_site import LibraryEntry, ScannedItem, StoreLicenseText
-from .results import ScrapedImage
 
 LOG: Final = logging.getLogger(__name__)
 

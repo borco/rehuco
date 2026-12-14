@@ -11,11 +11,11 @@ from unittest.mock import Mock
 from borco_core import Presence
 from pytest import mark, raises
 from pytest_mock import MockerFixture
-from rehuco_agent.scraping.library_site import StoreOfflineError
 from rehuco_agent.scraping.license_refresh_job import LicenseRecords, LicenseRefreshResult
 from rehuco_agent.scraping.license_update_job import LicenseInstance, UpdateLicenseJob
-from rehuco_agent.scraping.protocols import FetchError
 from rehuco_core import AssetLicense, Catalog, JobCanceled, JobControl, LicenseTerms, RecordLockedError
+from rehuco_core.scraping.library_site import StoreOfflineError
+from rehuco_core.scraping.protocols import FetchError
 
 from rehuco_agent_tests.scraping.test_license_refresh_job import (
     JOB_MODULE,

@@ -10,11 +10,11 @@ from contextlib import AbstractContextManager
 from typing import Final
 
 from rehuco_core import PersistableTaskJob
+from rehuco_core.scraping.browser_fetcher import PersonaLease
+from rehuco_core.scraping.sites.fab import Fab
+from rehuco_core.scraping.sites.fab_library_session import FabLibrarySession
 
-from ..browser_fetcher import PersonaLease
 from ..library_scan_job import LibraryScanJob, LibraryScanTarget
-from .fab import Fab
-from .fab_library_session import FabLibrarySession
 
 KEY: Final = "fab"
 """What a scan of Fab is saved under, in the settings and in a saved queue."""

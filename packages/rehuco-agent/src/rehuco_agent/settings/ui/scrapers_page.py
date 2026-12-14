@@ -11,12 +11,14 @@ from borco_pyside.file_browser import reveal_in_file_browser
 from borco_pyside.widgets import ElidedLabel, RowBandDelegate
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
+from rehuco_core.scraping.browser_fetcher import shared_persona_browser
+from rehuco_core.scraping.scrapers_settings import Browser
 
-from ...scraping.browser_fetcher import PersonaAction, shared_persona_browser
-from ...scraping.registry import shared_scraper_registry
+from ...scraping.persona_action import PersonaAction
 from ...scraping.scraper_wizard_registry import shared_scraper_wizard_registry
+from ...scraping.shared_registry import shared_scraper_registry
 from ..persistent_settings import persistent_settings
-from ..scrapers_settings import Browser, ScrapersSettings, persona_folder, shared_scrapers_settings
+from ..scrapers_settings import ScrapersSettings, shared_scrapers_settings
 from ..web_search_settings import WebSearchSettings, shared_web_search_settings
 from .scrapers_checkbox_delegate import ScrapersCheckboxDelegate
 from .scrapers_page_ui import Ui_ScrapersPage
@@ -52,8 +54,8 @@ RESET_PERSONA_QUESTION: Final = (
 
 
 class ScrapersPage(QWidget):
-    """Configure the folder `rehuco_agent.scraping.registry.ScraperRegistry` loads user scripts from,
-    and the browser persona `~rehuco_agent.scraping.browser_fetcher.BrowserPageFetcher` fetches through. Its
+    """Configure the folder `rehuco_core.scraping.registry.ScraperRegistry` loads user scripts from,
+    and the browser persona `~rehuco_core.scraping.browser_fetcher.BrowserPageFetcher` fetches through. Its
     table lists what the folder's scripts and this build declare, scrapers and scraper wizards alike, with a
     glyph for each role and what is wrong with one that cannot be used (#683).
 
@@ -171,8 +173,9 @@ class ScrapersPage(QWidget):
             reported as clicked.
         """
         browser = self.__staged_browser()
+        folder = shared_scrapers_settings().persona_folder(browser)
         self.__run_persona_action(
-            lambda: shared_persona_browser().open_for_login(browser, href), self.__on_open_finished
+            lambda: shared_persona_browser().open_for_login(browser, folder, href), self.__on_open_finished
         )
 
     def __staged_browser(self) -> Browser:
@@ -187,7 +190,9 @@ class ScrapersPage(QWidget):
 
     def __update_persona_path_link(self) -> None:
         """Show the staged browser's own persona folder, so **Reset persona…** never surprises."""
-        self.__set_path_link(self.__ui.persona_path_link, persona_folder(self.__staged_browser()))
+        self.__set_path_link(
+            self.__ui.persona_path_link, shared_scrapers_settings().persona_folder(self.__staged_browser())
+        )
 
     @staticmethod
     def __set_path_link(label: ElidedLabel, folder: object) -> None:
@@ -226,7 +231,10 @@ class ScrapersPage(QWidget):
         not freeze for them.
         """
         browser = self.__staged_browser()
-        self.__run_persona_action(lambda: shared_persona_browser().open_for_login(browser), self.__on_open_finished)
+        folder = shared_scrapers_settings().persona_folder(browser)
+        self.__run_persona_action(
+            lambda: shared_persona_browser().open_for_login(browser, folder), self.__on_open_finished
+        )
 
     def __on_open_finished(self, error: object) -> None:
         """Report Open the browser's outcome -- see :meth:`__run_persona_action`."""
@@ -241,11 +249,12 @@ class ScrapersPage(QWidget):
         process it is quitting has stopped responding -- the state a reset is often reached for.
         """
         browser = self.__staged_browser()
+        folder = shared_scrapers_settings().persona_folder(browser)
         label = next(name for candidate, name in BROWSER_LABELS if candidate is browser)
         answer = QMessageBox.question(self, "Reset persona", RESET_PERSONA_QUESTION.format(browser=label))
         if answer != QMessageBox.StandardButton.Yes:
             return
-        self.__run_persona_action(lambda: shared_persona_browser().reset(browser), self.__on_reset_finished)
+        self.__run_persona_action(lambda: shared_persona_browser().reset(browser, folder), self.__on_reset_finished)
 
     def __on_reset_finished(self, error: object) -> None:
         """Report Reset persona's outcome -- see :meth:`__run_persona_action`."""
@@ -254,7 +263,7 @@ class ScrapersPage(QWidget):
             QMessageBox.warning(self, "Reset persona", str(error))
 
     def __run_persona_action(self, action: Callable[[], None], finished: Callable[[object], None]) -> None:
-        """Run ``action`` on the page's `~rehuco_agent.scraping.browser_fetcher.PersonaAction`, on its pool
+        """Run ``action`` on the page's `~rehuco_agent.scraping.persona_action.PersonaAction`, on its pool
         thread, disabling the controls it could race with meanwhile -- so one action runs at a time, and
         ``finished`` is the only one waiting. A site link in the table, which stays enabled, asks while one
         runs and is refused: the one action's outcome would otherwise be reported as the other's.

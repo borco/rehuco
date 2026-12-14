@@ -5,7 +5,7 @@
 [![Python versions](https://img.shields.io/pypi/pyversions/rehuco-core)](https://pypi.org/project/rehuco-core/)
 
 *Shared library for [rehuco](https://borco.github.io/rehuco/): data models, `.rehu` file I/O, checksums, a catalog
-cache, and a task queue.*
+cache, a task queue, and site scrapers.*
 
 [View on PyPI](https://pypi.org/project/rehuco-core/) · [View on GitHub](https://github.com/borco/rehuco)
 
@@ -43,6 +43,9 @@ It provides:
 - **Staged images** — an image taken out of a resource, written unchanged under a name that traces it back
 - **A task queue** — jobs run one at a time per chain and chains side by side, pausable, cancelable,
   reorderable, waiting out an offline share, optionally persisted across restarts
+- **Site scrapers** — a store's or course site's page read into a resource's fields and screenshots: built-ins for
+  twelve sites and a user's own scripts from a folder, fetched over plain HTTP or through a Selenium-driven browser on
+  a profile of its own, every result checked against a JSON schema
 - **Legacy `.tc` conversion** — parsing the predecessor format and converting it to `.rehu`, one file or
   a whole folder tree, with backups and rollback
 
@@ -51,7 +54,7 @@ It provides:
 `rehuco-core` aims to be:
 
 - **MIT licensed** — usable in open-source or closed-source projects freely
-- **Dependency-light** — no GUI dependencies; installable on headless servers and low-spec NAS hardware
+- **Headless** — no GUI dependencies; installable on headless servers and low-spec NAS hardware
 - **Typed** — fully annotated public API with a `py.typed` marker for type-checker integration
 
 ## Installation

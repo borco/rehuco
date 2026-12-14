@@ -18,10 +18,10 @@ from rehuco_agent.documents.image_downloads import ImageDownloads
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.documents.scrape_actions import ScrapeActions
 from rehuco_agent.logged_banner import Notice
-from rehuco_agent.scraping.results import Page
-from rehuco_agent.scraping.scrape_job import MAX_REFETCHES
-from rehuco_agent.scraping.sites.artstation import ArtStation
 from rehuco_agent.scraping.url_drop import UrlDrop
+from rehuco_core.scraping.results import Page
+from rehuco_core.scraping.scrape_attempt import MAX_REFETCHES
+from rehuco_core.scraping.sites.artstation import ArtStation
 
 from .test_scrape_actions import (  # noqa: F401  # pylint: disable=unused-import
     URL,

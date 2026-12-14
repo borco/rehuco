@@ -17,7 +17,6 @@ from unittest.mock import Mock
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.scraping.registry import ScraperRow
 from rehuco_agent.scraping.scraper_wizard_registry import ScraperWizardRegistry
 from rehuco_agent.settings.ui import scrapers_page, session_page
 from rehuco_agent.settings.ui.catalog_caches_page import CatalogCachesPage
@@ -42,6 +41,7 @@ from rehuco_agent.settings.ui.tools_page import ToolsPage
 from rehuco_agent.settings.ui.videos_extensions_page import VideosExtensionsPage
 from rehuco_agent.settings.ui.videos_player_page import VideosPlayerPage
 from rehuco_agent.settings.ui.videos_probe_page import VideosProbePage
+from rehuco_core.scraping.registry import ScraperRow
 
 
 def tutorial_location_templates_page() -> LocationTemplatesPage:

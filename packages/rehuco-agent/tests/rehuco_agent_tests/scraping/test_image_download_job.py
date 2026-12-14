@@ -7,7 +7,7 @@ from pytest import LogCaptureFixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.scraping.image_download_job import DOWNLOAD_FAILURE, ImageDownloadJob
-from rehuco_agent.scraping.image_pipeline import AcquiredImage
+from rehuco_core.scraping.image_pipeline import AcquiredImage
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 

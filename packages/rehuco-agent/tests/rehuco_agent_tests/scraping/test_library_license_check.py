@@ -9,9 +9,9 @@ from uuid import UUID
 
 from pytest import fixture, raises
 from rehuco_agent.scraping.library_license_check import check_library_licenses
-from rehuco_agent.scraping.library_site import StoreOfflineError
 from rehuco_agent.scraping.license_refresh_job import LicenseRecords, RecordLicenses
 from rehuco_core import CatalogCache
+from rehuco_core.scraping.library_site import StoreOfflineError
 
 ROOT_ID = UUID(int=3)
 """The scanned root."""

@@ -71,12 +71,12 @@ from rehuco_core import (
 )
 from rehuco_core.access import FileSignature, KeyRelocation, LoadedRecord, Records, ResourceKey
 from rehuco_core.lock_reasons import SAVE_BLOCKING_LOCK_KINDS
+from rehuco_core.scraping.scrape_application import ScrapeApplication, ScrapeTarget
 
 from ..fields.field import Field, FieldBinding
 from ..fields.unknown_field import UnknownField
 from ..pool_relay import PoolRelay
 from ..recycle_bin_deleter import configured_deleter
-from ..scraping.scrape_application import ScrapeApplication, ScrapeTarget
 from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.identity_settings import shared_identity_settings
 from ..settings.move_settings import shared_move_settings
@@ -2467,7 +2467,7 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
     def add_source(self, publisher: str, url: str, site_id: str | None = None) -> None:
         """Add a scraped page as a source ([[field-schema#sources]], #272), never a duplicate of one
         already there by ``url``, by the rule a library scan's new record follows too
-        (`~rehuco_agent.scraping.scrape_application.ScrapeApplication.add_source`, #682).
+        (`~rehuco_core.scraping.scrape_application.ScrapeApplication.add_source`, #682).
 
         The primary is filled through the `~RehuDocumentModel.url`/`~RehuDocumentModel.publisher` properties, so
         dirty tracking and the Save Preview refresh exactly as an edit through those fields already does; the other

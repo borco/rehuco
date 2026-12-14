@@ -10,7 +10,7 @@ app-wide log ([[acquisition-tooling#scrape-job]]).
 discards the result, logged under the scope it was submitted in.
 
 **Every attempt is a scheduled attempt** (#368): a drop schedules its first attempt with no delay, and a
-scraper asking for the page again (`~rehuco_agent.scraping.protocols.RefetchRequestedError`) schedules the
+scraper asking for the page again (`~rehuco_core.scraping.protocols.RefetchRequestedError`) schedules the
 next one after a pause, on a single-shot `QTimer` here -- never a sleep on a pool worker, which would hold
 one of its few slots for nothing.
 """
@@ -29,19 +29,16 @@ from borco_pyside.widgets import MessageBannerSeverity
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QAction
 from rehuco_core import AssetLicense, LicenseTerms
+from rehuco_core.scraping.protocols import PageFetcher, RefetchRequestedError
+from rehuco_core.scraping.registry import ScraperRegistry
+from rehuco_core.scraping.results import Page, ScrapeResult
+from rehuco_core.scraping.scrape_application import ScrapeApplication, ScrapeTarget
+from rehuco_core.scraping.scrape_attempt import MAX_REFETCHES, REFETCH_GAVE_UP_MESSAGE, refetch_delay
 
 from ..logged_banner import Notice
-from ..scraping.protocols import PageFetcher, RefetchRequestedError
-from ..scraping.registry import ScraperRegistry, shared_scraper_registry
-from ..scraping.results import Page, ScrapeResult
-from ..scraping.scrape_application import ScrapeApplication, ScrapeTarget
-from ..scraping.scrape_job import (
-    MAX_REFETCHES,
-    REFETCH_GAVE_UP_MESSAGE,
-    ScrapeJob,
-    refetch_delay,
-)
+from ..scraping.scrape_job import ScrapeJob
 from ..scraping.scraper_executor import ScraperExecutor, shared_scraper_executor
+from ..scraping.shared_registry import shared_scraper_registry
 from ..scraping.url_drop import UrlDrop
 from .document_fields import declared_field_names
 from .image_downloads import ImageDownloads
@@ -79,7 +76,7 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
     carries that the type does not is skipped, logged, never written.
 
     **Images go through `.ImageDownloads`** (#73), the same seam a URL dropped directly on the images
-    sub-dock uses: this class only hands over each `~rehuco_agent.scraping.results.ScrapedImage`'s URL,
+    sub-dock uses: this class only hands over each `~rehuco_core.scraping.results.ScrapedImage`'s URL,
     referrer and slot, and never touches a file itself.
 
     **A result's license texts are held, not written** (#703, [[assets#licenses]]): each license the record has no
@@ -87,8 +84,9 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
     holding a text is checked against the store's, and flagged when it changed (#724).
 
     **A re-fetch waits here, visibly** (#368): while one is pending, its banner row counts down to the
-    next attempt and carries a **Cancel** action. At most `~.scrape_job.MAX_REFETCHES` are made per drop;
-    after that, the last request's reason becomes the drop's failure row. A waiting re-fetch is also
+    next attempt and carries a **Cancel** action. At most
+    `~rehuco_core.scraping.scrape_attempt.MAX_REFETCHES` are made per drop; after that, the last request's
+    reason becomes the drop's failure row. A waiting re-fetch is also
     dropped when the document closes (:meth:`detach`) or its path changes.
 
     :param model: the document these actions are about.
@@ -96,11 +94,11 @@ class ScrapeActions(QObject):  # pylint: disable=too-many-instance-attributes
     :param registry: where to look up a matching scraper; `None` uses the shared, process-wide instance.
     :param executor: what runs the scrape; `None` uses the shared, process-wide instance.
     :param fetcher: what fetches a URL drop's page when it carries no fragment; `None` uses
-        `~.scrape_job.ScrapeJob`'s own default (`~.http_fetcher.HttpPageFetcher`) -- a real network
-        fetch. Overridable for tests, the same reason `ScrapeJob` itself takes one.
-    :param choose_delay: draws from a re-fetch's ``(min, max)`` range, which `~.scrape_job.refetch_delay`
-        scales by how many re-fetches came before; `None` uses `random.uniform`. Overridable so a test
-        never really waits.
+        `~.scrape_job.ScrapeJob`'s own default (`~rehuco_core.scraping.http_fetcher.HttpPageFetcher`) --
+        a real network fetch. Overridable for tests, the same reason `ScrapeJob` itself takes one.
+    :param choose_delay: draws from a re-fetch's ``(min, max)`` range, which
+        `~rehuco_core.scraping.scrape_attempt.refetch_delay` scales by how many re-fetches came before; `None`
+        uses `random.uniform`. Overridable so a test never really waits.
     :param clock: a monotonic clock in seconds, what a countdown is measured against; `None` uses
         `time.monotonic`. Overridable so a test can read the countdown at a moment of its choosing.
     :param parent: optional Qt parent.

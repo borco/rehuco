@@ -233,7 +233,8 @@ on your word.
 
 ```text
 packages/
-├── rehuco-core/     the .rehu document and its sidecars, the catalog and its cache, checksums, the task queue — no GUI
+├── rehuco-core/     the .rehu document and its sidecars, the catalog and its cache, checksums, the task queue,
+│                    the site scrapers — no GUI
 ├── rehuco-agent/    the desktop app: the field toolkit, the panels, the settings
 ├── rehuco-node/     the local node the agent runs beside itself, and the read-only checksum command — no GUI
 ├── borco-core/      generic non-GUI utilities, on their way out of this repo

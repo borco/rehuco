@@ -60,6 +60,7 @@ from rehuco_core import (
 )
 from rehuco_core.access import Catalog, ChangeFeed, KeyRelocation, Records, ResourceKey
 from rehuco_core.notify import RootNotifiers
+from rehuco_core.scraping.sites.fab_license_texts import FabLicenseTexts, fetch_public_json
 
 from .app_logging import (
     LOG_VIEW_ICON_RESOURCE,
@@ -126,7 +127,6 @@ from .resource_events import ResourceEvents
 from .scraping.library_scan_job import LibraryScanTarget
 from .scraping.scraper_wizard import ScraperWizard
 from .scraping.scraper_wizard_registry import register_library_scan_kind, shared_scraper_wizard_registry
-from .scraping.sites.fab_license_texts import FabLicenseTexts, fetch_public_json
 from .settings.checksum_settings import shared_checksum_settings
 from .settings.checksum_trust_store import checksum_trust_path
 from .settings.document_session_settings import DocumentSessionSettings

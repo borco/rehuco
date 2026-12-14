@@ -7,9 +7,9 @@ from logging import INFO, Handler, LogRecord, getLogger
 
 from borco_core.logging import LogScope
 from pytestqt.qtbot import QtBot
-from rehuco_agent.scraping.results import Page, ScrapeResult
 from rehuco_agent.scraping.scrape_job import ScrapeJob
 from rehuco_agent.scraping.scraper_executor import ScraperExecutor, shared_scraper_executor
+from rehuco_core.scraping.results import Page, ScrapeResult
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 

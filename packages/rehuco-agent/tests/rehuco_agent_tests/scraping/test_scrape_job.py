@@ -4,25 +4,16 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QCoreApplication, QEvent
-from pytest import LogCaptureFixture, mark, param, raises
+from pytest import LogCaptureFixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.pool_relay import PoolRelay
-from rehuco_agent.scraping.protocols import (
-    FetchError,
-    LoginRequiredError,
-    RefetchRequestedError,
-)
-from rehuco_agent.scraping.results import Page, ScrapeResult
-from rehuco_agent.scraping.scrape_job import (
-    DEFAULT_REFETCH_DELAY,
-    LoginRequiredScrapeError,
-    NoScraperError,
-    ScrapeError,
-    ScrapeJob,
-    refetch_delay,
-)
-from rehuco_agent.settings.scrapers_settings import ScrapersSettings, scraper_key
+from rehuco_agent.scraping.scrape_job import ScrapeJob
+from rehuco_agent.settings.scrapers_settings import ScrapersSettings
+from rehuco_core.scraping.protocols import RefetchRequestedError
+from rehuco_core.scraping.results import Page, ScrapeResult
+from rehuco_core.scraping.scrape_attempt import NoScraperError
+from rehuco_core.scraping.scrapers_settings import scraper_key
 from requests import RequestException
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
@@ -31,9 +22,11 @@ URL = "https://example.com/page"
 REDIRECTED_URL = "https://redirected.example.com/page"
 
 
+# duplicate-code: deliberately the same fakes as rehuco-core's test_scrape_attempt.py, and the same FakeScraper shape
+# `test_scrape_actions.py` uses
+# pylint: disable=duplicate-code
 @dataclass
-# duplicate-code: deliberately the same shape `test_scrape_actions.py`'s FakeScraper uses
-class FakeScraper:  # pylint: disable=missing-function-docstring,duplicate-code
+class FakeScraper:  # pylint: disable=missing-function-docstring
     """A minimal `SiteScraper`, built directly rather than from a registered class."""
 
     label: str = "Fake"
@@ -82,6 +75,9 @@ class FakeFetcher:  # pylint: disable=missing-function-docstring,too-few-public-
             return self.__pages.pop(0)
         assert self.__page is not None
         return self.__page
+
+
+# pylint: enable=duplicate-code
 
 
 def test_fragment_page_never_calls_the_fetcher(qtbot: QtBot, delete_at_teardown: DeleteAtTeardown) -> None:
@@ -201,8 +197,8 @@ def test_an_unticked_scraper_is_fetched_over_http(
     registry = FakeRegistry({URL: scraper})
     page = Page(url=URL, final_url=URL, html="<html></html>")
     http_fetcher = mocker.Mock(fetch=mocker.Mock(return_value=page))
-    http_cls = mocker.patch("rehuco_agent.scraping.scrape_job.HttpPageFetcher", return_value=http_fetcher)
-    browser_cls = mocker.patch("rehuco_agent.scraping.scrape_job.BrowserPageFetcher")
+    http_cls = mocker.patch("rehuco_core.scraping.scrape_attempt.HttpPageFetcher", return_value=http_fetcher)
+    browser_cls = mocker.patch("rehuco_core.scraping.scrape_attempt.BrowserPageFetcher")
     relay = delete_at_teardown(ScrapeJob.Relay())
     job = ScrapeJob(URL, registry, settings=ScrapersSettings(), relay=relay)  # type: ignore[arg-type]
 
@@ -231,8 +227,8 @@ def test_a_ticked_scraper_is_fetched_through_the_browser(
     registry = FakeRegistry({URL: scraper})
     page = Page(url=URL, final_url=URL, html="<html></html>")
     browser_fetcher = mocker.Mock(fetch=mocker.Mock(return_value=page))
-    browser_cls = mocker.patch("rehuco_agent.scraping.scrape_job.BrowserPageFetcher", return_value=browser_fetcher)
-    http_cls = mocker.patch("rehuco_agent.scraping.scrape_job.HttpPageFetcher")
+    browser_cls = mocker.patch("rehuco_core.scraping.scrape_attempt.BrowserPageFetcher", return_value=browser_fetcher)
+    http_cls = mocker.patch("rehuco_core.scraping.scrape_attempt.HttpPageFetcher")
     relay = delete_at_teardown(ScrapeJob.Relay())
     job = ScrapeJob(URL, registry, settings=settings, relay=relay)  # type: ignore[arg-type]
 
@@ -260,7 +256,7 @@ def test_a_needs_browser_scraper_is_always_fetched_through_the_browser(
     registry = FakeRegistry({URL: scraper})
     page = Page(url=URL, final_url=URL, html="<html></html>")
     browser_fetcher = mocker.Mock(fetch=mocker.Mock(return_value=page))
-    mocker.patch("rehuco_agent.scraping.scrape_job.BrowserPageFetcher", return_value=browser_fetcher)
+    mocker.patch("rehuco_core.scraping.scrape_attempt.BrowserPageFetcher", return_value=browser_fetcher)
     relay = delete_at_teardown(ScrapeJob.Relay())
     job = ScrapeJob(URL, registry, settings=ScrapersSettings(), relay=relay)  # type: ignore[arg-type]
 
@@ -286,8 +282,8 @@ def test_a_forced_fetcher_overrides_dispatch(
     registry = FakeRegistry({URL: scraper})
     page = Page(url=URL, final_url=URL, html="<html></html>")
     fetcher = FakeFetcher(page=page)
-    http_cls = mocker.patch("rehuco_agent.scraping.scrape_job.HttpPageFetcher")
-    browser_cls = mocker.patch("rehuco_agent.scraping.scrape_job.BrowserPageFetcher")
+    http_cls = mocker.patch("rehuco_core.scraping.scrape_attempt.HttpPageFetcher")
+    browser_cls = mocker.patch("rehuco_core.scraping.scrape_attempt.BrowserPageFetcher")
     relay = delete_at_teardown(ScrapeJob.Relay())
     job = ScrapeJob(URL, registry, fetcher=fetcher, relay=relay)  # type: ignore[arg-type]
 
@@ -406,8 +402,8 @@ def test_a_redirect_onto_a_browser_scraper_re_fetches_through_it(
     browser_page = Page(url=REDIRECTED_URL, final_url=REDIRECTED_URL, html="<html>browser</html>")
     http_fetcher = mocker.Mock(fetch=mocker.Mock(return_value=http_page))
     browser_fetcher = mocker.Mock(fetch=mocker.Mock(return_value=browser_page))
-    mocker.patch("rehuco_agent.scraping.scrape_job.HttpPageFetcher", return_value=http_fetcher)
-    mocker.patch("rehuco_agent.scraping.scrape_job.BrowserPageFetcher", return_value=browser_fetcher)
+    mocker.patch("rehuco_core.scraping.scrape_attempt.HttpPageFetcher", return_value=http_fetcher)
+    mocker.patch("rehuco_core.scraping.scrape_attempt.BrowserPageFetcher", return_value=browser_fetcher)
     relay = delete_at_teardown(ScrapeJob.Relay())
     job = ScrapeJob(URL, registry, settings=ScrapersSettings(), relay=relay)  # type: ignore[arg-type]
 
@@ -476,102 +472,6 @@ def test_an_invalid_result_fails_only_that_scrape(
     assert "Bad returned an invalid result" in str(blocker.args[1])
     assert URL in str(blocker.args[1])
     assert not caplog.records
-
-
-@mark.usefixtures("qapp")
-def test_scrape_raises_for_no_matching_scraper(delete_at_teardown: DeleteAtTeardown) -> None:
-    """`scrape()` raises `ScrapeError` (the synchronous half `run()`/the CLI use) rather than returning
-    `None`.
-
-    **Test steps:**
-
-    * build a job over a registry no scraper matches
-    * verify `scrape()` raises `ScrapeError` naming the host
-    """
-    relay = delete_at_teardown(ScrapeJob.Relay())
-    job = ScrapeJob(URL, FakeRegistry({}), fetcher=FakeFetcher(), relay=relay)  # type: ignore[arg-type]
-
-    with raises(ScrapeError, match="No scraper matches example.com"):
-        job.scrape()
-
-
-@mark.usefixtures("qapp")
-def test_a_login_required_error_from_scrape_page_becomes_a_login_message(delete_at_teardown: DeleteAtTeardown) -> None:
-    """A scraper's own parsing detecting a login wall becomes `LoginRequiredScrapeError`, naming the
-    scraper and the host (#278).
-
-    **Test steps:**
-
-    * build a scraper whose `scrape_page` raises `LoginRequiredError`
-    * scrape a dropped fragment (so no fetcher is involved)
-    * verify `scrape()` raises `LoginRequiredScrapeError` naming the scraper and the host
-    """
-
-    class LoginGatedScraper(FakeScraper):  # pylint: disable=missing-class-docstring
-        def scrape_page(self, page: Page) -> ScrapeResult:
-            del page
-            raise LoginRequiredError("a login form was found instead of the product page")
-
-    registry = FakeRegistry({URL: LoginGatedScraper(label="Gated")})
-    page = Page(url=URL, final_url=URL, html="<html></html>")
-    relay = delete_at_teardown(ScrapeJob.Relay())
-    job = ScrapeJob(URL, registry, page=page, relay=relay)  # type: ignore[arg-type]
-
-    with raises(LoginRequiredScrapeError, match="Gated needs a login.*example.com"):
-        job.scrape()
-
-
-@mark.usefixtures("qapp")
-def test_a_login_required_error_from_the_fetcher_becomes_a_login_message(delete_at_teardown: DeleteAtTeardown) -> None:
-    """A fetcher detecting a login wall (`HttpPageFetcher`'s 401/403 case) becomes the same
-    `LoginRequiredScrapeError` a scraper's own parsing would raise (#278).
-
-    **Test steps:**
-
-    * build a job whose fetcher raises `LoginRequiredError`
-    * verify `scrape()` raises `LoginRequiredScrapeError` naming the scraper and the host
-    """
-    registry = FakeRegistry({URL: FakeScraper(label="Gated")})
-    fetcher = FakeFetcher(error=LoginRequiredError("401"))
-    relay = delete_at_teardown(ScrapeJob.Relay())
-    job = ScrapeJob(URL, registry, fetcher=fetcher, relay=relay)  # type: ignore[arg-type]
-
-    with raises(LoginRequiredScrapeError, match="Gated needs a login.*example.com"):
-        job.scrape()
-
-
-@mark.usefixtures("qapp")
-def test_scrape_raises_when_the_fetcher_raises_fetcherror(delete_at_teardown: DeleteAtTeardown) -> None:
-    """`scrape()` wraps a `FetchError` (the browser fetcher's own failure mode) as a `ScrapeError`, the
-    same as a `requests.RequestException` (#278).
-
-    **Test steps:**
-
-    * build a job whose fetcher raises `FetchError`
-    * verify `scrape()` raises `ScrapeError` saying it could not fetch
-    """
-    registry = FakeRegistry({URL: FakeScraper()})
-    fetcher = FakeFetcher(error=FetchError("could not start the browser"))
-    relay = delete_at_teardown(ScrapeJob.Relay())
-    job = ScrapeJob(URL, registry, fetcher=fetcher, relay=relay)  # type: ignore[arg-type]
-
-    with raises(ScrapeError, match="Could not fetch"):
-        job.scrape()
-
-
-def test_scrape_raises_when_the_fetch_fails() -> None:
-    """`scrape()` raises `ScrapeError` when the fetcher raises, rather than returning `None`.
-
-    **Test steps:**
-
-    * build a job whose fetcher raises `requests.RequestException`
-    * verify `scrape()` raises `ScrapeError` saying it could not fetch
-    """
-    registry = FakeRegistry({URL: FakeScraper()})
-    job = ScrapeJob(URL, registry, fetcher=FakeFetcher(error=RequestException("boom")))  # type: ignore[arg-type]
-
-    with raises(ScrapeError, match="Could not fetch"):
-        job.scrape()
 
 
 def test_a_job_whose_relay_went_with_its_document_reports_into_nothing(qtbot: QtBot) -> None:
@@ -823,113 +723,3 @@ def test_a_refetch_request_emits_refetch_requested_with_its_url_range_and_messag
         "Site answered 503",
     )
     assert not others
-
-
-@mark.usefixtures("qapp")
-def test_a_bare_refetch_request_is_filled_with_the_same_url_and_the_default_delay(
-    delete_at_teardown: DeleteAtTeardown,
-) -> None:
-    """A request naming neither a URL nor a range is a plain retry of the same URL after the job-wide
-    default pause (#368).
-
-    **Test steps:**
-
-    * build a job whose fetch answers 503 and whose scraper asks for a re-fetch naming only a message
-    * verify `scrape()` raises `RefetchRequestedError` carrying the job's URL, the default delay and the message
-    """
-    registry = FakeRegistry({URL: RefetchingScraper(RefetchRequestedError("busy"))})
-    fetcher = FakeFetcher(page=Page(url=URL, final_url=URL, html="", status=503))
-    relay = delete_at_teardown(ScrapeJob.Relay())
-    job = ScrapeJob(URL, registry, fetcher=fetcher, relay=relay)  # type: ignore[arg-type]
-
-    with raises(RefetchRequestedError) as caught:
-        job.scrape()
-
-    assert (caught.value.url, caught.value.delay, caught.value.message) == (URL, DEFAULT_REFETCH_DELAY, "busy")
-
-
-@mark.usefixtures("qapp")
-def test_a_scraper_ignoring_an_error_status_fails_as_the_fetch_used_to(delete_at_teardown: DeleteAtTeardown) -> None:
-    """A scraper that parses a 503 page instead of asking again fails with the same "Could not fetch"
-    the fetcher itself used to raise, so a scraper unaware of statuses behaves exactly as before (#368).
-
-    **Test steps:**
-
-    * build a job whose fetch answers 503 and whose scraper does not ask for a re-fetch
-    * verify `scrape()` raises `ScrapeError` saying it could not fetch the URL, with HTTP 503
-    """
-    registry = FakeRegistry({URL: FakeScraper()})
-    fetcher = FakeFetcher(page=Page(url=URL, final_url=URL, html="", status=503))
-    relay = delete_at_teardown(ScrapeJob.Relay())
-    job = ScrapeJob(URL, registry, fetcher=fetcher, relay=relay)  # type: ignore[arg-type]
-
-    with raises(ScrapeError, match=f"Could not fetch {URL}: HTTP 503"):
-        job.scrape()
-
-
-@mark.usefixtures("qapp")
-def test_a_page_after_a_503_is_scraped_normally(delete_at_teardown: DeleteAtTeardown) -> None:
-    """The next attempt's fetch is independent of the last: a sequence of pages from one fetcher reaches
-    the scraper in order, the 200 one producing a result (#368).
-
-    **Test steps:**
-
-    * build a fetcher answering a 503 page, then a 200 page, and a scraper asking again on a 503
-    * verify the first job's `scrape()` raises `RefetchRequestedError`
-    * verify a second job's `scrape()` returns the scraper's result, and the fetcher was asked for the URL twice
-    """
-    scraper = RefetchingScraper(RefetchRequestedError("busy"))
-    fetcher = FakeFetcher(
-        pages=[
-            Page(url=URL, final_url=URL, html="", status=503),
-            Page(url=URL, final_url=URL, html="", status=200),
-        ]
-    )
-    relay = delete_at_teardown(ScrapeJob.Relay())
-    registry = FakeRegistry({URL: scraper})
-
-    with raises(RefetchRequestedError):
-        ScrapeJob(URL, registry, fetcher=fetcher, relay=relay).scrape()  # type: ignore[arg-type]
-    result = ScrapeJob(URL, registry, fetcher=fetcher, relay=relay).scrape()  # type: ignore[arg-type]
-
-    assert result == scraper.result
-    assert fetcher.calls == [URL, URL]
-
-
-# region the pause before a re-fetch (#369)
-
-
-@mark.parametrize(
-    ("refetch", "expected"), [param(1, 5.0, id="first"), param(2, 10.0, id="second"), param(5, 25.0, id="fifth")]
-)
-def test_each_refetch_waits_its_number_times_a_draw_from_the_range(refetch: int, expected: float) -> None:
-    """The n-th re-fetch waits n times a draw, so the waits run 5, 10, 15... for a draw of 5.
-
-    **Test steps:**
-
-    * call `refetch_delay` for the parametrized re-fetch number, with a chooser that always draws 5
-    * verify the delay is that number times 5
-    """
-    assert refetch_delay((4.0, 6.0), refetch, lambda _low, _high: 5.0) == expected
-
-
-def test_the_draw_is_taken_from_the_requested_range() -> None:
-    """The range the request named is what is drawn from -- the growth multiplies the draw, not the range.
-
-    **Test steps:**
-
-    * call `refetch_delay` for the third re-fetch with the default range and a chooser recording its bounds
-    * verify the chooser was called once, with the default range unscaled
-    """
-    seen: list[tuple[float, float]] = []
-
-    def choose(low: float, high: float) -> float:
-        seen.append((low, high))
-        return low
-
-    refetch_delay(DEFAULT_REFETCH_DELAY, 3, choose)
-
-    assert seen == [DEFAULT_REFETCH_DELAY]
-
-
-# endregion

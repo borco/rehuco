@@ -17,11 +17,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from rehuco_core import ASSET_LICENSES
+from rehuco_core.scraping.library_site import StoreLicenseText
 
 from ..fields.widgets.editable_choice_combo_box import EditableChoiceComboBox
 from ..grip_reorder import GRIP_WIDTH, GripReorderFilter, paint_grip
 from ..item_action_icons import apply_item_action_icons
-from ..scraping.library_site import StoreLicenseText
 from .license_text_reader import LicenseTextReader
 from .licenses_table_model import (
     LICENSE_COLUMN,

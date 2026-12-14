@@ -18,16 +18,17 @@ from typing import Final, cast
 from borco_core.logging import LogScope
 from borco_pyside.widgets import MessageBannerSeverity
 from PySide6.QtCore import QObject, Signal
+from rehuco_core.scraping.image_pipeline import AcquiredImage, ImageBytes, NotAnImageError, acquire
+from rehuco_core.scraping.protocols import PageFetcher
+from rehuco_core.scraping.registry import ScraperRegistry
+from rehuco_core.scraping.results import Page, ScrapeResult
 
 from ..fields.image_organizer import ImageOrganizer
 from ..logged_banner import Notice
 from ..scraping.image_download_job import DOWNLOAD_FAILURE, ImageDownloadJob
-from ..scraping.image_pipeline import AcquiredImage, ImageBytes, NotAnImageError, acquire
-from ..scraping.protocols import PageFetcher
-from ..scraping.registry import ScraperRegistry, shared_scraper_registry
-from ..scraping.results import Page, ScrapeResult
 from ..scraping.scrape_job import ScrapeJob
 from ..scraping.scraper_executor import ScraperExecutor, shared_scraper_executor
+from ..scraping.shared_registry import shared_scraper_registry
 from ..scraping.url_drop import UrlDrop
 from .rehu_document_model import RehuDocumentModel
 
@@ -319,7 +320,7 @@ class ImageDownloads(QObject):  # pylint: disable=too-many-instance-attributes
         """Write a finished download's bytes to disk, or discard them, on the GUI thread.
 
         :param job: the job that just resolved, dropped from :attr:`__pending` either way.
-        :param result: the `~rehuco_agent.scraping.image_pipeline.AcquiredImage`.
+        :param result: the `~rehuco_core.scraping.image_pipeline.AcquiredImage`.
         """
         submitted_path = self.__pending.pop(job, None)
         if self.__detached or submitted_path is None:
@@ -384,7 +385,7 @@ class ImageDownloads(QObject):  # pylint: disable=too-many-instance-attributes
         there would be nothing to hand the images on to otherwise.
 
         :param job: the job that just resolved, dropped from :attr:`__pending_pages` either way.
-        :param result: the `~rehuco_agent.scraping.results.ScrapeResult`.
+        :param result: the `~rehuco_core.scraping.results.ScrapeResult`.
         """
         submitted_path = self.__pending_pages.pop(job, None)
         if self.__detached or submitted_path is None:
@@ -407,7 +408,7 @@ class ImageDownloads(QObject):  # pylint: disable=too-many-instance-attributes
         """Record a page scrape's failure for the banner, on the GUI thread.
 
         :param job: the job that just failed, dropped from :attr:`__pending_pages` either way.
-        :param error: the `~rehuco_agent.scraping.scrape_job.ScrapeError` `ScrapeJob.run` caught.
+        :param error: the `~rehuco_core.scraping.scrape_attempt.ScrapeError` `ScrapeJob.run` caught.
         """
         submitted_path = self.__pending_pages.pop(job, None)
         if self.__detached or submitted_path is None:

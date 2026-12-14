@@ -7,8 +7,8 @@ from typing import Any, Final, override
 
 from PySide6.QtCore import QAbstractTableModel, QMimeData, QModelIndex, QObject, QPersistentModelIndex, Qt, Signal
 from rehuco_core import AssetLicense
+from rehuco_core.scraping.sites.fab_site import LICENSES
 
-from ..scraping.sites.fab_site import LICENSES
 from .rehu_document_model import RehuDocumentModel
 
 LICENSE_COLUMN: Final = 0

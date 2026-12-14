@@ -15,9 +15,7 @@ from unittest.mock import Mock
 from borco_core import Presence
 from pytest import LogCaptureFixture, fixture, mark, param, raises
 from pytest_mock import MockerFixture
-from rehuco_agent.scraping.library_site import StoreLicenseText, StoreOfflineError
 from rehuco_agent.scraping.license_refresh_job import LicenseRecords, LicenseRefreshResult, RefreshLicenseJob
-from rehuco_agent.scraping.protocols import FetchError
 from rehuco_core import (
     AssetLicense,
     Catalog,
@@ -32,6 +30,8 @@ from rehuco_core import (
     read_license_terms,
     write_license_terms,
 )
+from rehuco_core.scraping.library_site import StoreLicenseText, StoreOfflineError
+from rehuco_core.scraping.protocols import FetchError
 
 pytestmark = mark.usefixtures("real_path_stat")
 

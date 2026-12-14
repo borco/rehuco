@@ -9,12 +9,13 @@ from functools import lru_cache
 from typing import Final, cast
 
 from rehuco_core import DEFAULT_TASK_JOB_REGISTRY
+from rehuco_core.scraping.library_site import LibrarySite
+from rehuco_core.scraping.registry import BUILTIN_SOURCE_LABEL, ScraperRegistry, ScraperRow
+from rehuco_core.scraping.role_report import RoleReport, RoleState
 
 from .library_scan_job import LIBRARY_SCAN_KIND, LibraryScanJob
-from .library_site import LibrarySite
-from .registry import BUILTIN_SOURCE_LABEL, ScraperRegistry, ScraperRow, shared_scraper_registry
-from .role_report import RoleReport, RoleState
 from .scraper_wizard import ScraperWizard
+from .shared_registry import shared_scraper_registry
 from .sites.fab_library import FabLibrary
 
 LOG: Final = logging.getLogger(__name__)

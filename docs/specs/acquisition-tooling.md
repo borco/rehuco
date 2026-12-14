@@ -156,9 +156,10 @@ afternoon rather than a model to re-prompt. The LLM stays, as the fallback for h
 
 [[[acquisition-tooling#scraper-protocols]]]
 
-Scraping is a **desktop concern** and lives in `rehuco-agent`: a productivity aid feeding the editor, not something a
-node does unattended, so `rehuco-core` learns no HTTP client and no HTML parser. Two kinds of Protocol, both
-structural, both plain classes:
+The scrapers, the fetchers, the registry and one synchronous scrape (`ScrapeAttempt`) live in `rehuco-core`, with no
+Qt, so a console command (#762) can scrape as the app does (#761); the agent runs them on its own pool and its
+documents ([[acquisition-tooling#scrape-job]]), and keeps Fab's library class ([[acquisition-tooling#library-wizard]]).
+Two kinds of Protocol, both structural, both plain classes:
 
 - **`PageFetcher`** — `fetch(url) -> Page`, a `Page` being the URL asked for, the URL it resolved to, and the HTML. The
   default fetches over plain HTTP with a browser User-Agent. A **browser-driven fetcher**, Selenium on the persona
@@ -492,7 +493,7 @@ setting, so a script can be developed and tested end to end without opening the 
 [[[acquisition-tooling#browser-persona]]]
 
 The browser-driven fetcher launches a real browser through **Selenium** — a plain runtime dependency of
-`rehuco-agent`, not an opt-in extra, so the packaged Windows/macOS builds carry it too. What stays optional is
+`rehuco-core`, not an opt-in extra, so the packaged Windows/macOS builds carry it too. What stays optional is
 having a **browser installed**: Selenium Manager, bundled in the wheel, resolves the matching driver for Firefox,
 Chrome or Edge automatically on first use, and a fetch fails with a clear message naming the browser when neither
 is present.
@@ -577,7 +578,7 @@ as it appears ([[appendices.logging#what-is-logged]]), so the running banner is 
 failure no banner will show (the document moved on or closed) is written where it happened. Its result is applied on the
 GUI thread, and only if the document is still open at the same path; a document closed or renamed while its page was
 being fetched simply discards the result. `markdownify`, `beautifulsoup4`, `requests` and `selenium` are all plain
-runtime dependencies of `rehuco-agent` ([[acquisition-tooling#browser-persona]] for why Selenium is not an opt-in
+runtime dependencies of `rehuco-core` ([[acquisition-tooling#browser-persona]] for why Selenium is not an opt-in
 extra).
 
 **A re-fetch is the next attempt, never a sleeping worker.** Each `ScrapeJob` is one attempt, ending in a result, a

@@ -18,13 +18,13 @@ from rehuco_agent.documents.image_downloads import (
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.fields.image_organizer import ImageOrganizer
 from rehuco_agent.scraping.image_download_job import DOWNLOAD_FAILURE
-from rehuco_agent.scraping.image_pipeline import AcquiredImage, NotAnImageError
-from rehuco_agent.scraping.protocols import PageFetcher
-from rehuco_agent.scraping.registry import ScraperRegistry
-from rehuco_agent.scraping.results import Page, ScrapedImage, ScrapeResult
 from rehuco_agent.scraping.scraper_executor import ScraperExecutor
 from rehuco_agent.scraping.url_drop import UrlDrop
 from rehuco_core import LockReason, LockReasonKind, RehuDocument
+from rehuco_core.scraping.image_pipeline import AcquiredImage, NotAnImageError
+from rehuco_core.scraping.protocols import PageFetcher
+from rehuco_core.scraping.registry import ScraperRegistry
+from rehuco_core.scraping.results import Page, ScrapedImage, ScrapeResult
 
 PATH: Final = Path("/fake/library/sculpting/info.rehu")
 URL: Final = "https://example.com/photo.jpg"

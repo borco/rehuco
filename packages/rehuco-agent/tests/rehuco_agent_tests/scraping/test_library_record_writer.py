@@ -16,10 +16,7 @@ from borco_core import Presence
 from pytest import fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_agent.scraping import library_record_writer as writer_module
-from rehuco_agent.scraping.image_pipeline import AcquiredImage
 from rehuco_agent.scraping.library_record_writer import STAGING_PREFIX, LibraryRecordWriter, WrittenRecord
-from rehuco_agent.scraping.library_site import LibraryEntry, ScannedItem, StoreLicenseText
-from rehuco_agent.scraping.results import ScrapedImage, ScrapeResult
 from rehuco_core import (
     BUCKETS_MARKER,
     DEFAULT_RECORD_MOVE_HOST,
@@ -38,6 +35,9 @@ from rehuco_core import (
     read_license_terms,
     scan_rehu_screenshot_files,
 )
+from rehuco_core.scraping.image_pipeline import AcquiredImage
+from rehuco_core.scraping.library_site import LibraryEntry, ScannedItem, StoreLicenseText
+from rehuco_core.scraping.results import ScrapedImage, ScrapeResult
 from requests import ConnectionError as RequestsConnectionError
 
 ACQUIRED: Final = "2024-05-03T12:34:56.789123Z"

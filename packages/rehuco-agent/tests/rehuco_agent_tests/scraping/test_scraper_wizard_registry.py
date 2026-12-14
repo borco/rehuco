@@ -11,14 +11,6 @@ from uuid import uuid4
 
 from pytest_mock import MockerFixture
 from rehuco_agent.scraping.library_scan_job import LIBRARY_SCAN_KIND, LibraryScanJob, LibraryScanTarget
-from rehuco_agent.scraping.registry import (
-    BUILTIN_SOURCE_LABEL,
-    NOTHING_DECLARED_WARNING,
-    LoadedScraperModule,
-    ScraperRegistry,
-    ScraperRow,
-)
-from rehuco_agent.scraping.role_report import RoleState
 from rehuco_agent.scraping.scraper_wizard import ScraperWizard
 from rehuco_agent.scraping.scraper_wizard_registry import (
     ScraperWizardRegistry,
@@ -26,6 +18,14 @@ from rehuco_agent.scraping.scraper_wizard_registry import (
     shared_scraper_wizard_registry,
 )
 from rehuco_core import PersistableTaskJob, TaskJobRegistry
+from rehuco_core.scraping.registry import (
+    BUILTIN_SOURCE_LABEL,
+    NOTHING_DECLARED_WARNING,
+    LoadedScraperModule,
+    ScraperRegistry,
+    ScraperRow,
+)
+from rehuco_core.scraping.role_report import RoleState
 
 # stand-ins for what a script defines: the protocol's members are the whole of each
 # pylint: disable=missing-function-docstring,too-few-public-methods

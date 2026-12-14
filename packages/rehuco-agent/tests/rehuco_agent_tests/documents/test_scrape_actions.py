@@ -14,13 +14,13 @@ from rehuco_agent.documents.image_downloads import ImageDownloads
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.documents.scrape_actions import ScrapeActions
 from rehuco_agent.logged_banner import Notice
-from rehuco_agent.scraping.protocols import PageFetcher, RefetchRequestedError
-from rehuco_agent.scraping.registry import ScraperRegistry
-from rehuco_agent.scraping.results import Page, ScrapedImage, ScrapeResult
 from rehuco_agent.scraping.scraper_executor import ScraperExecutor
 from rehuco_agent.scraping.url_drop import UrlDrop
 from rehuco_core import AssetLicense, LockReason, LockReasonKind, RehuDocument
 from rehuco_core.access import LoadedRecord, ResourceKey
+from rehuco_core.scraping.protocols import PageFetcher, RefetchRequestedError
+from rehuco_core.scraping.registry import ScraperRegistry
+from rehuco_core.scraping.results import Page, ScrapedImage, ScrapeResult
 
 PATH: Final = Path.cwd() / "fake" / "library" / "sculpting" / "info.rehu"
 URL: Final = "https://example.com/page"
