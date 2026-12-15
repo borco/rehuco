@@ -561,7 +561,8 @@ The system chooses *how* to perform a move/rename rather than assuming:
 - **Once the source stopped being a record, the cleanup always runs.** The copy verified, so a cancel past that
   point takes nothing back: from the promote on the move says it is **not cancelable**, the Tasks dock disables its
   Cancel ([[appendices.task-queue#dock]]) and a cancel asked anyway is refused (#738); a job removed from the queue
-  in its cleanup phase finishes removing the source instead.
+  in its cleanup phase finishes removing the source instead. A rename never comes to that point: a cancel after it
+  skips the check there, with the record at its new place.
 - **A cleanup that could not remove everything keeps its listing** (#712), and the move ends done but not clean. Retry
   then runs that cleanup again and nothing else — no check, no copy — and ends clean once all of it went, or not clean
   again with what is still there. The listing is saved with the queue, and so is where the record was, for the Tasks
@@ -661,7 +662,9 @@ record. This is `COPY` mode, a rename's fallback to a copy (`EXDEV`) included; a
    `.rehumove` back, so the copy left in the temporary folder still says whose it is; its reservation is not made
    again, since what took the place holds it, and the copy waits for a new place (below). An original whose `.rehu`
    will not go takes the copy back to the temporary folder, so the record is never in two places. A promote that
-   succeeded is the **point of no return**: from here the move is not cancelable.
+   succeeded is the **point of no return**: from here the move is not cancelable. A cancel asked while the step
+   waits for the readers of the original to let go is still obeyed, with nothing changed; one asked inside the step is
+   refused; and a step that failed, or found the original changed, leaves the move cancelable.
 6. **Remove the original's files**, as before. The bucket split stays the last step, run only for a move that
    succeeded.
 

@@ -16,6 +16,7 @@ from .checksum_reporting import checksum_report_summary
 from .move_phases import MoveMode, MovePhase
 from .rehu_checksums import ChecksumReport
 from .resource_scoping import is_directory_scoped
+from .tasks import JobOutcome
 from .verified_copy import CopyJournal, CopyTally, Leftover, LeftoversRemoved, name_list
 
 MAX_NAMED_LEFTOVERS: Final = 3
@@ -65,6 +66,19 @@ def leftovers_text(left: Sequence[Leftover], held: str) -> str:
     first = ", ".join(item.within(held) for item in left[:MAX_NAMED_LEFTOVERS])
     stayed = f"{leftover_counts(left)} of the original could not be removed ({reasons})"
     return f"{stayed}, the first: {first}. The log names each."
+
+
+def moved_outcome(destination: Path, left: Sequence[Leftover] = (), held: str = "") -> JobOutcome:
+    """What a move that reached its place found, as its row says it.
+
+    :param destination: the folder the record's own entry landed in.
+    :param left: what of the original could not be removed.
+    :param held: the folder the record's own entry was in.
+    :returns: the outcome, clean when nothing stayed.
+    """
+    if left:
+        return JobOutcome(f"Moved to {destination}; {leftovers_text(left, held)}", clean=False)
+    return JobOutcome(f"Moved to {destination}")
 
 
 def size_text(size: int) -> str:

@@ -276,6 +276,14 @@ class FakeControl:
         if self.__on_report is not None:
             self.__on_report(done)
 
+    def begin(self, step: str | None) -> None:
+        """Ignore a step: these tests are not about one."""
+        del step
+
+    def pace(self, rate: float | None, remaining: float | None) -> None:
+        """Ignore a speed: these tests are not about one."""
+        del rate, remaining
+
     def capture(self) -> bool:
         """Ignore a state handed over: these tests are not about writing the queue down."""
         return True
