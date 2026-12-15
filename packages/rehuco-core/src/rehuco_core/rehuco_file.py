@@ -473,6 +473,24 @@ class RehucoFile:  # pylint: disable=too-many-public-methods
             raise ValueError(f"The root's file could not be read: {self.__references[at].problem}")
         root.temporary_folder = name
 
+    def adopt_root(self, root: RehurootFile) -> bool:
+        """Take a root's ``.rehuroot`` as another part of this app just wrote it (#739), so the next edit of the root is
+        made over it rather than refused as changed on disk. Nothing is written.
+
+        :param root: the file as written.
+        :returns: whether a reference names that file and took it; one whose root has an edit not saved keeps the edit,
+            for the save to judge.
+        """
+        for at, reference in enumerate(self.__references):
+            held = reference.root
+            if held is None or held.root_id != root.root_id or path_key(reference.path) != path_key(root.path):
+                continue
+            if held.dirty:
+                return False
+            self.__references[at] = RehucoFile.Reference(reference.raw, reference.path, root)
+            return True
+        return False
+
     def remove_root(self, at: int) -> RehucoRoot:
         """Drop a root from the file; its ``.rehuroot``, its folder and its files are not touched -- another catalog
         may list it.

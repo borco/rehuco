@@ -80,7 +80,7 @@ stopped in this session, so every other state would be a claim about a session t
 # Eight, and each is one thing the engine keeps: its lock, the jobs, who is watching, the next serial, the job
 # each chain is running, the thread serving each chain, whether it is shutting down, and the families a chain must
 # belong to. They are read and written together under the one lock, which is why they live in one class.
-# pylint: disable-next=too-many-instance-attributes
+# pylint: disable-next=too-many-instance-attributes,too-many-public-methods
 class TaskQueue:
     """Runs jobs one at a time per chain, chains side by side, and lets them be paused, reordered, removed and retried.
 
@@ -631,6 +631,27 @@ class TaskQueue:
         with self.__condition:
             entry = self.__entry(serial)
             return entry is not None and self.__keep_running(entry)
+
+    def fail(self, serial: int, reason: str) -> bool:
+        """Fail a job still waiting for its turn, for an enqueuer that found, before it ran, that it cannot: a copy
+        whose root's file could not be written (#739). Kept and retryable like any failure, and worded like one a
+        :meth:`~rehuco_core.tasks.PersistableTaskJob.validate` refused.
+
+        :param serial: the job, as returned by :meth:`enqueue`.
+        :param reason: the sentence its row shows.
+        :returns: ``False`` for a job not queued any more: one that started meets the cause itself.
+        """
+        with self.__condition:
+            entry = self.__entry(serial)
+            if entry is None or entry.state is not JobState.QUEUED:
+                return False
+            LOG.warning("Task cannot start: %s -- %s", entry.label, reason)
+            with self.__watching_paused():
+                entry.state = JobState.FAILED
+                entry.message = reason
+                self.__notify_updated(entry)
+            self.__condition.notify_all()
+            return True
 
     def retry(self, serial: int) -> None:
         """Put a finished job back in line and run it **from the top**.

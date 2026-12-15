@@ -17,7 +17,7 @@ from rehuco_core import FileType, MappedRoot
 from .rehuco_roots_panel_ui import Ui_RehucoRootsPanel
 from .roots_checksum_verbs import RootsChecksumVerbs
 from .roots_folder_model import RootsFolderModel
-from .roots_management import companion_found, managing_record
+from .roots_management import companion_found, managing_record, row_in_transit
 from .roots_node import RootsNodeKind
 from .roots_opening import RootsOpening
 
@@ -67,7 +67,8 @@ class RootsRowActions:
         Open in file explorer. **Copy path sits right under Open in file explorer on every row that has it** (#759), and
         **Refresh right under Copy path** (#644). A placeholder:
         nothing. **The checksum group comes last, under a separator**, from what manages the row
-        (:meth:`__checksum_group`) -- a checksum file's own two verbs instead.
+        (:meth:`__checksum_group`) -- a checksum file's own two verbs instead. **A row in its root's temporary folder
+        has neither Create nor a checksum verb** (#739): what is there is a move's staged copy.
         The row's default action, which a double-click runs, is drawn bold.
 
         :param index: the row the menu is for.
@@ -117,8 +118,7 @@ class RootsRowActions:
                         ui.open_explorer_action,
                         ui.copy_path_action,
                         ui.refresh_roots_action,
-                        self.__separators[0],
-                        *self.__verbs.verify_actions(index),
+                        *self.__manifest_group(index),
                     ]
                 else:
                     actions = [
@@ -157,7 +157,7 @@ class RootsRowActions:
                 if file_type is FileType.RECORD:
                     actions = [ui.open_record_action, ui.open_explorer_action, *self.__checksum_group(index)]
                 elif file_type is FileType.MANIFEST:
-                    actions = [ui.open_explorer_action, self.__separators[0], *self.__verbs.verify_actions(index)]
+                    actions = [ui.open_explorer_action, *self.__manifest_group(index)]
                 else:
                     # an archive's own rehu is opened from its pane as from its menu (#456); a file's is in its menu
                     found = file_type is FileType.ARCHIVE and companion_found(self.__model, index) is not None
@@ -178,7 +178,8 @@ class RootsRowActions:
         :param index: the row.
         :returns: a folder's associated rehu if it has one, a record's Open, a checksum file's verify of what is
             old, any other file's Open with its application; ``None`` for a root and a placeholder, which only
-            navigate, and for a folder with no rehu -- a double-click never creates one.
+            navigate, for a folder with no rehu -- a double-click never creates one -- and for a checksum file in its
+            root's temporary folder (#739).
         """
         ui = self.__ui
         match self.__model.node_kind(index):
@@ -190,7 +191,7 @@ class RootsRowActions:
                     return ui.open_record_action
                 if file_type is FileType.MANIFEST:
                     # a checksum file is opened for what it is for: checking what is old, and recording what is new
-                    return ui.verify_old_checksums_action
+                    return None if row_in_transit(self.__model, index) else ui.verify_old_checksums_action
                 return ui.open_lightbox_action if self.__opening.shows_in_lightbox(index) else ui.open_file_action
         return None
 
@@ -252,14 +253,25 @@ class RootsRowActions:
         verbs = self.__verbs.group(index, file_verbs=file_verbs, buttons=buttons)
         return [self.__separators[0], *verbs] if verbs else []
 
+    def __manifest_group(self, index: QModelIndex) -> list[QAction]:
+        """A checksum file's own two verbs, under a separator.
+
+        :param index: the checksum file.
+        :returns: the separator and the verbs; empty for one in its root's temporary folder (#739).
+        """
+        verbs = self.__verbs.verify_actions(index)
+        return [self.__separators[0], *verbs] if verbs else []
+
     def __companion_actions(self, index: QModelIndex) -> list[QAction]:
         """The associated-rehu entry of a folder's or file's menu: Open if it has one, **Create only where nothing
-        manages it** -- not for a file an ``info.rehu`` already takes, nor a folder under one (#469).
+        manages it** -- not for a file an ``info.rehu`` already takes, nor a folder under one (#469), nor
+        in the root's temporary folder (#739).
 
         :param index: the folder or file.
         :returns: the one action, or none.
         """
         model = self.__model
-        if companion_found(model, index) is not None or managing_record(model, index) is None:
+        found = companion_found(model, index) is not None
+        if found or (managing_record(model, index) is None and not row_in_transit(model, index)):
             return [self.companion_action(index)]
         return []

@@ -4,6 +4,7 @@ and moves read off the queue, and its settings as they are now.
 
 import json
 import logging
+import threading
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
@@ -12,6 +13,7 @@ from uuid import UUID
 
 from pytest import LogCaptureFixture, mark, param
 from pytest_mock import MockerFixture
+from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.app_move_host import AppMoveHost
 from rehuco_agent.settings.location_replacements_settings import LocationReplacementsSettings
 from rehuco_agent.settings.move_settings import MoveSettings
@@ -28,6 +30,7 @@ from rehuco_core import (
     MoveRecordJob,
     MoveReservation,
     RebalanceBucketsJob,
+    RehurootFile,
     ReplacementRule,
     StagedCopy,
     TaskJob,
@@ -85,6 +88,7 @@ def test_an_unreadable_mappings_file_maps_nothing(tmp_path: Path, caplog: LogCap
     assert "Could not read the root mappings" in caplog.text
 
 
+@mark.usefixtures("qapp")
 def test_a_roots_temporary_folder_is_read_from_the_open_catalog_as_its_roots_change() -> None:
     """A root's temporary folder is the open catalog's name for it, read again when its roots change; a root it does
     not list, or any root before a catalog is followed, has the default -- a move resumed before a catalog opens still
@@ -113,6 +117,65 @@ def test_a_roots_temporary_folder_is_read_from_the_open_catalog_as_its_roots_cha
     assert host.temporary_folder(ROOT_ID) == "Renamed"
 
 
+@mark.usefixtures("qapp")
+def test_a_roots_file_is_read_from_the_open_catalog_as_its_roots_change() -> None:
+    """A root's ``.rehuroot`` is the one the open catalog read it from, asked again when its roots change; none before
+    a catalog is followed, for a root it does not list, or for one with no file (#739).
+
+    **Test steps:**
+
+    * ask a host following no catalog
+    * follow a catalog mapping a root with a file and one without, and ask for both and for another
+    * move the first root's file in the catalog, and check the new one is answered once its roots say they changed
+    """
+    signals = RootsSignals()
+    file = Path("/fake/lib.rehuroot")
+    root = MappedRoot(ROOT_ID, "Tutorials", "//nas/tutorials", FAKE_ROOT, file=file)
+    catalog = catalog_of(signals, root, replace(root, root_id=UUID(int=3), file=None))
+    host = AppMoveHost(FAKE_MAPPINGS)
+    assert host.root_file(ROOT_ID) is None
+
+    host.follow_catalog(catalog)
+
+    assert host.root_file(ROOT_ID) == file
+    assert host.root_file(UUID(int=2)) is None
+    assert host.root_file(UUID(int=3)) is None
+
+    catalog.mapped_roots.return_value = (replace(root, file=Path("/fake/moved.rehuroot")),)
+    signals.roots_changed.emit()
+    assert host.root_file(ROOT_ID) == Path("/fake/moved.rehuroot")
+
+
+def test_a_roots_file_a_copy_wrote_is_handed_to_the_open_catalog(qtbot: QtBot) -> None:
+    """The file a copy wrote on its own thread reaches the open catalog on the GUI thread, so an edit of the root made
+    next is made over it; with no catalog followed there is nobody to tell (#739).
+
+    **Test steps:**
+
+    * hand a host following no catalog a file, then follow a catalog and hand it one from another thread
+    * check the catalog was given the second, on the GUI thread
+    """
+    host = AppMoveHost(FAKE_MAPPINGS)
+    signals = RootsSignals()
+    catalog = catalog_of(signals)
+    written = Mock(spec=RehurootFile)
+    given: list[tuple[object, bool]] = []
+    catalog.adopt_root_file.side_effect = lambda file: given.append(
+        (file, threading.current_thread() is threading.main_thread())
+    )
+
+    host.root_file_written(Mock(spec=RehurootFile))
+    host.follow_catalog(catalog)
+    thread = threading.Thread(target=host.root_file_written, args=(written,))
+    thread.start()
+    thread.join()
+    assert not given
+    qtbot.waitUntil(lambda: bool(given), timeout=5000)
+
+    assert given == [(written, True)]
+
+
+@mark.usefixtures("qapp")
 @mark.parametrize(
     "settings_default, expected",
     [

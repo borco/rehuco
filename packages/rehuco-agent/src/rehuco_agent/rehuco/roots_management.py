@@ -27,8 +27,10 @@ from rehuco_core import (
     DirectoryListing,
     FileKind,
     FileType,
+    MappedRoot,
     checksum_record_path,
     is_directory_scoped_name,
+    is_in_temporary_folder,
     is_record_name,
 )
 
@@ -210,6 +212,20 @@ def _above(model: RootsFolderModel, index: QModelIndex, path: Path) -> ManagingR
             return ManagingRecord(record, False, path.parent == record.parent, relative, _has_checksum(listing, record))
         holder = holder.parent()
     return None
+
+
+def row_in_transit(model: RootsFolderModel, index: QModelIndex) -> bool:
+    """Whether a row is its root's temporary folder or in it: a move's staged copy, which nothing but the move writes
+    beside, checks or baselines (#739).
+
+    :param model: the Roots model.
+    :param index: the row.
+    :returns: whether it is.
+    """
+    path, root = model.path_of(index), model.root_of(index)
+    if path is None or not isinstance(root, MappedRoot):
+        return False
+    return is_in_temporary_folder(path, root.path, root.temporary_folder)
 
 
 def companion_record(model: RootsFolderModel, index: QModelIndex) -> Path | None:

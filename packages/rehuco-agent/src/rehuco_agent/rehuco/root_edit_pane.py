@@ -59,7 +59,7 @@ class RootEditPane(QWidget):
 
     @property
     def temporary_folder_edit(self) -> QLineEdit:
-        """The name of the root's temporary folder (#735): typed only while the one its file stores cannot be used."""
+        """The name of the root's temporary folder (#735, #739): renamed only while the folder is empty."""
         return self.__ui.temporary_folder_edit
 
     def editing_here(self) -> bool:

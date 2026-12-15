@@ -206,8 +206,9 @@ def test_a_listed_root_counts_what_it_holds_and_an_unlisted_folder_says_nothing(
 
 
 def test_a_root_shows_its_rows_read_only_and_nothing_else_does(shown: Shown) -> None:
-    """A root row shows its name, the storage the system detected, its root file, its layouts and its fallbacks as
-    plain text, its editors hidden; all go away for any other row, whose bold name header takes their place (#578).
+    """A root row shows its name, the storage the system detected, its root file, its temporary folder, its layouts and
+    its fallbacks as plain text, its editors hidden; all go away for any other row, whose bold name header takes their
+    place (#578).
 
     **Test steps:**
 
@@ -220,6 +221,7 @@ def test_a_root_shows_its_rows_read_only_and_nothing_else_does(shown: Shown) -> 
     assert preview.root_texts == {
         "name": "lib",
         "file": str(shown.root_file),
+        "temporary_folder": DEFAULT_TEMPORARY_FOLDER,
         "layouts": "* \N{RIGHTWARDS ARROW} *",
         "fallbacks": "None",
     }

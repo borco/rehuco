@@ -188,6 +188,8 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
         # a brand-new document has a path but nothing on disk yet (#360): the first save is what makes
         # the actions offerable, and it flips this rather than `path`
         model.saved_on_disk_changed.connect(self.__update_enabled)  # type: ignore[attr-defined]
+        # a catalog opened, or a root's folder renamed, can make the record a move's staged copy, or not any more
+        model.lock_reasons_changed.connect(self.__update_enabled)  # type: ignore[attr-defined]
         self.__update_enabled()
         queue.add_listener(self)
 
@@ -322,7 +324,7 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
             it from -- a resource with no record has already forgotten everything.
         """
         path = self.__model.path
-        if path is None or not names:
+        if path is None or not names or self.__model.in_transit:
             return ()
         with LogScope.open(path):
             try:
@@ -360,7 +362,7 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
             everything.
         """
         path = self.__model.path
-        if path is None or not self.__model.saved_on_disk:
+        if path is None or not self.__model.saved_on_disk or self.__model.in_transit:
             return
         checksums = shared_checksum_settings()
         job = job_class(
@@ -502,7 +504,8 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
 
         Neither is offered for a document with no path, nor for one that has a path but has never been
         saved (:attr:`~RehuDocumentModel.saved_on_disk`, #360) -- a document not yet written has nothing
-        on disk to hash, and the two actions re-enable on the first save's ``saved_on_disk_changed``.
+        on disk to hash, and the two actions re-enable on the first save's ``saved_on_disk_changed``. Nor for a move's
+        staged copy (:attr:`~RehuDocumentModel.in_transit`, #739), whose checksum record is the move's to check it by.
         Verify is offered only once there is a record to verify against, or a legacy manifest to seed
         one from (#243), which is the rule [[data-model#checksums]] states as *a resource with no
         manifest offers Generate*. The record is one ``stat``, re-taken whenever the queue moves, so a
@@ -521,7 +524,9 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
         """
         if self.__model.loading:
             return
-        path = self.__model.path if not self.__model.pending and self.__model.saved_on_disk else None
+        model = self.__model
+        offered = not model.pending and model.saved_on_disk and not model.in_transit
+        path = model.path if offered else None
         checksums = shared_checksum_settings()
         has_record = path is not None and self.__has_something_to_verify(path)
         self.__generate_action.setEnabled(path is not None)

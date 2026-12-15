@@ -249,6 +249,34 @@ def test_the_selection_scoped_actions_need_a_selection(view: ChecksumView) -> No
     assert ui.generate_selection_action.isEnabled()
 
 
+def test_the_selection_scoped_actions_are_off_for_a_staged_copy(
+    qtbot: QtBot, queue: TaskQueue, rows: Any, delete_at_teardown: DeleteAtTeardown
+) -> None:
+    """A move's staged copy is checked by its move alone; the actions come back, the selection kept, once the record is
+    not one any more (#739).
+
+    **Test steps:**
+
+    * build the view over a staged copy, select the missing row, and check all three are off
+    * have the record no longer be a staged copy, and check they come on
+    """
+    del rows
+    staged = [True]
+    model = RehuDocumentModel(RehuDocument({"type": "Tutorial"}, INFO_PATH), in_transit_of=lambda _path: staged[0])
+    view = ChecksumView(model, delete_at_teardown(ChecksumActions(model, queue)))
+    qtbot.addWidget(view)
+    view.show()
+    settle(qtbot, view)
+    actions = (view.verify_selection_action, view.generate_selection_action, view.delete_missing_action)
+    view.select_rows([drawn(view).index(ARCHIVE)])
+    assert not any(action.isEnabled() for action in actions)
+
+    staged[0] = False
+    model.refresh_transit()
+
+    assert all(action.isEnabled() for action in actions)
+
+
 def test_delete_missing_needs_a_missing_row_in_the_selection(view: ChecksumView) -> None:
     """Dropping the entry of a file still on disk achieves nothing, so it is not offered (#244).
 

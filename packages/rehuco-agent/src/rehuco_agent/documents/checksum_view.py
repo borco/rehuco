@@ -127,6 +127,7 @@ class ChecksumView(QWidget):
         actions.record_changed.connect(self.refresh)
         model.path_changed.connect(self.refresh)  # type: ignore[attr-defined]
         model.storage_wait_changed.connect(self.refresh)  # type: ignore[attr-defined]
+        model.lock_reasons_changed.connect(self.__update_enablement)  # type: ignore[attr-defined]
         self.refresh()
 
     def save_state(self) -> bytes:
@@ -287,8 +288,8 @@ class ChecksumView(QWidget):
         """Offer each action exactly while it can do something.
 
         Three rules, and each is a decision rather than defensiveness: **nothing at all while the
-        resource is unreachable** (#245); the selection-scoped entries only with a selection; and
-        **Delete Missing only when the selection holds a ``missing`` row**, since dropping the entry of
+        resource is unreachable** (#245), or a move's staged copy (#739); the selection-scoped entries only with
+        a selection; and **Delete Missing only when the selection holds a ``missing`` row**, since dropping the entry of
         a file that is still on disk achieves nothing -- the next verify adopts it straight back
         ([[data-model#checksums]]). Scoping the action removes that trap rather than explaining it.
 
@@ -296,9 +297,10 @@ class ChecksumView(QWidget):
         """
         ui = self.__ui
         selected = self.selected_names()
-        ui.verify_selection_action.setEnabled(self.__reachable and bool(selected))
-        ui.generate_selection_action.setEnabled(self.__reachable and bool(selected))
-        ui.delete_missing_action.setEnabled(self.__reachable and bool(self.selected_names(status=MISSING_STATUS)))
+        usable = self.__reachable and not self.__model.in_transit
+        ui.verify_selection_action.setEnabled(usable and bool(selected))
+        ui.generate_selection_action.setEnabled(usable and bool(selected))
+        ui.delete_missing_action.setEnabled(usable and bool(self.selected_names(status=MISSING_STATUS)))
 
     # endregion
 

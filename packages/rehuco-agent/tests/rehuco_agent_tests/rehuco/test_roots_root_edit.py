@@ -318,7 +318,7 @@ def test_a_root_whose_temporary_folder_cannot_be_used_can_be_edited(fixable_dock
     * open a catalog whose second root stores a temporary folder that cannot name one, and select that root
     * verify the root is not among the mapped ones, its row says what it needs, and the Edit toggle is enabled
     * verify the edit pane is shown with the temporary folder's field enabled and empty
-    * select the first root and verify its field is disabled and shows the name in use
+    * select the first root and verify its field shows the name in use, disabled until its folder was looked at (#739)
     """
     roots = fixable_dock.roots
     model = roots.roots_model
@@ -415,14 +415,13 @@ def test_a_name_that_cannot_name_a_temporary_folder_is_refused_and_left_to_be_ty
     [
         param(1, "", id="nothing-typed"),
         param(1, "   ", id="only-spaces"),
-        param(0, "__STAGE", id="root-with-nothing-to-fix"),
+        param(0, "", id="root-with-nothing-to-fix"),
     ],
 )
 def test_finishing_the_temporary_folder_with_nothing_to_write_leaves_the_root_as_it_is(
     mocker: MockerFixture, fixable_dock: CatalogDocks, row: int, text: str
 ) -> None:
-    """Leaving the field empty names nothing, and a root with nothing to fix takes no name here: its temporary folder
-    holds what a move staged, and is not renamed from this field (#735).
+    """Leaving the field empty names nothing, for a root to fix and for one with nothing to fix (#735).
 
     **Test steps:**
 

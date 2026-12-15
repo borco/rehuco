@@ -1,4 +1,5 @@
-"""How the Root Catalog dock behaves while it is browsed (#457), and the layouts a new root can start with (#578)."""
+"""How the Root Catalog dock behaves while it is browsed (#457), the layouts a new root can start with (#578), and the
+default name of a root's temporary folder (#739)."""
 
 import json
 import logging
@@ -9,7 +10,7 @@ from typing import Any, Final, cast
 
 from borco_pyside.core import SimpleProperty
 from PySide6.QtCore import QObject, QSettings, Signal
-from rehuco_core import DEFAULT_LAYOUTS, Layouts, read_layouts
+from rehuco_core import DEFAULT_LAYOUTS, DEFAULT_TEMPORARY_FOLDER, Layouts, read_layouts, temporary_folder_problem
 
 from .persistent_settings import persistent_settings
 
@@ -22,6 +23,7 @@ DEFAULT_LAYOUTS_KEY: Final = "default_layouts"
 LABEL_KEY: Final = "label"
 LAYOUTS_KEY: Final = "layouts"
 FALLBACKS_KEY: Final = "fallbacks"
+TEMPORARY_FOLDER_KEY: Final = "temporary_folder"
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,12 +73,15 @@ class RootCatalogSettings(QObject):
     :attr:`default_layouts` is the settings page's, and also grows **from the Add Roots dialog's** *New layout…*, which
     saves at once.
 
+    :attr:`temporary_folder` is the settings page's alone; a root's own name is edited in the Roots view.
+
     :param parent: optional Qt parent.
     """
 
     auto_preview_changed = Signal(object)
     scan_after_adding_changed = Signal(object)
     default_layouts_changed = Signal(object)
+    temporary_folder_changed = Signal(object)
 
     auto_preview = SimpleProperty(DEFAULT_AUTO_PREVIEW)
     """Whether the Documents preview follows the Roots view's current row: its record -- a folder's ``info.rehu``, a
@@ -89,6 +94,12 @@ class RootCatalogSettings(QObject):
     """The layouts a root made from a folder can start with, in the order the Add Roots dialog offers them; never
     empty -- a folder always needs one -- so an empty list stored reads back as :data:`DEFAULT_ROOT_LAYOUTS`."""
 
+    temporary_folder = SimpleProperty(DEFAULT_TEMPORARY_FOLDER)
+    """The name of the folder a move stages its copy in, for a root whose file names none (#739,
+    [[mounts-and-storage#rehuroot]]): given to a new root, and written into another by the first copy queued into it.
+    Always one that can name a folder; read from any thread, through what the main window lends
+    :data:`~rehuco_core.DEFAULT_TEMPORARY_FOLDER_NAMING`."""
+
     def load(self, settings: QSettings) -> None:
         """Replace the current choices with what is in persistent storage.
 
@@ -100,6 +111,7 @@ class RootCatalogSettings(QObject):
             self.scan_after_adding = cast(
                 bool, settings.value(SCAN_AFTER_ADDING_KEY, DEFAULT_SCAN_AFTER_ADDING, type=bool)
             )
+            self.temporary_folder = RootCatalogSettings.__read_temporary_folder(settings)
             layouts: list[RootLayout] = []
             for index in range(settings.beginReadArray(DEFAULT_LAYOUTS_KEY)):
                 settings.setArrayIndex(index)
@@ -124,6 +136,7 @@ class RootCatalogSettings(QObject):
         try:
             settings.setValue(AUTO_PREVIEW_KEY, self.auto_preview)
             settings.setValue(SCAN_AFTER_ADDING_KEY, self.scan_after_adding)
+            settings.setValue(TEMPORARY_FOLDER_KEY, self.temporary_folder)
             # the array writer never deletes the indexed keys a longer list left behind
             settings.remove(DEFAULT_LAYOUTS_KEY)
             settings.beginWriteArray(DEFAULT_LAYOUTS_KEY)
@@ -136,6 +149,20 @@ class RootCatalogSettings(QObject):
             settings.endArray()
         finally:
             settings.endGroup()
+
+    @staticmethod
+    def __read_temporary_folder(settings: QSettings) -> str:
+        """The stored default name of a root's temporary folder.
+
+        :param settings: the ``QSettings``, in the section's group.
+        :returns: the name; the app's own, and logged, when the one stored cannot name a folder.
+        """
+        name = str(settings.value(TEMPORARY_FOLDER_KEY, DEFAULT_TEMPORARY_FOLDER))
+        problem = temporary_folder_problem(name)
+        if problem:
+            LOG.warning("The default temporary folder was dropped: %s", problem)
+            return DEFAULT_TEMPORARY_FOLDER
+        return name
 
     @staticmethod
     def __read_layouts(settings: QSettings) -> dict[str, tuple[str, ...]]:

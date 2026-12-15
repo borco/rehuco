@@ -13,6 +13,7 @@ from typing import Final, Protocol
 from uuid import UUID
 
 from .prefix_buckets import DEFAULT_SPLIT_LIMIT
+from .rehuroot_file import RehurootFile
 from .replacement_rule import ReplacementRule
 
 BUCKETS_GUARD: Final = threading.RLock()
@@ -47,6 +48,21 @@ class RecordMoveHost(Protocol):
         :returns: the name: the root's file's, or the default (:data:`~rehuco_core.DEFAULT_TEMPORARY_FOLDER_NAMING`) for
             a root whose file names none or is not at hand -- every root has one; ``None`` only when none can be
             known at all.
+        """
+
+    def root_file(self, root_id: UUID) -> Path | None:
+        """The ``.rehuroot`` of a root, which a copy reads its temporary folder's name from, and writes it into when it
+        names none (#739).
+
+        :param root_id: the root.
+        :returns: the file, or ``None`` for a root the open catalog does not list.
+        """
+
+    def root_file_written(self, root: RehurootFile) -> None:
+        """Hear that a copy wrote its root's ``.rehuroot`` (#739), from the copy's own thread, so whoever holds the file
+        open takes it as it is now.
+
+        :param root: the file, as written; the copy does not touch it again.
         """
 
     def save_pending(self, rehu_path: Path) -> bool:  # pyright: ignore[reportReturnType]
@@ -117,6 +133,22 @@ class RecordMoveHosting:
         :returns: the name, or ``None``.
         """
         return None if self.__host is None else self.__host.temporary_folder(root_id)
+
+    def root_file(self, root_id: UUID) -> Path | None:
+        """See :meth:`RecordMoveHost.root_file`; with no host installed, none is known.
+
+        :param root_id: the root.
+        :returns: the file, or ``None``.
+        """
+        return None if self.__host is None else self.__host.root_file(root_id)
+
+    def root_file_written(self, root: RehurootFile) -> None:
+        """See :meth:`RecordMoveHost.root_file_written`; with no host installed, nobody holds the file.
+
+        :param root: the file, as written.
+        """
+        if self.__host is not None:
+            self.__host.root_file_written(root)
 
     def save_pending(self, rehu_path: Path) -> bool:
         """See :meth:`RecordMoveHost.save_pending`; with no host installed, none is.

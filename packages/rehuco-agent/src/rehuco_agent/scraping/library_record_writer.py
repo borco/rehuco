@@ -25,6 +25,7 @@ from rehuco_core import (
     BUCKETS_GUARD,
     DEFAULT_RECORD_MOVE_HOST,
     DEFAULT_RENAME_COORDINATOR,
+    DEFAULT_TEMPORARY_FOLDER_NAMING,
     INFO_REHU_FILENAME,
     SITE_ID_KEY,
     BucketChain,
@@ -152,7 +153,9 @@ class LibraryRecordWriter:
         """Split the bucket folders the record went into that it took past the limit, with the limit as it is now.
 
         :param written: the record, in the cache already, so a scan stopped here finds it on its next run.
-        :raises JobWaiting: a record to move is locked by a write elsewhere, or a reader did not let go in time.
+        :raises JobPaused: the root's file cannot be read, so which folder to pass over is not known.
+        :raises JobWaiting: a record to move is locked by a write elsewhere, a reader did not let go in time, or the
+            root's file does not answer.
         """
         if not written.chains:
             return
@@ -161,8 +164,8 @@ class LibraryRecordWriter:
             DEFAULT_RECORD_MOVE_HOST.split_limit(),
             RecordBucketMover(DEFAULT_RENAME_COORDINATOR, self.__checkpoint),
             self.__checkpoint,
-            # a split never moves the root's temporary folder (#735)
-            PassedOverFolders.at(root, DEFAULT_RECORD_MOVE_HOST.temporary_folder(self.__root_id)),
+            # a split never moves the root's temporary folder (#735), by the name its file has now (#739)
+            PassedOverFolders.at(root, DEFAULT_TEMPORARY_FOLDER_NAMING.of(self.__laid_out().temporary_folder)),
             # a move reserving its place meanwhile (#744) sees each folder before its split or after it
             exclusively=lambda: BUCKETS_GUARD,
         )
@@ -198,16 +201,12 @@ class LibraryRecordWriter:
         device = device_of(root)
         return f"Waiting for the root: {device.host or device.root} does not answer."
 
-    def __place(self, root: Path, document: RehuDocument, folder_name: str) -> BucketedPlace:
-        """Where the root's layout puts the record now, its buckets resolved from the disk.
+    def __laid_out(self) -> RehurootFile:
+        """The root's file, as it is now.
 
-        :param root: the root's folder.
-        :param document: the record, its fields written.
-        :param folder_name: what a ``*`` template keeps: the store's id.
-        :returns: the place.
-        :raises JobPaused: the root's file cannot be read, its layout admits no such record, or the place leads into a
-            folder split where the layout has no buckets (#681).
-        :raises JobWaiting: the root's file does not answer.
+        :returns: the file.
+        :raises JobPaused: it cannot be read, or names a temporary folder that cannot be one.
+        :raises JobWaiting: it does not answer.
         """
         try:
             laid_out = RehurootFile.load(self.__root_file)
@@ -219,8 +218,21 @@ class LibraryRecordWriter:
         if laid_out.temporary_folder_problem:
             # a root kept out of use until its temporary folder is named again is no place to write into (#735)
             raise JobPaused(f"{laid_out.temporary_folder_problem} Fix it in the Roots view, then resume.")
+        return laid_out
+
+    def __place(self, root: Path, document: RehuDocument, folder_name: str) -> BucketedPlace:
+        """Where the root's layout puts the record now, its buckets resolved from the disk.
+
+        :param root: the root's folder.
+        :param document: the record, its fields written.
+        :param folder_name: what a ``*`` template keeps: the store's id.
+        :returns: the place.
+        :raises JobPaused: the root's file cannot be read, its layout admits no such record, or the place leads into a
+            folder split where the layout has no buckets (#681).
+        :raises JobWaiting: the root's file does not answer.
+        """
         offered = destinations(
-            laid_out, RecordNaming.of(document, folder_name), shared_location_replacements_settings().rules
+            self.__laid_out(), RecordNaming.of(document, folder_name), shared_location_replacements_settings().rules
         )
         if isinstance(offered, Refusal):
             raise JobPaused(f"The root's layout does not admit the record: {offered.reason}")

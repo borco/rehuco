@@ -272,7 +272,7 @@ def fixture_machine(mocker: MockerFixture, tmp_path: Path) -> Path:
     :returns: the folder the mappings are kept in.
     """
     mocker.patch("rehuco_agent.rehuco.root_catalog.config_folder", return_value=tmp_path)
-    mocker.patch("rehuco_agent.rehuco.root_catalog.resolve_location", side_effect=resolve_test_location)
+    mocker.patch("rehuco_agent.rehuco.known_roots.resolve_location", side_effect=resolve_test_location)
     mocker.patch("rehuco_core.root_candidates.location_of", side_effect=location_at)
     mocker.patch("rehuco_core.root_candidates.resolve_location", side_effect=resolve_test_location)
     mocker.patch("rehuco_core.root_mappings.atomic_write_text")

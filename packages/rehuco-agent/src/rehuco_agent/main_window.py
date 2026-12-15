@@ -47,6 +47,7 @@ from rehuco_core import (
     DEFAULT_PLUGIN_REGISTRY,
     DEFAULT_RECORD_MOVE_HOST,
     DEFAULT_RENAME_COORDINATOR,
+    DEFAULT_TEMPORARY_FOLDER_NAMING,
     FINISHED_JOB_STATES,
     REHUCO_SUFFIX,
     SAVE_RECORD_KIND,
@@ -438,6 +439,10 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__move_host: Final = AppMoveHost(parent=self)
         self.__move_host.follow_queue(self.__task_queue)
         DEFAULT_RECORD_MOVE_HOST.install(self.__move_host)
+        # the name of a root's temporary folder when its file has none (#739), installed as early for the same reason;
+        # the settings are taken here, on the GUI thread, so a worker asking never builds the shared object
+        root_settings = shared_root_catalog_settings()
+        DEFAULT_TEMPORARY_FOLDER_NAMING.install(lambda: root_settings.temporary_folder)
         self.__restore_task_queue()
         self.__task_queue_widget: Final = TaskQueueWidget(self.__task_queue, stylesheet_host=self.__dock_manager)
         self.__task_queue_widget.attach()
@@ -2159,6 +2164,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__task_queue.shutdown()
         # the host is this window's, and the process-wide hosting outlives it
         DEFAULT_RECORD_MOVE_HOST.install(None)
+        DEFAULT_TEMPORARY_FOLDER_NAMING.install(None)
 
     def __on_app_log_limit_changed(self, limit: int) -> None:
         """Re-cap the app-wide log surface as the setting changes.

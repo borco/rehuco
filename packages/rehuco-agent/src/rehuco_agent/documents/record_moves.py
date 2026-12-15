@@ -9,7 +9,9 @@ buckets are read off the disk, and the folder it crowds split, on the task's thr
 
 A task's end is told on the document's banner: a failure, or a move that left part of the original behind, as the
 rename failures are, and so is a copy whose place could not be reserved as it was queued (#744), which is then not
-queued at all. A landing needs no document: the record is read again where it now is by
+queued at all. **A copy whose root's file cannot be given the temporary folder's name** (#739) is queued and
+failed there and then, its place kept, so a Retry goes on once the cause is fixed. A landing needs no document: the
+record is read again where it now is by
 :class:`~rehuco_agent.documents.move_landings.MoveLandings` (#633), and a failure is counted in the status bar
 whether this document is open or not. Its progress is the Tasks dock's. **A move this document did not queue is told
 the same way** -- one the queue restored after a restart, or queued from another view of the record: every unfinished
@@ -246,6 +248,10 @@ class RecordMoves(QObject):
                 if refused is not None:
                     queue.remove(serial)  # under the hold: its run, were it started, sees the cancel before anything
                     serial = None
+                else:
+                    unnamed = job.name_queued()
+                    if unnamed is not None:
+                        queue.fail(serial, unnamed)  # one already started asks again, and fails itself
         # a thread of its own: anything escaping would be printed and lost, and the banner never told; a job queued
         # before it stays queued, and reserves its place as it runs
         except Exception as error:  # pylint: disable=broad-exception-caught
@@ -308,8 +314,17 @@ class RecordMoves(QObject):
                 continue
             del self.__pending[serial]  # pylint: disable=unsupported-delete-operation
             if status.state is JobState.FAILED:
-                # a status carries "TypeName: message"; the banner reads the message
-                reason = (status.message or "").partition(": ")[2] or status.message
-                self.__model.move_failed(f"{status.label} failed: {reason}")
+                self.__model.move_failed(f"{status.label} failed: {self.__reason(status.message or '')}")
             elif status.state is JobState.DONE and job.outcome is not None and not job.outcome.clean:
                 self.__model.move_failed(job.outcome.summary)
+
+    @staticmethod
+    def __reason(message: str) -> str:
+        """The sentence a failed move's row carries, without the type of the error a run raised; a move refused before
+        it ran carries the sentence alone.
+
+        :param message: the row's message.
+        :returns: the sentence.
+        """
+        kind, _, sentence = message.partition(": ")
+        return sentence if sentence and kind.isidentifier() else message

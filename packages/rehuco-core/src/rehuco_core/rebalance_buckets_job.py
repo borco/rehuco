@@ -67,7 +67,7 @@ from .tasks import (
     JobWaiting,
 )
 from .tc_backups_jobs import DEFAULT_DELETER_PROVIDER
-from .temporary_folders import PassedOverFolders
+from .temporary_folders import DEFAULT_TEMPORARY_FOLDER_NAMING, PassedOverFolders
 from .verified_copy import name_list
 
 LOG: Final = logging.getLogger(__name__)
@@ -188,7 +188,8 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
         self.__left: tuple[str, ...] = ()
         self.__outcome: JobOutcome | None = None
         self.__passed_over = PassedOverFolders()
-        """The root's temporary folder, which no split or join moves (#735): asked of the host as each run starts."""
+        """The root's temporary folder, which no split or join moves (#735), by the name the root's file has each time
+        it is read (#739): the catalog may have been opened before another machine renamed the folder."""
 
     @property
     def outcome(self) -> JobOutcome | None:
@@ -281,12 +282,11 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
 
         control.report(self.__moved)
         root = self.__root_folder()
-        self.__passed_over = PassedOverFolders.at(root, self.__host.temporary_folder(self.required_root_id()))
         mover = GuardedMover(RecordBucketMover(self.__coordinator, self.checkpoint), self.__step, moved)
         try:
             self.__left = ()
             self.__join_ungoverned(root, mover)
-            records, laid_out, _scanned = self.__records_and_layouts()
+            records, laid_out, _scanned = self.__records_and_layouts(root)
             for folder in bucketed_folders(records, laid_out, self.__host.location_rules()):
                 self.__rebalance(root.joinpath(*folder.parts), root, mover)
         except RecordLockedError as error:
@@ -306,11 +306,11 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
         :param root: the root's folder.
         :param mover: what moves.
         """
+        records, laid_out, scanned = self.__records_and_layouts(root)  # first: it says which folder to pass over
         found = {
             folder: PurePosixPath(*folder.parts[len(root.parts) :])
             for folder in split_folders(root, self.checkpoint, self.__passed_over)
         }
-        records, laid_out, scanned = self.__records_and_layouts()
         rules = BucketRules(
             records, laid_out, self.__host.location_rules(), split=tuple(found.values()), scanned=scanned
         )
@@ -385,9 +385,11 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
         walk(layout_folder, 0)
         self.__left += (*joiner.left, *splitter.left)
 
-    def __records_and_layouts(self) -> tuple[list[CatalogRecord], RehurootFile, bool]:
-        """The root's records as the cache has them now, and its layouts.
+    def __records_and_layouts(self, root: Path) -> tuple[list[CatalogRecord], RehurootFile, bool]:
+        """The root's records as the cache has them now, and its layouts; its temporary folder is passed over from here
+        on under the name read with them.
 
+        :param root: the root's folder.
         :returns: the records, the root's file, and whether a scan has read the root.
         :raises JobPaused: the catalog no longer lists the root, or the root's file cannot be read.
         """
@@ -407,6 +409,8 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
         if laid_out.temporary_folder_problem:
             # which folder holds its copies in transit is not known, so none of its folders is moved (#735)
             raise JobPaused(f"{laid_out.temporary_folder_problem} Fix it in the Roots view, then resume.")
+        name = DEFAULT_TEMPORARY_FOLDER_NAMING.of(laid_out.temporary_folder)
+        self.__passed_over = PassedOverFolders.at(root, name)
         return records, laid_out, row.scanned_at is not None
 
     @contextmanager

@@ -178,3 +178,39 @@ def test_a_before_listener_that_ran_out_of_time_stops_the_step(coordinator: Rena
     assert not ran
     assert coordinator.yield_wanted is False
     assert not heard
+
+
+def test_a_folder_holding_no_record_is_renamed_inside_the_barrier(coordinator: RenameCoordinator) -> None:
+    """A root's temporary folder is renamed as a record is: readers wait, and everyone holding a path hears of it --
+    but no before-listener, since no record is in it to play (#739).
+
+    **Test steps:**
+
+    * hold a path in the folder, add a before-listener, and run a step answering the folder's move while a reader holds
+      the barrier
+    * check the step waits for the reader, then ran; the path followed, and the before-listener heard nothing
+    """
+    before: list[Path] = []
+    coordinator.add_before_rename_listener(before.append)
+    location = coordinator.track(CONTENT)
+    held, ran, done = Event(), Event(), Event()
+
+    def step() -> Relocation:
+        """Answer the folder's move, as a rename on the disk would be."""
+        ran.set()
+        return Relocation(((FOLDER, RENAMED),))
+
+    def rename() -> None:
+        """Run the step once the barrier is held, and say it is over."""
+        held.wait(SETTLE)
+        coordinator.run_folder(FOLDER, step)
+        done.set()
+
+    with running(rename):
+        with coordinator.holding():
+            held.set()
+            assert not ran.wait(BRIEF)
+        assert done.wait(SETTLE)
+
+    assert location.path == RENAMED / CONTENT.name
+    assert not before

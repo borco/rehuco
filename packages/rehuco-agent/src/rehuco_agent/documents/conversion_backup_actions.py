@@ -174,13 +174,14 @@ class ConversionBackupActions(QObject):
         A :attr:`~RehuDocumentModel.pending` session-restore placeholder is treated like a document with
         no path: its file is deliberately unread (#66), and this inventory would otherwise be the very
         read the deferral exists to avoid. The deferred load emits ``reloaded``, which is already wired
-        here, so the inventory catches up the moment the document is real.
+        here, so the inventory catches up the moment the document is real. So is a move's staged copy
+        (:attr:`~RehuDocumentModel.in_transit`, #739): what it holds is the move's until it is put in place.
         """
         # a load moves the path, the dirty flag and the lock one after another, and ends on `reloaded`: one
         # listing then, not one per step (#381)
         if self.__model.loading:
             return
-        path = self.__model.path if not self.__model.pending else None
+        path = None if self.__model.pending or self.__model.in_transit else self.__model.path
         self.__backups = conversion_backups(path) if path is not None else None
         # a dismissal holds only while what it dismissed still reads the same: once the backups changed, or another
         # record is shown, it is let go, so the notice coming back to the same words later is news again

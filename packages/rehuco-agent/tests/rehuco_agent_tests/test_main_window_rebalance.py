@@ -1,5 +1,6 @@
 """Tests for what the main window does about a root's buckets (#681): ``Tools`` > ``Balance Buckets...`` and the Roots
-view's entry ask the same dialog and queue what it answers, and the app's host knows the queue its moves are on."""
+view's entry ask the same dialog and queue what it answers, and what the window lends its moves: the app's host, which
+knows the queue they are on, and the Settings name of a root's temporary folder (#739)."""
 
 from pathlib import Path
 from typing import override
@@ -15,7 +16,8 @@ from rehuco_agent.documents.app_move_host import AppMoveHost
 from rehuco_agent.main_window import MainWindow
 from rehuco_agent.rehuco import RootCatalog
 from rehuco_agent.settings.move_settings import shared_move_settings
-from rehuco_core import MappedRoot
+from rehuco_agent.settings.root_catalog_settings import shared_root_catalog_settings
+from rehuco_core import DEFAULT_TEMPORARY_FOLDER, DEFAULT_TEMPORARY_FOLDER_NAMING, MappedRoot
 
 from .test_main_window import mock_persistent_settings  # noqa: F401  # pylint: disable=unused-import
 
@@ -174,3 +176,22 @@ def test_the_move_host_follows_the_windows_queue(mocker: MockerFixture, qtbot: Q
 
     queue = window._MainWindow__task_queue  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     assert [call.args[1] for call in follow.call_args_list] == [queue]
+
+
+def test_the_window_lends_the_settings_name_of_a_temporary_folder_while_it_is_open(qtbot: QtBot) -> None:
+    """A root whose file names no temporary folder has the one in Settings, as it is set now, for as long as there is
+    a window (#739).
+
+    **Test steps:**
+
+    * build a window, change the setting, and ask the app-wide default for a root's name
+    * close the window and ask again
+    """
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    shared_root_catalog_settings().temporary_folder = "__STAGE"
+
+    assert DEFAULT_TEMPORARY_FOLDER_NAMING.default() == "__STAGE"
+    assert window.close()
+    assert DEFAULT_TEMPORARY_FOLDER_NAMING.default() == DEFAULT_TEMPORARY_FOLDER

@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, Mock
 from uuid import UUID
 
 from PySide6.QtCore import QCoreApplication
-from pytest import LogCaptureFixture, fixture, mark
+from pytest import LogCaptureFixture, fixture, mark, param
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.name_suggestion_model import RootDestination
@@ -78,6 +78,7 @@ def fixture_job_class(mocker: MockerFixture) -> MagicMock:
     job_class.return_value.source = RECORD
     job_class.return_value.outcome = None
     job_class.return_value.reserve_queued.return_value = None
+    job_class.return_value.name_queued.return_value = None
     return job_class
 
 
@@ -367,7 +368,39 @@ def test_a_copy_is_queued_and_reserved_on_a_thread_of_its_own(
     keep()
     queue.keep.assert_called_once_with(SERIAL)
     queue.remove.assert_not_called()
+    queue.fail.assert_not_called()
     model.move_failed.assert_not_called()
+
+
+def test_a_copy_whose_roots_file_cannot_be_named_is_failed_and_kept(
+    qtbot: QtBot, model: Mock, queue: Mock, job_class: MagicMock, mocker: MockerFixture
+) -> None:
+    """A root's file that cannot be given the temporary folder's name fails the copy as it is queued, its place kept:
+    the row stays, taken up as any move is, so a Retry goes on (#739).
+
+    **Test steps:**
+
+    * make the naming refuse, and move to another volume
+    * check the job was failed with the reason, after its place was reserved and inside its hold, not taken off the
+      queue, and was taken up
+    """
+    volume(mocker, same=False)
+    job = job_class.return_value
+    order = Mock()
+    order.attach_mock(job.reserving, "reserving")
+    order.attach_mock(job.reserve_queued, "reserve")
+    order.attach_mock(job.name_queued, "name")
+    order.attach_mock(queue.fail, "fail")
+    job.name_queued.return_value = "The file is read-only: T:/lib.rehuroot"
+    moves = RecordMoves(model, queue)
+
+    moves.move(PLACE)
+    taken_up(qtbot, moves)
+
+    queue.fail.assert_called_once_with(SERIAL, "The file is read-only: T:/lib.rehuroot")
+    names = [call[0] for call in order.mock_calls]
+    assert names.index("reserve") < names.index("name") < names.index("fail") < names.index("reserving().__exit__")
+    queue.remove.assert_not_called()
 
 
 def test_a_copy_whose_place_cannot_be_reserved_is_not_queued(
@@ -480,17 +513,30 @@ def fixture_queued(qtbot: QtBot, model: Mock, queue: Mock, job_class: MagicMock,
     return moves
 
 
-def test_a_failed_move_is_told_on_the_banner(qtbot: QtBot, model: Mock, queue: Mock, queued: RecordMoves) -> None:
-    """A move that failed is reported naming the place and the reason, without the error's type.
+@mark.parametrize(
+    ("message", "told"),
+    [
+        param("VerifiedCopyError: no match", "no match", id="raised-by-the-run"),
+        param("The file is read-only: T:/lib.rehuroot", "The file is read-only: T:/lib.rehuroot", id="refused-before"),
+        param("[Errno 13] Permission denied: 'T:/a'", "[Errno 13] Permission denied: 'T:/a'", id="an-os-error"),
+        param("PermissionError: ", "PermissionError: ", id="a-type-alone"),
+        param(None, "", id="no-message"),
+    ],
+)
+def test_a_failed_move_is_told_on_the_banner(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    qtbot: QtBot, model: Mock, queue: Mock, queued: RecordMoves, message: str | None, told: str
+) -> None:
+    """A move that failed is reported naming the place and the whole reason, without the type of the error a run
+    raised.
 
     **Test steps:**
 
     * finish the queued move as failed
     * check the banner reads the row's label and the reason
     """
-    finish(qtbot, queued, queue, JobStatus(SERIAL, "Move to X", JobState.FAILED, message="VerifiedCopyError: no match"))
+    finish(qtbot, queued, queue, JobStatus(SERIAL, "Move to X", JobState.FAILED, message=message))
 
-    model.move_failed.assert_called_once_with("Move to X failed: no match")
+    model.move_failed.assert_called_once_with(f"Move to X failed: {told}")
 
 
 @mark.parametrize("clean", [True, False])

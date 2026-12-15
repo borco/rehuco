@@ -4,12 +4,16 @@ Kept apart from `test_task_queue.py`, whose fakes and fixtures it imports, becau
 """
 
 import logging
+from collections.abc import Callable
 from typing import Final
 
 import pytest
 from rehuco_core import JobControl, JobFailed, JobState, TaskQueue
 
 from .test_task_queue import (  # noqa: F401  # pylint: disable=unused-import
+    TIMEOUT,
+    GatedJob,
+    RecordingJob,
     RecordingListener,
     SampleJob,
     listener_fixture,
@@ -113,3 +117,53 @@ def test_a_bug_keeps_its_traceback(
     assert exc_info is not None
     assert exc_info[1] is bug
     assert [status.message for status in queue.jobs() if status.serial == serial] == ["TypeError: unsupported operand"]
+
+
+def test_a_job_still_queued_is_failed_at_once_while_another_runs(
+    queue: TaskQueue, settles: Callable[[Callable[[], bool]], None]
+) -> None:
+    """A cause its enqueuer found before the job ran shows at once rather than when its turn comes, kept and retryable
+    like any failure (#739).
+
+    **Test steps:**
+
+    * hold one job running, enqueue another, and fail that with a sentence
+    * verify it is failed with the sentence while the first still runs, and never ran
+    * let the first go, retry the other, and verify it ran
+    """
+    order: list[str] = []
+    held, waiting = GatedJob(), RecordingJob("waiting", order)
+    queue.enqueue(held)
+    assert held.entered.wait(TIMEOUT)
+    serial = queue.enqueue(waiting)
+
+    assert queue.fail(serial, "Its root's file could not be written.")
+
+    failed = queue.jobs()[1]
+    assert (failed.state, failed.message) == (JobState.FAILED, "Its root's file could not be written.")
+    assert queue.jobs()[0].state is JobState.RUNNING
+    held.release.set()
+    settles(lambda: queue.jobs()[0].state is JobState.DONE)
+    assert not order
+    queue.retry(serial)
+    settles(lambda: queue.jobs()[1].state is JobState.DONE)
+    assert order == ["waiting"]
+
+
+def test_a_job_no_longer_queued_is_not_failed_from_outside(queue: TaskQueue) -> None:
+    """A job that started meets the cause itself, and one the queue does not hold has nothing to fail.
+
+    **Test steps:**
+
+    * hold a job running and fail it, then fail a serial that was never given
+    * verify both answer that nothing was done, and the job still runs
+    """
+    held = GatedJob()
+    serial = queue.enqueue(held)
+    assert held.entered.wait(TIMEOUT)
+
+    assert not queue.fail(serial, "Too late.")
+    assert not queue.fail(serial + 1, "Nobody.")
+
+    assert queue.jobs()[0].state is JobState.RUNNING
+    held.release.set()
