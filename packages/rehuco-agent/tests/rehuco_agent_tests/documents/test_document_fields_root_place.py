@@ -57,6 +57,17 @@ def path_editor(
     return found, (form, editor)
 
 
+def moves_stand_in(*, leaving: bool = False) -> Mock:
+    """Moves to hand a click to.
+
+    :param leaving: whether the record's pending move is taking it out of the folder a rename would keep it in (#740).
+    :returns: the stand-in.
+    """
+    moves = Mock(spec=RecordMoves)
+    moves.leaving.return_value = leaving
+    return moves
+
+
 def labels_of(editor: PathEditor) -> list[MarkedLabel]:
     """Return a path row's root-place labels.
 
@@ -117,7 +128,7 @@ def test_every_root_is_offered_and_a_click_moves_through_the_queue(
     mocker.patch.object(suggestions, "root_destinations", return_value=(PLACE, ELSEWHERE))
     mocker.patch.object(model, "move_conflicts", return_value=False)
     move = mocker.patch.object(model, "move_in_root")
-    record_moves = Mock(spec=RecordMoves)
+    record_moves = moves_stand_in()
     editor, _kept = path_editor(qtbot, model, suggestions, record_moves)
 
     assert [full_text(label) for label in labels_of(editor)] == [ROW_TEXT, "Archive: Foo"]
@@ -166,7 +177,7 @@ def test_a_root_with_two_rows_moves_by_the_row_clicked(
     top = RootDestination("Tutorials", PurePosixPath("Foo"), ROOT, ROOT_ID, False, ROOT, ROOT_ID, "*")
     mocker.patch.object(suggestions, "root_destinations", return_value=(here, top))
     mocker.patch.object(model, "move_conflicts", return_value=False)
-    record_moves = Mock(spec=RecordMoves)
+    record_moves = moves_stand_in()
     editor, _kept = path_editor(qtbot, model, suggestions, record_moves)
 
     labels_of(editor)[1].linkActivated.emit("#")
@@ -384,7 +395,7 @@ def test_a_row_carries_what_moving_there_involves(
     )
     settings = mocker.patch("rehuco_agent.documents.document_fields.shared_move_settings")
 
-    editor, _kept = path_editor(qtbot, model, suggestions, Mock(spec=RecordMoves))
+    editor, _kept = path_editor(qtbot, model, suggestions, moves_stand_in())
 
     own, live, occupied = labels_of(editor)
     assert (own.icon_count(), live.icon_count(), occupied.icon_count()) == (0, 2, 1)
@@ -465,7 +476,7 @@ def test_a_free_bucketed_place_is_moved_to_with_its_buckets_unread(
     mocker.patch.object(suggestions, "root_destinations", return_value=(BUCKETED,))
     mocker.patch.object(suggestions, "resolved", return_value=READ)
     mocker.patch.object(model, "move_conflicts", return_value=False)
-    record_moves = Mock(spec=RecordMoves)
+    record_moves = moves_stand_in()
     editor, _kept = path_editor(qtbot, model, suggestions, record_moves)
 
     (label,) = labels_of(editor)
@@ -515,7 +526,7 @@ def test_a_place_in_a_folder_no_rule_buckets_is_marked_and_refused(
     resolved = mocker.patch.object(suggestions, "resolved", return_value=BLOCKED)
     conflicts = mocker.patch.object(model, "move_conflicts", return_value=False)
     failed = mocker.patch.object(model, "move_failed")
-    record_moves = Mock(spec=RecordMoves)
+    record_moves = moves_stand_in()
 
     editor, _kept = path_editor(qtbot, model, suggestions, record_moves)
     (label,) = labels_of(editor)
@@ -549,7 +560,7 @@ def test_a_rename_where_the_records_name_is_bucketed_moves_it_to_its_new_buckets
     place = replace(BUCKETED, relative=PurePosixPath("Jane/Bar"))
     mocker.patch.object(suggestions, "bucket_place", return_value=place)
     rename = mocker.patch.object(model, "rename_location")
-    record_moves = Mock(spec=RecordMoves)
+    record_moves = moves_stand_in()
     editor, _kept = path_editor(qtbot, model, suggestions, record_moves)
 
     editor.suggestion_selected.emit("Bar")
@@ -579,6 +590,35 @@ def test_with_no_queue_a_bucketed_record_is_renamed_where_it_is(
 
     rename.assert_called_once_with("Bar")
     place.assert_not_called()
+
+
+def test_a_bucketed_record_about_to_leave_is_renamed_where_it_is(
+    qtbot: QtBot, model: RehuDocumentModel, mocker: MockerFixture
+) -> None:
+    """With a move pending to elsewhere, a rename is not a new destination: it is made where the record is, its taken
+    names asked there too, and the pending move is left alone (#740).
+
+    **Test steps:**
+
+    * build the editor with moves taking the record elsewhere, over a suggestion in another bucket, its name taken
+      beside the record but free in the bucket
+    * check the suggestion is disabled; emit another name
+    * check the model renamed to it and the moves were handed nothing
+    """
+    suggestions = NameSuggestionModel(model)
+    mocker.patch.object(suggestions, "suggestions", return_value=["Bar"])
+    mocker.patch.object(suggestions, "bucket_place", return_value=replace(BUCKETED, relative=PurePosixPath("Jane/Bar")))
+    mocker.patch.object(model, "rename_conflicts", return_value=True)
+    mocker.patch.object(model, "move_conflicts", return_value=False)
+    rename = mocker.patch.object(model, "rename_location")
+    record_moves = moves_stand_in(leaving=True)
+    editor, _kept = path_editor(qtbot, model, suggestions, record_moves)
+
+    assert not names_of(editor)["Bar"].isEnabled()
+    editor.suggestion_selected.emit("Baz")
+
+    rename.assert_called_once_with("Baz")
+    record_moves.move.assert_not_called()
 
 
 def names_of(editor: PathEditor) -> dict[str, MarkedLabel]:
@@ -615,7 +655,7 @@ def test_a_rename_is_taken_where_its_new_bucket_says(
     beside = mocker.patch.object(model, "rename_conflicts", return_value=True)
     mocker.patch.object(model, "move_conflicts", side_effect=lambda into, _name: taken and into == ROOT / "Jane" / "b")
 
-    editor, _kept = path_editor(qtbot, model, suggestions, Mock(spec=RecordMoves))
+    editor, _kept = path_editor(qtbot, model, suggestions, moves_stand_in())
 
     assert names_of(editor)["Bar"].isEnabled() is not taken
     beside.assert_not_called()
@@ -669,7 +709,7 @@ def test_a_rename_to_the_roots_temporary_folder_is_refused(
     mocker.patch.object(suggestions, "bucket_place", return_value=replace(BUCKETED, relative=PurePosixPath("Jane/x")))
     rename = mocker.patch.object(model, "rename_location")
     failed = mocker.patch.object(model, "move_failed")
-    record_moves = Mock(spec=RecordMoves) if with_moves else None
+    record_moves = moves_stand_in() if with_moves else None
     editor, _kept = path_editor(qtbot, model, suggestions, record_moves)
 
     editor.suggestion_selected.emit("__TMP")
@@ -697,7 +737,7 @@ def test_the_records_own_name_is_not_refused_as_the_roots_temporary_folder(
     mocker.patch.object(suggestions, "bucket_place", return_value=BUCKETED)
     rename = mocker.patch.object(model, "rename_location")
     failed = mocker.patch.object(model, "move_failed")
-    record_moves = Mock(spec=RecordMoves) if with_moves else None
+    record_moves = moves_stand_in() if with_moves else None
     editor, _kept = path_editor(qtbot, model, suggestions, record_moves)
 
     editor.suggestion_selected.emit(model.current_name)

@@ -186,7 +186,7 @@ from .migrations import (
 )
 from .move_cleanup import MoveCleanup
 from .move_pending import MoveStep, PendingStep
-from .move_phases import MoveMode, MovePhase, MoveProgressStep
+from .move_phases import DETACHED_PHASES, MoveMode, MovePhase, MoveProgressStep
 from .move_progress import MoveProgress
 from .move_promote import PromoteRefusedError, PromoteState
 from .move_record_job import RECORD_MOVE_KIND, MoveRecordJob
@@ -881,6 +881,7 @@ __all__ = [
     "DEFAULT_TEMPORARY_FOLDER_NAMING",
     "DEFAULT_TASK_JOB_REGISTRY",
     "DEFAULT_UNKNOWN_USERNAME",
+    "DETACHED_PHASES",
     "FAB_STANDARD_LICENSE",
     "FAB_UEFN_REFERENCE_ONLY_LICENSE",
     "FAB_UE_ONLY_LICENSE",

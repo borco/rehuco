@@ -15,11 +15,17 @@ record is read again where it now is by
 :class:`~rehuco_agent.documents.move_landings.MoveLandings` (#633), and a failure is counted in the status bar
 whether this document is open or not. Its progress is the Tasks dock's. **A move this document did not queue is told
 the same way** -- one the queue restored after a restart, or queued from another view of the record: every unfinished
-move of the record is taken up when the document opens.
+move of the record is taken up when the document opens, and one queued elsewhere since as it is queued.
+
+**One move per record** (#740, :mod:`~rehuco_agent.documents.pending_move`). A new destination replaces a move that has
+copied nothing: the new one is queued and its place reserved first, then the old one goes, so a place that cannot be
+reserved leaves the old move as it was. The same destination again does nothing, and one chosen while a move is copying
+or finishing is refused with the reason. A rename in place is no new destination and leaves the move alone.
 """
 
 import logging
 import threading
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
@@ -38,6 +44,8 @@ from rehuco_core import (
     RootStorage,
     TaskQueue,
     is_directory_scoped,
+    rehu_move_conflict,
+    resolve_buckets,
     same_volume,
     storage_of,
 )
@@ -47,11 +55,26 @@ from ..pool_relay import PoolRelay
 from ..settings.checksum_settings import shared_checksum_settings
 from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.move_settings import MoveSettings, shared_move_settings
-from ..tasks.already_queued import job_already_queued
 from .name_suggestion_model import RootDestination
+from .pending_move import (
+    PendingMove,
+    already_going,
+    move_of,
+    pending_moves,
+    replacing_refused,
+    shown_move,
+    standing_moves,
+)
 from .rehu_document_model import RehuDocumentModel
 
 LOG: Final = logging.getLogger(__name__)
+
+GIVE_BACK_TIMEOUT: Final = 5.0
+"""How long the thread that replaced a move waits for it to give its place back, in seconds: one whose root does not
+answer keeps it."""
+
+GIVE_BACK_POLL: Final = 0.02
+"""How often it looks, in seconds."""
 
 
 def verifies_rename(settings: MoveSettings, folder: Path) -> bool:
@@ -90,7 +113,8 @@ def plan_move(record: Path, into: Path, settings: MoveSettings | None) -> PlaceM
     return plan
 
 
-class RecordMoves(QObject):
+# the document, the queue, and what is remembered of the record's moves: each a fact of its own
+class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
     """Moves one document's record to the places the path row offers, and reports what became of each (#339).
 
     Attached to the queue as a :class:`~rehuco_core.TaskQueueListener`, marshaled onto the GUI thread as
@@ -105,11 +129,18 @@ class RecordMoves(QObject):
     :param parent: optional Qt parent.
     """
 
+    pending_changed = Signal()
+    """Fires when the move :attr:`pending` names is another, is in another state, or is gone (#740)."""
+
     class Marshaler(QObject):
-        """Carries "one of our moves finished" across the thread boundary, and nothing else."""
+        """Carries "a move was queued, changed state or went" across the thread boundary, and nothing else."""
 
         queue_changed = Signal()
-        """Fires when a job this document queued reached a state it never leaves on its own."""
+        """Fires when the record's moves may no longer be what was last read."""
+
+        going = Signal(int)
+        """Fires with the serial of a move queued, or retried: told apart from its state, which may have failed again
+        by the time the GUI thread reads it."""
 
     def __init__(self, model: RehuDocumentModel, queue: TaskQueue, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -117,11 +148,45 @@ class RecordMoves(QObject):
         self.__queue: Final = queue
         self.__pending: Final[dict[int, MoveRecordJob]] = {}
         """The record's moves that have not been read back, by serial."""
+        self.__read_back: Final[set[int]] = set()
+        """The moves whose end was told, so one answered for late is not told twice; a retried one is taken up again."""
+        self.__states: Final[dict[int, JobState]] = {}
+        """The state each move was last heard in: read and written only as a listener, under the queue's lock."""
+        self.__queueing: RecordMoves.Queueing | None = None
+        """The last move handed to a thread of its own to be queued."""
+        self.__generation = 0
+        """Which record this is, counted up as another is loaded: an answer about the one before is not this one's."""
+        self.__shown: PendingMove | None = None
         self.__marshaler: Final = RecordMoves.Marshaler(self)
+        self.__marshaler.going.connect(self.__on_going, Qt.ConnectionType.QueuedConnection)
         self.__marshaler.queue_changed.connect(self.__on_queue_changed, Qt.ConnectionType.QueuedConnection)
         model.path_changed.connect(self.__on_path_changed)  # type: ignore[attr-defined]
         queue.add_listener(self)
         self.__adopt()
+        self.__shown = shown_move(pending_moves(queue, model.path))
+
+    @property
+    def pending(self) -> PendingMove | None:
+        """The record's move, as last heard: waiting its turn, under way, or failed and not cleared (#740)."""
+        return self.__shown
+
+    def leaving(self, place: RootDestination) -> bool:
+        """Whether the pending move takes the record somewhere other than the folder ``place`` is in: a rename to
+        ``place`` is then made where the record is, since it is no new destination and its bucket is about to be left.
+
+        :param place: where a rename would put the record, in its new name's bucket.
+        :returns: ``False`` with no move pending, or one that is itself such a rename, which a new name replaces;
+            ``True`` for a record that has landed, whose move has only its original's remainder to see to.
+        """
+        queueing = self.__being_queued()
+        if queueing is not None:
+            return not queueing.beside(place)
+        return self.__shown is not None and (self.__shown.landed or not self.__shown.goes_beside(place))
+
+    def __being_queued(self) -> RecordMoves.Queueing | None:
+        """The last move asked for, while its thread is still queuing it."""
+        queueing = self.__queueing
+        return queueing if queueing is not None and queueing.thread.is_alive() else None
 
     def detach(self) -> None:
         """Stop listening, for a document being closed; its moves go on, in the Tasks dock."""
@@ -129,16 +194,26 @@ class RecordMoves(QObject):
         self.__pending.clear()
 
     def __adopt(self) -> None:
-        """Take up every unfinished move of this record already in the queue."""
-        path = self.__model.path
-        if path is None:
-            return
-        for status in self.__queue.jobs():
-            if status.kind != RECORD_MOVE_KIND or status.state in FINISHED_JOB_STATES or status.source != path:
-                continue
-            job = self.__queue.job(status.serial)
-            if isinstance(job, MoveRecordJob):
-                self.__pending[status.serial] = job  # pylint: disable=unsupported-assignment-operation
+        """Take up every unfinished move of this record in the queue that is not yet."""
+        for move in pending_moves(self.__queue, self.__model.path):
+            if not move.failed and move.status.serial not in self.__pending:
+                self.__pending[move.status.serial] = move.job  # pylint: disable=unsupported-assignment-operation
+                self.__read_back.discard(move.status.serial)
+
+    def __refresh(self) -> None:
+        """Read the record's move again, and say so when it is another or in another state."""
+        before, self.__shown = self.__shown, shown_move(pending_moves(self.__queue, self.__model.path))
+        if RecordMoves.__named(before) != RecordMoves.__named(self.__shown):
+            self.pending_changed.emit()
+
+    @staticmethod
+    def __named(move: PendingMove | None) -> tuple[int, JobState] | None:
+        """What of a move its change is told by.
+
+        :param move: the move.
+        :returns: its serial and state, or ``None`` for none.
+        """
+        return None if move is None else (move.status.serial, move.status.state)
 
     def __on_path_changed(self, _path: Path | None) -> None:
         """Let go of the moves of a record another was loaded in place of, and take up the new record's.
@@ -147,7 +222,10 @@ class RecordMoves(QObject):
         """
         if self.__model.loading:
             self.__pending.clear()
+            self.__queueing = None
+            self.__generation += 1
             self.__adopt()
+        self.__refresh()
 
     def move(self, place: RootDestination) -> None:
         """Move the record to ``place``: a rename at once, or a move on the queue.
@@ -157,21 +235,43 @@ class RecordMoves(QObject):
         path = self.__model.path
         if path is None or place.here:
             return
+        target = f"{place.label}: {Path(place.shown)}"
+        moves, queueing = standing_moves(self.__queue, path), self.__being_queued()
+        # while one is being queued the last one asked for is the record's move, whatever the queue holds so far
+        same = len(moves) == 1 and already_going(moves, place) if queueing is None else queueing.asks_for(place)
+        if same:
+            LOG.info("%s is already moving to %s; nothing was queued.", self.__model.label, target)
+            return
+        refused = replacing_refused(moves, place)
+        if refused is not None:
+            self.__model.move_failed(f"Cannot move to {target}: {refused}")
+            return
         settings = shared_move_settings()
         plan = plan_move(path, place.into, settings)
         # a bucketed place is always a task (#680): its buckets are read off the disk, and the folder it crowds split,
-        # on the task's thread, never here
-        if PlaceMarker.VERIFIED not in plan and not place.bucketed:
-            self.__model.move_in_root(place.into, place.name, place.source_root)
+        # on the task's thread, never here; so is any place while a move is being queued, to come after it
+        if PlaceMarker.VERIFIED not in plan and not place.bucketed and queueing is None:
+            if self.__model.move_in_root(place.into, place.name, place.source_root):
+                RecordMoves.__drop(self.__queue, moves)
             return
-        target = f"{place.label}: {Path(place.shown)}"
         if not self.__model.prepare_move(target):
             return
         self.__enqueue(place, target, settings, MoveMode.COPY if PlaceMarker.COPY in plan else MoveMode.RENAME)
 
+    @staticmethod
+    def __drop(queue: TaskQueue, moves: Sequence[PendingMove]) -> None:
+        """Take the moves another place was chosen over off the queue; each gives its reservation back (#740).
+
+        :param queue: the queue.
+        :param moves: the moves.
+        """
+        for move in moves:
+            LOG.info("%s was replaced: another place was chosen.", move.status.label)
+        queue.remove(*(move.status.serial for move in moves))
+
     def __enqueue(self, place: RootDestination, target: str, settings: MoveSettings, mode: MoveMode) -> None:
-        """Queue the move, unless the same one is already waiting, inside the record's own log scope; a copy on a thread
-        of its own, which reserves its place as it queues it (#744).
+        """Queue the move on a thread of its own, in place of the record's move that has copied nothing, if any; a copy
+        reserves its place as it is queued (#744).
 
         :param place: the place.
         :param target: how the place reads.
@@ -197,18 +297,43 @@ class RecordMoves(QObject):
             label=f"Move to {target} - {self.__model.label}",
             record_id=self.__model.document.id,
         )
-        if job_already_queued(self.__queue, label=job.label, source=job.source):
-            LOG.info("%s is already in the task queue; it was not queued again.", job.label)
-            return
-        if mode is MoveMode.RENAME:
-            with LogScope.open(path):
-                serial = self.__queue.enqueue(job)
-            self.__queued(serial, job)
-            return
-        # a copy reserves its place as it is queued (#744), reading a disk that may be a share that does not answer
-        answer = RecordMoves.Answer(PoolRelay.instance(), self, self.__queued, self.__refused)
-        arguments = (answer, self.__queue, job, path)
-        threading.Thread(target=RecordMoves.__reserve, args=arguments, name="move-reserve", daemon=True).start()
+        # a copy reads a disk that may be a share that does not answer, and a rename must not overtake one being queued
+        generation = self.__generation
+        answer = RecordMoves.Answer(
+            PoolRelay.instance(), self, partial(self.__queued, generation), partial(self.__told, generation)
+        )
+        before = None if self.__queueing is None else self.__queueing.thread
+        arguments = (answer, self.__queue, job, path, place, before)
+        thread = threading.Thread(target=RecordMoves.__reserve, args=arguments, name="move-reserve", daemon=True)
+        self.__queueing = RecordMoves.Queueing(thread, place)
+        thread.start()
+
+    @dataclass(frozen=True, slots=True)
+    class Queueing:
+        """A move being queued on a thread of its own.
+
+        :param thread: the thread.
+        :param place: where the move goes.
+        """
+
+        thread: threading.Thread
+        place: RootDestination
+
+        def asks_for(self, place: RootDestination) -> bool:
+            """Whether it goes to ``place``.
+
+            :param place: the place asked for.
+            :returns: whether it is the same one.
+            """
+            return (self.place.root_id, self.place.relative) == (place.root_id, place.relative)
+
+        def beside(self, place: RootDestination) -> bool:
+            """Whether it goes into the folder ``place`` is in.
+
+            :param place: a place.
+            :returns: whether the two differ by the name at most.
+            """
+            return (self.place.root_id, self.place.relative.parent) == (place.root_id, place.relative.parent)
 
     @dataclass(frozen=True, slots=True)
     class Answer:
@@ -217,77 +342,187 @@ class RecordMoves(QObject):
         :param relay: the application's relay.
         :param owner: the moves the answer is for.
         :param queued: takes up the move queued.
-        :param refused: tells the banner why it was not.
+        :param told: tells the banner why it was not, or what it left.
         """
 
         relay: PoolRelay
         owner: QObject
         queued: Callable[[int, MoveRecordJob], None]
-        refused: Callable[[str], None]
+        told: Callable[[str], None]
 
+        def tell(self, reason: str) -> None:
+            """Say something on the banner, or in the log when the document is gone.
+
+            :param reason: the sentence.
+            """
+            self.relay.post(self.owner, self.told, reason, orphaned=partial(LOG.warning, "%s", reason))
+
+    # the thread's whole world: it must not reach for an owner that may be gone
     @staticmethod
-    def __reserve(answer: RecordMoves.Answer, queue: TaskQueue, job: MoveRecordJob, path: Path) -> None:
-        """Queue a copy and reserve its place, on a thread of its own, inside the record's log scope: the job held still
-        meanwhile (:meth:`~rehuco_core.MoveRecordJob.reserving`), so its run waits and no split moves a folder. A place
-        that cannot be reserved leaves nothing queued, and the banner says why.
+    def __reserve(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        answer: RecordMoves.Answer,
+        queue: TaskQueue,
+        job: MoveRecordJob,
+        path: Path,
+        place: RootDestination,
+        before: threading.Thread | None,
+    ) -> None:
+        """Queue a move and reserve a copy's place, on a thread of its own, inside the record's log scope: the job held
+        still meanwhile (:meth:`~rehuco_core.MoveRecordJob.reserving`), so its run waits and no split moves a folder. A
+        place that cannot be reserved leaves nothing queued, and the banner says why.
+
+        **The record's move is judged here, under that hold** (#740), which every move being queued takes: one that has
+        copied nothing is dropped once the new one holds its place, judged again then, since it may have begun copying.
 
         :param answer: where to answer.
         :param queue: the queue.
-        :param job: the copy, built on the GUI thread.
+        :param job: the move, built on the GUI thread.
         :param path: the record's ``.rehu`` file.
+        :param place: where the move goes.
+        :param before: the thread queuing the move asked for before this one, waited for so the last one asked for wins.
         """
+        if before is not None:
+            before.join()
         serial: int | None = None
         refused: str | None = None
+        replaced: tuple[PendingMove, ...] = ()
+        dropped = False
         try:
             with LogScope.open(path), job.reserving():
-                if job_already_queued(queue, label=job.label, source=job.source):
-                    LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+                judged = RecordMoves.__judge(queue, job, place)
+                if judged is None:
                     return
-                serial = queue.enqueue(job)
-                refused = job.reserve_queued(partial(queue.keep, serial))
-                if refused is not None:
+                replaced, refused = judged
+                if refused is None:
+                    serial = queue.enqueue(job)
+                    refused = job.reserve_queued(partial(queue.keep, serial)) or replacing_refused(replaced, place)
+                if serial is not None and refused is not None:
                     queue.remove(serial)  # under the hold: its run, were it started, sees the cancel before anything
                     serial = None
-                else:
-                    unnamed = job.name_queued()
+                elif serial is not None:
+                    if replaced:
+                        RecordMoves.__drop(queue, replaced)
+                        dropped = True
+                    unnamed = job.name_queued() if job.mode is MoveMode.COPY else None
                     if unnamed is not None:
                         queue.fail(serial, unnamed)  # one already started asks again, and fails itself
         # a thread of its own: anything escaping would be printed and lost, and the banner never told; a job queued
-        # before it stays queued, and reserves its place as it runs
+        # before it stays queued, and reserves its place as it runs -- unless it would move the record a second time
         except Exception as error:  # pylint: disable=broad-exception-caught
             LOG.exception("%s could not reserve its place as it was queued.", job.label)
             refused = str(error)
+            if serial is not None and replaced and not dropped:
+                queue.remove(serial)
+                serial = None
         if serial is not None:
             answer.relay.post(answer.owner, answer.queued, serial, job)
+            for move in RecordMoves.__await_given_back(replaced):
+                answer.tell(f"{move.status.label} was replaced, but its place stays reserved: {move.job.landing}")
             return
-        reason = f"{job.label} was not queued: {refused}"
-        answer.relay.post(answer.owner, answer.refused, reason, orphaned=partial(LOG.warning, "%s", reason))
+        answer.tell(f"{job.label} was not queued: {refused}")
 
-    def __queued(self, serial: int, job: MoveRecordJob) -> None:
-        """Take up a move just queued (GUI thread).
+    @staticmethod
+    def __judge(
+        queue: TaskQueue, job: MoveRecordJob, place: RootDestination
+    ) -> tuple[tuple[PendingMove, ...], str | None] | None:
+        """What a new move replaces, before it is queued; called under its hold.
 
+        :param queue: the queue.
+        :param job: the new move.
+        :param place: where it goes.
+        :returns: the record's moves it replaces, and why it cannot, if so; ``None`` when one of them goes there
+            already, and is left the record's only move.
+        :raises OSError: a folder of the place could not be read.
+        """
+        replaced = standing_moves(queue, job.source)
+        same = already_going(replaced, place)
+        others = tuple(move for move in replaced if move is not same)
+        refused = replacing_refused(others, place)
+        if same is not None and refused is None:
+            LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+            if others:  # two moves of one record: a canceled one was retried
+                RecordMoves.__drop(queue, others)
+            return None
+        if refused is None and replaced and job.mode is MoveMode.RENAME:
+            refused = RecordMoves.__taken(job, place)
+        return replaced, refused
+
+    @staticmethod
+    def __taken(job: MoveRecordJob, place: RootDestination) -> str | None:
+        """Why a rename could not be made where it goes, asked before it replaces a move: it reserves nothing, so it
+        would only find out as it runs, the old move gone. Called under the hold its buckets are read in.
+
+        :param job: the rename.
+        :param place: where it goes.
+        :returns: the sentence, or ``None`` when nothing is in the way.
+        :raises OSError: a folder of the place could not be read.
+        """
+        resolved = resolve_buckets(place.root, place.relative, place.bucketed)
+        record, into = job.source, place.root.joinpath(*resolved.relative.parent.parts)
+        if record is None or rehu_move_conflict(record, into, place.name) is None:
+            return None
+        return f'"{place.name}" already exists in {into}.'
+
+    @staticmethod
+    def __await_given_back(replaced: Sequence[PendingMove]) -> tuple[PendingMove, ...]:
+        """Wait for the moves just replaced to give their places back, which each does on a thread of its own, so the
+        first place chosen again at once -- its move queued after this thread -- is not found taken by its own old move.
+
+        :param replaced: the moves dropped.
+        :returns: those that still hold their place, their root not answering.
+        """
+        until = time.monotonic() + GIVE_BACK_TIMEOUT
+        while holding := tuple(move for move in replaced if move.job.reservation is not None):
+            if time.monotonic() >= until:
+                break
+            time.sleep(GIVE_BACK_POLL)
+        return holding
+
+    def __queued(self, generation: int, serial: int, job: MoveRecordJob) -> None:
+        """Take up a move just queued (GUI thread), unless another record was loaded meanwhile.
+
+        :param generation: the record it was queued for.
         :param serial: its serial.
         :param job: the move.
         """
-        self.__pending[serial] = job  # pylint: disable=unsupported-assignment-operation
+        if generation == self.__generation and serial not in self.__read_back:
+            self.__pending[serial] = job  # pylint: disable=unsupported-assignment-operation
         self.__on_queue_changed()  # it may have finished already, its news posted before it was ours
 
-    def __refused(self, reason: str) -> None:
-        """Say on the banner why a move was not queued (GUI thread).
+    def __told(self, generation: int, reason: str) -> None:
+        """Say on the banner why a move was not queued, or what it left (GUI thread); in the log alone once another
+        record was loaded.
 
+        :param generation: the record it is about.
         :param reason: the sentence.
         """
-        self.__model.move_failed(reason)
+        if generation == self.__generation:
+            self.__model.move_failed(reason)
+        else:
+            LOG.warning("%s", reason)
 
-    # region TaskQueueListener -- only a move of ours finishing is news here
+    # region TaskQueueListener -- only a move queued, changing state or going is news here
 
     def job_enqueued(self, status: JobStatus, index: int) -> None:
         """See :class:`~rehuco_core.TaskQueueListener`."""
-        del status, index
+        del index
+        self.__hear(status)
 
     def job_updated(self, status: JobStatus) -> None:
         """See :class:`~rehuco_core.TaskQueueListener`; called on the engine's thread, so it only wakes the GUI's."""
-        if status.serial in self.__pending and status.state in FINISHED_JOB_STATES:
+        self.__hear(status)
+
+    def __hear(self, status: JobStatus) -> None:
+        """Wake the GUI thread for a move in a state it was not last heard in: its progress alone is no news.
+
+        :param status: the row, as the engine reported it.
+        """
+        moves = status.kind == RECORD_MOVE_KIND or status.serial in self.__pending
+        before = self.__states.get(status.serial)
+        if moves and before is not status.state:
+            self.__states[status.serial] = status.state  # pylint: disable=unsupported-assignment-operation
+            if status.state not in FINISHED_JOB_STATES and (before is None or before in FINISHED_JOB_STATES):
+                self.__marshaler.going.emit(status.serial)
             self.__marshaler.queue_changed.emit()
 
     def jobs_reordered(self, serials: Sequence[int]) -> None:
@@ -296,7 +531,9 @@ class RecordMoves(QObject):
 
     def jobs_removed(self, serials: Sequence[int]) -> None:
         """See :class:`~rehuco_core.TaskQueueListener`."""
-        del serials
+        for serial in serials:
+            self.__states.pop(serial, None)
+        self.__marshaler.queue_changed.emit()
 
     def queue_paused_changed(self, paused: bool) -> None:
         """See :class:`~rehuco_core.TaskQueueListener`."""
@@ -304,19 +541,31 @@ class RecordMoves(QObject):
 
     # endregion
 
+    def __on_going(self, serial: int) -> None:
+        """Take up a move queued elsewhere, or retried, when it is this record's (GUI thread), however it is by now.
+
+        :param serial: its serial.
+        """
+        job = move_of(self.__queue, serial, self.__model.path)
+        if job is not None:
+            self.__pending[serial] = job  # pylint: disable=unsupported-assignment-operation
+            self.__read_back.discard(serial)
+
     def __on_queue_changed(self) -> None:
-        """Read back each move of ours that finished, on the GUI thread: a failure or a move that left something
-        behind goes on the banner."""
+        """Read the queue again, on the GUI thread: each move of ours that finished, a failure or one that left
+        something behind going on the banner, then the record's move as it is now."""
         statuses = {status.serial: status for status in self.__queue.jobs()}
         for serial, job in list(self.__pending.items()):
             status = statuses.get(serial)
             if status is None or status.state not in FINISHED_JOB_STATES:
                 continue
             del self.__pending[serial]  # pylint: disable=unsupported-delete-operation
+            self.__read_back.add(serial)
             if status.state is JobState.FAILED:
                 self.__model.move_failed(f"{status.label} failed: {self.__reason(status.message or '')}")
             elif status.state is JobState.DONE and job.outcome is not None and not job.outcome.clean:
                 self.__model.move_failed(job.outcome.summary)
+        self.__refresh()
 
     @staticmethod
     def __reason(message: str) -> str:
