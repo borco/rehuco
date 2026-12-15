@@ -1,19 +1,20 @@
 """Where a staged move lands, end to end (#740, [[mounts-and-storage#staged-move]]): a record moved from its open
-document, through the window's own queue, catalog and docks, over real roots. The open document and its dock, the cache
-row, the table browsers and the Roots view each follow it to its final place, one entry each, never the staged copy."""
+document by a click on its path row, through the window's own queue, catalog and docks, over real roots. The open
+document and its dock, the cache row, the table browsers and the Roots view each follow it to its final place, one
+entry each, never the staged copy."""
 
 from collections.abc import Iterator
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
 
 from PySide6.QtCore import QModelIndex
+from PySide6.QtWidgets import QApplication
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.document_dock import DocumentDock
-from rehuco_agent.documents.name_suggestion_model import RootDestination
-from rehuco_agent.documents.record_moves import RecordMoves
+from rehuco_agent.fields.widgets.path_editor import PathEditor
 from rehuco_agent.main_window import MainWindow
 from rehuco_agent.settings.persistent_settings import set_settings_dir
 from rehuco_core import (
@@ -90,8 +91,10 @@ def fixture_window(qtbot: QtBot, tmp_path: Path, record: Path) -> Iterator[MainW
             location_at(tmp_path / name),
             tmp_path / f"{name}.rehuroot",
             tmp_path / name,
+            layouts={"*": (template,)},
+            fallbacks={"title": "Foo"},
         )
-        for name in ("tutorials", "archive")
+        for name, template in (("tutorials", "Old/{title}"), ("archive", "Jane/{title}"))
     ]
     assert catalog.add_roots(lines) is not None
     catalog.scan()
@@ -157,17 +160,31 @@ def listed(window: MainWindow) -> set[Path]:
     return set(found)
 
 
-def test_every_view_follows_a_staged_move_to_its_final_place(  # pylint: disable=too-many-locals
-    qtbot: QtBot, window: MainWindow, record: Path, tmp_path: Path, mocker: MockerFixture
+def clickable() -> list[Any]:
+    """The places the open document's path row offers as live links: its editor is built with the document, in a dock
+    that has no parent while hidden.
+
+    :returns: their labels, the record's own root's place first.
+    """
+    labels: list[Any] = []
+    for editor in QApplication.allWidgets():
+        if isinstance(editor, PathEditor):
+            labels += editor._PathEditor__destination_labels  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    return [label for label in labels if label.isEnabled()]
+
+
+def test_every_view_follows_a_staged_move_to_its_final_place(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
+    qtbot: QtBot, window: MainWindow, record: Path, tmp_path: Path, mocker: MockerFixture, real_sub_docks: None
 ) -> None:
     """One record, one entry in each view, at its new place, with no scan in between.
 
     **Test steps:**
 
     * open the record, and check the cache, a browser and the Roots view hold it where it is
-    * move it to the other root as a copy, through moves built over the open document, and wait for it to land
+    * click the other root's place on the document's own path row, a copy, and wait for it to land
     * check the document and its dock, the cache, every browser and the Roots view name the final place, once each
     """
+    del real_sub_docks
     mocker.patch("rehuco_agent.documents.record_moves.same_volume", return_value=False)
     roots: dict[str, MappedRoot] = {root.label: root for root in part(window, "root_catalog").mapped_roots()}
     source, archive = roots["tutorials"], roots["archive"]
@@ -179,13 +196,10 @@ def test_every_view_follows_a_staged_move_to_its_final_place(  # pylint: disable
     window.open_path(record)
     (document,) = part(window, "documents_dock").open_document_widgets()
     model = document.model
-    moves = RecordMoves(model, part(window, "task_queue"))
+    qtbot.waitUntil(lambda: len(clickable()) == 1, timeout=WAIT)
 
-    moves.move(
-        RootDestination(
-            "archive", PurePosixPath("Jane/Foo"), archive.path, archive.root_id, False, source.path, source.root_id
-        )
-    )
+    clickable()[0].linkActivated.emit("#")
+
     landed = tmp_path / "archive" / "Jane" / "Foo" / "info.rehu"
     qtbot.waitUntil(landed.is_file, timeout=WAIT)
     idle(qtbot, window)
@@ -201,4 +215,3 @@ def test_every_view_follows_a_staged_move_to_its_final_place(  # pylint: disable
     assert [widget.model.path for widget in part(window, "documents_dock").open_document_widgets()] == [landed]
     (dock,) = part(window, "documents_dock").findChildren(DocumentDock)
     assert dock.objectName() == str(landed)
-    moves.detach()

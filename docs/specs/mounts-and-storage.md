@@ -727,32 +727,31 @@ step** -- checking the original, copying, checking the copy, removing the origin
 speed and a remaining time, restarted per step; the speed counts bytes read or written, never a file skipped on resume
 (#738).
 
-**One move per record** (#740). A new destination chosen for a record whose move has copied nothing -- queued, or still
-checking the original -- replaces it with no question: the old job goes, its reservation with it, and the new one is
-queued. The new place is reserved first and the old move dropped only then, so a place that cannot be reserved leaves
-the old move as it was, and says why; one that began copying meanwhile stays too. A rename run as a task reserves
-nothing, so its place is looked at before the old move goes. A replaced move whose root does not answer cannot give its
-place back: its `.rehumove` stays, an orphan (below), and the banner says so. A place that a plain rename reaches
-at once replaces the pending move the same way, once the rename landed. The same destination again does nothing: no
-second job, no save. A move canceled but still stopping is no longer the record's: a new one follows it. A
-**failed** move is the record's too until its row is cleared, since a Retry would still take the
-record there: it is replaced while it copied nothing, unless the place chosen is the one it still holds, which is a
-Retry's. A place inside the folder a move reserved is refused, since that folder goes whole when it is given back.
-**Until #743 and #742 land**, a new destination for a move that has started copying is refused, saying to cancel it or
-let it finish. Once the copy has started:
+**One move per record** (#740). A new destination chosen for a record that has a move replaces that move, with no
+question, in every state it can be in before the original is touched: queued, checking the original, copying, checking
+the copy, paused, failed, or canceled with its row not cleared. The old row goes with whatever it copied -- a copy a
+cancel was told to keep too -- and with its reservation, and the new move is queued last. The new place is reserved
+first and the old move dropped only then, so a place that cannot be reserved leaves the old move as it was, and says
+why. An old move that holds the very place chosen, or a folder that place is inside, goes first instead: the place
+cannot be reserved until it is given back. The folders the old move made on the way to its place, which the new place is
+inside, become the new move's to give back: found there already, they would otherwise stay, empty, were the new move
+canceled. A rename run as a task reserves nothing, so its place is looked at before the old move goes. A replaced move
+whose root does not answer cannot give its place back: its `.rehumove` stays, an orphan (below), and the banner says so.
+A place that a plain rename reaches at once replaces the pending move the same way, once the rename landed. The same
+destination again, while a move is taking the record there, does nothing: no second job, no save.
 
-- **A place the staged folder can be renamed into** -- the same root, or another root on the same volume -- **keeps
-  the copy** and asks nothing (#743). The new place is reserved first -- written into the state and saved before it
-  is made, as in step 1 -- then the old one given back by the token rule, then the state saved again; a running job
-  takes the new place between two checkpoints, and what it copied and checked still counts. This holds in any state
-  before the point of no return, failed included: a move that failed at the promote because its place was taken goes
-  on from the promote at its new place, its copy not checked again unless the staged folder changed. A bucketed new
-  place is resolved as a reservation is, the split still the last step. A new place that cannot be reserved changes
-  nothing, and says why; past the point of no return the change is refused, as a cancel is.
-- **A place on another volume asks first** (#742), in a dialog showing the move's progress live: cancel the move and
-  remove its copy, the new move queued behind it, or leave it running. It says so when the original is gone. Past the
-  point of no return there is nothing to cancel: the dialog says the move is finishing, and the new place is refused
-  until it has.
+**Once the original is being removed** the record is at its new place: the copy was checked and put there, and every
+view told, in the one step before. That is the point of no return, and the move is left to finish. A new destination
+chosen then is an ordinary move from the record's new place, planned as any other: a rename made at once, with no task;
+a rename run as a task; or a copy, queued behind the move that is finishing.
+
+**One case keeps the copy** (#743): a running move with files copied, and a new place the staged folder can be renamed
+into -- the same root, or another root on the same volume. The move keeps its turn in the queue. The new place is
+reserved first -- written into the state and saved before it is made, as in step 1 -- then the old one given back by the
+token rule, then the state saved again; the job takes the new place between two checkpoints, and what it copied and
+checked still counts. A move that failed at the promote because its place was taken goes on from the promote at its new
+place, its copy not checked again unless the staged folder changed. A bucketed new place is resolved as a reservation
+is, the split still the last step. A new place that cannot be reserved changes nothing, and says why.
 
 **A local rename** stays allowed while a move is queued or running, and asks nothing: the copy lands under the name the
 move was queued with. Where the record's own name is bucketed ([[mounts-and-storage#buckets]]), a rename is otherwise a

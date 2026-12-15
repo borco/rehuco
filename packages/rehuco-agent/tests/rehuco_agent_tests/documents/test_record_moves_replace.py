@@ -18,7 +18,7 @@ from pytest import fixture, mark, param
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.name_suggestion_model import RootDestination
-from rehuco_agent.documents.pending_move import MoveStanding, PendingMove, pending_moves
+from rehuco_agent.documents.pending_move import PendingMove, moves_of, replaced
 from rehuco_agent.documents.record_moves import RecordMoves
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_core import (
@@ -37,6 +37,7 @@ from rehuco_core import (
     RecordMoveHost,
     TaskJobBase,
     TaskQueue,
+    VerifiedCopy,
     generate_checksums,
 )
 
@@ -177,6 +178,27 @@ def settled(moves: RecordMoves) -> Callable[[], bool]:
     return lambda: queueing is None or not queueing.thread.is_alive()
 
 
+def held_checking(mocker: MockerFixture, *, copied: bool = False) -> tuple[threading.Event, threading.Event]:
+    """Hold every move inside a check until the test says so: the one of its original, or the one of its copy.
+
+    :param mocker: pytest-mock fixture.
+    :param copied: ``True`` to hold it at the check of the copy, every file copied.
+    :returns: what is set once a move is checking, and what lets it go on.
+    """
+    checking, go_on = threading.Event(), threading.Event()
+    owner, name = (VerifiedCopy, "verify_target") if copied else (MoveRecordJob, "_MoveRecordJob__verify")
+    verify = getattr(owner, name)
+
+    def slow(subject: object, *args: Any, **kwargs: Any) -> object:
+        """Verify once the test says so."""
+        checking.set()
+        go_on.wait(WAIT / 1000)
+        return verify(subject, *args, **kwargs)
+
+    mocker.patch.object(owner, name, slow)
+    return checking, go_on
+
+
 def move_to(qtbot: QtBot, moves: RecordMoves, place: RootDestination) -> None:
     """Choose a place and wait for what it queues.
 
@@ -228,16 +250,7 @@ def test_a_move_still_checking_the_original_is_replaced(
     * hold the first move inside the check of the original, and choose another place
     * let the check go, and check the record landed at the second place and the first holds nothing
     """
-    checking, go_on = threading.Event(), threading.Event()
-    verify = MoveRecordJob._MoveRecordJob__verify  # type: ignore[attr-defined]  # pylint: disable=protected-access
-
-    def slow(job: MoveRecordJob, *args: Any, **kwargs: Any) -> object:
-        """Verify once the test says so."""
-        checking.set()
-        go_on.wait(WAIT / 1000)
-        return verify(job, *args, **kwargs)
-
-    mocker.patch.object(MoveRecordJob, "_MoveRecordJob__verify", slow)
+    checking, go_on = held_checking(mocker)
     moves = RecordMoves(model, queue)
     move_to(qtbot, moves, to(roots, "Jane/Foo"))
     qtbot.waitUntil(checking.is_set, timeout=WAIT)
@@ -313,18 +326,18 @@ def test_quick_clicks_leave_the_last_place(
 
 
 @mark.parametrize(
-    ("place", "told"),
-    [param("Jane/Foo", False, id="the-same-place"), param("Jane/Foo/Bar", True, id="a-place-kept-out")],
+    "place",
+    [param("Jane/Foo", id="the-same-place"), param("Jane/Foo/Bar", id="a-place-inside-it")],
 )
-def test_a_place_chosen_in_two_documents_at_once_is_judged_as_it_is_queued(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    qtbot: QtBot, model: Mock, queue: TaskQueue, roots: dict[UUID, Path], place: str, told: bool
+def test_a_place_chosen_in_two_documents_at_once_is_judged_as_it_is_queued(
+    qtbot: QtBot, model: Mock, queue: TaskQueue, roots: dict[UUID, Path], place: str
 ) -> None:
     """The queue reads empty as the second document is asked; once its turn comes the first one's move is there.
 
     **Test steps:**
 
     * hold the first document's move as it is being queued, and choose a place in a second one of the same record
-    * let go, and check the first move is the only one, the banner told only of a place that is kept out
+    * let go, and check the record has one move, to the place chosen last, and nothing was told
     """
     entered, go_on = threading.Event(), threading.Event()
     enqueue = queue.enqueue
@@ -346,8 +359,8 @@ def test_a_place_chosen_in_two_documents_at_once_is_judged_as_it_is_queued(  # p
         qtbot.wait(20)  # a refusal would arrive on the relay
 
         (job,) = moves_in(queue)
-        assert (job.into, job.new_name) == (PurePosixPath("Jane"), "Foo")
-        assert model.move_failed.called is told
+        assert job.into / job.new_name == PurePosixPath(place)
+        model.move_failed.assert_not_called()
 
 
 def test_a_place_that_cannot_be_reserved_leaves_the_old_move(
@@ -374,25 +387,27 @@ def test_a_place_that_cannot_be_reserved_leaves_the_old_move(
         assert (roots[ARCHIVE_ID] / "Jane" / "Foo" / ".rehumove").is_file()
 
 
-def test_a_place_inside_the_reserved_one_is_refused(
+def test_a_place_inside_the_reserved_one_waits_for_it_to_be_given_back(
     qtbot: QtBot, model: Mock, queue: TaskQueue, roots: dict[UUID, Path]
 ) -> None:
-    """A reserved folder goes whole when it is given back, so a new place inside it would go with it.
+    """A reserved folder goes whole when it is given back, so the move holding it goes first, and the new place is
+    reserved once the folder is gone.
 
     **Test steps:**
 
     * choose a place, then one inside it
-    * check the banner names the move in the way, which stays
+    * check the new move is the only one, holds its place, and nothing was told
     """
     moves = RecordMoves(model, queue)
     with held(queue):
         move_to(qtbot, moves, to(roots, "Jane/Foo"))
-        (job,) = moves_in(queue)
 
         move_to(qtbot, moves, to(roots, "Jane/Foo/Bar"))
 
-        assert "it is inside the place" in model.move_failed.call_args.args[0]
-        assert moves_in(queue) == [job]
+        (job,) = moves_in(queue)
+        assert job.into == PurePosixPath("Jane/Foo")
+        assert (roots[ARCHIVE_ID] / "Jane" / "Foo" / "Bar" / ".rehumove").is_file()
+        model.move_failed.assert_not_called()
 
 
 @mark.parametrize("landed", [True, False])
@@ -463,37 +478,6 @@ def test_a_failure_once_the_old_move_went_keeps_the_new_one(
         model.move_failed.assert_not_called()
 
 
-def test_a_move_that_began_copying_meanwhile_is_not_replaced(
-    qtbot: QtBot, model: Mock, queue: TaskQueue, roots: dict[UUID, Path], mocker: MockerFixture
-) -> None:
-    """The record's move is judged again once the new place is held: one that has begun to copy by then stays.
-
-    **Test steps:**
-
-    * queue a move, and have it note a first file while the next one reserves its place
-    * check the first move stays, the new place is free again, and the banner says why
-    """
-    moves = RecordMoves(model, queue)
-    with held(queue):
-        move_to(qtbot, moves, to(roots, "Jane/Foo"))
-        (job,) = moves_in(queue)
-        reserve = MoveRecordJob.reserve_queued
-
-        def meanwhile(new: MoveRecordJob, keep: Callable[[], bool]) -> str | None:
-            """Reserve, the first move copying its first file beside it."""
-            refused = reserve(new, keep)
-            job.journal.wrote("content.zip")
-            return refused
-
-        mocker.patch.object(MoveRecordJob, "reserve_queued", meanwhile)
-        move_to(qtbot, moves, to(roots, "Smith/Foo"))
-
-        qtbot.waitUntil(lambda: model.move_failed.called, timeout=WAIT)
-        assert "has started copying" in model.move_failed.call_args.args[0]
-        assert moves_in(queue) == [job]
-        qtbot.waitUntil(lambda: not (roots[ARCHIVE_ID] / "Smith").exists(), timeout=WAIT)
-
-
 def test_a_replaced_move_whose_root_is_off_says_its_place_stays(
     qtbot: QtBot, model: Mock, queue: TaskQueue, roots: dict[UUID, Path], mocker: MockerFixture
 ) -> None:
@@ -506,6 +490,7 @@ def test_a_replaced_move_whose_root_is_off_says_its_place_stays(
     """
     mocker.patch(f"{MODULE}.GIVE_BACK_TIMEOUT", 0.05)
     mocker.patch.object(MoveRecordJob, "abandon")
+    mocker.patch.object(MoveRecordJob, "release")
     moves = RecordMoves(model, queue)
     with held(queue):
         move_to(qtbot, moves, to(roots, "Jane/Foo"))
@@ -541,66 +526,6 @@ def test_a_task_rename_replaces_a_copy_only_into_a_free_place(  # pylint: disabl
         assert job.mode is (MoveMode.COPY if taken else MoveMode.RENAME)
         assert model.move_failed.called is taken
         assert not taken or "already exists" in model.move_failed.call_args.args[0]
-
-
-def test_a_canceled_move_still_stopping_is_not_the_records_move(
-    qtbot: QtBot, model: Mock, queue: TaskQueue, roots: dict[UUID, Path], mocker: MockerFixture
-) -> None:
-    """Asked for again while its cancel is being obeyed, a place is not *already going*: it is asked for anew.
-
-    **Test steps:**
-
-    * hold a move inside the check of the original, cancel it, and choose another place
-    * check the new move is queued beside it; let the check go, and check the record landed at the new place
-    """
-    checking, go_on = threading.Event(), threading.Event()
-    verify = MoveRecordJob._MoveRecordJob__verify  # type: ignore[attr-defined]  # pylint: disable=protected-access
-
-    def slow(job: MoveRecordJob, *args: Any, **kwargs: Any) -> object:
-        """Verify once the test says so."""
-        checking.set()
-        go_on.wait(WAIT / 1000)
-        return verify(job, *args, **kwargs)
-
-    mocker.patch.object(MoveRecordJob, "_MoveRecordJob__verify", slow)
-    moves = RecordMoves(model, queue)
-    move_to(qtbot, moves, to(roots, "Jane/Foo"))
-    qtbot.waitUntil(checking.is_set, timeout=WAIT)
-    queue.cancel(next(status.serial for status in queue.jobs()))
-
-    move_to(qtbot, moves, to(roots, "Jane/Foo"))
-    qtbot.waitUntil(lambda: model.move_failed.called, timeout=WAIT)
-    assert "is reserved by a move" in model.move_failed.call_args.args[0]
-    move_to(qtbot, moves, to(roots, "Smith/Foo"))
-    (_canceled, job) = moves_in(queue)
-    go_on.set()
-
-    qtbot.waitUntil(lambda: job.phase is MovePhase.DONE, timeout=WAIT)
-    assert (roots[ARCHIVE_ID] / "Smith" / "Foo" / "info.rehu").is_file()
-
-
-def test_a_place_chosen_again_drops_the_records_other_move(
-    qtbot: QtBot, model: Mock, queue: TaskQueue, roots: dict[UUID, Path]
-) -> None:
-    """A canceled move retried beside a newer one gives the record two; choosing either's place leaves that one.
-
-    **Test steps:**
-
-    * cancel a move, queue another, retry the first, then choose the first's place
-    * check the first is the only one left going
-    """
-    moves = RecordMoves(model, queue)
-    with held(queue):
-        move_to(qtbot, moves, to(roots, "Jane/Foo"))
-        (first,) = moves_in(queue)
-        serial = next(status.serial for status in queue.jobs() if queue.job(status.serial) is first)
-        queue.cancel(serial)
-        move_to(qtbot, moves, to(roots, "Smith/Foo"))
-        queue.retry(serial)
-
-        move_to(qtbot, moves, to(roots, "Jane/Foo"))
-
-        assert moves_in(queue) == [first]
 
 
 @mark.parametrize("refused", [True, False])
@@ -730,62 +655,43 @@ def move_of(record: Path, roots: dict[UUID, Path], **fields: Any) -> MoveRecordJ
 
 
 @mark.parametrize(
-    ("fields", "wrote", "expected"),
+    ("fields", "landed"),
     [
-        param({}, False, MoveStanding.COPIED_NOTHING, id="queued"),
-        param({"phase": MovePhase.MOVE}, False, MoveStanding.COPIED_NOTHING, id="about-to-copy"),
-        param({"phase": MovePhase.MOVE}, True, MoveStanding.COPIED, id="copying"),
-        param({}, True, MoveStanding.COPIED, id="retried-with-its-copy"),
-        param(
-            {"phase": MovePhase.FINISH, "pending": PendingStep(MoveStep.PROMOTE)},
-            True,
-            MoveStanding.FINISHING,
-            id="promoting",
-        ),
-        param({"phase": MovePhase.CLEANUP}, True, MoveStanding.FINISHING, id="removing-the-original"),
-        param({"mode": MoveMode.RENAME}, False, MoveStanding.COPIED_NOTHING, id="a-rename-checking"),
-        param(
-            {"mode": MoveMode.RENAME, "phase": MovePhase.TARGET}, False, MoveStanding.FINISHING, id="a-rename-renamed"
-        ),
+        param({}, False, id="queued"),
+        param({"phase": MovePhase.MOVE}, False, id="copying"),
+        param({"phase": MovePhase.TARGET}, False, id="checking-the-copy"),
+        param({"phase": MovePhase.FINISH, "pending": PendingStep(MoveStep.PROMOTE)}, True, id="promoting"),
+        param({"phase": MovePhase.CLEANUP}, True, id="removing-the-original"),
+        param({"mode": MoveMode.RENAME}, False, id="a-rename-checking"),
+        param({"mode": MoveMode.RENAME, "phase": MovePhase.TARGET}, True, id="a-rename-renamed"),
     ],
 )
 @mark.parametrize("failed", [False, True], ids=["going", "failed"])
 @mark.usefixtures("model")
-def test_what_a_new_destination_would_undo(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    queue: TaskQueue,
-    record: Path,
-    roots: dict[UUID, Path],
-    fields: dict[str, Any],
-    wrote: bool,
-    expected: MoveStanding,
-    failed: bool,
+def test_what_a_new_destination_replaces(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    queue: TaskQueue, record: Path, roots: dict[UUID, Path], fields: dict[str, Any], landed: bool, failed: bool
 ) -> None:
-    """A move can be replaced only while nothing was copied and its record has not left; a failed one that landed is
-    not pending at all, only its original's remainder being left.
+    """A move is replaced until its record is at its new place, whatever it copied and failed or not; from then on it
+    is left to remove the original.
 
     **Test steps:**
 
     * queue a move as far along as given, failed or not
-    * check its standing, and that a new place is kept out, with a reason of its own, but for one that copied nothing
+    * check whether its record landed, whether it still takes the record somewhere, and whether it is replaced
     """
     with held(queue):
         job = move_of(record, roots, **fields)
-        if wrote:
-            job.journal.wrote("content.zip")
         serial = queue.enqueue(job)
         if failed:
             queue.fail(serial, "no")
 
-        found = pending_moves(queue, record)
+        move = moves_of(queue, record)[0]
 
-        landed = expected is MoveStanding.FINISHING and job.pending is None
-        assert len(found) == (0 if failed and landed else 1)
-        for move in found:
-            assert move.standing is expected
-            reason = move.keeps_out(to(roots, "Smith/Foo"))
-            assert (reason is None) is (expected is MoveStanding.COPIED_NOTHING)
-            assert reason is None or (" failed" in reason) is failed
-        # only the gate runs: the move never gets its turn
+        assert move.landed is landed
+        assert move.going is not (landed or failed)
+        assert replaced([move]) == (() if landed else (move,))
+        # only the gate runs: the move never gets its turn, and has no step of its own to settle
+        job.phase, job.pending = MovePhase.SOURCE, None
         queue.remove(serial)
 
 
@@ -808,17 +714,17 @@ def test_a_bucketed_place_is_the_same_once_its_buckets_are_read(roots: dict[UUID
     assert not move.goes_beside(replace(place, relative=PurePosixPath("Smith/Foo")))
 
 
-def test_a_failed_move_holding_its_place_is_retried_not_asked_again(
-    qtbot: QtBot, model: Mock, queue: TaskQueue, roots: dict[UUID, Path], mocker: MockerFixture
+@mark.parametrize("again", ["Jane/Foo", "Smith/Foo"], ids=["the-same-place", "another-place"])
+def test_a_failed_move_is_replaced_by_any_place_chosen_next(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    qtbot: QtBot, model: Mock, queue: TaskQueue, roots: dict[UUID, Path], mocker: MockerFixture, again: str
 ) -> None:
-    """A move failed as it was queued still holds its place: the same place again says to retry it, and another
-    replaces it.
+    """A move failed as it was queued still holds its place: its row goes with the next place chosen, the same one
+    included, which is then reserved anew.
 
     **Test steps:**
 
     * have a move fail for its root's file, and check it is the record's pending move and told once
-    * choose the same place: the banner says it is still held
-    * choose another: the failed row goes, its place with it
+    * choose the same place or another, and check the failed row is gone and the new move holds its place
     """
     moves = RecordMoves(model, queue)
     with held(queue):
@@ -828,14 +734,15 @@ def test_a_failed_move_holding_its_place_is_retried_not_asked_again(
         qtbot.wait(20)  # a second telling would arrive with the thread's own answer
         model.move_failed.assert_called_once()
         assert moves.pending is not None and moves.pending.failed
+        (failed,) = moves_in(queue)
 
-        move_to(qtbot, moves, to(roots, "Jane/Foo"))
-        assert "still holds that place" in model.move_failed.call_args.args[0]
+        move_to(qtbot, moves, to(roots, again))
 
-        move_to(qtbot, moves, to(roots, "Smith/Foo"))
         (job,) = moves_in(queue)
-        assert job.into == PurePosixPath("Smith")
-        qtbot.waitUntil(lambda: not (roots[ARCHIVE_ID] / "Jane").exists(), timeout=WAIT)
+        assert job is not failed
+        assert (roots[ARCHIVE_ID] / again / ".rehumove").is_file()
+        qtbot.waitUntil(lambda: moves.pending is not None and not moves.pending.failed, timeout=WAIT)
+        model.move_failed.assert_called_once()
 
 
 def test_the_pending_move_is_announced_as_it_changes(

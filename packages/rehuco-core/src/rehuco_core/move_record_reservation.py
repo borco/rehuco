@@ -23,6 +23,7 @@ from uuid import uuid4
 from .move_record_buckets import resolved_place
 from .move_record_state import STATE_SOURCE_KEY, STATE_SOURCE_ROOT_KEY
 from .move_reservation import MoveReservation
+from .path_keys import path_key
 from .prefix_buckets import BucketChain
 from .record_move_host import BUCKETS_GUARD
 from .rehumove_file import RehumoveHolder
@@ -142,6 +143,28 @@ def reserve_place(
         move.reservation, move.staged = None, staged
         raise
     LOG.info("%s: reserved its place in %s.", move.label, root.joinpath(*into.parts))
+
+
+def inherit_made(move: ReservedMove, replaced: ReservedMove) -> bool:
+    """Have a move that replaces another in its destination root give back the folders that one made on the way, where
+    its own place is inside them (#740): found there already, they are not its own reservation's, and with the replaced
+    move gone nothing would remove them, left empty, when this one is canceled. Each still goes only while empty.
+
+    :param move: the new move, holding its reservation.
+    :param replaced: the move it replaces, about to give its own back.
+    :returns: whether the new move's reservation changed, and its state is to be saved.
+    """
+    mine, theirs = move.reservation, replaced.reservation
+    if mine is None or theirs is None:
+        return False
+    above = {path_key(parent.as_posix()) for parent in (move.into / move.new_name).parents}
+    known = {path_key(folder) for folder in mine.made}
+    passed = [folder for folder in theirs.made if path_key(folder) in above and path_key(folder) not in known]
+    if not passed:
+        return False
+    made = sorted((*passed, *mine.made), key=lambda folder: len(PurePosixPath(folder).parts))
+    move.reservation = replace(mine, made=tuple(made))
+    return True
 
 
 def found_again(move: ReservedMove, root: Path) -> bool | None:
