@@ -381,6 +381,12 @@ def rename_callbacks(
     :returns: the click by name, and the question by name.
     """
 
+    def bucket_place(name: str) -> RootDestination | None:
+        # a record whose name is bucketed is renamed into its new name's bucket, by a move (#680) -- but where it is
+        # while a move is about to take it elsewhere: a rename is no new destination (#740)
+        place = name_suggestions.bucket_place(name) if record_moves is not None else None
+        return None if place is None or (record_moves is not None and record_moves.leaving(place)) else place
+
     def rename_to(name: str) -> None:
         # a wrapper, not the bound method directly: it discards ``rename_location``'s bool result (the
         # callback is a command, ``(str) -> None``) and defers the ``model.rename_location`` lookup to
@@ -397,9 +403,8 @@ def rename_callbacks(
         if problem == TEMPORARY_FOLDER_LEVEL_PROBLEM and name != model.current_name:
             model.move_failed(f"Cannot rename to {name!r}: {problem}")
             return
-        # a record whose name is bucketed is renamed into its new name's bucket, by a move (#680); a name no
-        # location may have is refused by the rename, as ever
-        place = name_suggestions.bucket_place(name) if record_moves is not None else None
+        # a name no location may have is refused by the rename, as ever
+        place = bucket_place(name)
         if record_moves is not None and place is not None and not problem:
             if name != model.current_name:
                 record_moves.move(place)
@@ -408,7 +413,7 @@ def rename_callbacks(
 
     def rename_taken(name: str) -> bool:
         # asked of where the rename would land: a record whose name is bucketed goes to its new name's bucket (#681)
-        place = name_suggestions.bucket_place(name) if record_moves is not None else None
+        place = bucket_place(name)
         if place is None:
             return model.rename_conflicts(name)
         landing = name_suggestions.resolved(place)

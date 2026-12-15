@@ -729,7 +729,17 @@ speed and a remaining time, restarted per step; the speed counts bytes read or w
 
 **One move per record** (#740). A new destination chosen for a record whose move has copied nothing -- queued, or still
 checking the original -- replaces it with no question: the old job goes, its reservation with it, and the new one is
-queued. The same destination again does nothing. Once the copy has started:
+queued. The new place is reserved first and the old move dropped only then, so a place that cannot be reserved leaves
+the old move as it was, and says why; one that began copying meanwhile stays too. A rename run as a task reserves
+nothing, so its place is looked at before the old move goes. A replaced move whose root does not answer cannot give its
+place back: its `.rehumove` stays, an orphan (below), and the banner says so. A place that a plain rename reaches
+at once replaces the pending move the same way, once the rename landed. The same destination again does nothing: no
+second job, no save. A move canceled but still stopping is no longer the record's: a new one follows it. A
+**failed** move is the record's too until its row is cleared, since a Retry would still take the
+record there: it is replaced while it copied nothing, unless the place chosen is the one it still holds, which is a
+Retry's. A place inside the folder a move reserved is refused, since that folder goes whole when it is given back.
+**Until #743 and #742 land**, a new destination for a move that has started copying is refused, saying to cancel it or
+let it finish. Once the copy has started:
 
 - **A place the staged folder can be renamed into** -- the same root, or another root on the same volume -- **keeps
   the copy** and asks nothing (#743). The new place is reserved first -- written into the state and saved before it
@@ -745,7 +755,11 @@ queued. The same destination again does nothing. Once the copy has started:
   until it has.
 
 **A local rename** stays allowed while a move is queued or running, and asks nothing: the copy lands under the name the
-move was queued with. The path row shows the pending move ([[plugins#tutorial-plugin]], #741).
+move was queued with. Where the record's own name is bucketed ([[mounts-and-storage#buckets]]), a rename is otherwise a
+move into the new name's bucket; with a move pending to another folder it is made where the record is, since a second
+move would bring the record back (#740), and so it is once the record landed and its move is still removing the
+original. If the pending move is then canceled, the record is left in its old name's
+bucket, and the path row offers its place. The path row shows the pending move ([[plugins#tutorial-plugin]], #741).
 
 **Orphans stay, for now.** A reservation or a staged copy whose queue was lost -- a profile deleted, a machine retired
 -- stays behind, and one may as well be another machine's live move, which only its holder can say. They show in the

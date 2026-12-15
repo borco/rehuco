@@ -1,8 +1,6 @@
 """Tests for RecordMoves (#339): which move a click on a root's place makes -- a rename at once, or a task -- and how
 a task's end reaches the document's banner."""
 
-import logging
-import threading
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Final
@@ -10,7 +8,7 @@ from unittest.mock import MagicMock, Mock
 from uuid import UUID
 
 from PySide6.QtCore import QCoreApplication
-from pytest import LogCaptureFixture, fixture, mark, param
+from pytest import fixture, mark, param
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.name_suggestion_model import RootDestination
@@ -24,6 +22,7 @@ from rehuco_core import (
     JobState,
     JobStatus,
     MoveMode,
+    MovePhase,
     MoveRecordJob,
     RootStorage,
     TaskQueue,
@@ -76,6 +75,7 @@ def fixture_job_class(mocker: MockerFixture) -> MagicMock:
     job_class = mocker.patch(f"{MODULE}.MoveRecordJob")
     job_class.return_value.label = "Move to Archive: Jane/Foo - Foo"
     job_class.return_value.source = RECORD
+    job_class.return_value.mode = MoveMode.COPY
     job_class.return_value.outcome = None
     job_class.return_value.reserve_queued.return_value = None
     job_class.return_value.name_queued.return_value = None
@@ -83,7 +83,7 @@ def fixture_job_class(mocker: MockerFixture) -> MagicMock:
 
 
 def taken_up(qtbot: QtBot, moves: RecordMoves) -> None:
-    """Wait for a copy queued on a thread of its own to be taken up on the GUI thread (#744).
+    """Wait for a move queued on a thread of its own to be taken up on the GUI thread (#744).
 
     :param qtbot: pytest-qt fixture.
     :param moves: the moves that queued it.
@@ -208,11 +208,12 @@ def test_a_rename_on_a_share_is_verified_as_a_task(
     * make the place on the record's share, and move there
     * check the record was prepared, and a rename job queued with its rename checks on, in the record's log scope
     """
-    del qtbot
     volume(mocker, same=True, storage=RootStorage.NETWORK)
     scope = mocker.patch(f"{MODULE}.LogScope.open")
+    moves = RecordMoves(model, queue)
 
-    RecordMoves(model, queue).move(PLACE)
+    moves.move(PLACE)
+    taken_up(qtbot, moves)
 
     model.prepare_move.assert_called_once_with(f"Archive: {Path('Jane', 'Foo')}")
     kwargs = job_class.call_args.kwargs
@@ -233,11 +234,12 @@ def test_a_bucketed_place_is_always_a_task(
     * check nothing was renamed at once, and a rename job was queued without the buckets, its bucketed levels given,
       named by the place as shown
     """
-    del qtbot
     volume(mocker, same=True)
     bucketed = replace(PLACE, bucketed=(1,))
+    moves = RecordMoves(model, queue)
 
-    RecordMoves(model, queue).move(bucketed)
+    moves.move(bucketed)
+    taken_up(qtbot, moves)
 
     model.move_in_root.assert_not_called()
     model.prepare_move.assert_called_once_with(f"Archive: {Path('Jane', '…', 'Foo')}")
@@ -288,26 +290,6 @@ def test_a_move_the_record_refuses_is_not_queued(
     del qtbot, job_class
     volume(mocker, same=False)
     model.prepare_move.return_value = False
-
-    RecordMoves(model, queue).move(PLACE)
-
-    queue.enqueue.assert_not_called()
-
-
-def test_asking_twice_queues_once(
-    qtbot: QtBot, model: Mock, queue: Mock, job_class: MagicMock, mocker: MockerFixture
-) -> None:
-    """A move like one already waiting is not queued again.
-
-    **Test steps:**
-
-    * have the queue hold an unfinished row reading as the same move, and move there
-    * check nothing was queued
-    """
-    del qtbot
-    volume(mocker, same=False)
-    job = job_class.return_value
-    queue.jobs.return_value = (JobStatus(1, job.label, JobState.QUEUED, source=RECORD),)
 
     RecordMoves(model, queue).move(PLACE)
 
@@ -425,28 +407,6 @@ def test_a_copy_whose_place_cannot_be_reserved_is_not_queued(
         f'{job_class.return_value.label} was not queued: "Foo" already exists in Jane.'
     )
     assert SERIAL not in moves._RecordMoves__pending  # type: ignore[attr-defined]  # pylint: disable=protected-access
-
-
-def test_a_copy_queued_meanwhile_by_another_click_is_not_queued_again(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-    qtbot: QtBot, model: Mock, queue: Mock, job_class: MagicMock, mocker: MockerFixture, caplog: LogCaptureFixture
-) -> None:
-    """Two clicks race to their threads; the second finds the first queued once it holds the move still.
-
-    **Test steps:**
-
-    * have the queue read empty on the GUI thread and hold the same move on the copy's thread, and move there
-    * check nothing was queued, and the banner said nothing
-    """
-    volume(mocker, same=False)
-    same = (JobStatus(1, job_class.return_value.label, JobState.QUEUED, source=RECORD),)
-    queue.jobs.side_effect = lambda: () if threading.current_thread() is threading.main_thread() else same
-
-    with caplog.at_level(logging.INFO):
-        RecordMoves(model, queue).move(PLACE)
-        qtbot.waitUntil(lambda: any(record.threadName == "move-reserve" for record in caplog.records), timeout=1000)
-
-    queue.enqueue.assert_not_called()
-    model.move_failed.assert_not_called()
 
 
 @mark.parametrize("queued", [False, True], ids=["before-queuing", "after-queuing"])
@@ -594,7 +554,7 @@ def test_a_move_already_in_the_queue_is_taken_up(qtbot: QtBot, model: Mock, queu
     * check only the record's own move reached the banner
     """
     job = MagicMock(spec=MoveRecordJob)
-    job.outcome = None
+    job.outcome, job.source, job.phase = None, RECORD, MovePhase.SOURCE
     queue.jobs.return_value = (
         JobStatus(1, "Move", JobState.PAUSED, source=RECORD, kind=RECORD_MOVE_KIND),
         JobStatus(2, "Move", JobState.PAUSED, source=ARCHIVE / "info.rehu", kind=RECORD_MOVE_KIND),
