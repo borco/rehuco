@@ -133,6 +133,14 @@ out. It says so on its status, `JobStatus.cancelable`, and `cancel()` refuses fr
 reads the bit and offers no Cancel (§8). A pause stays allowed, and a quit's teardown still asks the
 job to stop at its next checkpoint, from which it resumes (§7).
 
+**The refusal is the job's answer, as a late `resume()` is**: `cancel()` returns whether it was taken, decided
+under the job's own lock, so a cancel pressed as the step begins is either obeyed before anything changed or
+refused -- never taken and then lost. `TaskJobBase.point_of_no_return()` wraps such a step: a cancel already asked
+for stops it before it begins, none is taken inside it, and one is taken again when the step failed. A job that
+stays past the point overrides `cancelable`. A refused cancel changes nothing on the row, a pause already asked for
+included, and a cancel the job had taken before it learned it was past the point -- a move finding after a crash
+that its copy was promoted -- is passed over. Removing the row stays allowed (§4.1).
+
 > [!NOTE]
 > Three methods are therefore called **on a different thread from `run()`**, and only ever on the one
 > job that is running. A job that keeps mutable stop state owns its own locking — which is why
@@ -175,10 +183,12 @@ and has no opinion about one, and it does not hold the stop request either — b
 middle of something it cannot be right about. Stated as a rule because it is what keeps the protocol
 from growing: **a new kind of resumable work is a new class, not a new engine feature.**
 
-This is why `JobControl` has only two methods. Progress is the only thing the engine genuinely needs
-from a running job, because it cannot observe it and a view cannot draw without it; the other, `capture`
-(#736), is a written-down job saying *my state is worth writing now*, which only the job can know (§6.1).
-Everything else a job might want to say, it says by returning or raising.
+This is why `JobControl` has only four methods. Progress is the only thing the engine genuinely needs
+from a running job, because it cannot observe it and a view cannot draw without it. Three of them say it:
+`report` the figures, `begin` (#738) a new step, which starts them over, and `pace` (#738) the speed and the time
+left. The engine carries what they say and works none of it out; `TransferPace` is there for a job to measure
+with. The fourth, `capture` (#736), is a written-down job saying *my state is worth writing now*, which only the
+job can know (§6.1). Everything else a job might want to say, it says by returning or raising.
 
 Exactly one bit crosses that boundary, and it is named for a *consequence* rather than a mechanism:
 `resumes_where_it_stopped`. Nothing outside the class may assume there is a cursor at all, and the only
@@ -385,7 +395,8 @@ with the queue's lock held, and does its taking back elsewhere: a queued, waitin
 removes its staged copy and gives its reservation back, unless the dock was told to keep the copy, which
 keeps both, and one past its point of no return finishes removing the original ([[mounts-and-storage#safe-move-rename]],
 [[mounts-and-storage#staged-move]]). Every other job is untroubled, as before; the
-running job still hears through `cancel`.
+running job still hears through `cancel`. One that refuses it (#738) goes on without its row, and is given up on the
+same way if its run then pauses, waits or fails: nobody is left to resume or retry it.
 
 **A finished job that holds something gives it back when its row is cleared** (#744). Being finished, it is never
 abandoned, yet a failed or canceled move still holds the place it reserved. A job satisfying `ReleasableTaskJob` --
@@ -714,7 +725,10 @@ user wrote, where this is machine-reported. A unit no renderer is registered for
 copying, checking the copy, removing the original), a smoothed rate and an estimate, each restarted
 per step, so the two checks get them as well as the copy. The rate counts bytes actually read or
 written: a file skipped on resume advances the bar and not the speed. The path row's task-state icon
-shows the same line as its tooltip ([[plugins#tutorial-plugin]]).
+shows the same line as its tooltip ([[plugins#tutorial-plugin]]). A rename that is checked after it names that
+check *checking the moved record*, having no copy, and the rename itself names no step. The rate and the time left
+are given only while the job runs; the step stays on a row that paused, waits or failed, and goes once it is done.
+None of the three is written to the queue file, so a restored row names its step when it runs again.
 
 **Two things draw an empty cell, and a zero is neither of them.** A job that declares no unit never had
 a figure to show; and a job that *counted nothing and had nothing to count* — a verify whose files were

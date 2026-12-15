@@ -98,6 +98,18 @@ def staged_place(staged: StagedCopy, temporary: Path, record: Path, new_name: st
     return staged.folder(temporary), new_name
 
 
+def lost_place(new_name: str, staged: Path | None) -> PromoteRefusedError:
+    """The refusal of a promote whose reservation, looked for again, is gone or another's; nothing was touched.
+
+    :param new_name: the record's name at its place.
+    :param staged: the folder the checked copy stays in.
+    :returns: the error to raise.
+    """
+    return PromoteRefusedError(
+        f'The place reserved for "{new_name}" is not this move\'s any more. Its checked copy is kept in {staged}.'
+    )
+
+
 # one step's inputs, each read once inside the barrier: grouping them would only move the list
 # pylint: disable-next=too-many-instance-attributes,too-few-public-methods
 class Promotion:

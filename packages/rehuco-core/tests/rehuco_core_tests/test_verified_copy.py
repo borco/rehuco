@@ -287,6 +287,38 @@ def test_a_resumed_copy_skips_what_matches_and_recopies_a_partial_file(tmp_path:
     assert (copy.target.parent / "content.zip").read_bytes() == CONTENT
 
 
+def test_a_resumed_copy_says_what_it_passed_over(tmp_path: Path) -> None:
+    """A file found at the target and read there is told apart from one copied, before the bar hears of it: its size
+    when it is whole, nothing when it is to be copied again (#738).
+
+    **Test steps:**
+
+    * copy a folder record, then truncate the copy's ``content.zip``
+    * copy again, noting in order each report and each file passed over
+    * check the truncated file was told with nothing and the whole one with its size, just before the report that
+      counts it
+    """
+    record = make_folder_record(tmp_path / "a")
+    copy = copier(record, tmp_path / "b")
+    journal = CopyJournal()
+    copy.copy(journal)
+    (whole,) = copy.target.parent.rglob("part.bin")
+    size = whole.stat().st_size
+    (copy.target.parent / "content.zip").write_bytes(CONTENT[:3])
+    told: list[tuple[str, int]] = []
+
+    copy.copy(
+        journal,
+        progress=lambda done, total=None: told.append(("done", done)),
+        passed_over=lambda passed: told.append(("passed over", passed)),
+    )
+
+    assert sorted(amount for what, amount in told if what == "passed over") == [0, size]
+    at = told.index(("passed over", size))
+    before = max((done for what, done in told[:at] if what == "done"), default=0)
+    assert told[at + 1] == ("done", before + size)
+
+
 def test_a_record_with_no_checksums_yet_is_copied_whole(tmp_path: Path) -> None:
     """With no record to compare against, nothing is taken as already there.
 

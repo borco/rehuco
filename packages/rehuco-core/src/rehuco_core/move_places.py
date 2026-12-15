@@ -15,9 +15,10 @@ from uuid import UUID
 
 from borco_core import Presence
 
+from .checksum_trust import ChecksumTrust
 from .move_cleanup import MoveCleanup
 from .move_ends import DESTINATION_SIDE, MoveEnds
-from .move_promote import staged_place
+from .move_promote import Promotion, staged_place
 from .move_record_state import STATE_SOURCE_KEY, STATE_SOURCE_ROOT_KEY
 from .move_reservation import MoveReservation
 from .record_move_host import DESTINATION_UNMAPPED_REASON, RecordMoveHost
@@ -26,7 +27,7 @@ from .rename_coordination import RenameCoordinator
 from .staged_copy import StagedCopy
 from .tasks import JobFailed
 from .temporary_folders import DEFAULT_TEMPORARY_FOLDER_NAMING
-from .verified_copy import VerifiedCopy
+from .verified_copy import SourceListing, VerifiedCopy
 
 
 # the move's own members, one for one: a protocol so this module never imports the job it serves
@@ -34,6 +35,7 @@ from .verified_copy import VerifiedCopy
 class PlacedMove(Protocol):
     """What of a move its places are read from."""
 
+    label: str
     source_root: UUID | None
     destination_root: UUID | None
     into: PurePosixPath
@@ -157,6 +159,32 @@ class MovePlaces:
             coordinator=self.__coordinator,
             excluded_patterns=move.excluded_patterns,
             reserved=reserved,
+        )
+
+    def promotion(
+        self, copy: VerifiedCopy, listing: SourceListing, source: dict[str, Any], trust: ChecksumTrust
+    ) -> Promotion | None:
+        """The step putting the staged copy in its place (#737).
+
+        :param copy: the copy.
+        :param listing: what it was reconciled against.
+        :param source: the source end as the state writes it down.
+        :param trust: where this machine has verified which record.
+        :returns: the step; ``None`` for a copy made at its place.
+        :raises JobFailed: the destination root is not mapped here.
+        """
+        staged = self.__move.staged
+        if staged is None:
+            return None
+        return Promotion(
+            copy,
+            listing,
+            staged,
+            self.temporary_folder(),
+            self.destination(),
+            move=self.__move,
+            holder=self.holder(source),
+            trust=trust,
         )
 
     def holder(self, source: dict[str, Any]) -> RehumoveHolder:

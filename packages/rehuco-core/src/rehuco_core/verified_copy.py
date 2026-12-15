@@ -483,6 +483,7 @@ class VerifiedCopy:
         progress: ChecksumProgress | None = None,
         checkpoint: ChecksumCheckpoint | None = None,
         claim: Callable[[], None] | None = None,
+        passed_over: Callable[[int], None] | None = None,
     ) -> CopyTally:
         """Write every carried file to the target, skipping a content file already there whose hash matches the record.
 
@@ -496,6 +497,8 @@ class VerifiedCopy:
         :param progress: told how far the copy has got, in bytes.
         :param checkpoint: the caller's place to stop, called between chunks and never caught.
         :param claim: told each time the journal names something about to be made where nothing was the copy's yet.
+        :param passed_over: told each time a file found at the target was read there, before ``progress`` hears of it:
+            its size when it is whole and not copied, else zero (#738).
         :returns: how many files this run wrote, their size, and how many an earlier run had written.
         :raises FileExistsError: the target's place holds something this copy did not write.
         :raises OSError: a file could not be read or written.
@@ -515,21 +518,19 @@ class VerifiedCopy:
 
         count(0)
         self.__make_folders(carried, journal, claim)
-        skipped = already = 0
+        already: list[int] = []
         for carried_file in carried.files:
             if self.__is_own_record(carried_file):
                 self.__copy_record(carried, carried_file, journal, claim)
                 count(carried_file.source.stat().st_size)
-            elif self.__already_there(carried_file, recorded, checkpoint):
+            elif self.__already_there(carried_file, recorded, checkpoint, passed_over):
                 # named, so a cancel takes it back too: a crashed run may have written it unnamed (#736)
                 journal.wrote(self.__entry(carried_file.target))
-                there = carried_file.source.stat().st_size
-                count(there)
-                skipped += there
-                already += 1
+                already.append(carried_file.source.stat().st_size)
+                count(already[-1])
             else:
                 self.copy_file(carried_file, journal, on_chunk=count, checkpoint=checkpoint, claim=claim)
-        return CopyTally(len(carried.files) - already, done[0] - skipped, already)
+        return CopyTally(len(carried.files) - len(already), done[0] - sum(already), len(already))
 
     def verify_target(
         self,
@@ -802,13 +803,18 @@ class VerifiedCopy:
             return {}
 
     def __already_there(
-        self, item: CarriedFile, recorded: dict[str, tuple[str, str]], checkpoint: ChecksumCheckpoint | None
+        self,
+        item: CarriedFile,
+        recorded: dict[str, tuple[str, str]],
+        checkpoint: ChecksumCheckpoint | None,
+        passed_over: Callable[[int], None] | None,
     ) -> bool:
         """Whether a content file's copy is already at the target, whole: its hash is the one the record holds.
 
         :param item: the file.
         :param recorded: the record's hashes.
         :param checkpoint: called between chunks of the hash.
+        :param passed_over: told once the file was read, as :meth:`copy` says.
         :returns: ``False`` for a file that is not content, not recorded, or not at the target.
         """
         entry = None if item.content is None else recorded.get(item.content)
@@ -816,7 +822,10 @@ class VerifiedCopy:
             return False
         algorithm, digest = entry
         location = self.__coordinator.track(item.target)
-        return digest_content(location, (algorithm,), self.__coordinator, checkpoint=checkpoint)[0] == digest
+        whole = digest_content(location, (algorithm,), self.__coordinator, checkpoint=checkpoint)[0] == digest
+        if passed_over is not None:
+            passed_over(item.source.stat().st_size if whole else 0)
+        return whole
 
     def __check_place_is_ours(self, carried: CarriedSet, journal: CopyJournal) -> None:
         """Refuse a target place that holds anything a run of this copy did not put there.

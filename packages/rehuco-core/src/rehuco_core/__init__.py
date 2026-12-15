@@ -186,7 +186,8 @@ from .migrations import (
 )
 from .move_cleanup import MoveCleanup
 from .move_pending import MoveStep, PendingStep
-from .move_phases import MoveMode, MovePhase
+from .move_phases import MoveMode, MovePhase, MoveProgressStep
+from .move_progress import MoveProgress
 from .move_promote import PromoteRefusedError, PromoteState
 from .move_record_job import RECORD_MOVE_KIND, MoveRecordJob
 from .move_reservation import GivenBack, MoveReservation, PlaceTakenError
@@ -560,6 +561,8 @@ from .tasks import (
     FINISHED_JOB_STATES,
     LIBRARY_CHAIN,
     MOVABLE_JOB_STATES,
+    PACE_SAMPLE_SECONDS,
+    PACE_SMOOTHING_SECONDS,
     PROGRESS_UNIT_BYTES,
     PROGRESS_UNIT_RESOURCES,
     RESTORED_UNFINISHED_STATES,
@@ -587,6 +590,7 @@ from .tasks import (
     TaskQueue,
     TaskQueueItem,
     TaskQueueListener,
+    TransferPace,
 )
 from .tc_backups_jobs import (
     DEFAULT_DELETER_PROVIDER,
@@ -968,6 +972,8 @@ __all__ = [
     "MoveCleanup",
     "MoveMode",
     "MovePhase",
+    "MoveProgress",
+    "MoveProgressStep",
     "MoveRecordJob",
     "MoveReservation",
     "MoveStep",
@@ -979,6 +985,8 @@ __all__ = [
     "NoTrashBinError",
     "NoteLine",
     "OverridableDeleter",
+    "PACE_SAMPLE_SECONDS",
+    "PACE_SMOOTHING_SECONDS",
     "PLACEHOLDERS",
     "PLUGIN_PLACEHOLDERS",
     "PROBE_FLAG",
@@ -1138,6 +1146,7 @@ __all__ = [
     "ToolLocator",
     "ToolNotRunnableError",
     "ToolStatus",
+    "TransferPace",
     "UNKNOWN_ENTRY",
     "UNKNOWN_PLACEHOLDER_PROBLEM_TEMPLATE",
     "USERS_KEY",

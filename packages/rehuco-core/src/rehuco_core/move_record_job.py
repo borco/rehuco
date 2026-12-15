@@ -40,26 +40,24 @@ check that could not read what it checked -- the source and the destination are 
 not makes the move wait as a save does, its phase and copy kept, to go on from the first file not yet whole. A
 failure with both ends answering is what it says: a refusal of the disk fails, a verdict refuses.
 
-**A cancel takes the copy back** while the original is whole -- phases 2 to 4, and phase 1 of a retried move,
-which starts over with its copy kept -- whether the job is running or not:
-the queue never runs a paused job it cancels or removes, so it tells the job (:meth:`MoveRecordJob.abandon`), which
-removes its copy from a thread of its own. Whoever cancels may ask for the copy to be kept instead
-(:class:`~rehuco_core.tasks.PartialOutputJob`); and a copy whose destination does not answer is left, said in the
-log, never removed through a dead share. **A move that is refused always takes it back**: a copy that did not match
-its record, an original that changed under it, a link found in the record, a checksum record this build cannot read
-(#719) -- nothing unverified is left at the destination. A copy stopped by anything else (an end gone, a pause, a
-quit, a failure) is kept, to resume from.
+**A cancel takes the copy back** while the original is whole -- phases 2 to 4, and phase 1 of a retried move, which
+starts over with its copy kept -- whether the job is running or not: the queue never runs a paused job it cancels or
+removes, so it tells the job (:meth:`MoveRecordJob.abandon`), which removes its copy from a thread of its own. Whoever
+cancels may ask for the copy to be kept (:class:`~rehuco_core.tasks.PartialOutputJob`); one whose destination does not
+answer is left, said in the log. **A move that is refused always takes it back**: a copy that did not match its record,
+an original that changed under it, a link in the record, a checksum record this build cannot read (#719) -- nothing
+unverified is left at the destination. A copy stopped by anything else is kept, to resume from.
 
-**Once the original stopped being a record the cleanup always runs**: the copy verified, so a cancel no longer takes
-anything back -- one given up on in its cleanup phase finishes removing the original instead.
+**Once the original stopped being a record the cleanup always runs**: the copy verified, so a cancel can take nothing
+back and is refused from that step on (#738) -- a job removed in its cleanup phase finishes removing the original. A
+rename stays cancelable: a cancel after it skips the check there.
 
 **Job state names each end by its root** -- the root's id and the path under it -- so a queued move survives a restart
 and a remapped drive. A record under no root is named by its absolute path, since it has no root to be named by.
 
 **The host** (:class:`~rehuco_core.record_move_host.RecordMoveHost`) is what the app lends a job: where this machine
-finds a root, whether a save of the record is still on its way, and the thread a rename runs on. The app installs one
-at startup (:data:`~rehuco_core.record_move_host.DEFAULT_RECORD_MOVE_HOST`); without one a step runs where the job
-does.
+finds a root, and whether a save of the record is still on its way. The app installs one at startup
+(:data:`~rehuco_core.record_move_host.DEFAULT_RECORD_MOVE_HOST`).
 """
 
 import logging
@@ -81,13 +79,15 @@ from .constants import EXCLUDED_FILE_PATTERNS
 from .move_cleanup import MoveCleanup
 from .move_ends import DESTINATION_SIDE, SOURCE_SIDE, MoveEnds
 from .move_pending import MoveStep, PendingStep
-from .move_phases import COPYING_PHASES, MoveMode, MovePhase
+from .move_phases import COPYING_PHASES, DETACHED_PHASES, MoveMode, MovePhase
 from .move_places import MovePlaces
+from .move_progress import MoveProgress
 from .move_promote import (
     PromoteRefusedError,
     PromoteState,
     Promotion,
     detach_promoted,
+    lost_place,
     promote_state,
     settle_promote,
 )
@@ -100,7 +100,7 @@ from .move_record_state import (
     saved_source,
 )
 from .move_reservation import MoveReservation
-from .move_step_log import MoveStepLog, leftovers_text
+from .move_step_log import MoveStepLog, moved_outcome
 from .move_take_back import fail_if_gone, take_back
 from .prefix_buckets import BucketChain
 from .record_file_lock import RecordFileLock, RecordLockedError, held_for_removal
@@ -126,6 +126,7 @@ from .staged_copy import StagedCopy
 from .tasks import (
     DEFAULT_TASK_JOB_REGISTRY,
     PROGRESS_UNIT_BYTES,
+    JobCanceled,
     JobControl,
     JobFailed,
     JobOutcome,
@@ -162,8 +163,8 @@ UNSAVED_RETRY: Final = 5.0
 class MoveRecordJob(TaskJobBase):
     """One record moved to a place under a root, queued rather than run inline (#339).
 
-    Safely interruptible and resumable: until the *finish* phase's step inside the rename barrier the original is
-    untouched, a stop keeps what was copied, and a cancel removes it again -- running or not.
+    Safely interruptible and resumable: until the *finish* phase's step the original is untouched, a stop keeps what
+    was copied, and a cancel removes it again -- running or not.
 
     :param rehu_path: the record's ``.rehu`` file, or ``None`` for a job about to be handed a saved state.
     :param source_root: the root the record is under, or ``None`` for a record under no root.
@@ -309,9 +310,7 @@ class MoveRecordJob(TaskJobBase):
 
     def __moved(self) -> bool:
         """Whether the record left its original place: a copy's original detached, or the rename done."""
-        return self.phase in (MovePhase.CLEANUP, MovePhase.SPLIT, MovePhase.DONE) or (
-            self.mode is MoveMode.RENAME and self.phase is MovePhase.TARGET
-        )
+        return self.phase in DETACHED_PHASES or (self.mode is MoveMode.RENAME and self.phase is MovePhase.TARGET)
 
     @property
     def partial(self) -> Path | None:
@@ -412,14 +411,23 @@ class MoveRecordJob(TaskJobBase):
         self.__outcome = None
         if self.leftover is not None:
             self.cleanup, self.leftover, self.phase = self.leftover, None, MovePhase.CLEANUP
-        elif self.phase not in (MovePhase.CLEANUP, MovePhase.SPLIT, MovePhase.DONE):
+        elif self.phase not in DETACHED_PHASES:
             self.phase = MovePhase.SOURCE
 
-    def cancel(self) -> None:
-        """Record the cancel; the run it stops takes the copy back on its way out."""
-        super().cancel()
-        with self.__state_lock:
-            self.__cancel_asked = True
+    @property
+    def cancelable(self) -> bool:
+        """Whether a cancel can still take anything back: not once a copy's original stopped being a record (#738)."""
+        return super().cancelable and not (self.mode is MoveMode.COPY and self.phase in DETACHED_PHASES)
+
+    def cancel(self) -> bool:
+        """Record the cancel; the run it stops takes the copy back on its way out.
+
+        :returns: ``False`` past the point of no return, nothing recorded.
+        """
+        with self.__state_lock:  # over both, so a run obeying the cancel at once finds it noted
+            taken = super().cancel()
+            self.__cancel_asked = self.__cancel_asked or taken
+            return taken
 
     def abandon(self) -> None:
         """Take the copy back -- or, past that point, finish removing the original -- on a thread of its own: the
@@ -478,7 +486,7 @@ class MoveRecordJob(TaskJobBase):
             inside the record's own folder.
         :raises OSError: with both ends answering, a file could not be read, written, renamed or removed.
         """
-        refused, reclaimed = False, False
+        refused, reclaimed, progress = False, False, MoveProgress(control)
         self.__steps.resumed(self.phase, self.journal)
         try:
             with self.__working:
@@ -486,9 +494,9 @@ class MoveRecordJob(TaskJobBase):
                 while self.phase is not MovePhase.DONE:
                     try:
                         if not reclaimed:
-                            self.__reclaim(control)
+                            self.__reclaim(progress)
                             reclaimed = True
-                        self.__run_phase(control)
+                        self.__run_phase(progress)
                         # every phase that returns has moved on: a crash from here comes back to the next one (#736);
                         # the last is the engine's to write down, with the outcome a state does not carry
                         if self.phase is not MovePhase.DONE:
@@ -514,17 +522,19 @@ class MoveRecordJob(TaskJobBase):
             raise
         finally:
             with self.__state_lock:
-                canceled, keep = self.__cancel_asked, self.__keep_partial
+                # one taken as a crash's step was settled, and found too late, is passed over (#738)
+                canceled, keep = self.__cancel_asked and self.cancelable, self.__keep_partial
             # however the run ended: a cancel that arrived while it was already unwinding for a pause is still a cancel
             self.__steps.canceled(canceled and self.phase is not MovePhase.DONE, self.partial if keep else None)
             if refused or (canceled and not keep):
                 self.__undo_copy()
 
-    def __run_phase(self, control: JobControl) -> None:
+    def __run_phase(self, control: MoveProgress) -> None:
         """Run the phase this move is in, and step to the next.
 
-        :param control: the engine's face to this job.
+        :param control: the engine's face to this job, told the step first.
         """
+        control.enter(self.phase, self.mode)
         match self.phase:
             case MovePhase.SOURCE:
                 self.__check_source(control)
@@ -543,7 +553,7 @@ class MoveRecordJob(TaskJobBase):
             case _:  # pragma: no cover  (run's loop never enters with DONE)
                 pass
 
-    def __check_source(self, control: JobControl) -> None:
+    def __check_source(self, control: MoveProgress) -> None:
         """Make sure a check at the target will mean something, and verify the original when that is asked for.
 
         :param control: the engine's face to this job.
@@ -565,7 +575,7 @@ class MoveRecordJob(TaskJobBase):
                 f"The original did not verify ({checksum_report_summary(report)}), so it was not moved."
             )
 
-    def __move(self, control: JobControl) -> None:
+    def __move(self, control: MoveProgress) -> None:
         """Copy the files, or rename the record; a rename refused as crossing devices turns into a copy, which starts
         from its own source check.
 
@@ -579,7 +589,13 @@ class MoveRecordJob(TaskJobBase):
                 self.staged.make(self.__places.temporary_folder(), self.__places.holder(self.__saved_source()))
             copy = self.__places.copy(self.__path())
             keep = partial(self.__keep, control.capture)
-            tally = copy.copy(self.journal, progress=control.report, checkpoint=self.checkpoint, claim=keep)
+            tally = copy.copy(
+                self.journal,
+                progress=control.report,
+                checkpoint=self.checkpoint,
+                claim=keep,
+                passed_over=control.passed_over,
+            )
             self.__steps.copied(tally, self.__places.staged_folder() or destination)
             self.phase = MovePhase.TARGET
             return
@@ -613,7 +629,7 @@ class MoveRecordJob(TaskJobBase):
         self.__origin = path
         self.__steps.renamed(path, destination, self.new_name)
         self.__remove_left(MoveEnds.entry_folder(path), self.__places.source_root_folder())
-        self.__outcome = JobOutcome(f"Moved to {destination}")
+        self.__outcome = moved_outcome(destination)
         self.phase = MovePhase.TARGET if self.check_renamed else self.__landed()
 
     def __keep(self, capture: Callable[[], bool]) -> None:
@@ -684,7 +700,7 @@ class MoveRecordJob(TaskJobBase):
         self.__origin, self.cleanup, self.phase, self.staged = path, pending.cleanup, MovePhase.CLEANUP, None
         self.__trust.forget(path)
 
-    def __reclaim(self, control: JobControl) -> None:
+    def __reclaim(self, control: MoveProgress) -> None:
         """Find a copy's reservation again as a run starts, or reserve its place
         (:func:`~rehuco_core.move_record_reservation.reclaim_place`, #744).
 
@@ -724,7 +740,7 @@ class MoveRecordJob(TaskJobBase):
             self.chains = self.chains[1:]
         self.phase = MovePhase.DONE
 
-    def __check_target(self, control: JobControl) -> None:
+    def __check_target(self, control: MoveProgress) -> None:
         """Check the record where it now is: a copy always, a rename when its setting says.
 
         :param control: the engine's face to this job.
@@ -747,7 +763,7 @@ class MoveRecordJob(TaskJobBase):
             )
         self.phase = self.__landed()
 
-    def __verify(self, path: Path, control: JobControl, *, create_if_missing: bool) -> ChecksumReport:
+    def __verify(self, path: Path, control: MoveProgress, *, create_if_missing: bool) -> ChecksumReport:
         """Verify the record at ``path`` with this move's settings.
 
         :param path: its ``.rehu`` file.
@@ -776,7 +792,7 @@ class MoveRecordJob(TaskJobBase):
         refusal = isinstance(error, (VerifiedCopyError, ChecksumRecordError))
         return self.mode is MoveMode.RENAME and self.phase is MovePhase.TARGET and refusal
 
-    def __finish(self, control: JobControl) -> None:
+    def __finish(self, control: MoveProgress) -> None:
         """Bring the copy level with the original; then make the original stop being a record, here too (#635) --
         once no save of it is on its way, inside the rename barrier, its lock held across the step's listing and its
         removal. A save made meanwhile in this process waits at the barrier and writes where the record went; one from
@@ -790,6 +806,7 @@ class MoveRecordJob(TaskJobBase):
         :raises JobWaiting: a save has not landed, another process holds the record's lock, or a reader did not let
             go in time.
         :raises PromoteRefusedError: the place is not the move's any more; the checked copy is kept, staged.
+        :raises JobCanceled: canceled before the step began, while it waited for readers included (#738).
         """
         copy = self.__places.copy(self.__path())
         while self.phase is MovePhase.FINISH:
@@ -819,6 +836,10 @@ class MoveRecordJob(TaskJobBase):
                     # asked first as well, ours included, so a lock makes the move wait without a video being paused
                     RecordFileLock(path).refuse_if_held(ours_too=True)
                     self.__coordinator.run(path, step)
+                except JobCanceled:
+                    self.pending = None
+                    control.capture()  # the step saved as pending was not taken, and the copy is about to go
+                    raise
                 except RecordLockedError as error:
                     raise JobWaiting(str(error), LOCK_HELD_RETRY) from error
                 except RenameYieldTimeout as error:
@@ -849,33 +870,20 @@ class MoveRecordJob(TaskJobBase):
         :returns: the step, and the promote it takes, if any.
         :raises PromoteRefusedError: the reservation, found again, is not the move's any more; nothing was touched.
         """
-        staged, temporary = self.staged, self.__places.temporary_folder()
-        promotion = None
-        if staged is not None:
-            if self.reservation is not None and not found_again(self, self.__places.root_folder()):
-                raise PromoteRefusedError(
-                    f'The place reserved for "{self.new_name}" is not this move\'s any more. Its checked copy is kept '
-                    f"in {staged.folder(temporary)}."
-                )
-            promotion = Promotion(
-                copy,
-                listing,
-                staged,
-                temporary,
-                self.__places.destination(),
-                move=self,
-                holder=self.__places.holder(self.__saved_source()),
-                trust=self.__trust,
-            )
+        reserved = self.staged is not None and self.reservation is not None
+        if reserved and not found_again(self, self.__places.root_folder()):
+            raise lost_place(self.new_name, self.__places.staged_folder())
+        promotion = self.__places.promotion(copy, listing, self.__saved_source(), self.__trust)
 
         def detach() -> Relocation:
             """Promote the staged copy, then detach the original; or, for a copy saved before #737, only detach it."""
-            if promotion is None:
-                with held_for_removal(listing.record):
-                    relocation = copy.detach_source(listing)
-            else:
-                relocation = promotion()
-            self.__origin, self.cleanup, self.phase, self.staged = listing.record, cleanup, MovePhase.CLEANUP, None
+            with self.point_of_no_return():  # left past it only once the phase says so (#738)
+                if promotion is None:
+                    with held_for_removal(listing.record):
+                        relocation = copy.detach_source(listing)
+                else:
+                    relocation = promotion()
+                self.__origin, self.cleanup, self.phase, self.staged = listing.record, cleanup, MovePhase.CLEANUP, None
             return relocation
 
         return detach, promotion
@@ -902,12 +910,7 @@ class MoveRecordJob(TaskJobBase):
         self.__steps.removed(removal, cleanup.left)
         self.__remove_left(Path(cleanup.left), None if cleanup.root is None else Path(cleanup.root))
         self.cleanup, self.leftover = None, cleanup if removal.left else None
-        if removal.left:
-            self.__outcome = JobOutcome(
-                f"Moved to {destination}; {leftovers_text(removal.left, cleanup.left)}", clean=False
-            )
-        else:
-            self.__outcome = JobOutcome(f"Moved to {destination}")
+        self.__outcome = moved_outcome(destination, removal.left, cleanup.left)
 
     def __undo_copy(self) -> None:
         """Remove what a canceled or refused copy wrote, while the original is still whole, and give its reservation
