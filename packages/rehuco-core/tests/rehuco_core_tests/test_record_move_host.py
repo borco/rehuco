@@ -5,16 +5,25 @@ The ``host`` and ``roots`` fixtures are :mod:`test_move_record_job`'s, imported 
 """
 
 from pathlib import Path
+from typing import Final
 from unittest.mock import MagicMock
 from uuid import UUID
 
-from rehuco_core import DEFAULT_SPLIT_LIMIT, DEFAULT_TEMPORARY_FOLDER, RecordMoveHosting, ReplacementRule
+from rehuco_core import (
+    DEFAULT_SPLIT_LIMIT,
+    DEFAULT_TEMPORARY_FOLDER,
+    RecordMoveHosting,
+    RehurootFile,
+    ReplacementRule,
+)
 
 from rehuco_core_tests.test_move_record_job import (  # noqa: F401  # pylint: disable=unused-import
     SOURCE_ROOT,
     fixture_host,
     fixture_roots,
 )
+
+WRITTEN: Final = RehurootFile.new(Path("/r/library.rehuroot"), "//nas/data/library", "Library")
 
 
 def test_with_no_host_installed_nothing_is_mapped_or_pending() -> None:
@@ -34,6 +43,8 @@ def test_with_no_host_installed_nothing_is_mapped_or_pending() -> None:
     assert hosting.split_limit() == DEFAULT_SPLIT_LIMIT
     assert hosting.location_rules() == ()
     assert hosting.blocking_move(SOURCE_ROOT) is None
+    assert hosting.root_file(SOURCE_ROOT) is None
+    hosting.root_file_written(WRITTEN)
 
 
 def test_an_installed_host_answers_for_every_move(host: MagicMock, roots: dict[UUID, Path]) -> None:
@@ -57,6 +68,10 @@ def test_an_installed_host_answers_for_every_move(host: MagicMock, roots: dict[U
     assert hosting.split_limit() == 75
     assert hosting.location_rules() == (ReplacementRule(": ", " - "),)
     assert hosting.blocking_move(SOURCE_ROOT) == f"Move into {SOURCE_ROOT}"
+    host.root_file.return_value = WRITTEN.path
+    assert hosting.root_file(SOURCE_ROOT) == WRITTEN.path
+    hosting.root_file_written(WRITTEN)
+    host.root_file_written.assert_called_once_with(WRITTEN)
     hosting.install(None)
 
     assert hosting.root_folder(SOURCE_ROOT) is None

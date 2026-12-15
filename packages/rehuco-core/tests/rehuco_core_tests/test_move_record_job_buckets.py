@@ -16,6 +16,7 @@ from pytest_mock import MockerFixture
 from rehuco_core import (
     BUCKETS_GUARD,
     BUCKETS_MARKER,
+    DEFAULT_TEMPORARY_FOLDER,
     MIN_SPLIT_LIMIT,
     REHUMOVE_SUFFIX,
     BucketChain,
@@ -123,14 +124,15 @@ def test_a_rename_into_a_bucketed_place_lands_in_its_bucket_then_splits(
     ("named", "passed_over"),
     [
         param("__STAGING", PassedOverFolders((FAKE_ROOTS[DESTINATION_ROOT] / "__STAGING",)), id="named"),
-        param(None, PassedOverFolders(), id="none-known"),
+        param(None, PassedOverFolders((FAKE_ROOTS[DESTINATION_ROOT] / DEFAULT_TEMPORARY_FOLDER,)), id="none-known"),
     ],
 )
 def test_a_split_after_a_move_passes_over_the_destination_roots_temporary_folder(
     mocker: MockerFixture, control: MagicMock, splitter: MagicMock, named: str | None, passed_over: PassedOverFolders
 ) -> None:
     """The splitter is handed the destination root's temporary folder, asked of the host as the split starts, so a
-    split of the root's top never moves it; with none known, nothing is passed over (#735).
+    split of the root's top never moves it; with none known, the default is passed over, which is where a copy would be
+    staged (#735).
 
     **Test steps:**
 
@@ -141,6 +143,7 @@ def test_a_split_after_a_move_passes_over_the_destination_roots_temporary_folder
     host = MagicMock(spec=RecordMoveHost)
     host.root_folder.side_effect = FAKE_ROOTS.get
     host.temporary_folder.side_effect = {SOURCE_ROOT: "__SOURCE", DESTINATION_ROOT: named}.get
+    host.root_file.return_value = None
     mocker.patch.object(Path, "is_dir", return_value=True)
     job = bucketed_mover(FAKE_ROOTS[SOURCE_ROOT] / "Intro" / "info.rehu", host)
     job.phase = MovePhase.SPLIT

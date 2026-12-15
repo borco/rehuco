@@ -1108,7 +1108,9 @@ mirrors it, the inline notice renders it — so it lives apart from the document
 **Which kinds block save is a split, not a severity ranking.** Four — `invalid_field`, `invalid_file`, `missing`,
 `in_transit` — make `save()` itself **refuse** (a frozen set the save path consults), because writing would overwrite a
 malformed-but-recoverable field or an absent/broken file with coerced defaults or an empty document, or edit a copy
-about to be promoted or removed. The other three —
+about to be promoted or removed. `in_transit` alone refuses more than the save, since a clean record needs none to be
+changed: renaming, moving and converting the record, its checksum verbs, and discarding its conversion backups (#739).
+The other three —
 `legacy_tc`, `newer_format`, `newer_block_format` — **do not** touch `save()`: a `.tc` saves *through conversion*, and a
 newer file or block is *carried verbatim, never downgraded* ([[data-model#schema-version]]). They are gated at the UI
 (the edit affordances are disabled) rather than by refusing the write, keeping the two mechanisms — what `save()` refuses

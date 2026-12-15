@@ -2315,7 +2315,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         Two independent swaps, never both active at once (a legacy ``.tc`` has no ``.rehu`` on disk at
         any version yet, so it is never :attr:`~RehuDocumentModel.upgradable`):
 
-        - **legacy_tc**: Save/Revert hide, the two convert actions take their place.
+        - **legacy_tc**: Save/Revert hide, the two convert actions take their place -- but for a move's staged copy
+          (:attr:`~RehuDocumentModel.in_transit`, #739), which nothing may write to.
         - **upgradable**: Save hides, :attr:`upgrade_action` takes its place -- the meaningful write
           action on a clean, older-format document is the upgrade, not a no-op Save; once dirty (or
           once the upgrade lands), :attr:`~RehuDocumentModel.upgradable` drops and Save reappears.
@@ -2327,8 +2328,9 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         upgradable = self.__model.upgradable
         self.__save_action.setVisible(not legacy_tc and not upgradable)
         self.__revert_action.setVisible(not legacy_tc)
-        self.__convert_keep_backups_action.setVisible(legacy_tc)
-        self.__convert_discard_originals_action.setVisible(legacy_tc)
+        convertible = legacy_tc and not self.__model.in_transit
+        self.__convert_keep_backups_action.setVisible(convertible)
+        self.__convert_discard_originals_action.setVisible(convertible)
         self.__upgrade_action.setVisible(upgradable)
 
     def __on_save_triggered(self) -> None:

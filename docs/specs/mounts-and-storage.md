@@ -184,21 +184,26 @@ references** to such files and nothing more about a root: its role is to aggrega
   too, and **the first copying move queued into it writes that name** (#739) into the `.rehuroot`, under the lock as a
   relabel is, at enqueue, right after its place is reserved and long before the folder is made: no other machine ever scans a
   folder its own default does not name, and from then on no machine's own default decides. **A move that cannot write it
-  fails there and then, in the Tasks dock, with the reason** -- the `.rehuroot` read-only, its lock refused, its share
-  not answering -- and keeps its reservation, so no other machine takes the place while the cause is fixed. A Retry
+  fails there and then, in the Tasks dock, with the reason** -- the `.rehuroot` read-only, unreadable, its lock refused,
+  its share not answering -- and keeps its reservation, so no other machine takes the place while the cause is fixed. A Retry
   writes the name and goes on from there with the same reservation; clearing the job gives the place back. Nothing is
   ever staged under a name no other machine can learn. A queued rename that falls back to a copy reserves and writes the
   name at that moment, and fails the same way. **A move reads the name as it starts**, and again every time it resumes,
   never captured at enqueue: a name changed while the move waited is the one it uses, and a queued move holds nothing in
-  the folder, since its reservation is made at its destination. The folder is made as the first copy is staged in it,
-  and stays once empty (#737).
+  the folder, since its reservation is made at its destination. The move keeps where the `.rehuroot` is with its
+  saved state, so one resumed with the root's catalog closed, or another open, still finds its copy under the root's own
+  name. **A split, a rebalance and a library scan read it from the file too**, so none moves the folder into a bucket
+  under a name another machine gave it since; what only lists the root -- a catalog scan, the Roots view -- goes by the
+  name the catalog was opened with, and by a name given elsewhere once it is opened again. The folder is made as the
+  first copy is staged in it, and stays once empty (#737).
   - **The folder is no part of the root's catalog.** It is never scanned ([[data-model#scan-and-staleness]]), never a
     bucket entry ([[mounts-and-storage#buckets]]), never a destination: a layout level or a rename that renders to its
     name is refused, as a dot-name is, and the path row offers no place in it. The Roots view shows it and what it
     holds ([[plugins#rehuco-dock]]), and a record opened inside it is read-only, `in_transit`
-    ([[data-model#lock-vocabulary]]): it is a copy about to be promoted or removed.
+    ([[data-model#lock-vocabulary]]): it is a copy about to be promoted or removed. Which folder that is, the open
+    catalog's roots say, so a copy opened with its root's catalog closed is locked once the catalog opens.
   - **Its name is edited in the Roots view's edit mode, and only while the folder is empty**: the field is grayed
-    otherwise, its tooltip saying the folder holds a copy in transit, the emptiness read off the GUI thread. **An edit
+    otherwise, its tooltip saying why, the emptiness read off the GUI thread. **An edit
     renames the folder** when it exists -- one rename through the rename barrier, then the `.rehuroot` save, whose
     refusal (another machine changed the file) renames the folder back -- and a move making its staged folder asks
     for the name under the same guard, so the two never cross on one machine. The edit is refused, changing nothing,

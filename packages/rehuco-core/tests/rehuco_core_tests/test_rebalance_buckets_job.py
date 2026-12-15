@@ -62,7 +62,7 @@ JOIN_LIMIT: Final = 20
 
 @fixture(name="host")
 def fixture_host(tmp_path: Path) -> MagicMock:
-    """A host mapping the root to ``tmp_path``, with the default temporary folder and no move under way, running each
+    """A host mapping the root to ``tmp_path``, with no move under way, running each
     step where it is asked.
 
     :param tmp_path: pytest fixture.
@@ -70,7 +70,6 @@ def fixture_host(tmp_path: Path) -> MagicMock:
     """
     host = MagicMock(spec=RecordMoveHost)
     host.root_folder.return_value = tmp_path
-    host.temporary_folder.return_value = DEFAULT_TEMPORARY_FOLDER
     host.location_rules.return_value = ()
     host.blocking_move.return_value = None
     return host
@@ -104,10 +103,12 @@ def fixture_root_file(mocker: MockerFixture) -> MagicMock:
     """Replace what reads the root's file.
 
     :param mocker: pytest-mock fixture.
-    :returns: the stand-in for ``RehurootFile.load``, answering a file whose temporary folder is fine (#735).
+    :returns: the stand-in for ``RehurootFile.load``, answering a file naming the default
+        temporary folder (#735).
     """
     load = mocker.patch(f"{MODULE}.RehurootFile.load")
     load.return_value.temporary_folder_problem = ""
+    load.return_value.temporary_folder = DEFAULT_TEMPORARY_FOLDER
     return load
 
 
@@ -611,59 +612,64 @@ def fixture_off_disk(mocker: MockerFixture, root_file: MagicMock) -> tuple[Rebal
     return job, host
 
 
-def test_the_temporary_folder_is_asked_as_each_run_starts_and_passed_over(
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments  # the job, and each part that would move
+def test_the_temporary_folder_is_read_by_each_run_and_passed_over(
     off_disk: tuple[RebalanceBucketsJob, MagicMock],
     control: MagicMock,
+    root_file: MagicMock,
     joiner: MagicMock,
     splitter: MagicMock,
     mocker: MockerFixture,
 ) -> None:
-    """The name is the host's as a run starts, never captured -- the Roots view may rename it -- and the split folders'
-    search, the joiners and the splitter are each handed the folder at the root's top, so a rebalance of a bucketed
-    root top never counts it or moves it.
+    """The name is the root's file's as a run reads it, never captured, nor the one the catalog was opened with --
+    another machine may have renamed it since (#739) -- and the split folders' search, the joiners and the splitter are
+    each handed the folder at the root's top, so a rebalance of a bucketed root top never counts it or moves it.
 
     **Test steps:**
 
-    * run the job with the host naming one temporary folder, then rerun it with the host naming another
-    * verify the host was asked for the job's root, and each part was handed the folder the run started with
+    * run the job with the root's file naming one temporary folder, then rerun it with the file naming another
+    * verify each part was handed the folder the file named by then, and the host was never asked
     """
     job, host = off_disk
     search = mocker.patch(f"{MODULE}.split_folders", return_value=())
 
     for name in ("__TMP", "__STAGING"):
-        host.temporary_folder.return_value = name
+        root_file.return_value.temporary_folder = name
         job.run(control)
 
-        host.temporary_folder.assert_called_with(ROOT_ID)
+        host.temporary_folder.assert_not_called()
         passed_over = PassedOverFolders((FAKE_ROOT / name,))
         assert search.call_args.args == (FAKE_ROOT, job.checkpoint, passed_over)
         assert splitter.call_args.args[3] == passed_over
         assert [call.kwargs["passed_over"] for call in joiner.call_args_list[-3:]] == [passed_over] * 3
 
 
-def test_a_root_with_no_temporary_folder_known_passes_nothing_over(
+# pylint: disable-next=too-many-arguments,too-many-positional-arguments  # the job, and each part that would move
+def test_a_root_naming_no_temporary_folder_passes_the_default_over(
     off_disk: tuple[RebalanceBucketsJob, MagicMock],
     control: MagicMock,
+    root_file: MagicMock,
     joiner: MagicMock,
     splitter: MagicMock,
     mocker: MockerFixture,
 ) -> None:
-    """A host that knows no temporary folder for the root leaves the split and the joins nothing to pass over.
+    """A root whose file names none stages under the default, so that is the folder passed over.
 
     **Test steps:**
 
-    * run the job with the host naming no temporary folder
-    * verify the split folders' search, the joiners and the splitter were each handed no folder
+    * run the job with the root's file naming no temporary folder
+    * verify the split folders' search, the joiners and the splitter were each handed the default's
     """
-    job, host = off_disk
-    host.temporary_folder.return_value = None
+    job, _host = off_disk
+    root_file.return_value.temporary_folder = None
+    passed_over = PassedOverFolders((FAKE_ROOT / DEFAULT_TEMPORARY_FOLDER,))
     search = mocker.patch(f"{MODULE}.split_folders", return_value=())
 
     job.run(control)
 
-    assert search.call_args.args[2] == PassedOverFolders()
-    assert splitter.call_args.args[3] == PassedOverFolders()
-    assert [call.kwargs["passed_over"] for call in joiner.call_args_list] == [PassedOverFolders()] * 3
+    assert search.call_args.args[2] == passed_over
+    assert splitter.call_args.args[3] == passed_over
+    assert [call.kwargs["passed_over"] for call in joiner.call_args_list] == [passed_over] * 3
 
 
 # pylint: disable-next=too-many-arguments,too-many-positional-arguments  # the job, and each part that would move
@@ -684,8 +690,7 @@ def test_a_root_whose_temporary_folder_cannot_be_used_pauses_it_and_moves_nothin
     * verify the pause's reason is the problem, then where to fix it
     * verify no joiner or splitter was built, the mover was asked nothing, and the job has no outcome
     """
-    job, host = off_disk
-    host.temporary_folder.return_value = None
+    job, _host = off_disk
     problem = "The root's temporary folder cannot be used. It is not a name."
     root_file.return_value.temporary_folder_problem = problem
     mocker.patch(f"{MODULE}.split_folders", return_value=())

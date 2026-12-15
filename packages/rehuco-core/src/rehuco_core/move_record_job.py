@@ -84,11 +84,9 @@ from .move_places import MovePlaces
 from .move_progress import MoveProgress
 from .move_promote import (
     PromoteRefusedError,
-    PromoteState,
     Promotion,
     detach_promoted,
     lost_place,
-    promote_state,
     settle_promote,
 )
 from .move_record_buckets import LOCK_HELD_RETRY, READERS_BUSY_RETRY, move_splitter, settle_chain
@@ -159,7 +157,7 @@ UNSAVED_RETRY: Final = 5.0
 
 # a move's members are what it was asked and where it has got; grouping them would put a second shape between the
 # enqueuer and the run
-# pylint: disable-next=too-many-instance-attributes
+# pylint: disable-next=too-many-instance-attributes,too-many-public-methods
 class MoveRecordJob(TaskJobBase):
     """One record moved to a place under a root, queued rather than run inline (#339).
 
@@ -256,6 +254,7 @@ class MoveRecordJob(TaskJobBase):
         self.staged: StagedCopy | None = None
         """The folder a copy is staged in (#737), named with the reservation; ``None`` for a rename, and for a copy
         saved before #737, which copies straight to its place."""
+        self.root_file: Path | None = None  # the destination's ``.rehuroot``, as last known (#739)
         self.__origin: Path | None = None
         """Where the record was, once it left there."""
         self.__outcome: JobOutcome | None = None
@@ -383,6 +382,14 @@ class MoveRecordJob(TaskJobBase):
             return str(error)
         return None
 
+    def name_queued(self) -> str | None:
+        """Name the root's temporary folder in its file for a copy just queued and reserved, inside :meth:`reserving`
+        (#739).
+
+        :returns: ``None`` once named, else why the copy cannot go on; its reservation stays.
+        """
+        return self.__places.name_refused()
+
     def validate(self) -> str | None:
         """Say whether this move can still start: whether the record is there, and a look at the roots. A record whose
         share or drive does not answer may start, so its run can wait for it.
@@ -394,7 +401,8 @@ class MoveRecordJob(TaskJobBase):
             if self.__unresolved is not None:
                 return SOURCE_UNMAPPED_REASON
             return "This task has no record."
-        if self.phase is not MovePhase.DONE and presence_of(path) is Presence.GONE and self.__taken(path) is False:
+        gone = self.phase is not MovePhase.DONE and presence_of(path) is Presence.GONE
+        if gone and self.__places.taken(path, presence_of) is False:
             return f"The record no longer exists: {path}"
         if self.destination is None:
             return DESTINATION_UNMAPPED_REASON
@@ -584,9 +592,8 @@ class MoveRecordJob(TaskJobBase):
         resolve_place(self, self.__places.root_folder())
         destination = self.__places.destination()
         if self.mode is MoveMode.COPY:
-            if self.staged is not None:
-                # named in the state with the reservation, so made with no claim of its own (#737)
-                self.staged.make(self.__places.temporary_folder(), self.__places.holder(self.__saved_source()))
+            # named in the state with the reservation, so made with no claim of its own (#737)
+            self.__places.make_staged(self.__saved_source(), presence_of)
             copy = self.__places.copy(self.__path())
             keep = partial(self.__keep, control.capture)
             tally = copy.copy(
@@ -641,18 +648,6 @@ class MoveRecordJob(TaskJobBase):
         if not capture():
             raise JobWaiting("The task queue could not be saved, so the move waits before it goes on.", UNSAVED_RETRY)
 
-    def __taken(self, path: Path) -> bool | None:
-        """Whether a pending step was taken, read off the disk from where the saved move says ``path`` is."""
-        if self.pending is None:
-            return False
-        if self.pending.step is not MoveStep.PROMOTE:
-            return PendingStep.taken(path, self.destination, self.new_name, presence_of)
-        staged, destination = self.__places.staged_folder(), self.destination
-        if staged is None or destination is None:
-            return None
-        state = promote_state(path, staged, PendingStep.landing(path, destination, self.new_name), presence_of)
-        return None if state is None else state in (PromoteState.PROMOTED, PromoteState.HALF_SET)
-
     def __settle(self) -> None:
         """Go on from the side of a pending step a crash fell on (#736): the saved move reads as before it, and the
         disk says whether it was taken. A step not taken is simply taken again by its phase.
@@ -664,6 +659,7 @@ class MoveRecordJob(TaskJobBase):
             return
         path, destination = self.__path(), self.__places.destination()
         if self.pending.step is MoveStep.PROMOTE:
+            self.__places.settle_name(presence_of)  # where the copy is staged, asked before the disk is (#739)
             # read off the disk, finishing a file record's set or the detach a crash left half made (#737)
             try:
                 taken = settle_promote(
@@ -681,7 +677,7 @@ class MoveRecordJob(TaskJobBase):
                 self.__places.ends(presence_of).wait(error=error)
                 raise
         else:
-            taken = self.__taken(path)
+            taken = self.__places.taken(path, presence_of)
         if taken is None:
             self.__places.ends(presence_of).wait()
             raise MoveEnds.waiting(DESTINATION_SIDE, destination, None)
@@ -716,6 +712,7 @@ class MoveRecordJob(TaskJobBase):
         self.__places.ends(presence_of).wait(DESTINATION_SIDE)
         claim = partial(self.__keep, control.capture)
         reclaim_place(self, self.__path(), self.__places.root_folder(), self.__saved_source(), claim)
+        self.__places.settle_name(presence_of)
 
     def __landed(self) -> MovePhase:
         """The phase after the record is at its place: its buckets settled, when it went into any.
@@ -731,8 +728,8 @@ class MoveRecordJob(TaskJobBase):
         :raises JobWaiting: a record to move is locked by a write elsewhere, or a reader did not let go in time.
         """
         root = self.__places.root_folder()
-        temporary = None if self.destination_root is None else self.__host.temporary_folder(self.destination_root)
-        splitter = move_splitter(self.__host, root, temporary, self.__coordinator, self.checkpoint)
+        passed_over = self.__places.passed_over(presence_of)
+        splitter = move_splitter(self.__host, root, passed_over, self.__coordinator, self.checkpoint)
         while self.chains:
             settle_chain(
                 root, self.chains[0], splitter, partial(self.__places.destination_answers, presence_of), self.label
@@ -922,10 +919,12 @@ class MoveRecordJob(TaskJobBase):
         """
         with self.__working:
             reserved = self.reservation is not None and self.mode is MoveMode.COPY and self.phase in COPYING_PHASES
-            staged = self.__places.staged_folder() if self.staged is not None else None
+            known = self.staged is None or self.__places.learn_name()  # the folder it is looked for in (#739)
+            staged = self.__places.staged_folder() if known else None
             copied = self.__holds_a_copy() or (staged is not None and staged.exists())
             if reserved or copied:
-                take_back(self, self.__places, self.__steps, reserved=reserved, copied=copied, presence=presence_of)
+                asked = {"known": known, "reserved": reserved, "copied": copied}
+                take_back(self, self.__places, self.__steps, **asked, presence=presence_of)
 
     def __remove_left(self, folder: Path, root: Path | None) -> None:
         """Remove the folders the record left while empty, up to its root, when that is asked for.
@@ -964,6 +963,7 @@ class MoveRecordJob(TaskJobBase):
 
         :returns: the state, JSON primitives only.
         """
+        self.__places.follow_root_file()
         return {**self.__saved_source(), **captured_move(self, self.__origin)}
 
     def restore_state(self, state: dict[str, Any]) -> None:

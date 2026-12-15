@@ -247,13 +247,27 @@
       </widget>
      </item>
      <item row="15" column="0">
+      <widget class="QLabel" name="root_temporary_folder_label">
+       <property name="text">
+        <string>Temporary folder:</string>
+       </property>
+      </widget>
+     </item>
+     <item row="15" column="1">
+      <widget class="ElidedLabel" name="root_temporary_folder_value">
+       <property name="toolTip">
+        <string>The folder at the root's top where a move stages its copy: never scanned, never a place a record is put. Edit (F2) to rename it.</string>
+       </property>
+      </widget>
+     </item>
+     <item row="16" column="0">
       <widget class="QLabel" name="root_layouts_label">
        <property name="text">
         <string>Layouts:</string>
        </property>
       </widget>
      </item>
-     <item row="15" column="1">
+     <item row="16" column="1">
       <widget class="QLabel" name="root_layouts_value">
        <property name="toolTip">
         <string>Where a record of each type lives under this root; * keeps a record's current name, at the root's top. Edit (F2) to change them.</string>
@@ -266,14 +280,14 @@
        </property>
       </widget>
      </item>
-     <item row="16" column="0">
+     <item row="17" column="0">
       <widget class="QLabel" name="root_fallbacks_label">
        <property name="text">
         <string>Fallbacks:</string>
        </property>
       </widget>
      </item>
-     <item row="16" column="1">
+     <item row="17" column="1">
       <widget class="QLabel" name="root_fallbacks_value">
        <property name="toolTip">
         <string>What a layout's placeholder becomes when a record leaves it empty. Edit (F2) to change them.</string>

@@ -44,6 +44,7 @@ STATE_PENDING_KEY: Final = "pending"
 STATE_RECORD_ID_KEY: Final = "record_id"
 STATE_RESERVATION_KEY: Final = "reservation"
 STATE_STAGED_KEY: Final = "staged"
+STATE_ROOT_FILE_KEY: Final = "root_file"
 """The keys this job writes itself down under; read back by it and by nothing else.
 
 The source is its root's id and the path under it, or with no root the absolute path; the destination is always a root
@@ -51,7 +52,8 @@ and a path under it. The settings are captured, so a restored job is the job tha
 it left, and what of the original its cleanup could not remove, are absolute paths, as the cleanup's are (#712). The
 pending step is the one the move said it was about to take (:class:`~rehuco_core.PendingStep`, #736). A copy's
 reservation and the record's id it names are #744's, and the folder its copy is staged in #737's; a state saved before
-them reads as holding none -- a copy saved before #737 copies straight to its place."""
+them reads as holding none -- a copy saved before #737 copies straight to its place. The destination root's
+``.rehuroot`` is an absolute path too, never the temporary folder's name it holds (#739)."""
 
 
 # the move's own members, one for one: a protocol so this module never imports the job it describes
@@ -80,6 +82,7 @@ class MoveFields(Protocol):
     record_id: str
     reservation: MoveReservation | None
     staged: StagedCopy | None
+    root_file: Path | None
 
 
 def saved_root_id(value: Any, what: str) -> UUID | None:
@@ -171,6 +174,7 @@ def captured_move(move: MoveFields, origin: Path | None) -> dict[str, Any]:
         STATE_RECORD_ID_KEY: move.record_id,
         STATE_RESERVATION_KEY: None if move.reservation is None else move.reservation.to_state(),
         STATE_STAGED_KEY: None if move.staged is None else move.staged.to_state(),
+        STATE_ROOT_FILE_KEY: None if move.root_file is None else str(move.root_file),
     }
 
 
@@ -202,6 +206,7 @@ class SavedMove:
     :param record_id: the record's id, as its reservation names it.
     :param reservation: the place a copy holds.
     :param staged: the folder a copy is staged in.
+    :param root_file: the destination root's ``.rehuroot``, where its temporary folder is named.
     """
 
     destination_root: UUID
@@ -226,6 +231,7 @@ class SavedMove:
     record_id: str = ""
     reservation: MoveReservation | None = None
     staged: StagedCopy | None = None
+    root_file: Path | None = None
 
     @classmethod
     def read(cls, state: dict[str, Any]) -> SavedMove:
@@ -255,7 +261,7 @@ class SavedMove:
         if not (isinstance(excluded, list) and all(isinstance(pattern, str) for pattern in excluded)):
             excluded = None
         bucketed, chains = restored_buckets(state.get(STATE_BUCKETED_KEY, []), state.get(STATE_CHAINS_KEY, []))
-        record_id = state.get(STATE_RECORD_ID_KEY, "")
+        record_id, root_file = state.get(STATE_RECORD_ID_KEY, ""), state.get(STATE_ROOT_FILE_KEY)
         return cls(
             destination_root,
             PurePosixPath(into),
@@ -279,6 +285,7 @@ class SavedMove:
             record_id=record_id if isinstance(record_id, str) else "",
             reservation=MoveReservation.from_state(state.get(STATE_RESERVATION_KEY)),
             staged=StagedCopy.from_state(state.get(STATE_STAGED_KEY)),
+            root_file=Path(root_file) if isinstance(root_file, str) and root_file else None,
         )
 
     def restore(self, move: MoveFields) -> None:
@@ -293,5 +300,6 @@ class SavedMove:
         move.create_if_missing, move.remove_empty_folders = self.create_if_missing, self.remove_empty_folders
         move.algorithm, move.bucketed, move.chains = self.algorithm, self.bucketed, self.chains
         move.record_id, move.reservation, move.staged = self.record_id, self.reservation, self.staged
+        move.root_file = self.root_file
         if self.excluded_patterns is not None:
             move.excluded_patterns = self.excluded_patterns

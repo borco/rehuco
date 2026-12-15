@@ -1,9 +1,11 @@
 """Editing a root in the Roots view's details pane: its name (#514), its layouts and its fallbacks (#578), and its
-temporary folder's name while the one its file stores cannot be used (#735).
+temporary folder's name (#735, #739).
 
 The name is the root's label, saved as typed -- empty included, in which case the column shows where the root is
 (:attr:`~.roots_node.RootsNode.label`). While it is typed the column follows it, in memory only; the file is written
-when the field is left. The layouts and fallbacks are written at each edit of their tables.
+when the field is left. The layouts and fallbacks are written at each edit of their tables. The temporary folder is
+renamed, on disk and in the file, when its field is left (:class:`~.root_temporary_folders.RootTemporaryFolders`); for a
+root kept out of use by the name its file stores, the name is written here, which puts the root back in use.
 """
 
 from collections.abc import Callable
@@ -14,6 +16,7 @@ from PySide6.QtWidgets import QMessageBox, QWidget
 from rehuco_core import RehucoFile, RehucoRoot
 
 from .root_catalog import RootCatalog
+from .root_temporary_folders import RootTemporaryFolders
 from .roots_folder_model import RootsFolderModel
 from .roots_preview import RootsPreview
 
@@ -28,6 +31,7 @@ class RootPropertiesEditor(QObject):
     :param current_row: asked for the row the actions act on when it is a root row -- its place in the file -- else
         ``-1``.
     :param commit: saves an edit of a root, and shows it.
+    :param folders: renames a root's temporary folder.
     :param owner: the widget a refusal is shown over; also this editor's parent.
     """
 
@@ -38,6 +42,7 @@ class RootPropertiesEditor(QObject):
         preview: RootsPreview,
         current_row: Callable[[], int],
         commit: Callable[[], None],
+        folders: RootTemporaryFolders,
         owner: QWidget,
     ) -> None:
         super().__init__(owner)
@@ -46,6 +51,7 @@ class RootPropertiesEditor(QObject):
         self.__preview: RootsPreview = preview
         self.__current_row: Callable[[], int] = current_row
         self.__commit: Callable[[], None] = commit
+        self.__folders: RootTemporaryFolders = folders
         self.__owner: QWidget = owner
         preview.root_name_edit.textEdited.connect(self.__on_typing)
         preview.root_name_edit.editingFinished.connect(self.__on_finished)
@@ -124,17 +130,22 @@ class RootPropertiesEditor(QObject):
         self.__commit()
 
     def __on_temporary_folder_finished(self) -> None:
-        """Name the temporary folder of a root kept out of use by the name its ``.rehuroot`` stores (#735): written to
-        the file, after which the root is used again.
+        """Rename the root's temporary folder (#739) -- or, for a root kept out of use by the name its ``.rehuroot``
+        stores (#735), write the name to the file, after which the root is used again.
 
-        Nothing typed leaves the root as it is. A name that cannot be one is refused with the reason, and stays in the
-        field to be typed again.
+        For such a root nothing typed leaves it as it is. A name that cannot be one is refused with the reason, and
+        stays in the field to be typed again.
         """
         file, row = self.__catalog.file, self.__current_row()
         if file is None or file.lock_reason is not None or row < 0:
             return
+        if not self.__preview.root_temporary_folder_edit.isEnabled():
+            return  # graying the field ends its edit, which nobody finished (#739)
         name = self.__preview.root_temporary_folder_edit.text().strip()
-        if not name or not file.roots[row].fixable:
+        if not file.roots[row].fixable:
+            self.__folders.rename(file.roots[row].root_id, name)
+            return
+        if not name:
             return
         try:
             file.set_root_temporary_folder(row, name)

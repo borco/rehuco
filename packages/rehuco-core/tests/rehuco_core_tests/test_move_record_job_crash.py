@@ -213,6 +213,7 @@ def host_of(world: Path) -> tuple[dict[UUID, Path], MagicMock]:
     host = MagicMock(spec=RecordMoveHost)
     host.root_folder.side_effect = roots.get
     host.temporary_folder.return_value = DEFAULT_TEMPORARY_FOLDER
+    host.root_file.return_value = None
     host.save_pending.return_value = False
     return roots, host
 

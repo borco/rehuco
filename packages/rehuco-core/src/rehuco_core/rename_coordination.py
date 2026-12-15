@@ -447,6 +447,19 @@ class RenameCoordinator:  # pylint: disable=too-many-instance-attributes
         self.__run(tuple(records), folder, step, timeout)
         return destination
 
+    def run_folder(
+        self, folder: Path, step: Callable[[], Relocation], timeout: float = DEFAULT_RENAME_YIELD_TIMEOUT
+    ) -> None:
+        """Run ``step``, which renames a folder that holds no record, inside the barrier (#739): :meth:`run` for a
+        root's temporary folder, whose copies in transit no before-listener plays from.
+
+        :param folder: the folder; the process steps out of it first.
+        :param step: renames it; answers what moved, an empty relocation for nothing.
+        :param timeout: how long to wait for readers, in seconds.
+        :raises RenameYieldTimeout: the readers did not let go in time; ``step`` never ran.
+        """
+        self.__run((), folder, step, timeout)
+
     def __run(
         self, records: Sequence[Path], directory: Path | None, step: Callable[[], Relocation], timeout: float
     ) -> None:

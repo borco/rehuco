@@ -384,6 +384,11 @@ is the only way out, and `retry` puts a finished job back to `queued`, clears it
 and calls the job's `reset`, which decides what the second run starts from: most jobs start from the top, while a
 move keeps the copy it wrote, and one done with leftovers removes only those (#634, #712).
 
+**Whoever queued a job may fail it before it runs** (#739): `fail(serial, reason)` marks one still queued as failed,
+its row kept with the reason and retryable, as a refusing `validate()` does. A copying move uses it when its root's file
+cannot be given the temporary folder's name, so the reason shows at once and not when its turn comes. One that started
+meanwhile is left alone: its run meets the same cause and fails itself.
+
 Re-entering a job blindly is safe because a job that changes anything guards its own re-entry — a
 conversion refuses to start over a leftover backup ([[acquisition-tooling#convert-mechanics]]) rather
 than trust the caller not to ask twice.

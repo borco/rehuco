@@ -4,7 +4,7 @@ from typing import Protocol
 from uuid import UUID
 
 from PySide6.QtCore import SignalInstance
-from rehuco_core import MappedRoot
+from rehuco_core import MappedRoot, RehurootFile
 
 
 class CatalogRoots(Protocol):
@@ -19,6 +19,12 @@ class CatalogRoots(Protocol):
 
     def unreachable_roots(self) -> frozenset[UUID]:  # pyright: ignore[reportReturnType]
         """The roots whose folder could not be reached when last looked at, or whose ``.rehuroot`` cannot be read."""
+
+    def adopt_root_file(self, root: RehurootFile) -> None:
+        """Take a root's ``.rehuroot`` as the app just wrote it elsewhere (#739).
+
+        :param root: the file, as written.
+        """
 
     @property
     def roots_changed(self) -> SignalInstance:  # pyright: ignore[reportReturnType]

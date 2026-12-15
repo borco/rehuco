@@ -16,6 +16,7 @@ from .catalog_roots import CatalogRoots
 from .held_files_watch import HeldFilesWatch
 from .record_reader import RecordReader
 from .rehu_document_model import RehuDocumentModel
+from .transit import is_in_transit
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -48,6 +49,9 @@ class DocumentRegistry(QObject):
     dirty. Its own save comes back the same way and changes nothing: the model already holds that signature. **A
     document under no root** has its folder watched, given ``catalog_roots``.
 
+    **A record inside a root's temporary folder opens read-only** (#739), given ``catalog_roots``: each model asks here
+    whether it is a move's staged copy as it is read, and again when the roots change.
+
     :param parent: optional Qt parent.
     :param rename_coordinator: handed to every model this registry builds, so a rename from the location
         editor stands the running jobs aside instead of being refused while they finish (#241) -- the
@@ -57,7 +61,8 @@ class DocumentRegistry(QObject):
     :param records: what every model's record is read and saved through ([[nodes#access-seam]], #416); ``None``
         builds one.
     :param catalog_roots: the open catalog's roots: asked whenever the held documents change, since their notifiers
-        watch what is under them, and read by every view of a held document for the path row's root place (#579);
+        watch what is under them, read by every view of a held document for the path row's root place (#579), and asked
+        whether a held document is a move's staged copy (#739);
         ``None`` watches nothing and offers none, for a registry with no window around it.
     """
 
@@ -96,6 +101,8 @@ class DocumentRegistry(QObject):
         """Each held model's key as last recorded -- kept because
         :attr:`~RehuDocumentModel.key_changed` carries only the *new* key, and rekeying needs the old
         one to drop."""
+        if catalog_roots is not None:
+            catalog_roots.roots_changed.connect(self.__on_roots_changed)
 
     @property
     def resource_events(self) -> ResourceEvents:
@@ -113,6 +120,19 @@ class DocumentRegistry(QObject):
         if catalog_roots is None:
             return None
         return lambda: tuple(root.path for root in catalog_roots.mapped_roots())
+
+    def __in_transit(self, path: Path) -> bool:
+        """Whether a record is a move's staged copy, in the temporary folder of one of the open catalog's roots (#739).
+
+        :param path: the record.
+        :returns: whether it is; ``False`` with no catalog.
+        """
+        return self.__catalog_roots is not None and is_in_transit(path, self.__catalog_roots.mapped_roots())
+
+    def __on_roots_changed(self) -> None:
+        """Have each held document ask again whether it is a move's staged copy (#739)."""
+        for model in list(self.__holders):
+            model.refresh_transit()
 
     @property
     def catalog_roots(self) -> CatalogRoots | None:
@@ -384,6 +404,7 @@ class DocumentRegistry(QObject):
                 rename_coordinator=self.__rename_coordinator,
                 pending_save_of=self.__pending_save_for,
                 reader=self.__reader,
+                in_transit_of=self.__in_transit,
             )
         if record is None:
             return RehuDocumentModel.create_pending(
@@ -393,6 +414,7 @@ class DocumentRegistry(QObject):
                 rename_coordinator=self.__rename_coordinator,
                 pending_save_of=self.__pending_save_for,
                 reader=self.__reader,
+                in_transit_of=self.__in_transit,
             )
         return RehuDocumentModel(
             record.document,
@@ -402,6 +424,7 @@ class DocumentRegistry(QObject):
             rename_coordinator=self.__rename_coordinator,
             pending_save_of=self.__pending_save_for,
             reader=self.__reader,
+            in_transit_of=self.__in_transit,
         )
 
     def __pending_save_for(self, key: ResourceKey) -> SavePayload | None:

@@ -421,30 +421,35 @@ def test_a_screenshot_that_cannot_be_fetched_is_left_out(
     assert "A screenshot of" in caplog.text
 
 
-@mark.parametrize("temporary_folder", [param("__TMP", id="known"), param(None, id="unknown")])
+@mark.parametrize(
+    ("named", "passed_over"), [param("__STAGE", "__STAGE", id="named"), param(None, "__TMP", id="the-default")]
+)
 def test_settling_splits_each_bucketed_level_with_the_limit_as_it_is(
-    root: Path, mocker: MockerFixture, temporary_folder: str | None
+    root: Path, mocker: MockerFixture, named: str | None, passed_over: str
 ) -> None:
     """The record went into prefix buckets; each is settled, the innermost first, with today's limit, passing over the
-    root's temporary folder when the host knows it (#735).
+    root's temporary folder (#735) by the name its file has now, whatever the open catalog last read (#739).
 
     **Test steps:**
 
-    * patch the splitter, the host's limit and the root's temporary folder, known or not
+    * patch the splitter and the host's limit, and name the temporary folder in the root's file, or leave it unnamed
     * settle a written record that went into two bucketed levels
     * verify the splitter was built with that limit and the temporary folder, and settled each level's folder in order
     """
     splitter = mocker.patch.object(writer_module, "BucketSplitter")
     mocker.patch.object(DEFAULT_RECORD_MOVE_HOST, "split_limit", return_value=77)
-    asked = mocker.patch.object(DEFAULT_RECORD_MOVE_HOST, "temporary_folder", return_value=temporary_folder)
+    mocker.patch.object(DEFAULT_RECORD_MOVE_HOST, "temporary_folder", return_value="__STALE")
+    laid_out = RehurootFile.load(root.parent / "root.rehuroot")
+    if named is not None:
+        laid_out.temporary_folder = named
+        laid_out.save()
     inner = BucketChain(PurePosixPath("Fab/a"), ("a",))
     outer = BucketChain(PurePosixPath("Fab"), ())
 
     writer(root).settle(WrittenRecord(root / "Fab" / "a" / "1234" / "info.rehu", (inner, outer)))
 
     assert splitter.call_args.args[0] == 77
-    asked.assert_called_once_with(ROOT_ID)
-    assert splitter.call_args.args[3] == PassedOverFolders(() if temporary_folder is None else (root / "__TMP",))
+    assert splitter.call_args.args[3] == PassedOverFolders((root / passed_over,))
     settled = [call.args for call in splitter.return_value.settle.call_args_list]
     assert settled == [(root / "Fab" / "a", ("a",)), (root / "Fab", ())]
 

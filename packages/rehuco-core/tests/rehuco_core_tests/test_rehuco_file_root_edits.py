@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from pytest import LogCaptureFixture, fixture
 from pytest_mock import MockerFixture
-from rehuco_core import RehucoChangedError, RehucoFile
+from rehuco_core import RehucoChangedError, RehucoFile, RehurootChangedError, RehurootFile
 
 from rehuco_core_tests.test_rehuco_file import HOME, ROOT_IDS, read_json, write_home, write_json
 
@@ -304,6 +304,80 @@ def test_an_unreadable_root_file_is_not_moved(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="could not be read"):
         home.move_root_file(1, tmp_path / "moved.rehuroot")
+
+
+# endregion
+
+
+# region A root's file written elsewhere in the app
+
+
+def written_elsewhere(path: Path) -> RehurootFile:
+    """A root's file given a temporary folder and saved, by a copy of it read apart from the catalog's.
+
+    :param path: the ``.rehuroot``.
+    :returns: the file as written.
+    """
+    root = RehurootFile.load(path)
+    root.temporary_folder = "__STAGING"
+    root.save()
+    return root
+
+
+def test_a_root_written_elsewhere_is_taken_and_edited_on(tmp_path: Path, home: RehucoFile) -> None:
+    """A copy names its root's temporary folder in a file the catalog holds open: once taken, the next edit of the root
+    is made over it rather than refused as changed on disk (#739).
+
+    **Test steps:**
+
+    * write a root's temporary folder apart from the loaded catalog, and verify an edit of the root is refused as
+      changed; then load the catalog again and have it take the file
+    * relabel the root and save
+    * verify the file has both edits
+    """
+    written = written_elsewhere(tmp_path / "tutorials.rehuroot")
+    home.relabel_root(0, "Refused")
+    with pytest.raises(RehurootChangedError):
+        home.save()
+
+    home = RehucoFile.load(tmp_path / "home.rehuco")
+    written.temporary_folder = "__LATER"
+    written.save()
+    assert home.adopt_root(written)
+    home.relabel_root(0, "Courses")
+    home.save()
+
+    data = read_json(tmp_path / "tutorials.rehuroot")
+    assert (data["label"], data["temporary_folder"]) == ("Courses", "__LATER")
+
+
+def test_a_root_with_an_edit_not_saved_keeps_it(tmp_path: Path, home: RehucoFile) -> None:
+    """An unsaved edit is never dropped for the file as another part wrote it: the save judges it.
+
+    **Test steps:**
+
+    * relabel a root, then hand over its file as written elsewhere
+    * verify it is not taken and the label is still the edit's
+    """
+    home.relabel_root(0, "Edited")
+
+    assert not home.adopt_root(written_elsewhere(tmp_path / "tutorials.rehuroot"))
+
+    assert home.roots[0].label == "Edited"
+
+
+def test_a_file_the_catalog_does_not_list_is_not_taken(tmp_path: Path, home: RehucoFile) -> None:
+    """Another root's file, and the same root in a file moved elsewhere, are not the catalog's.
+
+    **Test steps:**
+
+    * hand over a new root's file, and a copy of a listed root's at another path
+    * verify neither is taken
+    """
+    listed = RehurootFile.load(tmp_path / "tutorials.rehuroot")
+
+    assert not home.adopt_root(RehurootFile.new(tmp_path / "new.rehuroot", "//nas/data/new", "New"))
+    assert not home.adopt_root(listed.copy_to(tmp_path / "elsewhere.rehuroot"))
 
 
 # endregion

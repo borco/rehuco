@@ -28,7 +28,7 @@ from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..tasks.already_queued import job_already_queued
 from .rehuco_roots_panel_ui import Ui_RehucoRootsPanel
 from .roots_folder_model import RootsFolderModel
-from .roots_management import ManagingRecord, managing_record
+from .roots_management import ManagingRecord, managing_record, row_in_transit
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -79,9 +79,11 @@ class RootsChecksumVerbs:
         :param index: the folder or file.
         :param file_verbs: whether to add the file's own verbs.
         :param buttons: whether the group is for the details pane, which gets *Verify this file now* alone.
-        :returns: the separator and the actions; empty when nothing manages the row, or what manages it is a legacy
-            ``.tc``.
+        :returns: the separator and the actions; empty when nothing manages the row, what manages it is a legacy
+            ``.tc``, or the row is in its root's temporary folder (#739).
         """
+        if row_in_transit(self.__model, index):
+            return []
         managing = managing_record(self.__model, index)
         if managing is None or not managing.can_checksum:
             return []
@@ -123,8 +125,11 @@ class RootsChecksumVerbs:
         its last check was, and dates it anew.
 
         :param index: the checksum file.
-        :returns: the two actions, enabled or not, with tooltips saying which.
+        :returns: the two actions, enabled or not, with tooltips saying which; none for one in its root's temporary
+            folder (#739).
         """
+        if row_in_transit(self.__model, index):
+            return []
         ui = self.__ui
         resource = self.verify_resource(index)
         days = shared_checksum_settings().stale_days

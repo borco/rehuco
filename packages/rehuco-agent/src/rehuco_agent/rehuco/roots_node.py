@@ -43,6 +43,18 @@ def root_title(root: ShownRoot) -> str:
     return root.label or root_where(root)
 
 
+def same_root(first: ShownRoot, second: ShownRoot) -> bool:
+    """Whether a root is shown alike either way. Its maps, its file and its temporary folder are no part of its own
+    equality, which a frozen dataclass hashes by, and the details pane shows them all.
+
+    :param first: a root.
+    :param second: the same root, read later.
+    :returns: whether nothing shown of it changed.
+    """
+    shown = [(root.layouts, root.fallbacks, root.file, root.temporary_folder) for root in (first, second)]
+    return first == second and shown[0] == shown[1]
+
+
 class RootsNodeKind(StrEnum):
     """What a node is. The last two are placeholder rows: a column shows one while it loads, or when it could not
     be listed, and neither can be selected."""

@@ -43,13 +43,14 @@ class TakenBackMove(ReservedMove, Protocol):
         """The record, as it is now."""
 
 
-# the move, where it is, where it says so, and the three answers its caller read first: grouping them would only move
+# the move, where it is, where it says so, and the four answers its caller read first: grouping them would only move
 # the list
 def take_back(  # pylint: disable=too-many-arguments
     move: TakenBackMove,
     places: MovePlaces,
     steps: MoveStepLog,
     *,
+    known: bool,
     reserved: bool,
     copied: bool,
     presence: Callable[[Path], Presence],
@@ -59,6 +60,7 @@ def take_back(  # pylint: disable=too-many-arguments
     :param move: the move, its run not working on the copy.
     :param places: where its ends are on this machine.
     :param steps: where what it did is said.
+    :param known: whether the folder its copy is staged in could be named (#739).
     :param reserved: whether it holds a reservation it may give back.
     :param copied: whether its journal names anything it wrote or made.
     :param presence: how a path is asked whether it is there.
@@ -67,11 +69,14 @@ def take_back(  # pylint: disable=too-many-arguments
         # the original may be detached already (#736): nothing is taken back until the disk has said
         LOG.warning("%s: a step a crash interrupted is unsettled, so its copy was left in place.", move.label)
         return
+    if copied and not known:
+        LOG.warning("%s: where its copy is staged could not be read, so it was left in place.", move.label)
+        return
     path, root = move.source, places.root()
     if path is None or root is None:
         LOG.warning("%s: a root is not mapped here, so the canceled move's copy was left in place.", move.label)
         return
-    destination, staged = root.joinpath(*move.into.parts), places.staged_folder()
+    destination, staged = root.joinpath(*move.into.parts), places.staged_folder() if known else None
     where = destination if staged is None else staged
     if places.ends(presence).offline(DESTINATION_SIDE) is not None:
         # kept, so whoever clears the row later can still have it removed
@@ -86,7 +91,11 @@ def take_back(  # pylint: disable=too-many-arguments
         return
     if reserved and not still_reserved(move, root) and move.staged is None:
         return
-    if move.staged is not None:
+    if not known:
+        # no copy is known of, so its place is given back (#739); the move keeps its staged folder's name, for a later
+        # clear to look again
+        LOG.warning("%s: where it stages could not be read, so anything staged was left in place.", move.label)
+    elif move.staged is not None:
         take_back_staged(move, move.staged, places, steps, places.copy(path).absent(move.journal))
     else:
         take_back_direct(move, path, places, steps)

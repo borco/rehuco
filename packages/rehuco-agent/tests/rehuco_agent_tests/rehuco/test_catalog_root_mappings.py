@@ -64,7 +64,7 @@ def fixture_machine(mocker: MockerFixture, tmp_path: Path, real_path_stat: None)
     """
     del real_path_stat
     mocker.patch("rehuco_agent.rehuco.root_catalog.config_folder", return_value=tmp_path)
-    mocker.patch("rehuco_agent.rehuco.root_catalog.resolve_location", side_effect=resolve_test_location)
+    mocker.patch("rehuco_agent.rehuco.known_roots.resolve_location", side_effect=resolve_test_location)
     mocker.patch("rehuco_core.root_candidates.location_of", side_effect=location_at)
     mocker.patch("rehuco_core.root_candidates.resolve_location", side_effect=resolve_test_location)
     return tmp_path
@@ -284,8 +284,8 @@ def test_adding_a_root_names_it_by_location_and_maps_it_here(
     **Test steps:**
 
     * open a catalog and add a folder
-    * verify the new root's id, the root file written holds the location and nothing of this machine, the mapping is
-      stored under its id, and the cache was given the three roots
+    * verify the new root's id, the root file written holds the location, the default temporary folder (#739) and
+      nothing of this machine, the mapping is stored under its id, and the cache was given the three roots
     """
     dock.catalog.open_rehuco(REHUCO_PATH)
     folder = TUTORIALS.parent / "refs"
@@ -295,7 +295,16 @@ def test_adding_a_root_names_it_by_location_and_maps_it_here(
     written = written_root_contents(saves)[2]
     assert added == (UUID(written["id"]),)
     assert written["location"] == location_at(folder)
-    assert set(written) == {"format_version", "id", "label", "location", "layouts", "fallbacks"}
+    assert set(written) == {
+        "format_version",
+        "id",
+        "label",
+        "location",
+        "layouts",
+        "fallbacks",
+        "temporary_folder",
+    }
+    assert written["temporary_folder"] == "__TMP"
     mapping = stored(machine).mapping(UUID(written["id"]))
     assert mapping is not None
     assert mapping.path == folder
