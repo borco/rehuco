@@ -1205,9 +1205,9 @@ The tutorial type's four surfaces, composed over the shared field toolkit ([[plu
   tooltip the move's step, speed and time left ([[appendices.task-queue#dock]]); a click shows the Tasks dock with the
   job selected and scrolled into view, whatever the dock's filters. Both follow the job as its state changes, and go
   when its row does. The names offered above stay enabled: a rename in place is allowed while a move is pending, and
-  the copy lands under the name the move was queued with. Another place chosen replaces a move that has copied
-  nothing, keeps the copy of one that has when the place is on the copy's volume, and asks first, with the move's
-  progress live, when it is not (#740, #743, #742); a move that failed because its place was taken at its last step
+  the copy lands under the name the move was queued with. Another place chosen replaces the record's move, with
+  whatever it copied, and asks nothing; a running move keeps its copy when the place is on the copy's volume
+  (#740, #743, [[mounts-and-storage#safe-move-rename]]); a move that failed because its place was taken at its last step
   keeps the other places on that volume enabled, and choosing one sends the checked copy there. **A place another
   move reserved** -- a folder holding a `.rehumove`, or a file record's `<stem>.rehumove` -- is disabled as an occupied
   one is, its tooltip naming who holds it: the record, the machine and user, and when the move was queued, in place of

@@ -190,6 +190,7 @@ from .move_phases import DETACHED_PHASES, MoveMode, MovePhase, MoveProgressStep
 from .move_progress import MoveProgress
 from .move_promote import PromoteRefusedError, PromoteState
 from .move_record_job import RECORD_MOVE_KIND, MoveRecordJob
+from .move_record_reservation import inherit_made
 from .move_reservation import GivenBack, MoveReservation, PlaceTakenError
 from .natural_sort import natural_path_sort_key, natural_sort_key
 from .path_keys import path_key
@@ -1256,6 +1257,7 @@ __all__ = [
     "is_checksum_fresh",
     "is_conversion_backup",
     "is_cross_device",
+    "inherit_made",
     "is_directory_scoped",
     "is_directory_scoped_name",
     "is_language",

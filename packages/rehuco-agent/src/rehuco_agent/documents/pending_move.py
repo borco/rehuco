@@ -1,20 +1,23 @@
-"""The move a record has pending, read off the task queue ([[mounts-and-storage#staged-move]], #740).
+"""The moves a record has in the task queue ([[mounts-and-storage#staged-move]], #740).
 
-**One move per record**: a new destination replaces a move that has copied nothing, and is refused while one that has
-copied something, or is at its last step, is there. What a move has done is asked of its job, never of its row or its
-label: the journal names each file before its first byte is written, so an empty one means nothing was copied.
+**One move per record**: a new destination replaces every other move of the record that has not yet touched the
+original, whatever it has copied and whatever state its row is in -- queued, running, paused, failed or canceled. Each
+is canceled, what it copied removed, and its row taken off the queue (:func:`drop`). **A move whose record is at its
+new place already is left alone**: only the original's remainder is left for it, and the new move starts from where the
+record now is.
 
-**A failed move is pending too, until its row is cleared**: a Retry would still take the record where it says. One
-whose record already reached its place is not: there is only the original's remainder left for it.
+Where a move's record is, and what the move has done, is asked of its job, never of its row or its label.
 """
 
-from collections.abc import Iterable
+import logging
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from enum import Enum, auto
 from pathlib import Path, PurePosixPath
+from typing import Final
 
 from rehuco_core import (
     DETACHED_PHASES,
+    FINISHED_JOB_STATES,
     RECORD_MOVE_KIND,
     JobState,
     JobStatus,
@@ -29,23 +32,12 @@ from rehuco_core import (
 
 from .name_suggestion_model import RootDestination
 
-
-class MoveStanding(Enum):
-    """What of a pending move a new destination would undo."""
-
-    COPIED_NOTHING = auto()
-    """Queued, or still checking the original: it can be replaced."""
-
-    COPIED = auto()
-    """Its copy has begun, whole or not."""
-
-    FINISHING = auto()
-    """Its last step is being taken, or its record is at its place already."""
+LOG: Final = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
 class PendingMove:
-    """One move of a record that is in the queue and not over.
+    """One move of a record that is in the queue and not done.
 
     :param status: its row, as it was when read.
     :param job: the move.
@@ -60,23 +52,26 @@ class PendingMove:
         return self.status.state is JobState.FAILED
 
     @property
+    def stopped(self) -> bool:
+        """Whether its row is over, failed or canceled, and only a Retry would run it again."""
+        return self.status.state in FINISHED_JOB_STATES
+
+    @property
     def canceling(self) -> bool:
         """Whether it was told to cancel and has not stopped yet: it takes the record nowhere any more."""
         return self.status.stop_requested is StopRequest.CANCEL
 
     @property
     def landed(self) -> bool:
-        """Whether the record is at its new place already."""
+        """Whether the record is at its new place already, or a step that puts it there is unsettled."""
         phase = self.job.phase
-        return phase in DETACHED_PHASES or (self.job.mode is MoveMode.RENAME and phase is MovePhase.TARGET)
+        moved = phase in DETACHED_PHASES or (self.job.mode is MoveMode.RENAME and phase is MovePhase.TARGET)
+        return moved or self.job.pending is not None
 
     @property
-    def standing(self) -> MoveStanding:
-        """What a new destination would undo, as the job is now."""
-        if self.landed or self.job.pending is not None:
-            return MoveStanding.FINISHING
-        journal = self.job.journal
-        return MoveStanding.COPIED if journal.written or journal.made else MoveStanding.COPIED_NOTHING
+    def going(self) -> bool:
+        """Whether it still takes the record somewhere: not over, not told to cancel, the record not there yet."""
+        return not (self.stopped or self.canceling or self.landed)
 
     def __place(self) -> PurePosixPath:
         """Where it goes under its root, without the buckets it read."""
@@ -103,39 +98,18 @@ class PendingMove:
             str(place.relative.parent)
         )
 
-    def __holds_around(self, place: RootDestination) -> bool:
-        """Whether ``place`` is inside the folder this move reserved, which goes whole when it is given back.
-
-        :param place: the place.
-        :returns: whether it is.
-        """
-        reservation, landing = self.job.reservation, self.job.landing
-        if reservation is None or not reservation.folder_record or landing is None:
-            return False
-        return landing in place.root.joinpath(*place.relative.parts).parents
-
-    def keeps_out(self, place: RootDestination) -> str | None:
-        """Why this move cannot be replaced by one to ``place``.
+    def in_the_way(self, place: RootDestination) -> bool:
+        """Whether this move holds ``place``, or a folder ``place`` is inside: it gives that back before a move to
+        ``place`` can reserve it.
 
         :param place: the new destination.
-        :returns: the sentence, or ``None`` when it can.
+        :returns: whether it does.
         """
-        label, standing, reason = self.status.label, self.standing, None
-        if standing is MoveStanding.FINISHING:
-            reason = f'"{label}" failed at its last step.' if self.failed else f'"{label}" is finishing.'
-        elif standing is MoveStanding.COPIED:
-            reason = f'"{label}" failed, and its copy was kept.' if self.failed else f'"{label}" has started copying.'
-        elif self.failed and self.job.reservation is not None and self.goes_to(place):
-            reason = f'"{label}" failed, and still holds that place.'
-        elif self.__holds_around(place):
-            reason = f'it is inside the place "{label}" holds.'
-        if reason is None:
-            return None
-        if self.failed:
-            return f"{reason} Retry or clear it in the Tasks dock first."
-        if standing is MoveStanding.FINISHING:
-            return f"{reason} Wait until it has."
-        return f"{reason} Cancel it in the Tasks dock first, or let it finish."
+        reservation, landing = self.job.reservation, self.job.landing
+        if reservation is None:
+            return False
+        inside = reservation.folder_record and landing in place.root.joinpath(*place.relative.parts).parents
+        return self.goes_to(place) or inside
 
 
 def move_of(queue: TaskQueue, serial: int, record: Path | None) -> MoveRecordJob | None:
@@ -152,61 +126,73 @@ def move_of(queue: TaskQueue, serial: int, record: Path | None) -> MoveRecordJob
     return job if record is not None and isinstance(job, MoveRecordJob) and job.source == record else None
 
 
-def pending_moves(queue: TaskQueue, record: Path | None) -> tuple[PendingMove, ...]:
-    """Every move of ``record`` in the queue that is not over, in the queue's order.
+def moves_of(queue: TaskQueue, record: Path | None) -> tuple[PendingMove, ...]:
+    """Every move of ``record`` in the queue that is not done, in the queue's order: failed and canceled rows too.
 
     :param queue: the queue.
     :param record: the record's path, ``None`` for a document with none.
-    :returns: the moves; more than one only for a queue saved before #740, or a canceled move that was retried.
+    :returns: the moves.
     """
     found: list[PendingMove] = []
     for status in queue.jobs():
-        if status.kind != RECORD_MOVE_KIND or status.state in (JobState.DONE, JobState.CANCELED):
+        if status.kind != RECORD_MOVE_KIND or status.state is JobState.DONE:
             continue
         job = move_of(queue, status.serial, record)
-        if job is None:
-            continue
-        move = PendingMove(status, job)
-        if not (move.failed and move.landed):
-            found.append(move)
+        if job is not None:
+            found.append(PendingMove(status, job))
     return tuple(found)
 
 
-def standing_moves(queue: TaskQueue, record: Path | None) -> tuple[PendingMove, ...]:
-    """The moves of ``record`` a new destination is judged against: the pending ones, but for those canceled and still
-    stopping, which a new move simply follows.
+def replaced(moves: Iterable[PendingMove]) -> tuple[PendingMove, ...]:
+    """The moves a new destination replaces: all but those whose record is at its new place already.
 
-    :param queue: the queue.
-    :param record: the record's path.
-    :returns: the moves.
+    :param moves: the record's moves.
+    :returns: the ones to drop.
     """
-    return tuple(move for move in pending_moves(queue, record) if not move.canceling)
+    return tuple(move for move in moves if not move.landed)
 
 
 def shown_move(moves: Iterable[PendingMove]) -> PendingMove | None:
-    """The one move a record shows: the last queued, one still going before a failed one.
+    """The one move a record shows as pending: the last queued, one still running before a failed one. A canceled row,
+    and a failed one whose record already landed, are not pending.
 
     :param moves: the record's moves, in the queue's order.
     :returns: it, or ``None`` when there is none.
     """
-    return max(enumerate(moves), key=lambda item: (not item[1].failed, item[0]), default=(0, None))[1]
-
-
-def replacing_refused(moves: Iterable[PendingMove], place: RootDestination) -> str | None:
-    """Why a move to ``place`` cannot replace the record's own.
-
-    :param moves: the record's moves.
-    :param place: the new destination.
-    :returns: the first reason, or ``None`` when every one can be replaced.
-    """
-    return next((reason for move in moves if (reason := move.keeps_out(place)) is not None), None)
+    pending = [
+        move for move in moves if move.status.state is not JobState.CANCELED and not (move.failed and move.landed)
+    ]
+    return max(enumerate(pending), key=lambda item: (not item[1].failed, item[0]), default=(0, None))[1]
 
 
 def already_going(moves: Iterable[PendingMove], place: RootDestination) -> PendingMove | None:
-    """The move still going that takes the record to ``place``.
+    """The move that is taking the record to ``place``.
 
     :param moves: the record's moves.
     :param place: the destination asked for.
-    :returns: it, or ``None``. Asking again changes nothing when it is the record's only move.
+    :returns: it, or ``None``: asking for ``place`` again changes nothing when there is one.
     """
-    return next((move for move in moves if not move.failed and move.goes_to(place)), None)
+    return next((move for move in moves if move.going and move.goes_to(place)), None)
+
+
+def drop(queue: TaskQueue, moves: Sequence[PendingMove]) -> tuple[PendingMove, ...]:
+    """Take moves another place was chosen over off the queue (#740): each is canceled, what it copied removed -- a
+    copy kept by an earlier cancel too -- and its reservation given back, on the job's own threads.
+
+    :param queue: the queue.
+    :param moves: the moves.
+    :returns: those that stayed: each refused the cancel, its record about to be at its new place.
+    """
+    stayed: list[PendingMove] = []
+    for move in moves:
+        serial = move.status.serial
+        move.job.keep_partial(False)
+        taken = not move.stopped and queue.cancel(serial)
+        if not taken and move.landed:
+            stayed.append(move)
+            continue
+        if not taken:  # over already: failed, or canceled, with whatever copy it was told to keep
+            move.job.discard_partial()
+        LOG.info("%s was replaced: another place was chosen.", move.status.label)
+        queue.remove(serial)
+    return tuple(stayed)
