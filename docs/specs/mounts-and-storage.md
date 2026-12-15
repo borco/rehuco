@@ -627,7 +627,7 @@ renames its entries with its files (#339); a folder record's are relative to its
 - [#740: feat(agent): one move per record — a new destination replaces a move that has copied nothing](https://github.com/borco/rehuco/issues/740)
 - [#741: feat(agent): the location field shows the pending move — destination disabled, task-state icon, click reveals the job in Tasks](https://github.com/borco/rehuco/issues/741)
 - [#743: feat(core): a staged move's destination can be changed by a rename, keeping the copy](https://github.com/borco/rehuco/issues/743)
-- [#742: feat(agent): changing destination mid-copy asks first, with live progress; Cancel disabled past the point of no return](https://github.com/borco/rehuco/issues/742)
+- [#742: feat(agent): the Tasks dock disables Cancel past the point of no return and shows a move's step, speed and remaining time](https://github.com/borco/rehuco/issues/742)
 
 A copying move used to write straight into the record's final place, its `.rehu` last, so through the whole target
 check the record was there twice, both complete-looking, and an original was deleted by hand while its transfer still
