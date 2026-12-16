@@ -1,6 +1,7 @@
 """The button that stands for a record's move in the path row's middle column (#741, [[plugins#tutorial-plugin]])."""
 
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import override
 
 from borco_pyside.theming import read_resource_bytes, recolored_svg_icon
@@ -17,12 +18,14 @@ class TaskBadge:
     :param icon: its state's icon, a resource path.
     :param color: its state's color; ``None`` for one drawn in the text's own.
     :param tooltip: what the button says, plain text.
+    :param now: what it says by the time its tooltip opens (#742): a task's progress is not a new badge.
     """
 
     serial: int
     icon: str
     color: QColor | None
     tooltip: str
+    now: Callable[[], str] | None = field(default=None, compare=False)
 
 
 class TaskStateButton(QToolButton):
@@ -61,6 +64,17 @@ class TaskStateButton(QToolButton):
         self.setAccessibleName("" if badge is None else badge.tooltip)
         self.__draw()
         self.setVisible(badge is not None)
+
+    @override
+    def event(self, event: QEvent) -> bool:
+        """Say how far the task is by now as the tooltip opens.
+
+        :param event: the Qt event.
+        :returns: whether it was handled.
+        """
+        if event.type() is QEvent.Type.ToolTip and self.__badge is not None and self.__badge.now is not None:
+            self.setToolTip(self.__badge.now())
+        return super().event(event)
 
     @override
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802  (Qt API name)

@@ -58,7 +58,7 @@ from ..settings.move_settings import shared_move_settings
 from ..settings.record_url_settings import shared_record_url_settings
 from ..settings.reference_images_settings import shared_reference_images_settings
 from ..settings.videos_settings import shared_videos_settings
-from ..tasks import SHOW_TASK_TEXT, TASK_STATE_COLORS, state_text, status_icon, status_key
+from ..tasks import SHOW_TASK_TEXT, TASK_STATE_COLORS, state_text, status_icon, status_key, step_text
 from .name_suggestion_model import NameSuggestionModel, RootDestination
 from .pending_move import PendingMove
 from .record_moves import RecordMoves, plan_move
@@ -300,14 +300,31 @@ def composed_field_specs(model: RehuDocumentModel) -> tuple[FieldSpec, ...]:
     return tuple(specs)
 
 
-def task_badge(status: JobStatus) -> TaskBadge:
+def task_tooltip(status: JobStatus, step: str = "") -> str:
+    """What the button of a record's move says: its state and message, its step, and what a click does.
+
+    :param status: the move's row.
+    :param step: the step with its figures (#742), as the tooltip opens: drawn with the button they would go stale.
+    :returns: the text.
+    """
+    state = state_text(status) if not status.message else f"{state_text(status)}: {status.message}"
+    return "\n".join(line for line in (state, step, SHOW_TASK_TEXT) if line)
+
+
+def task_badge(status: JobStatus, now: Callable[[], JobStatus | None]) -> TaskBadge:
     """A record's move as the button beside its place shows it (#741): what its row in the Tasks dock wears.
 
     :param status: the move's row.
+    :param now: the same row by the time the tooltip opens, ``None`` once it is gone.
     :returns: the badge.
     """
-    lines = [state_text(status) if not status.message else f"{state_text(status)}: {status.message}", SHOW_TASK_TEXT]
-    return TaskBadge(status.serial, status_icon(status), TASK_STATE_COLORS.get(status_key(status)), "\n".join(lines))
+
+    def tooltip_now() -> str:
+        row = now()
+        return task_tooltip(status) if row is None else task_tooltip(row, step_text(row))
+
+    color = TASK_STATE_COLORS.get(status_key(status))
+    return TaskBadge(status.serial, status_icon(status), color, task_tooltip(status), tooltip_now)
 
 
 def target_note(move: PendingMove) -> str:
@@ -432,6 +449,9 @@ def root_place_callbacks(
         places = name_suggestions.root_destinations()
         return places if record_moves is not None else tuple(place for place in places if place.same_root)
 
+    def badge_of(move: PendingMove) -> TaskBadge:
+        return task_badge(move.status, lambda: None if record_moves is None else record_moves.button_status())
+
     shown: list[RootDestination | None] = []
     disk: Final = PlacesOnDisk(model, name_suggestions, record_moves)
 
@@ -464,7 +484,7 @@ def root_place_callbacks(
             template=place.template,
             markers=markers,
             blocked=drawn.blocked or known.held,
-            task=None if move is None else task_badge(move.status),
+            task=None if move is None else badge_of(move),
             target=target is not None,
             note="" if target is None else target_note(target),
         )
@@ -483,7 +503,7 @@ def root_place_callbacks(
             rendered=text,
             full_path="" if place is None else str(place.root.joinpath(*place.shown.parts)),
             markers=markers,
-            task=task_badge(move.status),
+            task=badge_of(move),
             target=True,
             note="" if move.canceled or move.arrived else target_note(move),
         )

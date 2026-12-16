@@ -94,6 +94,32 @@ def test_a_canceled_move_is_announced_and_is_not_the_pending_one(qtbot: QtBot) -
     assert moves.button is None
 
 
+def test_the_buttons_row_is_read_as_it_is_now() -> None:
+    """A move's progress is not announced, and is there for whoever asks (#742).
+
+    **Test steps:**
+
+    * have a record's move go on without a word, and check its row is read off the queue, the button's as it was
+    * have the row go from the queue, and check there is none
+    * check there is none for a record with no move
+    """
+    queue, model = Mock(spec=TaskQueue), Mock(spec=RehuDocumentModel)
+    model.path, model.loading = RECORD, False
+    running = move(7, JobState.RUNNING)
+    queue.job.return_value = running.job
+    queue.jobs.return_value = (running.status,)
+    moves = RecordMoves(model, queue)
+
+    further = replace(running.status, done=5)
+    queue.jobs.return_value = (move(6, JobState.QUEUED).status, further)
+    assert moves.button_status() == further
+    assert moves.button == running
+
+    queue.jobs.return_value = ()
+    assert moves.button_status() is None
+    assert RecordMoves(model, queue).button_status() is None
+
+
 def test_a_new_message_is_announced(qtbot: QtBot) -> None:
     """A move that tried again and waits for something else is in the state it was, and its button must not go on
     giving the old reason.

@@ -1,9 +1,10 @@
-"""Tests for the progress renderers: how each unit a job can declare reads in a row (#248)."""
+"""Tests for the progress renderers: how each unit a job can declare reads in a row (#248), and what a move's
+step does (#742)."""
 
-from typing import Final
+from typing import Any, Final
 
-from pytest import mark
-from rehuco_agent.tasks.task_progress_renderers import progress_text
+from pytest import mark, param
+from rehuco_agent.tasks.task_progress_renderers import progress_text, step_text, time_left_text
 from rehuco_core import PROGRESS_UNIT_BYTES, PROGRESS_UNIT_RESOURCES, JobState, JobStatus
 
 UNKNOWN_UNIT: Final = "furlongs"
@@ -133,3 +134,88 @@ def test_a_job_declaring_no_unit_renders_nothing() -> None:
     * verify nothing at all comes back
     """
     assert progress_text(status(1, 1, "")) == ""
+
+
+# region a move's step
+
+
+@mark.parametrize(
+    ("seconds", "expected"),
+    [
+        (0, "0s"),
+        (0.2, "1s"),
+        (42, "42s"),
+        (59.2, "1m"),
+        (60, "1m"),
+        (61, "2m"),
+        (59 * 60 + 1, "1h"),
+        (80 * 60, "1h 20m"),
+        (2 * 3600, "2h"),
+        (30 * 3600 + 60, "30h 1m"),
+    ],
+)
+def test_a_time_left_is_rounded_up(seconds: float, expected: str) -> None:
+    """A minute is the finest a reader needs past the first, and a time left never reads as less than it is.
+
+    **Test steps:**
+
+    * write out times around each boundary
+    * check how each reads
+    """
+    assert time_left_text(seconds) == expected
+
+
+@mark.parametrize(
+    ("figures", "expected"),
+    [
+        param(
+            {"done": 3 * 1024**3, "total": 8 * 1024**3, "rate": 12.4e6, "remaining": 170.0},
+            "Copying, 3.0G / 8.0G, 12.4 MB/s, 3m",
+            id="all of it",
+        ),
+        param({"done": 1024, "total": 4096}, "Copying, 1.0K / 4.0K", id="no speed yet"),
+        param({"done": 1024, "rate": 2000.0}, "Copying, 1.0K, 2.0 kB/s", id="no total"),
+        param({"rate": 0.2}, "Copying, 0 Bytes/s", id="next to no speed"),
+        param({}, "Copying", id="nothing counted"),
+        param(
+            {"done": 3, "total": 4, "progress_unit": "furlongs", "rate": 2.2}, "Copying, 3/4, 2/s", id="another unit"
+        ),
+        param({"done": 3, "total": 4, "progress_unit": ""}, "Copying", id="no unit"),
+    ],
+)
+def test_a_step_reads_with_what_is_known_of_it(figures: dict[str, Any], expected: str) -> None:
+    """Its name, then each figure there is: the bytes, the speed and the time left.
+
+    **Test steps:**
+
+    * write out a step with each set of figures
+    * check the line
+    """
+    fields = {"progress_unit": PROGRESS_UNIT_BYTES, **figures}
+
+    assert step_text(JobStatus(1, "move", JobState.RUNNING, step="copying", **fields)) == expected
+
+
+def test_a_job_with_no_step_has_no_line() -> None:
+    """Only a job that names its steps has one to write out.
+
+    **Test steps:**
+
+    * write out a job that counts bytes and names no step
+    * check nothing comes back
+    """
+    assert step_text(status(3, 4, PROGRESS_UNIT_BYTES)) == ""
+
+
+def test_a_canceled_job_has_no_line() -> None:
+    """It names the step it stopped in, and is doing nothing any more: what it copied may be gone.
+
+    **Test steps:**
+
+    * write out a canceled job that names a step
+    * check nothing comes back
+    """
+    assert step_text(JobStatus(1, "move", JobState.CANCELED, step="copying")) == ""
+
+
+# endregion

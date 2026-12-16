@@ -194,6 +194,17 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
         row is not cleared (#741)."""
         return self.__button
 
+    def button_status(self) -> JobStatus | None:
+        """The row of :attr:`button` as the queue has it now, its progress too, which :attr:`pending_changed` never
+        tells of (#742).
+
+        :returns: it, or ``None`` when there is no such move or its row is gone.
+        """
+        if self.__button is None:
+            return None
+        serial = self.__button.status.serial
+        return next((status for status in self.__queue.jobs() if status.serial == serial), None)
+
     def reserved(self, token: str) -> bool:
         """Whether a reservation is one of this record's own moves', and keeps nothing from the record (#741): choosing
         the place of a move in the queue replaces it, and one gone gives its place back on a thread of its own, a

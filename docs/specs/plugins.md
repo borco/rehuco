@@ -1202,8 +1202,9 @@ The tutorial type's four surfaces, composed over the shared field toolkit ([[plu
   the move's destination is disabled, its icons kept, with a tooltip of its own, and stays visible when the field is
   collapsed. One **task-state button** sits in the field's middle column, level with that row, only while the record
   has a move pending, or canceled and not cleared from the queue -- the Tasks dock's state glyphs and colors, its
-  tooltip the move's state and message, and its step, speed and time left (#742, [[appendices.task-queue#dock]]). It
-  is the one mark of a move: the row gets none of its own. A click shows the Tasks dock with the job selected and
+  tooltip the move's state and message, and its step, speed and time left (#742, [[appendices.task-queue#dock]]),
+  read as it opens, since the row is not redrawn for progress. It is the one mark of a move: the row gets none of its
+  own. A click shows the Tasks dock with the job selected and
   scrolled into view, whatever the dock's filters, and a right-click the job's own menu. Both follow the job as its
   state changes, and a move that waits and tries again asks the disk nothing: its share may not answer. A destination
   the record's fields no longer render, the title edited since, is a row of its own, first among the places. Once the

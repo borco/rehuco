@@ -1,12 +1,14 @@
 """Tests for the path row's task button and the column holding it (#741): what it shows, where it stands, and what it
 asks for."""
 
+from dataclasses import replace
 from typing import Final
+from unittest.mock import Mock
 
-from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QIcon, QPalette
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QColor, QHelpEvent, QIcon, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -279,6 +281,33 @@ def test_the_icon_is_the_states_own_color_or_the_texts(qtbot: QtBot, mocker: Moc
     button.setPalette(palette)
 
     assert draw.call_args.args[1] == (QColor("blue") if colored else QColor("red"))
+
+
+def test_the_tooltip_is_read_as_it_opens(qtbot: QtBot) -> None:
+    """A task's progress is not a new badge, so the tooltip asks for it each time (#742).
+
+    **Test steps:**
+
+    * ask for the tooltip of a button with no task, and of one whose badge has nothing newer to say
+    * show a badge that has, and ask for it twice, the answer another each time
+    * check what the button says after each
+    """
+    button = TaskStateButton()
+    qtbot.addWidget(button)
+
+    def open_tooltip() -> str:
+        QApplication.sendEvent(button, QHelpEvent(QEvent.Type.ToolTip, QPoint(1, 1), button.mapToGlobal(QPoint(1, 1))))
+        return button.toolTip()
+
+    assert open_tooltip() == ""
+    button.set_badge(BADGE)
+    assert open_tooltip() == "Running"
+    now = Mock(side_effect=["Copying, 1B / 4B", "Copying, 2B / 4B"])
+    button.set_badge(replace(BADGE, now=now))
+    assert button.toolTip() == "Running"
+
+    assert open_tooltip() == "Copying, 1B / 4B"
+    assert open_tooltip() == "Copying, 2B / 4B"
 
 
 def test_the_toggle_and_the_editor_expand_together(row: Row) -> None:

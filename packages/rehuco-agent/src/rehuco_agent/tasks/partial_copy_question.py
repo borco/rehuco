@@ -22,7 +22,9 @@ from typing import Final
 from borco_core import Presence, PresenceScan
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QMessageBox, QWidget
-from rehuco_core import FINISHED_JOB_STATES, PartialOutputJob, TaskQueue
+from rehuco_core import PartialOutputJob, TaskQueue
+
+from .job_verbs import cancelable_serials
 
 
 class GiveUp(Enum):
@@ -116,12 +118,12 @@ class PartialCopyQuestion(QObject):
         every row up as answered.
 
         :param action: how the rows are given up on.
-        :param serials: the rows.
+        :param serials: the rows; a cancel's, only those it can cancel.
         :param over: the widget to show the question over, in place of this one's parent.
         :returns: whether the rows were taken -- a question was on its way already, or is now; ``False`` when none
             has a partial copy, and the caller gives them up its own way.
         """
-        partials = self.__partials(action, serials)
+        partials = self.__partials(serials)
         if not partials:
             return False
         if self.__asking is None:
@@ -131,23 +133,14 @@ class PartialCopyQuestion(QObject):
             self.__scans.scan.start()
         return True
 
-    def __partials(self, action: GiveUp, serials: Sequence[int]) -> dict[int, tuple[PartialOutputJob, Path]]:
-        """The rows among ``serials`` whose job has a partial copy this giving up decides on, as last known; reads no
-        file. A cancel does nothing to a finished row, so its copy is not asked about.
+    def __partials(self, serials: Sequence[int]) -> dict[int, tuple[PartialOutputJob, Path]]:
+        """The rows among ``serials`` whose job has a partial copy, as last known; reads no file.
 
-        :param action: how the rows are given up on.
         :param serials: the rows.
         :returns: each such row's job and where its copy is, by serial.
         """
-        untouched = (
-            {status.serial for status in self.__queue.jobs() if status.state in FINISHED_JOB_STATES}
-            if action is GiveUp.CANCEL
-            else set()
-        )
         found: dict[int, tuple[PartialOutputJob, Path]] = {}
         for serial in serials:
-            if serial in untouched:
-                continue
             job = self.__queue.job(serial)
             if isinstance(job, PartialOutputJob) and (path := job.partial) is not None:
                 found[serial] = (job, path)
@@ -170,10 +163,25 @@ class PartialCopyQuestion(QObject):
             return
         self.__asking = None
         self.__scans.scan = None
+        self.__leave_out_passed(asking)
+        if not asking.serials:
+            return
         away = {serial for serial, (_, place) in asking.partials.items() if asking.answers[place] is Presence.OFFLINE}
         choice = self.__choose(asking, away)
         if choice is not None:
             self.__give_up(asking, away, choice)
+
+    def __leave_out_passed(self, asking: Asking) -> None:
+        """Drop from a cancel the rows it does nothing to any more (#742): a job goes on while its copy's place is asked
+        for, and while the question is open.
+
+        :param asking: the question.
+        """
+        if asking.action is GiveUp.CANCEL:
+            asking.serials = cancelable_serials(self.__queue, asking.serials)
+            asking.partials = {
+                serial: asking.partials[serial] for serial in asking.serials if serial in asking.partials
+            }
 
     def __choose(self, asking: Asking, away: set[int]) -> Choice | None:
         """Show the question and read the answer.
@@ -226,6 +234,7 @@ class PartialCopyQuestion(QObject):
         :param choice: what was chosen.
         """
         if asking.action is GiveUp.CANCEL:
+            self.__leave_out_passed(asking)
             for serial in asking.serials:
                 if serial in asking.partials:
                     asking.partials[serial][0].keep_partial(choice is not Choice.REMOVE or serial in away)

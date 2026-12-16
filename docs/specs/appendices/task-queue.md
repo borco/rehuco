@@ -741,15 +741,24 @@ four, which is why the column is not called that; *Notes* was the alternative an
 user wrote, where this is machine-reported. A unit no renderer is registered for falls back to the bare
 `done/total`, because a job declaring one this build never heard of still has honest figures.
 
-**A move's Info cell names its step, its speed and the time left** (#738, #742): *Copying, 12.4 MB/s,
-3 min left* beside the bar, from three fields its status carries -- the step (checking the original,
+**A move's Info cell names its step, its speed and the time left** (#738, #742): *Copying, 3.0G / 8.2G,
+12.4 MB/s, 3m* beside the bar, from three fields its status carries -- the step (checking the original,
 copying, checking the copy, removing the original), a smoothed rate and an estimate, each restarted
-per step, so the two checks get them as well as the copy. The rate counts bytes actually read or
-written: a file skipped on resume advances the bar and not the speed. The path row's task-state
-button shows the same line in its tooltip ([[plugins#tutorial-plugin]]). A rename that is checked after it names that
-check *checking the moved record*, having no copy, and the rename itself names no step. The rate and the time left
-are given only while the job runs; the step stays on a row that paused, waits or failed, and goes once it is done.
-None of the three is written to the queue file, so a restored row names its step when it runs again.
+per step, so the two checks get them as well as the copy. The time left is rounded up and reads `42s`, `3m`,
+`1h 20m` or `2h`; whatever there is nothing to say of is left out. The row's tooltip has the line whole. The
+rate counts bytes actually read or written: a file skipped on resume advances the bar and not the speed. The path row's
+task-state button shows the same line in its tooltip ([[plugins#tutorial-plugin]]). A rename that is
+checked after it names that check *checking the moved record*, having no copy, and the rename itself names no step. The
+rate and the time left are given only while the job runs; the step stays on a row that paused, waits or failed, and
+goes once it is done or canceled. None of the three is written to the queue file, so a restored row names its step
+when it runs again.
+
+**A move's bar never comes and goes** (#742, the owner's word). Each step starts over with no total yet, and removing
+the original counts nothing at all, so a bar that followed the fraction would blink at every step. Once a move runs, or
+names the step it stopped in, its groove is drawn, empty while there is no fraction, and only the cell's width decides
+whether it shows; a failure's reason or a wait's still takes the whole cell (below). The line has a fixed 370px slot,
+whatever the step, and starts at its left edge, so a speed that appears or goes moves neither the bar nor the step's
+name.
 
 **Two things draw an empty cell, and a zero is neither of them.** A job that declares no unit never had
 a figure to show; and a job that *counted nothing and had nothing to count* — a verify whose files were
@@ -760,14 +769,15 @@ a run established is the log's to say (`"nothing to check"`), not a table cell's
 of it, which is worth a reader's attention.
 
 **The bar and its figure sit side by side, never on top of each other.** The figure keeps a fixed
-100px slot at the cell's right edge, right-aligned so two rows' numbers line up, and the bar takes what
-is left. Text centered *on* a bar was tried first and is worse than either half suggests: the color that
-reads over the filled part is the wrong one over the empty part, so one end always loses its text — and
+100px slot (a move's line its own, above) at the cell's right edge, right-aligned so two rows' numbers line up,
+and the bar takes what is left. Text centered *on* a bar was tried first and is worse than either half suggests: the
+color that reads over the filled part is the wrong one over the empty part, so one end always loses its text — and
 no single pen fixes it, because the surface under the text moves as the job runs. Two areas, each with
 one background, is the whole fix. It is also where DownThemAll ends up from the other direction: its bar
 has a column and its figures have columns of their own, and nothing is ever written over the bar. The
 slot is fixed rather than fitted to the text so a running row's digits do not walk left and right as
-they change; the largest catalogs' resource counts are the one figure that elides.
+they change; the largest catalogs' resource counts are the one figure that elides. Every text in the column is
+elided to its cell, and none of it counts in the column's width.
 
 **The bar is drawn by this delegate, not by the style.** `CE_ProgressBar` draws a groove that is opaque
 under some styles — Fusion fills the whole cell with one — so it covered the selection fill and state
@@ -800,8 +810,9 @@ clamps nothing.
 `QStyleOptionProgressBar` with `maximum = 0`, on the reasoning that an honest *indeterminate* beats a bar
 stalled at either extreme. That was right about the alternatives and wrong about the medium: Qt's busy
 indicator is an **animation**, and a delegate repaints only when its row's data changes, so it never runs
-and the cell paints as garbage. A bar is drawn only where there is a fraction to draw; every other case
-is text, or nothing. This is recorded rather than merely deleted so the next reader does not restore it.
+and the cell paints as garbage. A bar is drawn only where there is a fraction to draw, but for a move's, drawn empty
+(above); every other case is text, or nothing. This is recorded rather than merely deleted so the next reader does not
+restore it.
 
 **No force-start**, matching §3.3: the queue runs exactly one job at a time per chain, so its order already is
 the answer to *what runs next*. Resuming a multi-selection schedules them all and the topmost starts; to run
@@ -821,7 +832,9 @@ to its real outcome, no prompt and no optimistic redraw. It is offered for a wai
 when everything it would act on is waiting: a waiting job was never held, so *resuming* it would read as undoing a
 pause nobody asked for. Pause and Cancel are offered for a waiting job as for a queued one; pausing it is how a reader
 stops a save retrying by itself. **Cancel is disabled on a row whose job is not cancelable** (`JobStatus.cancelable`,
-§3, #742), a move past its point of no return, and a multi-selection's Cancel skips such a row.
+§3, #742), a move past its point of no return, and a multi-selection's Cancel skips such a row, as it does a finished
+one, one that passed the point while its partial copy's place was asked for included: the question counts only the rows
+it will cancel. A save that has not landed still goes to its owner, to be dropped ([[sync#unlanded-save]]).
 
 **Saves have a filter and two actions of their own** (#497, [[sync#pending-saves]]). The **Pending Saves** toggle
 narrows the table to the save rows — picked out by `JobStatus.kind` (§6.1) — that are neither done nor canceled, and a
