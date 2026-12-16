@@ -1032,3 +1032,17 @@ def test_a_suggestion_naming_the_roots_temporary_folder_is_not_offered(
 
 
 # endregion
+
+
+def test_a_pattern_naming_an_empty_title_is_passed_over(model: RehuDocumentModel) -> None:
+    """A record with no title is offered no name built on it, whatever else would fill one (#746).
+
+    **Test steps:**
+
+    * empty the title of a record with a publisher and a release date
+    * verify no name is suggested
+    """
+    model.title = ""
+    model.publisher = "Pub"
+
+    assert not NameSuggestionModel(model).suggestions()

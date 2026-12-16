@@ -1184,13 +1184,17 @@ The tutorial type's four surfaces, composed over the shared field toolkit ([[plu
   own name is bucketed is such a move too, into the new name's bucket, where it is asked whether it is taken. A place
   whose path leads into a split folder its layout does not bucket is shown as an occupied one is, with the reason, and
   so is every name offered a record lying in one. A name starting with a dot is never offered, and a typed one is
-  refused (#680). **Only a place that can be built is shown**: none for a root this machine does not map or cannot reach
-  now, a layout naming neither the record's type nor `*`, or one needing a placeholder the record leaves empty with no
-  fallback on the root — and none at all for a record whose own root cannot be reached. A host with no task queue offers
+  refused (#680). **A name comes out of the record** (#746): a Locations name pattern names `{title}` or `{site_id}` and
+  holds neither `*` nor `{buckets}`, an invalid one kept and flagged, and a pattern or a layout naming one the record
+  leaves empty offers it nothing ([[mounts-and-storage#rehuroot]]). **Only a place that can be built is shown**: none
+  for a root this machine does not map or cannot reach now, a layout naming neither the record's type nor `*`, or one
+  needing a placeholder the record leaves empty with no fallback on the root — and none at all for a record whose own
+  root cannot be reached. A host with no task queue offers
   only the record's own root's place. A place something already occupies shows disabled with the same blocked icon as an
   occupied name below, and the place the record already sits at disabled and plain, as the current name is: under its
   own root it is a row of its own, first, whenever the layout puts the record somewhere else or cannot place it (a `*`
-  layout puts it at the root's top, #643); when the layout's place is where it sits there is one row. Hovering a place
+  layout puts it at the root's top, #643, and a `*` last level under the levels before it, #746); when the layout's
+  place is where it sits there is one row. Hovering a place
   shows the path rendered for the record, then grayed the full path it would land at (the root's folder on this machine,
   joined with it) and the path template that produced it, `*` included (#639). **A place that can be chosen carries
   icons after its text** (#649), each saying what choosing it involves, in this order, and the tooltip adds a line for

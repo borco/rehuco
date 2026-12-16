@@ -4,7 +4,7 @@
 # line -- see that module's own note on why this is a copy rather than a shared generic base.
 # pylint: disable=duplicate-code
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final, override
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, Qt, Signal
@@ -72,6 +72,7 @@ class LocationTemplatePatternsModel(QAbstractTableModel):
         self.__defaults: tuple[str, ...] = tuple(defaults)
         self.__known_placeholders: frozenset[str] = known_placeholders
         self.__refused: dict[str, str] = {}
+        self.__problem_of: Callable[[str, frozenset[str]], str] = location_pattern_problem
         self.rowsInserted.connect(self.count_changed)
         self.rowsRemoved.connect(self.count_changed)
         self.modelReset.connect(self.count_changed)
@@ -139,6 +140,20 @@ class LocationTemplatePatternsModel(QAbstractTableModel):
         :param refused: each pattern, as trimmed, and the reason its row shows.
         """
         self.__refused = dict(refused)
+
+    @property
+    def problem_of(self) -> Callable[[str, frozenset[str]], str]:
+        """What says why a row cannot be used, given the row and :attr:`known_placeholders`;
+        :func:`~rehuco_core.location_pattern_problem`, a name pattern's check, by default."""
+        return self.__problem_of
+
+    @problem_of.setter
+    def problem_of(self, problem_of: Callable[[str, frozenset[str]], str]) -> None:
+        """Set the check, once, before any row is loaded -- the owning page's job (#746).
+
+        :param problem_of: the problem of a row, ``""`` for none.
+        """
+        self.__problem_of = problem_of
 
     def insert(self, at: int) -> int:
         """Insert a blank pattern after ``at``, or at the end -- the `ItemEditor` contract.
@@ -239,7 +254,7 @@ class LocationTemplatePatternsModel(QAbstractTableModel):
         :returns: the explanation, or an empty string when the pattern is fine.
         """
         entry = self.__entries[row]
-        return self.__refused.get(entry.strip()) or location_pattern_problem(entry, self.__known_placeholders)
+        return self.__refused.get(entry.strip()) or self.__problem_of(entry, self.__known_placeholders)
 
     # region Qt model interface
 

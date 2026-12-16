@@ -13,9 +13,16 @@ from rehuco_agent.settings.root_layout_templates_settings import (
 )
 from rehuco_agent.settings.ui import root_layout_templates_page
 from rehuco_agent.settings.ui.location_template_patterns_editor import LocationTemplatePatternsEditor
+from rehuco_agent.settings.ui.location_template_patterns_model import LocationTemplatePatternsModel
 from rehuco_agent.settings.ui.root_layout_templates_page import NO_TEMPLATES, RootLayoutTemplatesPage
 from rehuco_agent.settings.ui.settings_page import SettingsPage
-from rehuco_core import BUCKETS_LAST_PROBLEM, ReplacementRule
+from rehuco_core import (
+    BUCKETS_LAST_PROBLEM,
+    KEEP_NOT_LAST_PROBLEM,
+    UNNAMED_LEVEL_PROBLEM,
+    ReplacementRule,
+    layout_template_problem,
+)
 
 from rehuco_agent_tests.conftest import FakeSettings
 
@@ -169,23 +176,28 @@ def test_try_it_shows_the_path_each_valid_template_gives_the_sample_or_why_it_gi
     * stage four templates -- a two-level one, one naming an empty publisher, one with two empty fields, a typo -- and a
       sample with no publisher, year or count
     * verify the two-level path, the publisher named as empty, both fields named, and no line for the typo
-    * empty the title and verify the level that renders to nothing is said
+    * verify the level that renders to nothing is said
+    * empty the title and verify it is named as empty, a group around it notwithstanding (#746)
     """
     sample_edit(page, "publisher").setText("")
     sample_edit(page, "year").setText("")
     sample_edit(page, "count").setText("")
-    editor(page).values = ("{authors}/{title}", "{publisher}/{title}", "{publisher}/{year}", "{author}/{title}")
+    editor(page).values = ("{authors}/{title}", "{publisher}/{title}", "{publisher}/{year} {title}", "{author}/{title}")
 
     assert result(page).splitlines() == [
         "{authors}/{title} → Jane Doe, John Roe/Sample Title",
         "{publisher}/{title}: publisher is empty",
-        "{publisher}/{year}: publisher, year are empty",
+        "{publisher}/{year} {title}: publisher, year are empty",
     ]
 
-    sample_edit(page, "title").setText("")
-    editor(page).values = ("{{{title}}}/{{{authors}}}",)
+    editor(page).values = ("{{{year}}}/{title}",)
 
-    assert result(page) == "{{{title}}}/{{{authors}}}: it renders a folder with no name"
+    assert result(page) == "{{{year}}}/{title}: it renders a folder with no name"
+
+    sample_edit(page, "title").setText("")
+    editor(page).values = ("{authors}/{{{title}}}",)
+
+    assert result(page) == "{authors}/{{{title}}}: title is empty"
 
 
 def test_try_it_shows_buckets_unresolved_and_says_why_one_is_misplaced(page: RootLayoutTemplatesPage) -> None:
@@ -245,3 +257,25 @@ def test_a_star_row_is_flagged_with_its_reason_and_gets_no_try_it_line(page: Roo
     assert editor(page).refused == REFUSED_TEMPLATES
     assert valid.data(Qt.ItemDataRole.ForegroundRole) is None
     assert result(page) == "{title} → Sample Title"
+
+
+def test_the_library_flags_and_previews_the_star_and_last_level_rules(page: RootLayoutTemplatesPage) -> None:
+    """A row is a path template: ``{publisher}/*`` is fine, a ``*`` elsewhere or a last level naming no record is
+    flagged, and Try it says why (#746).
+
+    **Test steps:**
+
+    * stage ``{publisher}/*``, ``*/{title}`` and ``{title}/{authors}``
+    * verify the rows' flags, and the preview's three lines
+    """
+    editor(page).values = ("{publisher}/*", "*/{title}", "{title}/{authors}")
+
+    model = editor(page).model
+    assert isinstance(model, LocationTemplatePatternsModel)
+    assert editor(page).problem_of is layout_template_problem
+    assert [model.invalid_reason(row) for row in range(3)] == ["", KEEP_NOT_LAST_PROBLEM, UNNAMED_LEVEL_PROBLEM]
+    assert result(page).splitlines() == [
+        "{publisher}/* → Sample Publisher/*",
+        f"*/{{title}}: {KEEP_NOT_LAST_PROBLEM}",
+        f"{{title}}/{{authors}}: {UNNAMED_LEVEL_PROBLEM}",
+    ]

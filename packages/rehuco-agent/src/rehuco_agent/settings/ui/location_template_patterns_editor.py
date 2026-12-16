@@ -5,7 +5,7 @@
 # whichever domain it holds ([[appendices.settings-pages]])
 # pylint: disable=duplicate-code
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Final
 
 from borco_pyside.widgets import ContentSizedTableView, ItemListEditor
@@ -97,6 +97,19 @@ class LocationTemplatePatternsEditor(ItemListEditor):
         :param refused: each pattern and the reason its row shows.
         """
         self.__model.refused = refused
+
+    @property
+    def problem_of(self) -> Callable[[str, frozenset[str]], str]:
+        """What says why a row cannot be used (:attr:`LocationTemplatePatternsModel.problem_of`)."""
+        return self.__model.problem_of
+
+    @problem_of.setter
+    def problem_of(self, problem_of: Callable[[str, frozenset[str]], str]) -> None:
+        """Set the check a row is flagged by -- the owning page's job, once, before rows are loaded (#746).
+
+        :param problem_of: the problem of a row, ``""`` for none.
+        """
+        self.__model.problem_of = problem_of
 
     @property
     def known_placeholders(self) -> frozenset[str]:

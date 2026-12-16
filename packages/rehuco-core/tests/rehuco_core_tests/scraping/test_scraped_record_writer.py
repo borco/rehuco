@@ -8,6 +8,7 @@ all. The screenshot fetch is patched, tested where it lives (`test_image_pipelin
 
 import datetime
 import errno
+import re
 from pathlib import Path
 from typing import Final
 
@@ -170,6 +171,49 @@ def test_a_name_a_location_refuses_writes_nothing(tmp_path: Path, pattern: str, 
         writer(tmp_path, pattern).write(TUTORIAL)
 
     assert not any(tmp_path.iterdir())
+
+
+@mark.parametrize(
+    ("pattern", "fields", "missing"),
+    [
+        param("{title}{{ [{year}]}}", {"title": "", "site_id": "1234"}, "{title}", id="empty title"),
+        param("{title} {site_id}", {"title": "  ", "site_id": "1234"}, "{title}", id="blank title"),
+        param("{site_id}{{ [{year}]}}", {"title": "Painting"}, "{site_id}", id="no site id"),
+    ],
+)
+def test_a_page_without_what_its_name_hangs_on_is_not_written(
+    tmp_path: Path, pattern: str, fields: dict[str, object], missing: str
+) -> None:
+    """A page leaving empty the title the pattern names, else its site id, is refused, even where its other fields
+    would still name a folder (#746).
+
+    **Test steps:**
+
+    * write a course lacking that field, released in a year the pattern may render
+    * verify it is refused naming the field, and nothing was made
+    """
+    scraped = ScrapedPage(ScrapeResult({**fields, "released": "2026"}, None, ()), "Example", PAGE_URL)
+
+    with raises(RecordNotWrittenError, match=re.escape(f"has no {missing}")):
+        writer(tmp_path, pattern).write(scraped)
+
+    assert not any(tmp_path.iterdir())
+
+
+def test_a_site_id_names_a_page_with_no_title(tmp_path: Path) -> None:
+    """A pattern naming the site id and no title writes a page that has the one and not the other (#746).
+
+    **Test steps:**
+
+    * write a titleless course with a site id, named by it
+    * verify the folder is named by the site id and holds the record
+    """
+    scraped = ScrapedPage(ScrapeResult({"site_id": "1234"}, None, ()), "Example", PAGE_URL)
+
+    written = writer(tmp_path, "{site_id}").write(scraped)
+
+    assert written == tmp_path / "1234"
+    assert (written / "info.rehu").is_file()
 
 
 def test_a_failed_write_leaves_nothing_behind(tmp_path: Path, fetched: object, mocker: MockerFixture) -> None:

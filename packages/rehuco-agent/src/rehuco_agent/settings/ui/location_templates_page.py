@@ -9,6 +9,7 @@ from rehuco_core import (
     DEFAULT_PLUGIN_REGISTRY,
     apply_location_replacements,
     known_placeholders_for,
+    location_name_is_from_record,
     location_name_problem,
     render_location_pattern,
 )
@@ -178,7 +179,8 @@ class LocationTemplatesPage(QWidget):
         (:func:`~rehuco_agent.settings.location_templates_settings.effective_location_templates`, so a
         list with no valid row previews the shipped set a document would fall back to), rendered, run
         through the saved location-replacement rules (#350), sanitized, what reduced to nothing
-        dropped, exact repeats merged in first-seen order -- so what shows here is exactly what a
+        dropped, a pattern whose name does not come out of the sample
+        passed over (#746), exact repeats merged in first-seen order -- so what shows here is exactly what a
         `PathField` would offer. An invalid pattern contributes nothing; its row is flagged above. The
         replacement rules are the *saved* ones, not staged: they belong to the separate Location
         Replacements page, and this preview follows a save there live via ``rules_changed``.
@@ -191,6 +193,7 @@ class LocationTemplatesPage(QWidget):
                 apply_location_replacements(render_location_pattern(pattern, values, self.__known_placeholders), rules)
             )
             for pattern in usable
+            if location_name_is_from_record(pattern, values, self.__known_placeholders)
         )
         # as the suggestions do, a name starting with a dot is not offered (#680)
         names = dict.fromkeys(name for name in sanitized if name is not None and not location_name_problem(name))

@@ -515,3 +515,18 @@ def test_the_shared_instance_is_loaded_once(mocker: MockerFixture, settings: Fak
 
 
 # endregion
+
+
+def test_a_pattern_that_names_no_record_is_stored_but_not_effective() -> None:
+    """A pattern without ``{title}`` or ``{site_id}``, or holding ``*``, is kept and skipped (#746).
+
+    **Test steps:**
+
+    * store ``{authors}``, ``{title} *`` and ``{title}``
+    * verify all three stored and only ``{title}`` offered
+    """
+    settings = LocationTemplatesSettings()
+    settings.patterns = {"tutorial": ("{authors}", "{title} *", "{title}")}
+
+    assert settings.stored_for("tutorial") == ("{authors}", "{title} *", "{title}")
+    assert settings.patterns_for("tutorial") == ("{title}",)

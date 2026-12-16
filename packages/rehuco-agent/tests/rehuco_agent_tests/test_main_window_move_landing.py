@@ -68,7 +68,10 @@ def fixture_record(tmp_path: Path, real_path_stat: None) -> Path:
     folder.mkdir(parents=True)
     (folder / "content.zip").write_bytes(b"content")
     record = folder / "info.rehu"
-    record.write_text('{"type": "Tutorial", "data": {"title": "Foo"}}', encoding="utf-8")
+    sources = '[{"primary": true, "title": "Foo"}]'
+    record.write_text(
+        f'{{"format_version": 2, "core": {{"type": "tutorial", "sources": {sources}}}}}', encoding="utf-8"
+    )
     generate_checksums(record)
     return record
 

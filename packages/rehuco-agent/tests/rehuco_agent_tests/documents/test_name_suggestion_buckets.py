@@ -439,3 +439,21 @@ def test_a_record_under_no_root_may_be_renamed(authored: RehuDocumentModel, tmp_
 
 
 # endregion
+
+
+def test_a_bucketed_kept_name_is_offered_under_its_buckets(
+    tmp_path: Path, authored: RehuDocumentModel, signals: RootsSignals
+) -> None:
+    """``{buckets}/*`` places the record by its current name, bucketed (#746).
+
+    **Test steps:**
+
+    * open a record at the root's top under ``{buckets}/*``
+    * verify the place offered beside where it is: its own name, bucketed
+    """
+    root = root_at(tmp_path, {"*": ("{buckets}/*",)})
+    place(authored, tmp_path / "Old" / "foo.rehu")
+
+    found = offered(NameSuggestionModel(authored, catalog_of(signals, root)))
+
+    assert (found.relative, found.bucketed) == (PurePosixPath("foo"), (0,))

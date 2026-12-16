@@ -8,7 +8,13 @@ from rehuco_agent.fields.widgets.string_map_editor import MapChoicesDelegate, St
 from rehuco_agent.fields.widgets.string_map_model import KEY_COLUMN, VALUE_COLUMN, StringMapModel
 from rehuco_agent.rehuco.root_layouts_editor import RootLayoutsEditor
 from rehuco_agent.settings.root_layout_templates_settings import shared_root_layout_templates_settings
-from rehuco_core import BUCKETS_LAST_PROBLEM, DEFAULT_PLUGIN_REGISTRY, PLACEHOLDERS
+from rehuco_core import (
+    BUCKETS_LAST_PROBLEM,
+    DEFAULT_PLUGIN_REGISTRY,
+    KEEP_NOT_LAST_PROBLEM,
+    PLACEHOLDERS,
+    UNNAMED_LEVEL_PROBLEM,
+)
 
 LIBRARY = ("{authors}/{title}", "{publisher}/{title}{{ ({count})}}", "{author}/{title}")
 """A library of templates: one every type accepts, one only a type with a count does, one naming no placeholder."""
@@ -195,12 +201,17 @@ def test_a_template_invalid_for_its_type_is_flagged_and_still_saved_as_typed(edi
     **Test steps:**
 
     * set layouts of a typo for ``tutorial``, of ``{count}`` for ``*``, of ``{count}`` for ``reference_images``, and
-      of ``*`` for another type
+      of ``*`` for another type, each naming the title
     * verify the first two have a warning color and a reason, the last two have neither
     * verify all four are read back as typed
     """
     layouts, _ = tables(editor)
-    typed = {"tutorial": ("{author}",), "*": ("{count}",), "reference_images": ("{count}",), "other": ("*",)}
+    typed = {
+        "tutorial": ("{author}",),
+        "*": ("{count} {title}",),
+        "reference_images": ("{count} {title}",),
+        "other": ("*",),
+    }
     editor.set_values(typed, {})
 
     def flagged(row: int) -> tuple[bool, bool]:
@@ -362,3 +373,22 @@ def test_an_exact_repeat_in_the_layouts_is_read_back_once(editor: RootLayoutsEdi
 
     assert string_map(layouts).count == 2
     assert editor.layouts == before
+
+
+def test_a_star_or_an_unnamed_last_level_is_flagged_with_its_reason(editor: RootLayoutsEditor) -> None:
+    """A template breaking the ``*`` or the last-level rule is colored, its tooltip the reason, and kept (#746).
+
+    **Test steps:**
+
+    * set a ``*`` that is not last, a last level naming no record, and ``{publisher}/*``
+    * verify the first two flagged with their reasons, the third not, all read back as typed
+    """
+    layouts, _ = tables(editor)
+    typed = {"tutorial": ("*/{title}", "{publisher}/{authors}", "{publisher}/*")}
+    editor.set_values(typed, {})
+
+    def reason(row: int) -> object:
+        return layouts.model.index(row, VALUE_COLUMN).data(Qt.ItemDataRole.ToolTipRole)
+
+    assert [reason(row) for row in range(3)] == [KEEP_NOT_LAST_PROBLEM, UNNAMED_LEVEL_PROBLEM, None]
+    assert editor.layouts == typed
