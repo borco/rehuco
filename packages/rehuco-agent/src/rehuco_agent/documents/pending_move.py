@@ -2,14 +2,18 @@
 
 **One move per record**: a new destination replaces every other move of the record that has not yet touched the
 original, whatever it has copied and whatever state its row is in -- queued, running, paused, failed or canceled. Each
-is canceled, what it copied removed, and its row taken off the queue (:func:`drop`). **A move whose record is at its
-new place already is left alone**: only the original's remainder is left for it, and the new move starts from where the
-record now is.
+is canceled, what it copied removed, and then its row taken off the queue (:func:`drop`) -- **unless something stayed
+behind**, or it could not be undone: the row stays then, saying what, and can be cleared but not retried (#743).
+**But one that copied something is sent there instead** when the place is on its copy's volume (:func:`redirected`,
+#743): the same row, its copy kept, whatever its state but canceled. **A move whose record is at its new place already
+is left alone**: only the original's remainder is left for it, and the new move starts from where the record now is.
 
 Where a move's record is, and what the move has done, is asked of its job, never of its row or its label.
 """
 
 import logging
+import threading
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -27,12 +31,16 @@ from rehuco_core import (
     StopRequest,
     TaskQueue,
     path_key,
+    same_volume,
     unresolve_buckets,
 )
 
 from .name_suggestion_model import RootDestination
 
 LOG: Final = logging.getLogger(__name__)
+
+SETTLE_POLL: Final = 0.02
+"""How often a replaced move is looked at for having taken its copy back, in seconds."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +81,17 @@ class PendingMove:
         return self.arrived or self.job.pending is not None
 
     @property
+    def holding(self) -> bool:
+        """Whether it still holds a place or a copy, to be given back."""
+        return self.job.reservation is not None or self.job.partial is not None
+
+    @property
+    def over(self) -> bool:
+        """Whether another place was chosen over it and it holds nothing any more: its row is there only to say what it
+        left behind (#743)."""
+        return self.job.replaced and self.stopped and not self.holding
+
+    @property
     def canceled(self) -> bool:
         """Whether it was canceled and its row not cleared: nothing is going to its place any more."""
         return self.status.state is JobState.CANCELED
@@ -85,8 +104,9 @@ class PendingMove:
 
     @property
     def going(self) -> bool:
-        """Whether it still takes the record somewhere: not over, not told to cancel, the record not there yet."""
-        return not (self.stopped or self.canceling or self.landed)
+        """Whether it still takes the record somewhere: not over, not told to cancel, no other place chosen over it, the
+        record not there yet."""
+        return not (self.stopped or self.canceling or self.job.replaced or self.landed)
 
     def __place(self) -> PurePosixPath:
         """Where it goes under its root, without the buckets it read."""
@@ -159,23 +179,26 @@ def moves_of(queue: TaskQueue, record: Path | None) -> tuple[PendingMove, ...]:
 
 
 def replaced(moves: Iterable[PendingMove]) -> tuple[PendingMove, ...]:
-    """The moves a new destination replaces: all but those whose record is at its new place already.
+    """The moves a new destination replaces: all but those whose record is at its new place already, and those replaced
+    before that hold nothing any more.
 
     :param moves: the record's moves.
     :returns: the ones to drop.
     """
-    return tuple(move for move in moves if not move.landed)
+    return tuple(move for move in moves if not (move.landed or move.over))
 
 
 def shown_move(moves: Iterable[PendingMove]) -> PendingMove | None:
     """The one move a record shows as pending: the last queued, one still running before a failed one. A canceled row,
-    and a failed one whose record already landed, are not pending.
+    a failed one whose record already landed, and one another place was chosen over, are not pending.
 
     :param moves: the record's moves, in the queue's order.
     :returns: it, or ``None`` when there is none.
     """
     pending = [
-        move for move in moves if move.status.state is not JobState.CANCELED and not (move.failed and move.landed)
+        move
+        for move in moves
+        if not (move.status.state is JobState.CANCELED or move.job.replaced or (move.failed and move.landed))
     ]
     return max(enumerate(pending), key=lambda item: (not item[1].failed, item[0]), default=(0, None))[1]
 
@@ -187,7 +210,7 @@ def button_move(moves: Sequence[PendingMove]) -> PendingMove | None:
     :param moves: the record's moves, in the queue's order.
     :returns: it, or ``None`` when there is none.
     """
-    canceled = [move for move in moves if move.status.state is JobState.CANCELED]
+    canceled = [move for move in moves if move.status.state is JobState.CANCELED and not move.job.replaced]
     return shown_move(moves) or (canceled[-1] if canceled else None)
 
 
@@ -201,9 +224,24 @@ def already_going(moves: Iterable[PendingMove], place: RootDestination) -> Pendi
     return next((move for move in moves if move.going and move.goes_to(place)), None)
 
 
+def redirected(moves: Iterable[PendingMove], place: RootDestination) -> PendingMove | None:
+    """The move whose copy is sent to ``place`` rather than made again (#743): the record's pending one, when it has
+    copied something and its copy can be renamed there, on one volume with it.
+
+    :param moves: the record's moves, in the queue's order.
+    :param place: the destination asked for.
+    :returns: it, or ``None``: the place is another move's to go to.
+    """
+    kept = [move for move in moves if not (move.canceled or move.canceling) and move.job.redirectable]
+    move = shown_move(kept)
+    staged = None if move is None else move.job.partial
+    return move if staged is not None and same_volume(staged, place.root) else None
+
+
 def drop(queue: TaskQueue, moves: Sequence[PendingMove]) -> tuple[PendingMove, ...]:
     """Take moves another place was chosen over off the queue (#740): each is canceled, what it copied removed -- a
-    copy kept by an earlier cancel too -- and its reservation given back, on the job's own threads.
+    copy kept by an earlier cancel too -- and its reservation given back, on the job's own threads. **Its row goes once
+    that is done and left nothing** (:func:`settle_replaced`, #743), and until then it cannot be run again.
 
     :param queue: the queue.
     :param moves: the moves.
@@ -213,12 +251,51 @@ def drop(queue: TaskQueue, moves: Sequence[PendingMove]) -> tuple[PendingMove, .
     for move in moves:
         serial = move.status.serial
         move.job.keep_partial(False)
+        move.job.replaced = True  # first, so a run the cancel stops has it written down before undoing anything
         taken = not move.stopped and queue.cancel(serial)
         if not taken and move.landed:
+            move.job.replaced = False
             stayed.append(move)
             continue
         if not taken:  # over already: failed, or canceled, with whatever copy it was told to keep
             move.job.discard_partial()
         LOG.info("%s was replaced: another place was chosen.", move.status.label)
-        queue.remove(serial)
+        threading.Thread(target=settle_replaced, args=(queue, move), name="move-replaced", daemon=True).start()
     return tuple(stayed)
+
+
+def finish_replaced(queue: TaskQueue) -> None:
+    """Take up, after a restart, each replaced move a quit or a crash stopped while it took its copy back (#743).
+
+    :param queue: the queue, just restored.
+    """
+    moves = [
+        PendingMove(status, job)
+        for status in queue.jobs()
+        if isinstance(job := queue.job(status.serial), MoveRecordJob)
+    ]
+    drop(queue, [move for move in moves if move.job.replaced and (move.holding or move.job.left_behind is None)])
+
+
+def settle_replaced(queue: TaskQueue, move: PendingMove) -> None:
+    """Wait for a replaced move to take its copy back, however long that takes, then take its row off the queue; one
+    that left something behind, or could not be undone, keeps it, saying what (#743). On a thread of its own.
+
+    :param queue: the queue.
+    :param move: the move, canceled or over.
+    """
+    serial, asked = move.status.serial, False
+    while True:
+        state = next((status.state for status in queue.jobs() if status.serial == serial), None)
+        if state is None:
+            return  # cleared by hand meanwhile
+        if state in FINISHED_JOB_STATES and not move.job.undoing:
+            if asked or not move.holding or move.job.left_behind is not None:
+                break
+            asked = True
+            move.job.discard_partial()  # its run was ending for another reason as the cancel came, so undid nothing
+        time.sleep(SETTLE_POLL)
+    if move.job.left_behind is None and not move.holding:
+        queue.remove(serial)
+    else:
+        queue.resync_left(serial)

@@ -249,16 +249,14 @@ def test_a_record_put_at_the_place_in_the_gap_is_left_untouched_and_the_copy_kep
 # region taken back
 
 
-def test_a_canceled_copy_s_staged_folder_is_taken_back_whole(
+def test_a_canceled_copy_s_staged_folder_is_taken_back(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock
 ) -> None:
-    """A cancel takes the staged folder back whole by its token, a file no journal named included, and then the
-    reservation.
+    """A cancel takes back what the copy put in its staged folder, then that folder and the reservation.
 
     **Test steps:**
 
-    * reserve a folder record's place as it is queued; at its first progress put a file the copy never wrote in its
-      staged folder, and cancel it
+    * reserve a folder record's place as it is queued, and cancel it once it wrote something
     * check the cancel came out, the destination root holds nothing, and the original is whole
     """
     record = make_record(roots[SOURCE_ROOT])
@@ -266,10 +264,9 @@ def test_a_canceled_copy_s_staged_folder_is_taken_back_whole(
     queued(job)
 
     def cancel(done: int, total: int | None = None) -> None:
-        """Put a file no journal names in the staged folder, then cancel, once the copy has written something."""
+        """Cancel, once the copy has written something."""
         del total
         if done:
-            (staged_of(roots) / "unnamed.bin").write_bytes(b"x")
             job.cancel()
 
     control.report.side_effect = cancel
@@ -281,15 +278,14 @@ def test_a_canceled_copy_s_staged_folder_is_taken_back_whole(
     assert (record.parent / "content.zip").read_bytes() == CONTENT
 
 
-def test_a_refused_copy_s_staged_folder_is_taken_back_whole(
+def test_a_refused_copy_s_staged_folder_is_taken_back(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
 ) -> None:
-    """A copy refused at its check is taken back the same way: the staged folder whole, then the reservation.
+    """A copy refused at its check is taken back the same way: the staged folder, then the reservation.
 
     **Test steps:**
 
-    * reserve a folder record's place as it is queued; make the check put a file the copy never wrote in the staged
-      folder, then refuse the copy
+    * reserve a folder record's place as it is queued, and make the check refuse the copy
     * move it
     * check it was refused, the destination root holds nothing, and the original is whole
     """
@@ -298,8 +294,7 @@ def test_a_refused_copy_s_staged_folder_is_taken_back_whole(
     queued(job)
 
     def refuse(*_: Any, **__: Any) -> None:
-        """Put a file no journal names in the staged folder, then refuse the copy."""
-        (staged_of(roots) / "unnamed.bin").write_bytes(b"x")
+        """Refuse the copy."""
         raise VerifiedCopyError("The copy did not match.")
 
     mocker.patch.object(VerifiedCopy, "verify_target", autospec=True, side_effect=refuse)

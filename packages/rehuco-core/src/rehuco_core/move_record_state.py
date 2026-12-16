@@ -13,6 +13,8 @@ from uuid import UUID
 
 from .checksum_algorithms import CHECKSUM_ALGORITHMS, DEFAULT_CHECKSUM_ALGORITHM
 from .move_cleanup import MoveCleanup
+from .move_left_behind import LeftBehind, restored_left
+from .move_owed import OwedPlace, restored_owed
 from .move_pending import PendingStep
 from .move_phases import MoveMode, MovePhase
 from .move_reservation import MoveReservation
@@ -45,6 +47,10 @@ STATE_RECORD_ID_KEY: Final = "record_id"
 STATE_RESERVATION_KEY: Final = "reservation"
 STATE_STAGED_KEY: Final = "staged"
 STATE_ROOT_FILE_KEY: Final = "root_file"
+STATE_OWED_KEY: Final = "owed"
+STATE_CHECKED_KEY: Final = "checked"
+STATE_LEFT_KEY: Final = "left"
+STATE_REPLACED_KEY: Final = "replaced"
 """The keys this job writes itself down under; read back by it and by nothing else.
 
 The source is its root's id and the path under it, or with no root the absolute path; the destination is always a root
@@ -53,7 +59,9 @@ it left, and what of the original its cleanup could not remove, are absolute pat
 pending step is the one the move said it was about to take (:class:`~rehuco_core.PendingStep`, #736). A copy's
 reservation and the record's id it names are #744's, and the folder its copy is staged in #737's; a state saved before
 them reads as holding none -- a copy saved before #737 copies straight to its place. The destination root's
-``.rehuroot`` is an absolute path too, never the temporary folder's name it holds (#739)."""
+``.rehuroot`` is an absolute path too, never the temporary folder's name it holds (#739). The places a move sent
+elsewhere has still to give back, what its checked copy looked like, what it left behind, and whether another move
+replaced it, are #743's."""
 
 
 # the move's own members, one for one: a protocol so this module never imports the job it describes
@@ -83,6 +91,11 @@ class MoveFields(Protocol):
     reservation: MoveReservation | None
     staged: StagedCopy | None
     root_file: Path | None
+    owed: tuple[OwedPlace, ...]
+    checked: str
+    left: tuple[LeftBehind, ...]
+    replaced: bool
+    restored: bool
 
 
 def saved_root_id(value: Any, what: str) -> UUID | None:
@@ -175,6 +188,10 @@ def captured_move(move: MoveFields, origin: Path | None) -> dict[str, Any]:
         STATE_RESERVATION_KEY: None if move.reservation is None else move.reservation.to_state(),
         STATE_STAGED_KEY: None if move.staged is None else move.staged.to_state(),
         STATE_ROOT_FILE_KEY: None if move.root_file is None else str(move.root_file),
+        STATE_OWED_KEY: [place.to_state() for place in move.owed],
+        STATE_CHECKED_KEY: move.checked,
+        STATE_LEFT_KEY: [item.to_state() for item in move.left],
+        STATE_REPLACED_KEY: move.replaced,
     }
 
 
@@ -207,6 +224,10 @@ class SavedMove:
     :param reservation: the place a copy holds.
     :param staged: the folder a copy is staged in.
     :param root_file: the destination root's ``.rehuroot``, where its temporary folder is named.
+    :param owed: the places it no longer goes to, not given back yet.
+    :param checked: what its checked copy looked like; empty before its check.
+    :param left: what it left behind.
+    :param replaced: whether another move of the record took its place.
     """
 
     destination_root: UUID
@@ -232,6 +253,10 @@ class SavedMove:
     reservation: MoveReservation | None = None
     staged: StagedCopy | None = None
     root_file: Path | None = None
+    owed: tuple[OwedPlace, ...] = ()
+    checked: str = ""
+    left: tuple[LeftBehind, ...] = ()
+    replaced: bool = False
 
     @classmethod
     def read(cls, state: dict[str, Any]) -> SavedMove:
@@ -286,6 +311,10 @@ class SavedMove:
             reservation=MoveReservation.from_state(state.get(STATE_RESERVATION_KEY)),
             staged=StagedCopy.from_state(state.get(STATE_STAGED_KEY)),
             root_file=Path(root_file) if isinstance(root_file, str) and root_file else None,
+            owed=restored_owed(state.get(STATE_OWED_KEY)),
+            checked=str(state.get(STATE_CHECKED_KEY) or ""),
+            left=restored_left(state.get(STATE_LEFT_KEY)),
+            replaced=state.get(STATE_REPLACED_KEY) is True,
         )
 
     def restore(self, move: MoveFields) -> None:
@@ -300,6 +329,7 @@ class SavedMove:
         move.create_if_missing, move.remove_empty_folders = self.create_if_missing, self.remove_empty_folders
         move.algorithm, move.bucketed, move.chains = self.algorithm, self.bucketed, self.chains
         move.record_id, move.reservation, move.staged = self.record_id, self.reservation, self.staged
-        move.root_file = self.root_file
+        move.root_file, move.owed, move.checked = self.root_file, self.owed, self.checked
+        move.left, move.replaced, move.restored = self.left, self.replaced, True
         if self.excluded_patterns is not None:
             move.excluded_patterns = self.excluded_patterns

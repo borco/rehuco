@@ -105,19 +105,21 @@ def staged(roots: dict[UUID, Path]) -> list[Path]:
 def test_a_move_that_copied_is_replaced_and_its_copy_removed(  # pylint: disable=too-many-arguments,too-many-positional-arguments
     qtbot: QtBot, model: Mock, queue: TaskQueue, roots: dict[UUID, Path], record: Path, mocker: MockerFixture
 ) -> None:
-    """A move that copied every file and has not touched the original goes like any other: its copy with it.
+    """A move that copied every file and has not touched the original goes like any other when a rename cannot take its
+    copy to the new place (#743): its copy with it.
 
     **Test steps:**
 
-    * hold a move at the check of its copy, and choose another place
+    * hold a move at the check of its copy, and choose a place on another volume
     * check the new move is the only one; let the check go, and check the record is at the new place alone, nothing
-      staged left
+      staged left, and the old move's row gone
     """
     checking, go_on = held_checking(mocker, copied=True)
     moves = RecordMoves(model, queue)
     move_to(qtbot, moves, to(roots, "Jane/Foo"))
     qtbot.waitUntil(checking.is_set, timeout=WAIT)
     assert any(path.name == "content.zip" for path in staged(roots))
+    mocker.patch("rehuco_agent.documents.pending_move.same_volume", return_value=False)
 
     move_to(qtbot, moves, to(roots, "Smith/Foo"))
 
@@ -127,6 +129,7 @@ def test_a_move_that_copied_is_replaced_and_its_copy_removed(  # pylint: disable
     qtbot.waitUntil(lambda: job.phase is MovePhase.DONE, timeout=WAIT)
     assert (roots[ARCHIVE_ID] / "Smith" / "Foo" / "content.zip").read_bytes() == b"content"
     qtbot.waitUntil(lambda: not (roots[ARCHIVE_ID] / "Jane").exists() and not staged(roots), timeout=WAIT)
+    qtbot.waitUntil(lambda: len(queue.jobs()) == 1, timeout=WAIT)
     assert not record.parent.exists()
     model.move_failed.assert_not_called()
 

@@ -2390,6 +2390,34 @@ def test_resync_sources_re_reads_finished_jobs_too(
     ]
 
 
+def test_resync_label_announces_a_job_called_otherwise(queue: TaskQueue, listener: RecordingListener) -> None:
+    """A job now doing its work under another name -- a move sent to another place (#743) -- has its row say so, once; a
+    row that is gone is nobody's.
+
+    **Test steps:**
+
+    * hold the worker with a gated job, and enqueue a job behind it
+    * re-read its label unchanged, then changed, then a row that is not there
+    * check exactly one update arrived, with the new label; let the gated job go
+    """
+    gated = GatedJob()
+    queue.enqueue(gated)
+    try:
+        assert gated.entered.wait(TIMEOUT)
+        job = RecordingJob("to Jane")
+        serial = queue.enqueue(job)
+        listener.updated.clear()
+
+        queue.resync_label(serial)
+        job.label = "to Smith"
+        queue.resync_label(serial)
+        queue.resync_label(serial + 1)
+
+        assert [(status.serial, status.label) for status in listener.updated] == [(serial, "to Smith")]
+    finally:
+        gated.release.set()
+
+
 # endregion
 
 

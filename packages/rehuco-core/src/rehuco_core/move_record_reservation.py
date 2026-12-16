@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final, Protocol, cast
 from uuid import uuid4
 
+from .move_left_behind import Trash
 from .move_record_buckets import resolved_place
 from .move_record_state import STATE_SOURCE_KEY, STATE_SOURCE_ROOT_KEY
 from .move_reservation import MoveReservation
@@ -27,6 +28,7 @@ from .path_keys import path_key
 from .prefix_buckets import BucketChain
 from .record_move_host import BUCKETS_GUARD
 from .rehumove_file import RehumoveHolder
+from .resource_scoping import is_directory_scoped
 from .staged_copy import StagedCopy
 from .tasks import JobFailed
 from .verified_copy import CopyJournal
@@ -48,6 +50,10 @@ class ReservedMove(Protocol):
     journal: CopyJournal
     reservation: MoveReservation | None
     staged: StagedCopy | None
+
+    @property
+    def trash(self) -> Trash:  # pyright: ignore[reportReturnType]
+        """The files that keep no folder it made."""
 
 
 def resolve_place(move: ReservedMove, root: Path) -> None:
@@ -145,6 +151,19 @@ def reserve_place(
     LOG.info("%s: reserved its place in %s.", move.label, root.joinpath(*into.parts))
 
 
+def release_landed(move: ReservedMove, landed: Path) -> None:
+    """Remove the ``.rehumove`` of a copy made straight at its place, saved before #737, the record there now; a promote
+    has vacated a staged copy's already.
+
+    :param move: the move, holding its reservation.
+    :param landed: the record's ``.rehu`` at its place.
+    """
+    folder_record = is_directory_scoped(landed)
+    name, folder = (landed.parent.name, landed.parent.parent) if folder_record else (landed.stem, landed.parent)
+    cast(MoveReservation, move.reservation).release_file(folder, name, move.label)
+    move.reservation = None
+
+
 def inherit_made(move: ReservedMove, replaced: ReservedMove) -> bool:
     """Have a move that replaces another in its destination root give back the folders that one made on the way, where
     its own place is inside them (#740): found there already, they are not its own reservation's, and with the replaced
@@ -154,12 +173,22 @@ def inherit_made(move: ReservedMove, replaced: ReservedMove) -> bool:
     :param replaced: the move it replaces, about to give its own back.
     :returns: whether the new move's reservation changed, and its state is to be saved.
     """
-    mine, theirs = move.reservation, replaced.reservation
-    if mine is None or theirs is None:
+    return replaced.reservation is not None and inherit_reserved(move, replaced.reservation.made)
+
+
+def inherit_reserved(move: ReservedMove, folders: tuple[str, ...]) -> bool:
+    """Have a move give back those of ``folders`` its own place is inside (:func:`inherit_made`).
+
+    :param move: the move, holding its reservation.
+    :param folders: folders another reservation in its destination root made, relative to the root.
+    :returns: whether the move's reservation changed.
+    """
+    mine = move.reservation
+    if mine is None:
         return False
     above = {path_key(parent.as_posix()) for parent in (move.into / move.new_name).parents}
     known = {path_key(folder) for folder in mine.made}
-    passed = [folder for folder in theirs.made if path_key(folder) in above and path_key(folder) not in known]
+    passed = [folder for folder in folders if path_key(folder) in above and path_key(folder) not in known]
     if not passed:
         return False
     made = sorted((*passed, *mine.made), key=lambda folder: len(PurePosixPath(folder).parts))
@@ -186,7 +215,7 @@ def found_again(move: ReservedMove, root: Path) -> bool | None:
     held = reservation.held_at(root.joinpath(*move.into.parts), move.new_name)
     if not held:
         # says whose it is, and removes nothing there: at most the empty folders this reservation made on the way
-        reservation.give_back(root, move.into, move.new_name, move.label)
+        reservation.give_back(root, move.into, move.new_name, move.label, move.trash)
         move.reservation = None
         if move.staged is None:
             move.journal = CopyJournal()

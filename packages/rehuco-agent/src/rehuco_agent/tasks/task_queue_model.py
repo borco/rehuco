@@ -35,7 +35,9 @@ STATE_LABELS: Final = {
 """What a bare state reads as, before :func:`state_text` folds in a pending stop."""
 
 UNCLEAN_DONE_LABEL: Final = "Done, needs a look"
-"""What a done row whose outcome is not clean reads as (#712), the sentence its glyph stands for."""
+UNCLEAN_CANCELED_LABEL: Final = "Canceled, needs a look"
+"""What a done row whose outcome is not clean reads as (#712), and a canceled one that left something behind (#743): the
+sentence its glyph stands for."""
 
 
 def state_text(status: JobStatus) -> str:
@@ -54,7 +56,7 @@ def state_text(status: JobStatus) -> str:
     if status.stop_requested is StopRequest.PAUSE:
         return "Pausing…"
     if status_key(status) == UNCLEAN_DONE:
-        return UNCLEAN_DONE_LABEL
+        return UNCLEAN_DONE_LABEL if status.state is JobState.DONE else UNCLEAN_CANCELED_LABEL
     return STATE_LABELS.get(status.state, status.state)
 
 

@@ -857,13 +857,14 @@ def test_a_copy_is_taken_back_where_its_folder_is_mapped_now(tmp_path: Path) -> 
 
 
 def test_an_undo_reports_what_will_not_go(tmp_path: Path, mocker: MockerFixture) -> None:
-    """A file that will not be removed, and the folders it keeps, are reported; a folder already gone is no failure.
+    """A file that will not be removed is reported, and not again for each folder it keeps; a folder already gone is no
+    failure.
 
     **Test steps:**
 
     * copy a folder record, journal a made folder that is already gone, make removing ``part.bin`` refuse
     * take the copy back
-    * check ``part.bin`` and the two folders above it are what is reported
+    * check ``part.bin`` alone is reported, and its folder is still there
     """
     record = make_folder_record(tmp_path / "a")
     copy = copier(record, tmp_path / "b")
@@ -875,12 +876,8 @@ def test_an_undo_reports_what_will_not_go(tmp_path: Path, mocker: MockerFixture)
     left = copy.remove_copy(journal)
 
     target = copy.target.parent
-    assert [line.split(" (")[0] for line in left] == [
-        str(target / "sub" / "part.bin"),
-        str(target / "sub"),
-        str(target),
-        str(tmp_path / "b"),
-    ]
+    assert [item.path for item in left] == [str(target / "sub" / "part.bin")]
+    assert (target / "sub").is_dir()
 
 
 # endregion
@@ -922,3 +919,32 @@ def test_a_journal_reads_anything_but_its_shape_as_empty_or_refuses_it() -> None
 
 
 # endregion
+
+
+def test_a_file_edited_while_it_is_copied_keeps_its_older_date_at_the_copy(tmp_path: Path) -> None:
+    """The copy has the date its original had as its bytes began to be read, so one edited meanwhile, to the same size
+    too, differs from its copy by the date (#743).
+
+    **Test steps:**
+
+    * copy a content file, editing the original once its bytes were read
+    * check the copy has the old bytes and the old date
+    """
+    record = make_file_record(tmp_path / "a")
+    (tmp_path / "b").mkdir()
+    copy = copier(record, tmp_path / "b")
+    (item,) = [file for file in copy.carried().files if file.source.name == "foo.zip"]
+    source = item.source
+    before = source.stat().st_mtime_ns
+    changed = bytes(reversed(CONTENT))
+
+    def edit(_size: int) -> None:
+        """Edit the original, a second later."""
+        source.write_bytes(changed)
+        os.utime(source, ns=(before + 10**9, before + 10**9))
+
+    copy.copy_file(item, CopyJournal(), on_chunk=edit)
+
+    assert source.read_bytes() == changed
+    assert item.target.read_bytes() == CONTENT
+    assert item.target.stat().st_mtime_ns == before

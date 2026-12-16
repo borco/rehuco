@@ -1,15 +1,13 @@
 """Tests for a copying move's reservation of its place (#744): made only where nothing is, written down before it is
-made, and given back by its token -- everything in a place proven the move's, nothing in one that is not.
+made, and given back by its token -- with nothing in its place that someone else put there.
 
 The disk is :class:`FakeDisk`, declared folder by folder, so a test says what a place holds rather than arranging for
-one to hold it. One test alone uses a real one: that a Windows junction is removed and never walked into is a promise
-about what the operating system answers, which a fake would only repeat.
+one to hold it.
 """
 
 import logging
 import os
 import re
-import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -19,7 +17,7 @@ from typing import Any, Final
 
 from pytest import LogCaptureFixture, fixture, mark, param, raises
 from pytest_mock import MockerFixture
-from rehuco_core import GivenBack, MoveReservation, PlaceTakenError, RehumoveHolder, rehumove_path
+from rehuco_core import DEFAULT_DELETER, MoveReservation, PlaceTakenError, RehumoveHolder, Trash, rehumove_path
 
 MODULE: Final = "rehuco_core.move_reservation"
 LABEL: Final = "Move - Intro"
@@ -116,9 +114,12 @@ class FakeDisk:
         self.create = mocker.patch(f"{MODULE}.create_rehumove", side_effect=self.__create)
         self.remove_file = mocker.patch(f"{MODULE}.remove_file", side_effect=self.unlink)
         self.remove_folder = mocker.patch(f"{MODULE}.remove_folder", side_effect=self.rmdir)
+        mocker.patch("rehuco_core.move_left_behind.remove_folder", self.remove_folder)
+        mocker.patch("rehuco_core.rehu_rename.remove_file", self.remove_file)
         self.os = mocker.patch(f"{MODULE}.os")
         self.os.scandir.side_effect = lambda path: FakeListing(self.__entries(Path(path)))
         self.os.listdir.side_effect = lambda path: [entry.name for entry in self.__entries(Path(path))]
+        mocker.patch("rehuco_core.move_left_behind.os", self.os)
 
     def exists(self, path: Path) -> bool:
         """Whether anything is at a path.
@@ -636,31 +637,70 @@ def test_a_release_that_cannot_remove_the_file_says_so(disk: FakeDisk, record: P
     assert f"{LABEL}: could not remove its reservation" in caplog.text
 
 
-def test_giving_back_takes_everything_in_a_place_proven_the_move_s(disk: FakeDisk, record: Path) -> None:
-    """A folder holding the token is the move's: what a crashed run wrote there goes, deepest first, the ``.rehumove``
-    last, then the folders the reservation made, while empty -- one already gone passed over, one holding something
-    else stopping the rest.
+def test_giving_back_takes_the_place_and_the_folders_made_for_it(disk: FakeDisk, record: Path) -> None:
+    """The ``.rehumove``, the reserved folder and the folders the reservation made go, the deepest first -- one already
+    gone passed over, one holding something else stopping the rest and no one's to look at.
 
     **Test steps:**
 
-    * reserve a place, write files and folders in it, and put a file beside the topmost folder made
+    * reserve a place, and put a file beside the topmost folder made
     * give it back, naming a made folder that is gone too
-    * check it was given, the ``.rehumove`` went after everything else, the place and the folder below the stray file
-      are gone, and that folder stays
+    * check nothing is said to have stayed, the place and the folder below the other file are gone, and that file stays
     """
     reservation = reserve(record)
-    disk.write(RESERVED / "sub" / "deeper" / "a.bin")
-    disk.write(RESERVED / "content.zip")
     disk.write(ROOT / "Smith" / "other.txt")
     reservation = replace(reservation, made=(*reservation.made, "Smith/2024/gone"))
 
-    assert reservation.give_back(ROOT, INTO, NAME, LABEL) is GivenBack.GIVEN
+    assert reservation.give_back(ROOT, INTO, NAME, LABEL) is None
 
-    removed = [call.args[0].name for call in disk.remove_file.call_args_list]
-    assert removed[-1] == ".rehumove"
-    assert sorted(removed[:-1]) == ["a.bin", "content.zip"]
     assert not disk.exists(place())
     assert disk.names(ROOT / "Smith") == ["other.txt"]
+
+
+def test_giving_back_leaves_what_someone_else_put_in_the_place(disk: FakeDisk, record: Path) -> None:
+    """No copy is written to a reserved place, so whatever is in it beside the ``.rehumove`` is someone else's: it
+    stays, whole, and the folder holding it is named.
+
+    **Test steps:**
+
+    * reserve a place, and put five things in it: files, and a folder holding one
+    * give it back
+    * check only the ``.rehumove`` went, and what stayed names the folder, the first things in it and how many more
+    """
+    reservation = reserve(record)
+    for name in ("a.txt", "b.txt", "c.txt", "d.txt", "sub/deep.txt"):
+        disk.write(RESERVED / name)
+
+    left = reservation.give_back(ROOT, INTO, NAME, LABEL)
+
+    assert str(left) == f"{RESERVED} (holds a.txt, b.txt, c.txt and 2 more, which this move did not put there)"
+    assert disk.names(RESERVED) == ["a.txt", "b.txt", "c.txt", "d.txt", "sub"]
+    assert disk.names(RESERVED / "sub") == ["deep.txt"]
+
+
+@mark.parametrize("beside", [False, True], ids=["alone", "beside a file"])
+def test_files_an_operating_system_drops_keep_no_folder(disk: FakeDisk, record: Path, beside: bool) -> None:
+    """A folder holding nothing but a ``.DS_Store`` goes, that file with it, the reserved one and those made for it
+    alike; beside anything else it stays.
+
+    **Test steps:**
+
+    * reserve a place, and put a ``.DS_Store`` in it and in the folder above -- with or without another file
+    * give it back, naming such files trash
+    * check all went, or that both files are still there and said to keep the folder
+    """
+    reservation = reserve(record)
+    for folder in (RESERVED, place()):
+        disk.write(folder / ".DS_Store")
+    if beside:
+        disk.write(RESERVED / "notes.txt")
+
+    left = reservation.give_back(ROOT, INTO, NAME, LABEL, Trash((".ds_store",), DEFAULT_DELETER))
+
+    assert (left is not None) is beside
+    assert disk.exists(ROOT / "Smith") is beside
+    if beside:
+        assert disk.names(RESERVED) == [".DS_Store", "notes.txt"]
 
 
 @mark.parametrize("theirs", [True, False], ids=["another's", "gone"])
@@ -673,7 +713,7 @@ def test_a_place_not_holding_the_token_is_left_as_found(
 
     * reserve a place, put a record in it, and replace its ``.rehumove`` with another's -- or remove it
     * give it back
-    * check what it found, that everything there stays, and the log says so
+    * check nothing is said to be the move's, everything there stays, and the log says so
     """
     reservation = reserve(record)
     path = rehumove_path(place(), NAME, folder_record=True)
@@ -685,149 +725,45 @@ def test_a_place_not_holding_the_token_is_left_as_found(
     with caplog.at_level(logging.WARNING):
         given = reservation.give_back(ROOT, INTO, NAME, LABEL)
 
-    assert given is (GivenBack.NOT_OURS if theirs else GivenBack.GONE)
+    assert given is None
     assert disk.names(RESERVED) == ([".rehumove", "info.rehu"] if theirs else ["info.rehu"])
     assert "so nothing there was removed" in caplog.text
 
 
-def test_what_would_not_go_from_a_place_given_back_stays_and_is_said(
-    disk: FakeDisk, record: Path, caplog: LogCaptureFixture
-) -> None:
-    """A file or a folder that would not go stays, each said, and so does every folder holding it -- and the
-    ``.rehumove``, which still says whose the place is; a folder gone meanwhile is no failure.
+def test_a_reserved_folder_in_use_is_raised_and_goes_when_asked_again(disk: FakeDisk, record: Path) -> None:
+    """The reserved folder, empty, that will not go is raised, its ``.rehumove`` gone by then; asked again it goes, the
+    folders made for it too.
 
     **Test steps:**
 
-    * reserve a place holding a file that will not go, a folder that will not go, and one that goes meanwhile
-    * give it back
-    * check it stayed, each refusal is said, and the place still holds the token
+    * reserve a place, and give it back with removing its folder refused
+    * check that was raised and the empty folder is still there
+    * give it back again, and check nothing of it is left
     """
     reservation = reserve(record)
-    for folder in ("stuck", "vanishing"):
-        disk.mkdir(RESERVED / folder)
-    disk.write(RESERVED / "locked.bin")
-    disk.remove_file.side_effect = failing_for(disk.unlink, RESERVED / "locked.bin", PermissionError(13, "in use"))
-    vanishing = failing_for(
-        disk.rmdir,
-        RESERVED / "vanishing",
-        FileNotFoundError(RESERVED / "vanishing"),
-        before=lambda: disk.rmdir(RESERVED / "vanishing"),
-    )
-    disk.remove_folder.side_effect = failing_for(vanishing, RESERVED / "stuck", OSError(39, "not empty"))
+    disk.remove_folder.side_effect = failing_for(disk.rmdir, RESERVED, PermissionError(13, "in use"))
+    with raises(PermissionError):
+        reservation.give_back(ROOT, INTO, NAME, LABEL)
+    assert disk.names(RESERVED) == []
 
-    with caplog.at_level(logging.WARNING):
-        assert reservation.give_back(ROOT, INTO, NAME, LABEL) is GivenBack.STAYED
-
-    assert caplog.text.count("from its reservation") == 2
-    assert disk.names(RESERVED) == [".rehumove", "locked.bin", "stuck"]
-    assert reservation.held_at(place(), NAME) is True
+    disk.remove_folder.side_effect = disk.rmdir
+    assert reservation.give_back(ROOT, INTO, NAME, LABEL) is None
+    assert not disk.exists(ROOT / "Smith")
 
 
-@mark.parametrize("vanished", [False, True], ids=["stays", "vanished"])
-def test_a_reserved_folder_emptied_that_will_not_go_is_said(
-    disk: FakeDisk, record: Path, caplog: LogCaptureFixture, vanished: bool
-) -> None:
-    """The reserved folder itself, emptied, that will not go is said and stays; one gone meanwhile is given.
+def test_a_folder_made_on_the_way_in_use_is_said(disk: FakeDisk, record: Path) -> None:
+    """A folder made on the way, empty, that will not go is nobody else's: it is said, with why.
 
     **Test steps:**
 
-    * reserve a place, and make removing the reserved folder fail -- or find it gone
-    * give it back
-    * check what it found, and that the log names the folder only when it stayed
+    * reserve a place, and give it back with removing the folder above it refused
+    * check the place went, and that folder is named with the reason
     """
     reservation = reserve(record)
-    error = FileNotFoundError(RESERVED) if vanished else OSError(13, "in use")
-    disk.remove_folder.side_effect = failing_for(disk.rmdir, RESERVED, error)
+    disk.remove_folder.side_effect = failing_for(disk.rmdir, place(), PermissionError(13, "in use"))
 
-    with caplog.at_level(logging.WARNING):
-        given = reservation.give_back(ROOT, INTO, NAME, LABEL)
-
-    assert given is (GivenBack.GIVEN if vanished else GivenBack.STAYED)
-    assert ("could not remove" in caplog.text) is not vanished
-
-
-@mark.parametrize("error", [FileNotFoundError, PermissionError], ids=["gone", "unreadable"])
-def test_a_folder_in_a_place_that_cannot_be_listed_stays_and_is_said(
-    disk: FakeDisk, record: Path, caplog: LogCaptureFixture, error: type[OSError]
-) -> None:
-    """A folder inside the place that cannot be listed is said and stays; one gone meanwhile is no failure.
-
-    **Test steps:**
-
-    * reserve a place holding a folder, and make listing that folder fail
-    * give it back
-    * check the place was given when the folder was gone, and otherwise stayed, naming the folder
-    """
-    reservation = reserve(record)
-    inner = RESERVED / "inner"
-    disk.mkdir(inner)
-    listing = disk.os.scandir.side_effect
-
-    def failing(path: Any) -> Any:
-        if Path(path) == inner:
-            disk.rmdir(inner)
-            raise error(2 if error is FileNotFoundError else 13, "no")
-        return listing(path)
-
-    disk.os.scandir.side_effect = failing
-
-    with caplog.at_level(logging.WARNING):
-        given = reservation.give_back(ROOT, INTO, NAME, LABEL)
-
-    assert given is (GivenBack.GIVEN if error is FileNotFoundError else GivenBack.STAYED)
-    assert (str(inner) in caplog.text) is (error is PermissionError)
-
-
-def test_a_junction_in_a_place_given_back_is_removed_as_a_link(disk: FakeDisk, record: Path) -> None:
-    """A junction inside the place -- a folder to Windows even unfollowed, and no symbolic link -- is removed as the
-    link it is, and never walked into.
-
-    **Test steps:**
-
-    * reserve a place holding a junction, and give it back
-    * check it was given, the junction removed as a folder, and nothing listed through it
-    """
-    reservation = reserve(record)
-    disk.junction(RESERVED / "link")
-
-    assert reservation.give_back(ROOT, INTO, NAME, LABEL) is GivenBack.GIVEN
-
-    assert RESERVED / "link" in [call.args[0] for call in disk.remove_folder.call_args_list]
-    assert str(RESERVED / "link") not in [str(call.args[0]) for call in disk.os.scandir.call_args_list]
-
-
-def test_a_link_on_a_real_disk_is_never_followed(tmp_path: Path) -> None:
-    """On a real disk, a link to a folder elsewhere -- a junction on Windows, a symbolic link elsewhere -- goes as the
-    link it is: what it points at is not the move's, and stays whole. The one test here on a real disk, because what
-    is promised is what the operating system answers about a junction.
-
-    **Test steps:**
-
-    * make a folder record and a destination root, reserve its place, and link a folder outside it holding a file
-    * give it back
-    * check it was given, and the folder outside and its file are still there
-    """
-    record = tmp_path / "a" / "Intro" / "info.rehu"
-    record.parent.mkdir(parents=True)
-    record.write_text("{}", encoding="utf-8")
-    root = tmp_path / "b"
-    root.mkdir()
-    reservation = reserve(record, root)
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-    (outside / "keep.bin").write_bytes(b"k")
-    link = place(root) / NAME / "link"
-    if sys.platform == "win32":
-        import _winapi  # pylint: disable=import-outside-toplevel  # Windows' own module, there alone
-
-        _winapi.CreateJunction(str(outside), str(link))  # needs no privilege, unlike a symbolic link there
-    else:
-        link.symlink_to(outside, target_is_directory=True)
-
-    assert reservation.give_back(root, INTO, NAME, LABEL) is GivenBack.GIVEN
-
-    assert not place(root).exists()
-    assert (outside / "keep.bin").read_bytes() == b"k"
+    assert str(reservation.give_back(ROOT, INTO, NAME, LABEL)) == f"{place()} (in use)"
+    assert disk.names(place()) == []
 
 
 def test_a_reservation_never_made_still_takes_back_the_folders_named_for_it(
@@ -840,14 +776,14 @@ def test_a_reservation_never_made_still_takes_back_the_folders_named_for_it(
 
     * reserve a place, then take its ``.rehumove`` and folder away, as a crash before them would have left it
     * give it back
-    * check it was found gone, and the folders made on the way are gone too
+    * check the folders made on the way are gone too
     """
     reservation = reserve(record)
     disk.unlink(RESERVED / ".rehumove")
     disk.rmdir(RESERVED)
 
     with caplog.at_level(logging.WARNING):
-        assert reservation.give_back(ROOT, INTO, NAME, LABEL) is GivenBack.GONE
+        assert reservation.give_back(ROOT, INTO, NAME, LABEL) is None
 
     assert reservation.made == ("Smith", "Smith/2024")
     assert not disk.exists(ROOT / "Smith")
@@ -863,12 +799,12 @@ def test_a_file_record_s_reservation_given_back_leaves_its_folder_s_other_files(
 
     * reserve a file record's place, and put another record's file beside it
     * give it back
-    * check it was given, the other file stays, and its ``.rehumove`` is gone
+    * check nothing is said to have stayed, the other file stays, and its ``.rehumove`` is gone
     """
     reservation = reserve(file_record)
     disk.write(place() / "Other.zip")
 
-    assert reservation.give_back(ROOT, INTO, NAME, LABEL) is GivenBack.GIVEN
+    assert reservation.give_back(ROOT, INTO, NAME, LABEL) is None
 
     assert disk.names(place()) == ["Other.zip"]
 

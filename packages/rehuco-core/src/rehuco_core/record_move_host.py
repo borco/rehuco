@@ -25,6 +25,9 @@ inside its split's hold. Never taken on the GUI thread, which a step held under 
 let go (:meth:`~rehuco_core.RenameCoordinator.add_before_rename_listener`)."""
 
 SOURCE_UNMAPPED_REASON: Final = "The record's root is not mapped on this machine."
+REPLACED_REASON: Final = "Another place was chosen for this record."
+"""Why a move another took the place of does not start (#743)."""
+
 DESTINATION_UNMAPPED_REASON: Final = "The root this record moves to is not mapped on this machine."
 """What a move says when :meth:`RecordMoveHost.root_folder` maps no folder to one of its roots: the check before a
 start, and a run whose root went from the mappings after it, which fails as the move's own refusal (#719)."""

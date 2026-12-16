@@ -5,14 +5,18 @@ The disk is the :class:`~rehuco_core_tests.test_move_reservation.FakeDisk` the r
 answered for this module too: taking a staged copy back is a reservation's give-back, aimed at the temporary folder.
 """
 
+from dataclasses import replace
 from typing import Any, Final
+from uuid import UUID
 
 from pytest import fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     DEFAULT_TEMPORARY_FOLDER,
+    NO_TRASH,
     REHUMOVE_SUFFIX,
     GivenBack,
+    LeftBehind,
     RehumoveHolder,
     StagedCopy,
     StagedFolderError,
@@ -92,10 +96,13 @@ def test_a_staged_copy_comes_back_as_it_was_written() -> None:
 
     **Test steps:**
 
-    * write a staged copy down and read it back; read back nothing
+    * write a staged copy down and read it back, one sent to another root under another name too (#743); read back
+      nothing
     * check the same copy came back, and none for nothing
     """
     assert StagedCopy.from_state(STAGED.to_state()) == STAGED
+    sent = replace(STAGED, stem="Intro", root=UUID(int=1), root_file=ROOT / ".rehuroot")
+    assert StagedCopy.from_state(sent.to_state()) == sent
     assert StagedCopy.from_state(None) is None
 
 
@@ -124,6 +131,8 @@ def test_a_long_name_is_cut_to_fit_in_bytes_never_inside_a_character() -> None:
         param({"name": "", "token": TOKEN}, id="no name"),
         param({"name": "Smith/Intro_ours", "token": TOKEN}, id="a path"),
         param({"name": "..", "token": TOKEN}, id="the parent"),
+        param({"name": "Intro_ours", "token": TOKEN, "stem": 1}, id="a stem that is no name"),
+        param({"name": "Intro_ours", "token": TOKEN, "root": "no-id"}, id="a root that is no id"),
     ],
 )
 def test_a_saved_staged_copy_that_is_not_one_is_refused(state: Any) -> None:
@@ -262,23 +271,67 @@ def test_a_token_is_written_back_only_into_the_move_s_folder_that_lost_it(disk: 
     assert written is not None and written.token == "theirs"
 
 
-def test_a_staged_copy_is_taken_back_whole_and_its_temporary_folder_stays(disk: FakeDisk) -> None:
-    """Everything in a folder holding the token is the copy's, what no journal named included: a cancel takes it all
-    back, the ``.rehumove`` last. The temporary folder is the root's, and stays.
+@mark.parametrize("strange", [False, True], ids=["all the copy's", "holding a stranger"])
+def test_a_staged_folder_goes_once_the_copy_s_files_did(disk: FakeDisk, strange: bool) -> None:
+    """Once what the copy put there is gone the ``.rehumove`` goes, and the folder with it unless someone else put
+    something in it: that stays, and is said. The temporary folder is the root's, and stays.
 
     **Test steps:**
 
-    * make the staged folder, and write files and a folder in it
-    * clear it
-    * check it was given back, the staged folder is gone, and the temporary folder is still there, empty
+    * make the staged folder, and write a file in it, with or without another the copy did not write
+    * clear it, removing the copy's file
+    * check it was given back, the folder gone -- or left, named, with the other file alone
     """
     STAGED.make(TEMPORARY, ours())
     disk.write(FOLDER / "content.zip")
-    disk.write(FOLDER / "sub" / "unnamed.bin")
+    if strange:
+        disk.write(FOLDER / "notes.txt")
 
-    assert STAGED.clear(ROOT, DEFAULT_TEMPORARY_FOLDER, LABEL) is GivenBack.GIVEN
+    def take() -> list[LeftBehind]:
+        """Remove what the copy wrote."""
+        disk.unlink(FOLDER / "content.zip")
+        return []
 
-    assert disk.names(TEMPORARY) == []
+    given, left = STAGED.clear(TEMPORARY, LABEL, take, NO_TRASH)
+
+    assert given is GivenBack.GIVEN
+    assert [item.path for item in left] == ([str(FOLDER)] if strange else [])
+    assert disk.names(TEMPORARY) == ([STAGED.name] if strange else [])
+    assert not strange or disk.names(FOLDER) == ["notes.txt"]
+
+
+def test_a_staged_folder_whose_files_will_not_go_keeps_its_token(disk: FakeDisk) -> None:
+    """A file of the copy that would not go leaves the ``.rehumove`` too: it says whose the folder is.
+
+    **Test steps:**
+
+    * make the staged folder with a file in it, and clear it with that file refused
+    * check it stayed, the file is named, and the folder still holds the token
+    """
+    STAGED.make(TEMPORARY, ours())
+    disk.write(FOLDER / "content.zip")
+    refused = LeftBehind(str(FOLDER / "content.zip"), "in use")
+
+    assert STAGED.clear(TEMPORARY, LABEL, lambda: [refused], NO_TRASH) == (GivenBack.STAYED, (refused,))
+
+    assert STAGED.held(TEMPORARY) is True
+
+
+@mark.usefixtures("disk")
+def test_a_staged_folder_in_use_is_said(mocker: MockerFixture) -> None:
+    """The staged folder, empty, that will not go is said with why.
+
+    **Test steps:**
+
+    * make the staged folder, and clear it with removing the folder refused
+    * check it was given back, and the folder is named with the reason
+    """
+    STAGED.make(TEMPORARY, ours())
+    mocker.patch("rehuco_core.move_left_behind.remove_folder", side_effect=PermissionError(13, "in use"))
+
+    given, left = STAGED.clear(TEMPORARY, LABEL, lambda: [], NO_TRASH)
+
+    assert (given, [str(item) for item in left]) == (GivenBack.GIVEN, [f"{FOLDER} (in use)"])
 
 
 def test_a_staged_folder_another_holds_is_never_taken_back(disk: FakeDisk) -> None:
@@ -295,7 +348,14 @@ def test_a_staged_folder_another_holds_is_never_taken_back(disk: FakeDisk) -> No
     disk.unlink(FOLDER / REHUMOVE_SUFFIX)
     disk.write(FOLDER / REHUMOVE_SUFFIX, holder("theirs").to_text())
 
-    assert STAGED.clear(ROOT, DEFAULT_TEMPORARY_FOLDER, LABEL) is GivenBack.NOT_OURS
+    def take() -> list[LeftBehind]:
+        """Never asked."""
+        raise AssertionError("nothing there is the move's to remove")
+
+    given, left = STAGED.clear(TEMPORARY, LABEL, take, NO_TRASH)
+
+    assert given is GivenBack.NOT_OURS
+    assert [item.path for item in left] == [str(FOLDER)]
 
     assert disk.names(FOLDER) == [REHUMOVE_SUFFIX, "content.zip"]
 

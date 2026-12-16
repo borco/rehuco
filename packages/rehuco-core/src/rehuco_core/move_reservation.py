@@ -9,13 +9,11 @@ level, a bucket) are named in the reservation, and the caller's ``claim`` has th
 (#736), so a crash finds them named.
 
 **Given back by its token only.** Wherever a reservation is given back, its ``.rehumove`` is read at that path, and the
-job goes on only when the token is its own; it then removes, for a folder record, everything else in the
-folder -- a folder holding the token is the job's, what a crashed run wrote there after its last save included -- one
-file and one folder at a time, deepest first, each by a plain removal that fails on what is not empty, never following
-a link; **the ``.rehumove`` goes last**, so a folder that would not empty still says whose it is; then the folders it
-made on the way, each only while empty -- also when no ``.rehumove`` is there, which a crash between saving them and
-making it leaves. A path holding anything else -- another move's reservation, a record that landed there, a folder
-made by hand -- is left exactly as found. Nothing here removes a folder recursively.
+job goes on only when the token is its own; it then removes the ``.rehumove``, a folder record's reserved folder, and
+the folders it made on the way -- these also when no ``.rehumove`` is there, which a crash between saving them and
+making it leaves -- **each folder only while it holds nothing**, or nothing but the files an operating system drops
+there. Whatever else is in one is someone else's: it stays, and the move's row names the folder (#743). Nothing here
+removes a folder recursively.
 
 Split from :mod:`~rehuco_core.move_record_job`, whose module is at pylint's line cap.
 """
@@ -24,12 +22,12 @@ import logging
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 from borco_core import remove_file, remove_folder
 
+from .move_left_behind import NO_TRASH, LeftBehind, Trash, holding, remove_if_empty, strangers
 from .rehu_rename import RehuRenamer
 from .rehumove_file import (
     REHUMOVE_SUFFIX,
@@ -51,22 +49,6 @@ RESERVATION_MADE_KEY: Final = "made"
 
 class PlaceTakenError(FileExistsError):
     """A move's place cannot be reserved: something is there already. Its message is the sentence a reader acts on."""
-
-
-class GivenBack(StrEnum):
-    """What giving a reservation back found."""
-
-    GIVEN = "given"
-    """It was the job's, and is gone: the ``.rehumove``, and a folder record's folder with all it held."""
-
-    GONE = "gone"
-    """Nothing holding a ``.rehumove`` is there: nothing was removed."""
-
-    NOT_OURS = "not ours"
-    """The ``.rehumove`` there is another's, or cannot be read: nothing was removed."""
-
-    STAYED = "stayed"
-    """It was the job's, but something in its folder would not go; what went is gone, and the log names the rest."""
 
 
 def place_holder(destination: Path, name: str, folder_record: bool) -> RehumoveHolder | None:
@@ -253,63 +235,59 @@ class MoveReservation:
                 return False
         return True
 
-    def give_back(  # pylint: disable=too-many-arguments
-        self, root: Path, into: PurePosixPath, name: str, label: str, *, kind: str = "reservation"
-    ) -> GivenBack:
-        """Give the place back: only when it holds this token, and nothing but what is this reservation's.
+    # what it takes to find the place, and to say what it did
+    def give_back(
+        self, root: Path, into: PurePosixPath, name: str, label: str, trash: Trash = NO_TRASH
+    ) -> LeftBehind | None:
+        """Give the place back: the ``.rehumove``, only when it holds this token, then the reserved folder and the ones
+        made on the way, each only while it holds nothing, or nothing but trash. **Whatever else is there is someone
+        else's, and stays** (#743): no copy is written to a reserved place, it is staged elsewhere.
 
         :param root: the destination root's folder.
         :param into: the folder the record's own entry lands in, under the root, as found again by name.
         :param name: the record's name there.
         :param label: the move's name, for the log.
-        :param kind: what the log calls it: a reservation, or a staged copy (#737).
-        :returns: what was found, and done.
-        :raises OSError: the ``.rehumove`` could not be read or removed; nothing else was removed.
+        :param trash: the files that keep no folder.
+        :returns: the folder left because of what it holds, or one made on the way that is empty and would not go;
+            ``None`` when nothing of this reservation's stayed.
+        :raises OSError: the ``.rehumove`` could not be read or removed, or its folder, empty, would not go: asked
+            again, the empty folder goes then.
         """
         destination = root.joinpath(*into.parts)
         held = self.held_at(destination, name)
         if not held:
+            another = "" if held is None else ", another holding the place"
             LOG.warning(
-                "%s: its %s in %s was gone%s, so nothing there was removed.",
-                label,
-                kind,
-                destination,
-                "" if held is None else ", another holding the place",
+                "%s: its reservation in %s was gone%s, so nothing there was removed.", label, destination, another
             )
-            if held is None:
-                # a crash between saving the folders about to be made and its .rehumove leaves them empty (#744)
-                self.__remove_made(root)
-                return GivenBack.GONE
-            return GivenBack.NOT_OURS
-        reservation = rehumove_path(destination, name, self.folder_record)
-        # the .rehumove goes last: until the folder is empty, it is what proves the folder the job's
-        stayed = self.__clear(destination / name) if self.folder_record else []
-        for line in stayed:
-            LOG.warning("%s: could not remove %s from its %s.", label, line, kind)
-        if stayed:
-            return GivenBack.STAYED
-        remove_file(reservation, missing_ok=True, parent_is_ours=True)
-        if self.folder_record:
-            left = self.__remove_empty(destination / name)
-            if left is not None:
-                LOG.warning("%s: could not remove %s from its %s.", label, left, kind)
-                return GivenBack.STAYED
-        self.__remove_made(root)
-        LOG.info("%s: gave back its %s of %s.", label, kind, destination / name)
-        return GivenBack.GIVEN
+            if held is False:
+                return None
+        else:
+            remove_file(rehumove_path(destination, name, self.folder_record), missing_ok=True, parent_is_ours=True)
+        folder, left = destination / name, None
+        # an empty one with no .rehumove is one that would not go before, or a crash left as it was being made
+        if self.folder_record and not remove_if_empty(folder, trash) and held:
+            left = holding(folder, strangers(folder, trash))
+        stuck = self.__remove_made(root, trash)
+        if held:
+            LOG.info("%s: gave back its reservation of %s.", label, folder)
+        return left or stuck
 
-    def __remove_made(self, root: Path) -> None:
+    def __remove_made(self, root: Path, trash: Trash) -> LeftBehind | None:
         """Remove the folders this reservation made on the way, the deepest first, each only while empty.
 
         :param root: the destination root's folder.
+        :param trash: the files that keep no folder.
+        :returns: an empty one that would not go; ``None`` otherwise: one holding something is in use.
         """
         for relative in reversed(self.made):
+            folder = root.joinpath(*PurePosixPath(relative).parts)
             try:
-                remove_folder(root.joinpath(*PurePosixPath(relative).parts))
-            except FileNotFoundError:
-                continue
-            except OSError:
-                break  # holds something now: so do the ones holding it
+                if not remove_if_empty(folder, trash):
+                    break  # holds something now: so do the ones holding it
+            except OSError as error:
+                return LeftBehind.failed(folder, error)
+        return None
 
     @staticmethod
     def __check_free(record: Path, destination: Path, name: str) -> bool:
@@ -377,60 +355,3 @@ class MoveReservation:
         :returns: the name.
         """
         return PurePosixPath(*folder.relative_to(root).parts).as_posix()
-
-    @staticmethod
-    def __clear(folder: Path) -> list[str]:
-        """Empty a reserved folder but for its own ``.rehumove``, a file and a folder at a time, the deepest first: the
-        token said it is the job's. **A link is never followed** -- a symbolic link or a Windows junction is removed as
-        the link it is, never walked into: what it points at is not the job's.
-
-        :param folder: the reserved folder, its ``.rehumove`` still there.
-        :returns: what could not be removed, as a sentence per item.
-        """
-        stayed: list[str] = []
-
-        def empty(current: Path, top: bool) -> None:
-            """Remove what one folder holds, its subfolders emptied and removed first."""
-            try:
-                with os.scandir(current) as listing:
-                    entries = list(listing)
-            except FileNotFoundError:
-                return
-            except OSError as error:
-                stayed.append(f"{current} ({error.strerror or error})")
-                return
-            for entry in entries:
-                path = Path(entry.path)
-                if top and entry.name == REHUMOVE_SUFFIX:
-                    continue
-                try:
-                    link = entry.is_symlink() or entry.is_junction()
-                    if entry.is_dir(follow_symlinks=False) and not link:
-                        empty(path, top=False)
-                        remove_folder(path, parent_is_ours=True)
-                    elif link and entry.is_dir():
-                        remove_folder(path, parent_is_ours=True)  # the link alone goes, as an empty folder would
-                    else:
-                        remove_file(path, missing_ok=True, parent_is_ours=True)
-                except FileNotFoundError:
-                    continue
-                except OSError as error:
-                    stayed.append(f"{path} ({error.strerror or error})")
-
-        empty(folder, top=True)
-        return stayed
-
-    @staticmethod
-    def __remove_empty(folder: Path) -> str | None:
-        """Remove the reserved folder itself, once emptied.
-
-        :param folder: the folder.
-        :returns: why it stayed, or ``None``.
-        """
-        try:
-            remove_folder(folder)
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            return f"{folder} ({error.strerror or error})"
-        return None

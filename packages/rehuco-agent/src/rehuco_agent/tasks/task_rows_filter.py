@@ -35,7 +35,8 @@ def is_pending_save(status: JobStatus) -> bool:
 
 
 NEEDS_A_LOOK_KEYS: Final = frozenset({JobState.FAILED, UNCLEAN_DONE})
-"""The rows that need a look: failed, or done with something left to act on (#712) -- *Clear failed jobs* takes them."""
+"""The rows that need a look: failed, or ended with something left to act on (#712, #743) -- *Clear failed jobs*
+takes them."""
 
 
 def needs_a_look(status: JobStatus) -> bool:
@@ -45,7 +46,7 @@ def needs_a_look(status: JobStatus) -> bool:
     A save is left out: a failed one is a pending save (:func:`is_pending_save`), and that count already holds it.
 
     :param status: the row to test.
-    :returns: ``True`` for a job that is not a save and whose row is failed or done and not clean.
+    :returns: ``True`` for a job that is not a save and whose row failed, or ended done or canceled and not clean.
     """
     return status.kind != SAVE_RECORD_KIND and status_key(status) in NEEDS_A_LOOK_KEYS
 

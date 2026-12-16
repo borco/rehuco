@@ -50,6 +50,7 @@ from .checksum_trust import ChecksumTrust
 from .constants import CHECKSUM_RECORD_SUFFIX, EXCLUDED_FILE_PATTERNS, REHU_SUFFIX
 from .content_digest import digest_content
 from .content_reading import read_content_chunks
+from .move_left_behind import NO_TRASH, LeftBehind, Trash, holding, remove_if_empty, strangers
 from .record_file_lock import is_lock_name
 from .rehu_checksums import ChecksumCheckpoint, ChecksumProgress, ChecksumReport, verify_checksums
 from .rehu_content_files import MAX_NAMED_UNREADABLE, enumerate_content_files
@@ -674,7 +675,38 @@ class VerifiedCopy:
         """
         return [entry for entry in (*journal.written, *journal.made) if not self.__place(entry).exists()]
 
-    def remove_copy(self, journal: CopyJournal, absent: list[str] | None = None) -> list[str]:
+    def name_there(self, journal: CopyJournal) -> None:
+        """Name in the journal what is at the target under a name the record carries and the journal does not know: a
+        file a crashed run wrote after the journal was last written down (#736). A name the record does not carry is
+        someone else's.
+
+        :param journal: what the copy wrote and made; gains them.
+        :raises RenameRefusedError: see :meth:`listing`.
+        :raises OSError: see :meth:`listing`.
+        """
+        carried = self.carried()
+        for item in carried.files:
+            if item.target.exists():
+                journal.wrote(self.__entry(item.target))
+        for folder in carried.folders:
+            entry = self.__entry(folder)
+            own = self.__reserved and entry == self.__new_name
+            if not own and entry not in journal.made and folder.exists():
+                journal.made.append(entry)
+
+    def holds_strangers(self, trash: Trash) -> bool:
+        """Whether a folder record's own folder holds anything but its ``.rehumove`` and trash, or a file record's,
+        staged in a folder of its own, does.
+
+        :param trash: the files that keep no folder.
+        :returns: whether something is there.
+        """
+        source = self.source
+        return bool(strangers(self.__into / self.__new_name if is_directory_scoped(source) else self.__into, trash))
+
+    def remove_copy(
+        self, journal: CopyJournal, absent: list[str] | None = None, trash: Trash = NO_TRASH
+    ) -> list[LeftBehind]:
         """Take away what a copy wrote and made -- a canceled copy's undo, the source untouched.
 
         A copy writes its files afresh and makes its folders, so none carries the source's read-only mode or
@@ -689,12 +721,14 @@ class VerifiedCopy:
         :param journal: what the copy wrote and made.
         :param absent: told each file and folder the journal names that was not there -- named before a crash,
             never made (#736) -- so a caller counting what was taken back does not count it.
-        :returns: what could not be removed, as a sentence per item.
+        :param trash: the files that keep no folder the copy made.
+        :returns: what stayed: an item the system would not remove, or a folder holding something not the copy's.
         """
         made_here = {self.__place(made) for made in journal.made}
         if self.__reserved:
             made_here.add(self.__into / self.__new_name)
-        left: list[str] = []
+        left: list[LeftBehind] = []
+        told: set[Path] = set()
         for written in reversed(journal.written):
             path = self.__place(written)
             if absent is not None and not path.exists():
@@ -702,16 +736,23 @@ class VerifiedCopy:
             try:
                 remove_file(path, missing_ok=True, parent_is_ours=path.parent in made_here)
             except OSError as error:
-                left.append(f"{path} ({error.strerror or error})")
+                left.append(LeftBehind.failed(path, error))
+                told.add(path)
         for made in reversed(journal.made):
             path = self.__place(made)
+            if absent is not None and not path.exists():
+                absent.append(made)
             try:
-                remove_folder(path, parent_is_ours=path.parent in made_here)
-            except FileNotFoundError:
-                if absent is not None:
-                    absent.append(made)
+                gone = remove_if_empty(path, trash, parent_is_ours=path.parent in made_here)
             except OSError as error:
-                left.append(f"{path} ({error.strerror or error})")
+                left.append(LeftBehind.failed(path, error))
+            else:
+                if gone:
+                    continue
+                # one left only for what was said of already is not said again
+                if names := [name for name in strangers(path, trash) if path / name not in told]:
+                    left.append(holding(path, names))
+            told.add(path)
         return left
 
     def copy_file(
@@ -736,6 +777,8 @@ class VerifiedCopy:
         if checkpoint is not None:
             checkpoint()
         self.__note(journal, item.target, claim)
+        # before its bytes are read, so a file edited meanwhile does not give its copy the date of the edit (#743)
+        stat = item.source.stat()
         chunks = read_content_chunks(item.location, self.__coordinator)
         try:
             with item.target.open("wb") as target:
@@ -749,7 +792,6 @@ class VerifiedCopy:
                 os.fsync(target.fileno())
         finally:
             chunks.close()
-        stat = item.source.stat()
         os.utime(item.target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
 
     def __is_own_record(self, item: CarriedFile) -> bool:
