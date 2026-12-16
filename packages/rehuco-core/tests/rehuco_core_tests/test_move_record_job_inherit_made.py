@@ -43,7 +43,7 @@ def test_a_move_replacing_another_gives_back_the_folders_that_one_made(
     first, second = mover(record, host), mover(record, host, new_name="Other")
     assert queued(first) is None and queued(second) is None
     assert first.reservation is not None and second.reservation is not None
-    assert second.reservation.made == ()
+    assert not second.reservation.made
 
     assert inherit_made(second, first)
 
