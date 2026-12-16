@@ -765,7 +765,9 @@ harmless — the resource is converted with a dateless record, which any later s
 cancels these too, or stopping it would leave the library being read for hours afterward. They are otherwise **not
 the wizard's to report**: their outcome is not a conversion's and belongs on no row of its table, they outlive the
 dialog, and the task queue is where a run measured in hours is watched. The result step says how many were queued, so
-*the import is finished* is not read off a page with hours of hashing still to run.
+*the import is finished* is not read off a page with hours of hashing still to run. *Designed, not built*: the check is
+queued as a child of its conversion, so it never starts before that has succeeded, and importing again while the pair is
+unfinished adds no second one ([[appendices.task-queue#parent]]).
 
 A completed conversion keeps exactly one retained pair to act on afterward — `info.tc.orig` and, where #259 applied,
 `info.sfv.orig` — and the only remedy over them is **Discard**, permanent by design: nothing about the conversion
@@ -1017,7 +1019,7 @@ buckets ([[mounts-and-storage#bucket-rebalance]], #681); neither waits behind th
   not wait behind it: the scan takes a *lease* on the profile, keeping its session between items and giving it up before
   the next item, or in the wait between two pages, whenever a drop's fetch or another store's scan is waiting for it.
   Two scans of different stores therefore take turns, and a scan waiting its turn can still be paused. A scan nobody
-  waits for pays nothing.
+  waits for pays nothing. The task queue's priorities ([[appendices.task-queue#priority]]) do not replace this.
 - **It is slow on purpose**: a pause of a few seconds, drawn at random, between pages. A library is read once, and a
   store that starts challenging the persona costs more than the time saved.
 - **A full rescan is a separate choice** on the dialog. It starts from the oldest item again, which is the only way to

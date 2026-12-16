@@ -231,9 +231,10 @@ references** to such files and nothing more about a root: its role is to aggrega
 - **Editing where a root is, and where its file is** (#717) are two edits of the Roots view's edit mode, each refused
   with a message that changes nothing. *Browse…* points a root this machine maps at another folder, after asking: the
   location is rewritten in its `.rehuroot`, this machine's mapping follows, the root's cached entries are cleared (its
-  row stays, as never scanned) and the new folder is scanned, the clear queued before the scan on the one disk chain. It
-  is refused for a folder that overlaps another root or would hold a root file of the catalog, a location another root
-  of the file has, a catalog read-only, a bucket rebalance or a move (not done) naming the root, and a record open under
+  row stays, as never scanned) and the new folder is scanned, the clear queued before the scan on the one disk chain
+  (*designed, not built*: as its parent, [[appendices.task-queue#parent]]). It is refused for a folder that
+  overlaps another root or would hold a root file of the catalog, a location another root of the file has,
+  a catalog read-only, a bucket rebalance or a move (not done) naming the root, and a record open under
   the root's folder; a failed save puts the old mapping back. *Save As…* moves the `.rehuroot` itself, for any readable
   root, mapped here or not: the file is written at the new path first (never over a file there, never inside a root this
   machine maps), the `.rehuco`'s reference is rewritten and saved, and only then is the old file deleted -- a failed
@@ -497,7 +498,9 @@ The system chooses *how* to perform a move/rename rather than assuming:
   copied whole. The `.rehu` is written last, so the staged copy is a record only once complete, and it is at its
   destination only once promoted: until then the place holds a reservation and nothing a scan reads as a record.
   Resuming *inside* one file from the bytes already on the target, which is what rsync would have bought and the one
-  thing it would have ([[appendices.post-mortem#architecture]]), is #632's.
+  thing it would have ([[appendices.post-mortem#architecture]]), is #632's. *Designed, not built*: a copy stops by
+  itself for a job of priority 0 and goes on after it, without reading back what it copied in the same session
+  ([[appendices.task-queue#priority]]).
 - **The source stops being a record inside the rename barrier**, on the job's own thread like every other step (#635),
   so a share that dies there no longer freezes the window by itself: only a rename asked in the window at that moment,
   or a save it makes inline, waits for the step. A video playing from it lets go first (the player is asked on the GUI
