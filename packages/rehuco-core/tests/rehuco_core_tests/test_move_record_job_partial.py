@@ -327,6 +327,35 @@ def test_a_copy_that_wrote_nothing_has_nothing_to_leave(
     assert "left in place" not in caplog.text
 
 
+def test_a_move_says_whether_it_takes_its_copy_back(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
+) -> None:
+    """A copy about to be removed is told from one left behind, before the removal is done (#741).
+
+    **Test steps:**
+
+    * pause a copy part-way, and check nothing says it is taken back
+    * ask for it to be kept, removed, and kept again, then discard it, its thread never run, and check each answer
+    * retry the move, and check it starts over
+    """
+    record = make_record(roots[SOURCE_ROOT])
+    job = paused_copy(record, host, control)
+    assert not job.takes_back
+
+    job.keep_partial(False)
+    assert job.takes_back
+    job.keep_partial(True)
+    assert not job.takes_back
+
+    mocker.patch("rehuco_core.move_record_job.threading.Thread")
+    job.discard_partial()
+    assert job.partial is not None
+    assert job.takes_back
+
+    job.reset()
+    assert not job.takes_back
+
+
 def test_a_discarded_partial_copy_is_removed(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
 ) -> None:

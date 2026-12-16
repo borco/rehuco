@@ -59,12 +59,14 @@ class Asking:
     :param action: how the rows are given up on.
     :param serials: every row given up on, those with no partial copy included.
     :param partials: each row with a partial copy, by serial: its job and where the copy is.
+    :param over: the widget the question is shown over.
     :param answers: what the scan said of each copy's place, filled as it answers.
     """
 
     action: GiveUp
     serials: list[int]
     partials: dict[int, tuple[PartialOutputJob, Path]]
+    over: QWidget
     answers: dict[Path, Presence] = field(default_factory=dict)
 
     @property
@@ -94,7 +96,7 @@ class PartialCopyQuestion(QObject):
     One question at a time: a second asked while one waits for its scan is dropped.
 
     :param queue: the queue the rows are in.
-    :param parent: the widget the question is shown over.
+    :param parent: the widget the question is shown over, unless one is asked over another.
     """
 
     __relayed: Signal = Signal(object, object, object)
@@ -109,12 +111,13 @@ class PartialCopyQuestion(QObject):
         self.__relayed.connect(self.__on_answer, Qt.ConnectionType.QueuedConnection)
         self.destroyed.connect(self.__scans.stop)
 
-    def ask(self, action: GiveUp, serials: Sequence[int]) -> bool:
+    def ask(self, action: GiveUp, serials: Sequence[int], over: QWidget | None = None) -> bool:
         """Take the rows when any has a partial copy: ask about the copies once their places have answered, then give
         every row up as answered.
 
         :param action: how the rows are given up on.
         :param serials: the rows.
+        :param over: the widget to show the question over, in place of this one's parent.
         :returns: whether the rows were taken -- a question was on its way already, or is now; ``False`` when none
             has a partial copy, and the caller gives them up its own way.
         """
@@ -122,7 +125,7 @@ class PartialCopyQuestion(QObject):
         if not partials:
             return False
         if self.__asking is None:
-            asking = Asking(action, list(serials), partials)
+            asking = Asking(action, list(serials), partials, over or self.__window)
             self.__asking = asking
             self.__scans.scan = PresenceScan({path for _, path in partials.values()}, partial(self.__relay, asking))
             self.__scans.scan.start()
@@ -186,7 +189,7 @@ class PartialCopyQuestion(QObject):
             verb,
             f"{verb} this job?" if count == 1 else f"{verb} {count} jobs?",
             QMessageBox.StandardButton.NoButton,
-            self.__window,
+            asking.over,
         )
         here = [serial for serial in asking.partials if serial not in away]
         lines = [

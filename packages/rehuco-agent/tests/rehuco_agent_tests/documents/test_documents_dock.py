@@ -21,7 +21,7 @@ from typing import Any, Final
 import PySide6QtAds as QtAds
 from borco_pyside.logging import LogEntry
 from borco_pyside.qtads import tab_label
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, QPoint
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QDialog, QMessageBox, QWidget
 from pytest import LogCaptureFixture, fixture, mark
@@ -437,6 +437,34 @@ def test_a_filter_link_relays_from_a_document_widget(mocker: MockerFixture, qtbo
     widget.filter_requested.emit("filter://authors?name=Alice")
 
     assert relayed == ["filter://authors?name=Alice"]
+
+
+def test_a_task_buttons_requests_relay_from_a_document_widget(mocker: MockerFixture, qtbot: QtBot) -> None:
+    """A path row's task button is heard by the window, and not through a document the widget let go of (#741).
+
+    **Test steps:**
+
+    * open a document and connect a spy to the dock's two task signals
+    * emit its sub-docks' own, and verify the dock relayed both
+    * have the widget show its document anew, emit the old sub-docks' again, and verify nothing more came
+    """
+    load_document(mocker)
+    dock = DocumentsDock()
+    qtbot.addWidget(dock)
+    widget = dock.open_document(FAKE_KEY)
+    old = widget.sub_docks
+    relayed: list[object] = []
+    dock.task_requested.connect(relayed.append)
+    dock.task_menu_requested.connect(lambda serial, position: relayed.append((serial, position)))
+
+    old.task_requested.emit(7)
+    old.task_menu_requested.emit(7, QPoint(1, 2))
+    assert relayed == [7, (7, QPoint(1, 2))]
+
+    widget.show_model(widget.model)
+    old.task_requested.emit(7)
+    old.task_menu_requested.emit(7, QPoint(1, 2))
+    assert len(relayed) == 2
 
 
 def test_an_open_request_relays_from_a_document_widget(mocker: MockerFixture, qtbot: QtBot) -> None:

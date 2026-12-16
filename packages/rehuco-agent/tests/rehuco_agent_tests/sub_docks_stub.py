@@ -4,7 +4,7 @@ with the fixtures that install them, imported by name into the package's ``conft
 from typing import Final
 from unittest.mock import MagicMock
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QPoint, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QToolBar, QWidget
 from pytest import FixtureRequest, fixture
@@ -24,6 +24,8 @@ class StubSubDocks(QObject):
 
     status_message: Signal = Signal(str)
     filter_requested: Signal = Signal(str)
+    task_requested: Signal = Signal(int)
+    task_menu_requested: Signal = Signal(int, QPoint)
     tools_requested: Signal = Signal()
     record_activated: Signal = Signal(object)
     maximized_restored: Signal = Signal(object)

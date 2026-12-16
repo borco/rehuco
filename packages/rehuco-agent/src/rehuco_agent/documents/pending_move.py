@@ -62,11 +62,26 @@ class PendingMove:
         return self.status.stop_requested is StopRequest.CANCEL
 
     @property
+    def arrived(self) -> bool:
+        """Whether the record is at its new place already."""
+        phase = self.job.phase
+        return phase in DETACHED_PHASES or (self.job.mode is MoveMode.RENAME and phase is MovePhase.TARGET)
+
+    @property
     def landed(self) -> bool:
         """Whether the record is at its new place already, or a step that puts it there is unsettled."""
-        phase = self.job.phase
-        moved = phase in DETACHED_PHASES or (self.job.mode is MoveMode.RENAME and phase is MovePhase.TARGET)
-        return moved or self.job.pending is not None
+        return self.arrived or self.job.pending is not None
+
+    @property
+    def canceled(self) -> bool:
+        """Whether it was canceled and its row not cleared: nothing is going to its place any more."""
+        return self.status.state is JobState.CANCELED
+
+    @property
+    def target(self) -> PurePosixPath:
+        """Where it goes under its root, in the buckets it read; without them while they are not read
+        (``job.bucketed`` names their levels)."""
+        return self.job.into / self.job.new_name
 
     @property
     def going(self) -> bool:
@@ -75,7 +90,7 @@ class PendingMove:
 
     def __place(self) -> PurePosixPath:
         """Where it goes under its root, without the buckets it read."""
-        relative, _bucketed = unresolve_buckets(self.job.into / self.job.new_name, self.job.chains)
+        relative, _bucketed = unresolve_buckets(self.target, self.job.chains)
         return relative
 
     def goes_to(self, place: RootDestination) -> bool:
@@ -163,6 +178,17 @@ def shown_move(moves: Iterable[PendingMove]) -> PendingMove | None:
         move for move in moves if move.status.state is not JobState.CANCELED and not (move.failed and move.landed)
     ]
     return max(enumerate(pending), key=lambda item: (not item[1].failed, item[0]), default=(0, None))[1]
+
+
+def button_move(moves: Sequence[PendingMove]) -> PendingMove | None:
+    """The one move the path row's task button stands for (#741): the pending one (:func:`shown_move`), else the last
+    canceled one whose row is still there, which takes the record nowhere but can be retried or cleared.
+
+    :param moves: the record's moves, in the queue's order.
+    :returns: it, or ``None`` when there is none.
+    """
+    canceled = [move for move in moves if move.status.state is JobState.CANCELED]
+    return shown_move(moves) or (canceled[-1] if canceled else None)
 
 
 def already_going(moves: Iterable[PendingMove], place: RootDestination) -> PendingMove | None:

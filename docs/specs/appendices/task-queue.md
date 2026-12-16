@@ -729,8 +729,8 @@ user wrote, where this is machine-reported. A unit no renderer is registered for
 3 min left* beside the bar, from three fields its status carries -- the step (checking the original,
 copying, checking the copy, removing the original), a smoothed rate and an estimate, each restarted
 per step, so the two checks get them as well as the copy. The rate counts bytes actually read or
-written: a file skipped on resume advances the bar and not the speed. The path row's task-state icon
-shows the same line as its tooltip ([[plugins#tutorial-plugin]]). A rename that is checked after it names that
+written: a file skipped on resume advances the bar and not the speed. The path row's task-state
+button shows the same line in its tooltip ([[plugins#tutorial-plugin]]). A rename that is checked after it names that
 check *checking the moved record*, having no copy, and the rename itself names no step. The rate and the time left
 are given only while the job runs; the step stays on a row that paused, waits or failed, and goes once it is done.
 None of the three is written to the queue file, so a restored row names its step when it runs again.
@@ -831,6 +831,14 @@ bucket split or a rename may have taken it on from the place the move named. Onc
 Source reveals the folder that held it. A place the job cannot name, its root unmapped, leaves its entry disabled.
 **Retry is offered on a done row that is not clean** as on a failed one: the job decides what running it again does,
 and a move removes only what its cleanup left ([[mounts-and-storage#safe-move-rename]]).
+
+**A job is reached from outside the dock by its serial** (#741), as a record's path row does for its move
+([[plugins#tutorial-plugin]]). Revealing it opens the dock in front, selects its row and scrolls to it: a toggle that
+hides the row is unchecked, one that shows it stays, and a maximized Log gives the table back. **Its menu can be shown
+elsewhere too**: **Show in Tasks**, the default entry, which reveals it, then Pause, Resume or *Try Now*, Cancel, Retry
+and Clear job, and a move's two *Show Move* entries. One rule enables them here and there, Cancel and Clear ask what
+they ask in the dock, and neither the dock's selection nor whether it is open changes. The job goes on while the menu
+is open, so an entry that no longer applies once chosen does nothing.
 
 **The bulk clears are the dock's own sweeps, not an engine feature.** #237 deleted `clear_finished()`
 because deciding *which* jobs a sweep drops is a view's business: *Clear done jobs*, *Clear failed

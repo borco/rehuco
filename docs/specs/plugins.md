@@ -1199,13 +1199,19 @@ The tutorial type's four surfaces, composed over the shared field toolkit ([[plu
   than renamed; *verified* when the move verifies the record's checksums — a copy always, a rename when the Files page's
   box for the storage it lands on is ticked, so the icon follows an Apply at once. The place the record is at and an
   occupied one show none of these. **A record with a move pending shows it** (#741, [[mounts-and-storage#staged-move]]):
-  the move's destination is disabled and marked as its target, with a tooltip of its own, and stays visible when the
-  field is collapsed. One **task-state icon** sits in the field's middle column, level with that row, only while the
-  record has a move -- the Tasks dock's state glyphs and colors: scheduled, running, paused, waiting, failed -- its
-  tooltip the move's step, speed and time left ([[appendices.task-queue#dock]]); a click shows the Tasks dock with the
-  job selected and scrolled into view, whatever the dock's filters. Both follow the job as its state changes, and go
-  when its row does. The names offered above stay enabled: a rename in place is allowed while a move is pending, and
-  the copy lands under the name the move was queued with. Another place chosen replaces the record's move, with
+  the move's destination is disabled, its icons kept, with a tooltip of its own, and stays visible when the field is
+  collapsed. One **task-state button** sits in the field's middle column, level with that row, only while the record
+  has a move pending, or canceled and not cleared from the queue -- the Tasks dock's state glyphs and colors, its
+  tooltip the move's state and message, and its step, speed and time left (#742, [[appendices.task-queue#dock]]). It
+  is the one mark of a move: the row gets none of its own. A click shows the Tasks dock with the job selected and
+  scrolled into view, whatever the dock's filters, and a right-click the job's own menu. Both follow the job as its
+  state changes, and a move that waits and tries again asks the disk nothing: its share may not answer. A destination
+  the record's fields no longer render, the title edited since, is a row of its own, first among the places. Once the
+  move is removing its original the record is at its new place, and the button sits beside that row. A canceled move
+  keeps its button until its row is cleared or another move is pending, and its place can be chosen again, its own
+  reservation standing in no way; cleared with its copy kept, it keeps the place, as another record's does. The names
+  offered above stay enabled: a rename in place is allowed while a move is pending, and the copy lands under the name
+  the move was queued with. Another place chosen replaces the record's move, with
   whatever it copied, and asks nothing; a running move keeps its copy when the place is on the copy's volume
   (#740, #743, [[mounts-and-storage#safe-move-rename]]); a move that failed because its place was taken at its last step
   keeps the other places on that volume enabled, and choosing one sends the checked copy there. **A place another

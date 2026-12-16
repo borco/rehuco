@@ -5,24 +5,31 @@ entry each, never the staged copy."""
 
 from collections.abc import Iterator
 from pathlib import Path
+from threading import Event
 from typing import Any, Final
 from uuid import UUID
 
-from PySide6.QtCore import QModelIndex
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QModelIndex, QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMenu
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.document_dock import DocumentDock
+from rehuco_agent.documents.document_fields import EDITOR_MAIN_TAB
+from rehuco_agent.fields.widgets import TaskStateButton
 from rehuco_agent.fields.widgets.path_editor import PathEditor
 from rehuco_agent.main_window import MainWindow
 from rehuco_agent.settings.persistent_settings import set_settings_dir
 from rehuco_core import (
     FINISHED_JOB_STATES,
+    RECORD_MOVE_KIND,
     CandidateKind,
     CatalogQuery,
+    JobControl,
     JobState,
     MappedRoot,
+    MoveRecordJob,
     RootCandidate,
     RootPick,
     TaskQueue,
@@ -215,3 +222,75 @@ def test_every_view_follows_a_staged_move_to_its_final_place(  # pylint: disable
     assert [widget.model.path for widget in part(window, "documents_dock").open_document_widgets()] == [landed]
     (dock,) = part(window, "documents_dock").findChildren(DocumentDock)
     assert dock.objectName() == str(landed)
+
+
+def test_the_path_rows_button_leads_to_the_move_in_tasks(  # pylint: disable=too-many-locals
+    qtbot: QtBot, window: MainWindow, record: Path, mocker: MockerFixture, real_sub_docks: None
+) -> None:
+    """The way from a record to its move (#741): the button on its path row, while the move is pending.
+
+    **Test steps:**
+
+    * hold the move as it starts, and send the record to the other root from its open document, in a window on screen
+    * ask for the button's menu and pause the move from it, let it reach its pause, and check the Tasks dock stays
+      closed
+    * click the button with the mouse, and check the dock is open on the move's row
+    * maximize the documents over the open dock, click again, and check the dock is seen
+    * resume the move, and check the button is gone once it landed
+    """
+    del real_sub_docks
+    mocker.patch("rehuco_agent.documents.record_moves.same_volume", return_value=False)
+    go, run = Event(), MoveRecordJob.run
+
+    def held_run(job: MoveRecordJob, control: JobControl) -> None:
+        """Run the move once it is let go."""
+        go.wait(WAIT / 1000)
+        run(job, control)
+
+    mocker.patch.object(MoveRecordJob, "run", held_run)
+    window.resize(1400, 900)
+    window.show()
+    window.open_path(record)
+    (document,) = part(window, "documents_dock").open_document_widgets()
+    toggle = document.sub_docks.toggle_action(EDITOR_MAIN_TAB)
+    if not toggle.isChecked():
+        toggle.trigger()
+    qtbot.waitUntil(lambda: len(clickable()) == 1, timeout=WAIT)
+    queue, tasks = part(window, "task_queue"), part(window, "task_queue_dock")
+    button = document.findChild(TaskStateButton)
+    assert button is not None
+    assert button.isHidden()
+
+    clickable()[0].linkActivated.emit("#")
+
+    qtbot.waitUntil(button.isVisible, timeout=WAIT)
+    assert not clickable()
+    assert tasks.isClosed()
+    (status,) = [status for status in queue.jobs() if status.kind == RECORD_MOVE_KIND]
+    button.customContextMenuRequested.emit(QPoint(1, 1))
+    (menu,) = [menu for menu in QApplication.topLevelWidgets() if isinstance(menu, QMenu) and menu.isVisible()]
+    entries = {action.text(): action for action in menu.actions()}
+    entries["Pause"].trigger()
+    menu.close()
+    qtbot.waitUntil(lambda: "Pausing" in button.toolTip(), timeout=WAIT)
+    go.set()
+    qtbot.waitUntil(lambda: "Paused" in button.toolTip(), timeout=WAIT)
+    assert tasks.isClosed()
+
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+
+    assert not tasks.isClosed()
+    assert tasks.isCurrentTab()
+    assert part(window, "task_queue_widget")._TaskQueueWidget__selected_serials() == [status.serial]  # pylint: disable=protected-access
+    handler = part(window, "maximize_handler")
+    handler.maximize(part(window, "documents_dock_widget"))
+    assert not tasks.isVisible()
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(tasks.isVisible, timeout=WAIT)
+    assert handler.maximized_dock is None
+
+    queue.resume_job(status.serial)
+    idle(qtbot, window)
+    qtbot.waitUntil(
+        lambda: not any(shown.isVisible() for shown in document.findChildren(TaskStateButton)), timeout=WAIT
+    )

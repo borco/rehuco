@@ -522,6 +522,10 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__documents_dock.document_focus_changed.connect(self.__on_document_focus_changed)
         self.__documents_dock.status_message.connect(self.__on_status_message)
         self.__documents_dock.filter_requested.connect(self.__on_filter_requested)
+        self.__documents_dock.task_requested.connect(self.__show_task)
+        self.__documents_dock.task_menu_requested.connect(
+            lambda serial, position: self.__task_queue_widget.show_job_menu(serial, position, self, self.__show_task)
+        )
         self.__documents_dock.tools_requested.connect(lambda: self.__settings_dialog.show_page("Tools"))
         self.__documents_dock.document_key_changed.connect(self.__on_document_key_changed)
         self.__documents_dock.open_requested.connect(self.__on_open_requested)
@@ -1277,6 +1281,17 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         """Open the Tasks dock on the tasks that failed or finished not clean (the status bar's count, #633)."""
         self.__task_queue_dock.toggleView(True)
         self.__task_queue_widget.show_needs_a_look()
+
+    def __show_task(self, serial: int) -> None:
+        """Open the Tasks dock in front, on one task (a path row's task button, #741).
+
+        :param serial: the task's serial.
+        """
+        # over an open dock a maximized one stays where it is, the dock opening nothing to undo it
+        if self.__maximize_handler.maximized_dock not in (None, self.__task_queue_dock):
+            self.__maximize_handler.restore()
+        self.__reveal_dock(self.__task_queue_dock)
+        self.__task_queue_widget.reveal_job(serial)
 
     def __on_inspect_save(self, serial: int) -> None:
         """Open the document of a save that has not landed and look at it there (the Tasks dock's *Inspect*, #497).

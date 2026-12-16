@@ -6,11 +6,13 @@ nothing of *this* document's fields, tabs, or ``level`` choices; only this modul
 ``documents`` layer that owns the view-model and surfaces) does.
 """
 
-from collections.abc import Callable, Mapping
-from pathlib import Path
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any, Final, NamedTuple
 
+from PySide6.QtCore import QPoint
 from rehuco_core import (
     ASSET_KINDS,
     CORE_FIELD_NAMES,
@@ -18,10 +20,14 @@ from rehuco_core import (
     TEMPORARY_FOLDER_LEVEL_PROBLEM,
     ContentUnreachableError,
     DurationProbeError,
+    JobStatus,
     PluginRegistry,
+    RehumoveHolder,
     content_size_on_disk,
     content_videos,
     enumerate_content_images,
+    is_directory_scoped_name,
+    place_holder,
     total_duration,
 )
 
@@ -40,7 +46,7 @@ from ..fields import (
     TypeField,
     UnknownField,
 )
-from ..fields.widgets import DestinationRow
+from ..fields.widgets import DestinationRow, TaskBadge
 from ..fields.widgets.place_marker import NO_MARKERS
 from ..pool_relay import PoolRelay
 from ..settings.description_editor_settings import shared_description_editor_settings
@@ -52,7 +58,9 @@ from ..settings.move_settings import shared_move_settings
 from ..settings.record_url_settings import shared_record_url_settings
 from ..settings.reference_images_settings import shared_reference_images_settings
 from ..settings.videos_settings import shared_videos_settings
+from ..tasks import SHOW_TASK_TEXT, TASK_STATE_COLORS, state_text, status_icon, status_key
 from .name_suggestion_model import NameSuggestionModel, RootDestination
+from .pending_move import PendingMove
 from .record_moves import RecordMoves, plan_move
 from .rehu_document_image_organizer import RehuDocumentImageOrganizer
 from .rehu_document_model import RehuDocumentModel
@@ -292,16 +300,131 @@ def composed_field_specs(model: RehuDocumentModel) -> tuple[FieldSpec, ...]:
     return tuple(specs)
 
 
+def task_badge(status: JobStatus) -> TaskBadge:
+    """A record's move as the button beside its place shows it (#741): what its row in the Tasks dock wears.
+
+    :param status: the move's row.
+    :returns: the badge.
+    """
+    lines = [state_text(status) if not status.message else f"{state_text(status)}: {status.message}", SHOW_TASK_TEXT]
+    return TaskBadge(status.serial, status_icon(status), TASK_STATE_COLORS.get(status_key(status)), "\n".join(lines))
+
+
+def target_note(move: PendingMove) -> str:
+    """What the tooltip of the place a move goes to says of it (#741).
+
+    :param move: the move, not canceled.
+    :returns: the sentence.
+    """
+    if move.failed:
+        return "The move here failed."
+    return "The move here is being canceled." if move.canceling else "The record is being moved here."
+
+
+def held_reason(holder: RehumoveHolder) -> str:
+    """Why a place another record's move reserved cannot be chosen (#741).
+
+    :param holder: who holds it.
+    :returns: the sentence.
+    """
+    source = PurePosixPath(holder.source)
+    name = source.parent if is_directory_scoped_name(source.name) else source.with_suffix("")
+    return f"Reserved by a move of {Path(name)}, queued by {holder.describe()}."
+
+
+@dataclass(frozen=True, slots=True)
+class PlaceOnDisk:
+    """What the disk said of a root's place when it was last asked.
+
+    :param drawn: the place, its buckets read.
+    :param occupied: whether something is there that is not this record's own move's.
+    :param held: who holds it, when a move does; empty otherwise.
+    """
+
+    drawn: RootDestination
+    occupied: bool
+    held: str
+
+
+class PlacesOnDisk:
+    """What the disk said of a record's places, asked of each once until it may have changed.
+
+    **It is asked again when the places are drawn anew, and when the record's move is another, was canceled, landed or
+    is gone, not as it waits, runs, pauses or fails** (#741): one waiting for a share that does not answer changes state
+    at every try, and asking that share each time would hold the window.
+
+    :param model: the record.
+    :param name_suggestions: what reads a place's buckets.
+    :param record_moves: the record's moves, or ``None``.
+    """
+
+    def __init__(
+        self, model: RehuDocumentModel, name_suggestions: NameSuggestionModel, record_moves: RecordMoves | None
+    ) -> None:
+        self.__model: Final = model
+        self.__name_suggestions: Final = name_suggestions
+        self.__record_moves: Final = record_moves
+        self.__read: Final[dict[RootDestination, PlaceOnDisk]] = {}
+        self.__read_for: tuple[int, bool, bool] | None = None
+
+    def forget(self) -> None:
+        """Ask the disk anew of every place."""
+        self.__read.clear()
+
+    def follow(self, move: PendingMove | None) -> None:
+        """Ask the disk anew when the record's move may have changed it.
+
+        :param move: the move, as it is now.
+        """
+        going = None if move is None else (move.status.serial, move.canceled, move.arrived)
+        if going != self.__read_for:
+            self.forget()
+        self.__read_for = going
+
+    def of(self, place: RootDestination, target_of: PendingMove | None) -> PlaceOnDisk:
+        """What is known of a place.
+
+        :param place: the place.
+        :param target_of: the move taking the record there, if one is: the place is that move's, whatever sits there,
+            and is drawn by what the move knows, nothing read.
+        :returns: it.
+        """
+        if target_of is not None:
+            drawn = replace(place, relative=target_of.target, bucketed=target_of.job.bucketed)
+            return PlaceOnDisk(drawn, False, "")
+        if place not in self.__read:
+            self.__read[place] = self.__ask(place)  # pylint: disable=unsupported-assignment-operation
+        return self.__read[place]
+
+    def __ask(self, place: RootDestination) -> PlaceOnDisk:
+        """Read a place off the disk.
+
+        :param place: the place.
+        :returns: what is there.
+        """
+        # by its buckets as they are on the disk now (#681); one whose buckets could not be read is left to its move,
+        # whose own rename refuses a name taken there
+        drawn, path = self.__name_suggestions.resolved(place), self.__model.path
+        readable = not place.here and not drawn.bucketed and not drawn.blocked
+        if path is None or not readable or not self.__model.move_conflicts(drawn.into, drawn.name):
+            return PlaceOnDisk(drawn, False, "")
+        holder = place_holder(drawn.into, drawn.name, is_directory_scoped_name(path.name))
+        if holder is None:
+            return PlaceOnDisk(drawn, True, "")
+        own = self.__record_moves is not None and self.__record_moves.reserved(holder.token)
+        return PlaceOnDisk(drawn, not own, "" if own else held_reason(holder))
+
+
 def root_place_callbacks(
     model: RehuDocumentModel, name_suggestions: NameSuggestionModel, record_moves: RecordMoves | None
-) -> tuple[Callable[[], list[DestinationRow]], Callable[[int], None]]:
+) -> tuple[Callable[[], list[DestinationRow]], Callable[[], list[DestinationRow]], Callable[[int], None]]:
     """What the path row's roots' places are drawn from, and what a click on one does (#579, #339).
 
     :param model: the record.
     :param name_suggestions: where the places come from.
     :param record_moves: what a click moves through; ``None`` offers only the record's own root's place, moved by a
         rename.
-    :returns: the rows to draw, and the click by row index.
+    :returns: the rows to draw, the same redrawn for a change of the record's move, and the click by row index.
     """
 
     def root_places() -> tuple[RootDestination, ...]:
@@ -309,37 +432,77 @@ def root_place_callbacks(
         places = name_suggestions.root_destinations()
         return places if record_moves is not None else tuple(place for place in places if place.same_root)
 
-    shown: list[RootDestination] = []
+    shown: list[RootDestination | None] = []
+    disk: Final = PlacesOnDisk(model, name_suggestions, record_moves)
 
-    def row_of(place: RootDestination) -> DestinationRow:
-        # drawn by its buckets as they are on the disk now (#681); one whose buckets could not be read is left to its
-        # move, whose own rename refuses a name taken there
-        drawn = name_suggestions.resolved(place)
-        readable = not place.here and not drawn.bucketed and not drawn.blocked
-        occupied = readable and model.move_conflicts(drawn.into, drawn.name)
-        path = model.path
+    def task_rows(places: Sequence[RootDestination]) -> tuple[PendingMove | None, int | None]:
+        """The record's move, and which of ``places`` is its: where the record is, once it landed (#741)."""
+        move = None if record_moves is None else record_moves.button
+        if move is None:
+            return None, None
+        rows = (index for index, place in enumerate(places) if (place.here if move.arrived else move.goes_to(place)))
+        return move, next(rows, None)
+
+    def row_of(place: RootDestination, move: PendingMove | None) -> DestinationRow:
+        target = None if place.here or (move is not None and move.canceled) else move
+        # the place the record's own move is taking it to is that move's, whatever sits there (#741)
+        known, path = disk.of(place, target), model.path
+        drawn = known.drawn
         # what a click involves, asked only of a place that can be clicked; with no queue a click renames at once,
         # unverified, so there are no move settings to plan by (#649)
         markers = NO_MARKERS
-        if path is not None and not place.here and not occupied and not drawn.blocked:
+        if path is not None and not place.here and not known.occupied and not drawn.blocked:
             markers = plan_move(path, place.into, shared_move_settings() if record_moves is not None else None)
         shown = drawn.shown
         return DestinationRow(
             # a place with no path is the root itself (#641): its label alone
             f"{place.label}: {Path(shown)}" if shown.parts else place.label,
             here=place.here,
-            occupied=occupied,
+            occupied=known.occupied,
             rendered=str(Path(shown)) if shown.parts else "",
             full_path=str(place.root.joinpath(*shown.parts)),
             template=place.template,
             markers=markers,
-            blocked=drawn.blocked,
+            blocked=drawn.blocked or known.held,
+            task=None if move is None else task_badge(move.status),
+            target=target is not None,
+            note="" if target is None else target_note(target),
+        )
+
+    def unlisted_row(move: PendingMove) -> DestinationRow:
+        # a move goes where it was queued to, which the fields may no longer render (#741). Drawn off what the move
+        # knows, no file read: its root may be the share it waits for
+        root_id = move.job.destination_root
+        place = None if root_id is None else name_suggestions.destination_at(root_id, move.target, move.job.bucketed)
+        path, text = model.path, str(Path(move.target) if place is None else Path(place.shown))
+        markers = NO_MARKERS
+        if place is not None and path is not None and not move.arrived:
+            markers = plan_move(path, place.into, shared_move_settings())
+        return DestinationRow(
+            text if place is None else f"{place.label}: {text}",
+            rendered=text,
+            full_path="" if place is None else str(place.root.joinpath(*place.shown.parts)),
+            markers=markers,
+            task=task_badge(move.status),
+            target=True,
+            note="" if move.canceled or move.arrived else target_note(move),
         )
 
     def destination_rows() -> list[DestinationRow]:
-        # the roots' places, drawn as the names are: the disk asked for each per render, uncached
-        shown[:] = root_places()
-        return [row_of(place) for place in shown]
+        # drawn as the names are: the disk asked for each place anew
+        disk.forget()
+        return redrawn_rows()
+
+    def redrawn_rows() -> list[DestinationRow]:
+        disk.follow(None if record_moves is None else record_moves.button)
+        places = root_places()
+        move, task_row = task_rows(places)
+        rows = [row_of(place, move if index == task_row else None) for index, place in enumerate(places)]
+        if move is None or task_row is not None:
+            shown[:] = places
+            return rows
+        shown[:] = [None, *places]
+        return [unlisted_row(move), *rows]
 
     def move_to_root_place(index: int) -> None:
         # asked again at click time, by the root and path of the row clicked: the row on screen may be a render
@@ -347,6 +510,8 @@ def root_place_callbacks(
         if index >= len(shown):
             return
         clicked = shown[index]
+        if clicked is None:  # the row of a move no layout renders the place of is never a link
+            return
         place = next(
             (
                 place
@@ -367,7 +532,7 @@ def root_place_callbacks(
         else:
             record_moves.move(place)
 
-    return destination_rows, move_to_root_place
+    return destination_rows, redrawn_rows, move_to_root_place
 
 
 def rename_callbacks(
@@ -425,13 +590,15 @@ def rename_callbacks(
 # the local count is what "the whole field composition lives here, in one place" costs: each model-aware
 # field is one construction plus its runtime callbacks, and splitting them out to satisfy a threshold
 # would scatter the composition this function exists to keep together
-# pylint: disable-next=too-many-locals
+# pylint: disable-next=too-many-locals,too-many-arguments,too-many-positional-arguments
 def build_document_form(
     model: RehuDocumentModel,
     name_suggestions: NameSuggestionModel,
     image_organizer: RehuDocumentImageOrganizer,
     registry: FieldRegistry | None = None,
     record_moves: RecordMoves | None = None,
+    on_task_requested: Callable[[int], None] | None = None,
+    on_task_menu_requested: Callable[[int, QPoint], None] | None = None,
 ) -> FieldsForm:
     """Build the document's complete :class:`FieldsForm` for ``model``.
 
@@ -465,6 +632,9 @@ def build_document_form(
     :param registry: the field registry to resolve the record types with; a default one when omitted.
     :param record_moves: what a click on a root's place moves the record through (#339); ``None`` offers only the
         record's own root's place, moved by a rename, as a host with no task queue can.
+    :param on_task_requested: called with the serial of the record's move when its button on the path row is clicked
+        (#741).
+    :param on_task_menu_requested: called with that serial and a global position when the button's menu is asked for.
     :returns: a form composing location + images + description, then the record fields, then the
         unknown fallbacks, then the inactive blocks.
     """
@@ -495,7 +665,7 @@ def build_document_form(
     )
 
     rename_to, rename_taken = rename_callbacks(model, name_suggestions, record_moves)
-    destination_rows, move_to_root_place = root_place_callbacks(model, name_suggestions, record_moves)
+    destination_rows, redrawn_rows, move_to_root_place = root_place_callbacks(model, name_suggestions, record_moves)
 
     location_field = PathField(
         LOCATION_FIELD_NAME,
@@ -510,6 +680,10 @@ def build_document_form(
         destinations=destination_rows,
         on_destination_selected=move_to_root_place,
         renamable=lambda: not name_suggestions.is_root_folder(),
+        destinations_changed=None if record_moves is None else record_moves.pending_changed,
+        redrawn_destinations=redrawn_rows,
+        on_task_requested=on_task_requested,
+        on_task_menu_requested=on_task_menu_requested,
     )
     # model.image_scanner is a RehuDocumentImageScanner over the legacy-.tc or the .rehu screenshot lister
     # ([[acquisition-tooling#tc-to-rehu]]); a successful conversion reassigns it, and both fields'

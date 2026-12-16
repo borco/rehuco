@@ -21,7 +21,7 @@ from borco_pyside.logging import LogWidget
 from borco_pyside.qtads import QtAdsFocusTracker, QtAdsLayout, QtAdsMaximizeHandler, QtAdsTitleBarActionVisibility
 from borco_pyside.theming import ActionIconThemeHandler, GlyphActionIconThemeHandler
 from borco_pyside.widgets import MessageBanner, MessageBannerSeverity, ToolBarStretch
-from PySide6.QtCore import QEvent, QMimeData, QObject, Qt, QUrl, Signal, SignalInstance
+from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, Qt, QUrl, Signal, SignalInstance
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QDropEvent, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolBar, QWidget, QWidgetAction
 from rehuco_core import (
@@ -656,6 +656,13 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
     ``DocumentWidget`` -> ``DocumentsDock`` -> ``MainWindow`` hop :attr:`status_message` makes, to the window that
     hands it to the Root Catalog ([[plugins#filter-urls]])."""
 
+    task_requested: Signal = Signal(int)
+    """The path row's task button was clicked (#741): relays the task's serial up the same hop, to the window that
+    shows it in the Tasks dock."""
+
+    task_menu_requested: Signal = Signal(int, QPoint)
+    """That button's menu was asked for: relays the task's serial and the global position, as :attr:`task_requested`."""
+
     maximized_restored: Signal = Signal(object)
     """Emitted with the overlay of a maximized view a session remembered, just reopened, for the area to stack."""
 
@@ -795,6 +802,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             name_suggestions=self.__name_suggestions,
             image_organizer=self.__image_organizer,
             record_moves=self.__record_moves,
+            on_task_requested=self.task_requested.emit,
+            on_task_menu_requested=self.task_menu_requested.emit,
         )
         # a field that reports a transient status message (the authors viewer's hovered-link URL, a
         # StatusReporter) emits it rather than reaching for the status bar itself; collect those and
@@ -1976,6 +1985,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             name_suggestions=self.__name_suggestions,
             image_organizer=self.__image_organizer,
             record_moves=self.__record_moves,
+            on_task_requested=self.task_requested.emit,
+            on_task_menu_requested=self.task_menu_requested.emit,
         )
         # re-route the rebuilt form's fresh fields' status messages; the outgoing form's fields drop
         # their connection as they are collected (Qt severs a dead QObject sender's connections).

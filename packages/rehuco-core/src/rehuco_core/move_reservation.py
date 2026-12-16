@@ -69,6 +69,20 @@ class GivenBack(StrEnum):
     """It was the job's, but something in its folder would not go; what went is gone, and the log names the rest."""
 
 
+def place_holder(destination: Path, name: str, folder_record: bool) -> RehumoveHolder | None:
+    """Who holds a place, when a move reserved it (#744, #741).
+
+    :param destination: the folder the record's own entry would land in.
+    :param name: its name there.
+    :param folder_record: whether it is a folder record.
+    :returns: the holder; ``None`` when no move reserved the place, or its ``.rehumove`` cannot be read.
+    """
+    try:
+        return read_rehumove(rehumove_path(destination, name, folder_record))
+    except OSError, RehumoveFileError:
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class MoveReservation:
     """A place a move holds, as its job keeps it.
@@ -325,10 +339,7 @@ class MoveReservation:
         :param folder_record: whether it is a folder record.
         :returns: the sentence.
         """
-        try:
-            holder = read_rehumove(rehumove_path(destination, name, folder_record))
-        except OSError, RehumoveFileError:
-            holder = None
+        holder = place_holder(destination, name, folder_record)
         if holder is not None:
             return f'"{name}" in {destination} is reserved by a move queued by {holder.describe()}.'
         return f'"{path.name}" already exists in {destination}.'
