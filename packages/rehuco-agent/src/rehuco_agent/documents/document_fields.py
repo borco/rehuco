@@ -349,9 +349,9 @@ class PlaceOnDisk:
 class PlacesOnDisk:
     """What the disk said of a record's places, asked of each once until it may have changed.
 
-    **It is asked again when the places are drawn anew, and when the record's move is another, was canceled, landed or
-    is gone, not as it waits, runs, pauses or fails** (#741): one waiting for a share that does not answer changes state
-    at every try, and asking that share each time would hold the window.
+    **It is asked again when the places are drawn anew, and when the record's move is another, goes elsewhere (#743),
+    was canceled, landed or is gone, not as it waits, runs, pauses or fails** (#741): one waiting for a share that does
+    not answer changes state at every try, and asking that share each time would hold the window.
 
     :param model: the record.
     :param name_suggestions: what reads a place's buckets.
@@ -365,7 +365,7 @@ class PlacesOnDisk:
         self.__name_suggestions: Final = name_suggestions
         self.__record_moves: Final = record_moves
         self.__read: Final[dict[RootDestination, PlaceOnDisk]] = {}
-        self.__read_for: tuple[int, bool, bool] | None = None
+        self.__read_for: tuple[int, str, bool, bool] | None = None
 
     def forget(self) -> None:
         """Ask the disk anew of every place."""
@@ -376,7 +376,7 @@ class PlacesOnDisk:
 
         :param move: the move, as it is now.
         """
-        going = None if move is None else (move.status.serial, move.canceled, move.arrived)
+        going = None if move is None else (move.status.serial, move.status.label, move.canceled, move.arrived)
         if going != self.__read_for:
             self.forget()
         self.__read_for = going

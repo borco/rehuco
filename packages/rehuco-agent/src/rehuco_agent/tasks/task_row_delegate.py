@@ -16,10 +16,16 @@ type ModelIndex = QModelIndex | QPersistentModelIndex
 """What Qt hands a delegate method; the persistent form arrives from a view holding onto an index."""
 
 UNCLEAN_DONE: Final = "unclean_done"
-"""What a done row whose outcome is not clean is drawn as (#712): a warning, not a success."""
+"""What a done row whose outcome is not clean is drawn as (#712), and a canceled one that left something behind (#743):
+a warning."""
 
 type TaskRowKey = JobState | Literal["unclean_done"]
-"""What a row's look is chosen by: its state, but for a done job that left something to act on, :data:`UNCLEAN_DONE`."""
+"""What a row's look is chosen by: its state, but for a done or canceled job that left something to act on,
+:data:`UNCLEAN_DONE`."""
+
+
+UNCLEAN_STATES: Final = frozenset({JobState.DONE, JobState.CANCELED})
+"""The states a row that is not clean is drawn apart from."""
 
 
 def row_key(state: JobState, *, clean: bool = True) -> TaskRowKey:
@@ -27,19 +33,20 @@ def row_key(state: JobState, *, clean: bool = True) -> TaskRowKey:
 
     :param state: the row's job state.
     :param clean: whether its outcome left nothing to act on (:attr:`~rehuco_core.JobStatus.clean`).
-    :returns: :data:`UNCLEAN_DONE` for a done job that is not clean, else the state.
+    :returns: :data:`UNCLEAN_DONE` for a done or canceled job that is not clean, else the state: a failed one is drawn
+        as something to look at already.
     """
-    return UNCLEAN_DONE if state is JobState.DONE and not clean else state
+    return UNCLEAN_DONE if state in UNCLEAN_STATES and not clean else state
 
 
 def saved_row_key(item: TaskQueueItem) -> TaskRowKey | str | None:
     """What a saved row will be drawn as once restored, read off the item the queue wrote (#712).
 
     :param item: the saved item.
-    :returns: :data:`UNCLEAN_DONE` for a done job saved as not clean, else its saved state as written.
+    :returns: :data:`UNCLEAN_DONE` for a done or canceled job saved as not clean, else its saved state as written.
     """
     state = item.get("job_state")
-    return UNCLEAN_DONE if state == JobState.DONE and item.get("clean") is False else state
+    return UNCLEAN_DONE if state in UNCLEAN_STATES and item.get("clean") is False else state
 
 
 def status_key(status: JobStatus) -> TaskRowKey:

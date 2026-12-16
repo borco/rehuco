@@ -21,7 +21,9 @@ move of the record is taken up when the document opens, and one queued elsewhere
 of the record that has not yet touched the original, whatever it copied and whatever its row's state: the new one is
 queued and its place reserved first, then the others go, so a place that cannot be reserved leaves them as they were.
 The same destination again does nothing. A move whose record is at its new place already is left to remove the
-original, and the new move starts from there. A rename in place is no new destination and leaves the move alone.
+original, and the new move starts from there. **A move that copied something keeps its copy, its row and its turn** when
+the new place is on the copy's volume (#743): it is sent there instead, a failed one going on at once, a paused one
+staying paused. A rename in place is no new destination and leaves the move alone.
 """
 
 import logging
@@ -42,6 +44,8 @@ from rehuco_core import (
     JobStatus,
     MoveMode,
     MoveRecordJob,
+    NewPlace,
+    Redirected,
     RootStorage,
     StopRequest,
     TaskQueue,
@@ -59,7 +63,17 @@ from ..settings.checksum_settings import shared_checksum_settings
 from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.move_settings import MoveSettings, shared_move_settings
 from .name_suggestion_model import RootDestination
-from .pending_move import PendingMove, already_going, button_move, drop, move_of, moves_of, replaced, shown_move
+from .pending_move import (
+    PendingMove,
+    already_going,
+    button_move,
+    drop,
+    move_of,
+    moves_of,
+    redirected,
+    replaced,
+    shown_move,
+)
 from .rehu_document_model import RehuDocumentModel
 
 LOG: Final = logging.getLogger(__name__)
@@ -70,6 +84,9 @@ answer keeps it."""
 
 GIVE_BACK_POLL: Final = 0.02
 """How often it looks, in seconds."""
+
+STOPPING_TIMEOUT: Final = 1.0
+"""How long that thread waits for the row of a move it sent elsewhere as its run ended to say how, in seconds."""
 
 
 def verifies_rename(settings: MoveSettings, folder: Path) -> bool:
@@ -146,9 +163,9 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
         """The record's moves that have not been read back, by serial."""
         self.__read_back: Final[set[int]] = set()
         """The moves whose end was told, so one answered for late is not told twice; a retried one is taken up again."""
-        self.__states: Final[dict[int, tuple[JobState, StopRequest | None]]] = {}
-        """The state each move was last heard in, and what it was asked: read and written only as a listener, under the
-        queue's lock."""
+        self.__states: Final[dict[int, tuple[JobState, StopRequest | None, str]]] = {}
+        """The state each move was last heard in, what it was asked and what it is called, after where it goes: read and
+        written only as a listener, under the queue's lock."""
         self.__queueing: RecordMoves.Queueing | None = None
         """The last move handed to a thread of its own to be queued."""
         self.__generation = 0
@@ -237,16 +254,16 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
                 self.__reservations[move.job.reservation.token] = move.status.serial, move.job
 
     @staticmethod
-    def __named(move: PendingMove | None) -> tuple[int, JobState, StopRequest | None, str | None] | None:
+    def __named(move: PendingMove | None) -> tuple[int, str, JobState, StopRequest | None, str | None] | None:
         """What of a move its change is told by.
 
         :param move: the move.
-        :returns: its serial, its state, what it was asked and its message, or ``None`` for none.
+        :returns: its serial, its label, its state, what it was asked and its message, or ``None`` for none.
         """
         if move is None:
             return None
         status = move.status
-        return status.serial, status.state, status.stop_requested, status.message
+        return status.serial, status.label, status.state, status.stop_requested, status.message
 
     def __on_path_changed(self, _path: Path | None) -> None:
         """Let go of the moves of a record another was loaded in place of, and take up the new record's.
@@ -411,6 +428,9 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
         dropped = False
         try:
             with LogScope.open(path):
+                # before the new move's hold: a running move may need the buckets' guard to come to where it can answer
+                if RecordMoves.__redirect(answer, queue, job, place):
+                    return
                 RecordMoves.__clear(queue, job, place)
                 with job.reserving():
                     moves = moves_of(queue, job.source)
@@ -450,15 +470,71 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
         answer.tell(f"{job.label} was not queued: {refused}")
 
     @staticmethod
-    def __clear(queue: TaskQueue, job: MoveRecordJob, place: RootDestination) -> None:
+    def __redirect(answer: RecordMoves.Answer, queue: TaskQueue, job: MoveRecordJob, place: RootDestination) -> bool:
+        """Send the copy the record's move made to the place asked for, when a rename can take it there, rather than
+        have ``job`` make another (#743): the row stays, the record's other moves go, and a failed one is retried. A
+        place that cannot be reserved leaves that move as it was, and the banner says why.
+
+        :param answer: where to answer.
+        :param queue: the queue.
+        :param job: the move that would be queued instead, planned again here when the record landed meanwhile.
+        :param place: where it goes.
+        :returns: whether the place asked for is dealt with; ``False`` leaves it to ``job``.
+        """
+        moves = moves_of(queue, job.source)
+        kept = None if job.mode is not MoveMode.COPY or already_going(moves, place) else redirected(moves, place)
+        if kept is None:
+            return False
+        serial = kept.status.serial
+        RecordMoves.__clear(queue, job, place, kept)
+        asked = kept.job.redirect(
+            NewPlace(place.root_id, place.relative.parent, place.name, place.bucketed, job.label),
+            partial(queue.keep, serial),
+        )
+        if asked.answer is Redirected.REFUSED:
+            where = f"{place.label}: {Path(place.shown)}"
+            answer.tell(f"{kept.status.label} keeps its destination; it cannot go to {where}. {asked.reason}")
+            return True
+        if asked.answer is Redirected.TOO_LATE:
+            if kept.arrived and job.source is not None:
+                # it landed while it was asked: the new move is planned from where the record is now
+                job.source_root = kept.job.destination_root
+                left = job.source.parent.parent if is_directory_scoped(job.source) else job.source.parent
+                job.mode = MoveMode.RENAME if same_volume(left, place.into) else MoveMode.COPY
+            return False
+        queue.resync_label(serial)
+        drop(queue, tuple(move for move in replaced(moves_of(queue, job.source)) if move.status.serial != serial))
+        if asked.idle and RecordMoves.__stopped_state(queue, serial) is JobState.FAILED:
+            queue.retry(serial)
+        return True
+
+    @staticmethod
+    def __stopped_state(queue: TaskQueue, serial: int) -> JobState | None:
+        """The state of a move that was not running as it was sent elsewhere: one whose run had just ended may read as
+        running still, for an instant.
+
+        :param queue: the queue.
+        :param serial: its serial.
+        :returns: the state; running for one that started since, and ``None`` for one whose row is gone.
+        """
+        until = time.monotonic() + STOPPING_TIMEOUT
+        while True:
+            state = next((status.state for status in queue.jobs() if status.serial == serial), None)
+            if state is not JobState.RUNNING or time.monotonic() >= until:
+                return state
+            time.sleep(GIVE_BACK_POLL)
+
+    @staticmethod
+    def __clear(queue: TaskQueue, job: MoveRecordJob, place: RootDestination, kept: PendingMove | None = None) -> None:
         """Drop the record's moves that hold the place a new one goes to, or a folder it is inside, and wait for each
         to give it back: called before the new move's hold, which their undoing needs.
 
         :param queue: the queue.
         :param job: the new move.
         :param place: where it goes.
+        :param kept: the move sent there instead, which stays; ``None`` for none.
         """
-        moves = replaced(moves_of(queue, job.source))
+        moves = [move for move in replaced(moves_of(queue, job.source)) if kept is None or move.job is not kept.job]
         stale = tuple(move for move in moves if move.in_the_way(place) and not (move.going and move.goes_to(place)))
         drop(queue, stale)
         RecordMoves.__await_given_back(stale)
@@ -545,13 +621,13 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
         self.__hear(status)
 
     def __hear(self, status: JobStatus) -> None:
-        """Wake the GUI thread for a move in a state it was not last heard in, or asked to stop since: its progress
-        alone is no news.
+        """Wake the GUI thread for a move in a state it was not last heard in, asked to stop since, or sent elsewhere
+        (#743): its progress alone is no news.
 
         :param status: the row, as the engine reported it.
         """
         moves = status.kind == RECORD_MOVE_KIND or status.serial in self.__pending
-        before, heard = self.__states.get(status.serial), (status.state, status.stop_requested)
+        before, heard = self.__states.get(status.serial), (status.state, status.stop_requested, status.label)
         if moves and before != heard:
             self.__states[status.serial] = heard  # pylint: disable=unsupported-assignment-operation
             if status.state not in FINISHED_JOB_STATES and (before is None or before[0] in FINISHED_JOB_STATES):

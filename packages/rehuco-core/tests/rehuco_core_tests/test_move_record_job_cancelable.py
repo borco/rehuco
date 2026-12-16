@@ -446,7 +446,7 @@ def test_a_cancel_taken_while_a_crashed_promote_is_settled_gives_way_to_the_clea
         taken.append(job.cancel())
         detach_promoted(*arguments)
 
-    mocker.patch(f"{MODULE}.detach_promoted", side_effect=canceling)
+    mocker.patch("rehuco_core.move_settle.detach_promoted", side_effect=canceling)
     removal = mocker.patch(f"{MODULE}.remove_leftovers", side_effect=JobPaused())
 
     with caplog.at_level(logging.INFO), raises(JobPaused):

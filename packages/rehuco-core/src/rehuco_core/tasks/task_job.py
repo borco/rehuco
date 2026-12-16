@@ -9,6 +9,7 @@ is the state of a job, a control is what that job is handed, a status is that jo
 and the two exceptions are how a job reports that it stopped.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -376,6 +377,16 @@ class TaskJob(Protocol):
         answers from memory and never calls the queue.
         """
 
+    @property
+    def retryable(self) -> bool:  # pyright: ignore[reportReturnType]
+        """Whether running this job again, once its row is over, does anything worth doing (#743,
+        [[appendices.task-queue#kept]]).
+
+        ``False`` when it would undo or repeat what something else did since: a move another place was chosen over.
+        :meth:`~rehuco_core.tasks.TaskQueue.retry` then does nothing, and no surface offers it. Read live, as
+        :attr:`cancelable` is.
+        """
+
     def run(self, control: JobControl) -> None:
         """Do the work, on the worker thread.
 
@@ -477,6 +488,29 @@ class ReportingTaskJob(TaskJob, Protocol):
 
         Called on the worker thread with the queue's lock held, so it formats what the run already holds and
         reads nothing.
+        """
+
+
+@runtime_checkable
+class LeavingTaskJob(TaskJob, Protocol):
+    """A job that may leave something behind when it fails or is canceled, and says so on its row (#743).
+
+    What a *finished* job found is its :attr:`ReportingTaskJob.outcome`; this is asked of one that did not finish,
+    whose row would otherwise say nothing of what stayed on the disk.
+    """
+
+    @property
+    def left_behind(self) -> str | None:
+        """What it left behind, as a sentence for its row; ``None`` for nothing.
+
+        Called with the queue's lock held, so it answers from memory.
+        """
+
+    def watch_left(self, told: Callable[[], None]) -> None:
+        """Hear whom to tell when :attr:`left_behind` may have changed while the row is over: a canceled job that was
+        not running takes back what it left on a thread of its own, after its row said *canceled*.
+
+        :param told: to be called then, on that thread, with no lock held.
         """
 
 
@@ -588,10 +622,11 @@ class JobStatus:
         restart. **The opt-out has to be visible** ([[appendices.task-queue#lifetime]]): a surface that
         knows a row is about to be lost at quit can say so, where one that does not would let it vanish
         silently.
-    :param summary: what a finished job found, as its :attr:`ReportingTaskJob.outcome` says it, else ``None``
-        (#457). Kept with a finished job across a restart, like :attr:`message`.
+    :param summary: what a finished job found, as its :attr:`ReportingTaskJob.outcome` says it, or what a
+        failed or canceled one left behind (:attr:`LeavingTaskJob.left_behind`, #743), else ``None``
+        (#457). Kept with a job that is over across a restart, like :attr:`message`.
     :param clean: whether a finished job's outcome left nothing to act on, as :attr:`JobOutcome.clean` says it (#712);
-        ``True`` for a job that reports none, and for every job that has not finished. ``False`` is a done job the
+        ``True`` for a job that reports none, and for every job that is not over. ``False`` is a job the
         user should look at: a surface draws it apart from one that finished well. Kept across a restart, like
         :attr:`summary`.
     :param chain: the job's :attr:`TaskJob.chain`, read once at enqueue (#563): which jobs it takes turns with,
@@ -607,6 +642,8 @@ class JobStatus:
     :param remaining: how long the step still takes, in seconds, or ``None`` likewise.
     :param cancelable: whether the job would take a cancel, as its :attr:`TaskJob.cancelable` says it (#738). Nothing
         about the state: a finished job can say ``True``, and is not canceled all the same.
+    :param retryable: whether running the job again does anything worth doing, as its :attr:`TaskJob.retryable` says it
+        (#743). Nothing about the state either: a job not over is not retried, whatever it says.
     """
 
     serial: int
@@ -629,6 +666,7 @@ class JobStatus:
     rate: float | None = None
     remaining: float | None = None
     cancelable: bool = True
+    retryable: bool = True
 
     @property
     def scope(self) -> JobScope:

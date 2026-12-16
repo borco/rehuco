@@ -212,8 +212,11 @@ class AppMoveHost(QObject):  # pylint: disable=too-many-instance-attributes
             if status.kind not in (RECORD_MOVE_KIND, BUCKET_REBALANCE_KIND) or status.state is JobState.DONE:
                 continue
             job = self.__queue.job(status.serial)
-            if isinstance(job, MoveRecordJob) and root_id in (job.source_root, job.destination_root):
-                return status.label
+            if isinstance(job, MoveRecordJob):
+                # a copy sent to another root stays staged in the one it was started in (#743)
+                staged = None if job.staged is None else job.staged.root
+                if root_id in (job.source_root, job.destination_root, staged):
+                    return status.label
             if isinstance(job, RebalanceBucketsJob) and job.root_id == root_id:
                 return status.label
         return None

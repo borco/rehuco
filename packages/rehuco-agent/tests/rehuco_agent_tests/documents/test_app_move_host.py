@@ -398,15 +398,16 @@ def test_a_move_whose_files_a_rebalance_would_take_is_told(
         param(JobState.DONE, False, id="done"),
     ],
 )
-@mark.parametrize("end", ["source_root", "destination_root"])
+@mark.parametrize("end", ["source_root", "destination_root", "staged"])
 def test_a_move_names_a_root_in_every_state_short_of_done(
     tmp_path: Path, state: JobState, names: bool, end: str
 ) -> None:
-    """A root is held by any move row of the Tasks list that names it at either end, until the row is done (#717).
+    """A root is held by any move row of the Tasks list that names it at either end, or that has its copy staged there
+    (#743), until the row is done (#717).
 
     **Test steps:**
 
-    * follow a queue holding one move that names the root at one end, in each state
+    * follow a queue holding one move that names the root at one end or stages its copy there, in each state
     * ask which move names the root
     * verify its label, or none once it is done
     """
@@ -414,8 +415,8 @@ def test_a_move_names_a_root_in_every_state_short_of_done(
     queue.jobs.return_value = (
         Mock(spec=JobStatus, serial=1, kind=RECORD_MOVE_KIND, state=state, label="Move to Library"),
     )
-    move = Mock(spec=MoveRecordJob, source_root=None, destination_root=None)
-    setattr(move, end, ROOT_ID)
+    move = Mock(spec=MoveRecordJob, source_root=None, destination_root=None, staged=None)
+    setattr(move, end, StagedCopy("Foo_token", "token", root=ROOT_ID) if end == "staged" else ROOT_ID)
     queue.job.return_value = move
     host = AppMoveHost(tmp_path / "root-mappings.json")
     assert host.move_naming(ROOT_ID) is None
@@ -451,7 +452,7 @@ def test_a_rebalance_of_the_root_names_it_until_it_is_done(tmp_path: Path, state
     [
         param(
             RECORD_MOVE_KIND,
-            Mock(spec=MoveRecordJob, source_root=UUID(int=2), destination_root=UUID(int=3)),
+            Mock(spec=MoveRecordJob, source_root=UUID(int=2), destination_root=UUID(int=3), staged=None),
             id="elsewhere",
         ),
         param(RECORD_MOVE_KIND, None, id="gone-meanwhile"),

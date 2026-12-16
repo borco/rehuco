@@ -17,7 +17,8 @@ RETRIABLE_KEYS: Final[frozenset[TaskRowKey]] = frozenset({JobState.FAILED, JobSt
 A clean ``DONE`` is deliberately absent: retrying it is not *wrong*, but offering it as a control invites
 re-running work that succeeded ([[appendices.task-queue#kept]] frames retry as the recovery for a
 failure or a cancelation). A done job that is not clean is offered (#712): it left something to act on, and the job
-decides what running it again does -- a move removes only what its cleanup left."""
+decides what running it again does -- a move removes only what its cleanup left. **A job may say it is not to be run
+again** (#743, :attr:`~rehuco_core.JobStatus.retryable`), whatever its row: a move another place was chosen over."""
 
 PAUSABLE_STATES: Final = frozenset({JobState.QUEUED, JobState.RUNNING, JobState.WAITING})
 """The states Pause acts on: anything not yet finished that is not already held.
@@ -69,7 +70,8 @@ class JobVerbs:
             resume=bool(resumable),
             try_now=bool(resumable) and all(status.state is JobState.WAITING for status in resumable),
             cancel=bool(states - FINISHED_JOB_STATES),
-            retry=bool(statuses) and all(status_key(status) in RETRIABLE_KEYS for status in statuses),
+            retry=bool(statuses)
+            and all(status.retryable and status_key(status) in RETRIABLE_KEYS for status in statuses),
             # an unfinished job leaves by Cancel, which asks what it asks (#634); a save not landed goes to its owner
             clear=bool(statuses)
             and all(status.state in FINISHED_JOB_STATES or is_pending_save(status) for status in statuses),

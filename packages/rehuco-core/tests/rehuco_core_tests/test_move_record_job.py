@@ -49,7 +49,7 @@ from rehuco_core import (
     generate_checksums,
     lock_path_for,
     move_record_job,
-    move_reservation,
+    verified_copy,
 )
 
 from rehuco_core_tests.real_links import directory_link
@@ -376,14 +376,15 @@ def test_a_cancel_that_cannot_take_everything_back_logs_what_stayed(
             raise PermissionError(errno.EACCES, "Access is denied")
         remove(path, **options)
 
-    mocker.patch.object(move_reservation, "remove_file", side_effect=refusing)
+    mocker.patch.object(verified_copy, "remove_file", side_effect=refusing)
     job = mover(record, host, check_source=False)
     control.report.side_effect = lambda done, total=None: job.cancel() if done else None
 
     with caplog.at_level(logging.WARNING), raises(JobCanceled):
         job.run(control)
 
-    assert "content.zip (Access is denied) from its staged copy" in caplog.text
+    assert f"left {staged_of(roots) / 'content.zip'} (Access is denied)" in caplog.text
+    assert job.left_behind is not None and "content.zip (Access is denied)" in job.left_behind
     assert (staged_of(roots) / REHUMOVE_SUFFIX).is_file()
 
 

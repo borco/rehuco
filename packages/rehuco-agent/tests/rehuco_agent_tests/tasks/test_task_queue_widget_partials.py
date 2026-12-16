@@ -125,6 +125,7 @@ def add_move(rig: Rig, jobs: dict[int, Mock], label: str, state: JobState, parti
         partial=partial,
         chain=None,
         cancelable=True,
+        retryable=True,
         source=None,
         progress_unit=MoveRecordJob.progress_unit,
         safely_interruptible=MoveRecordJob.safely_interruptible,

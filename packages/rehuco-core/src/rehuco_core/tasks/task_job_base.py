@@ -87,6 +87,11 @@ class TaskJobBase:
         with self.__lock:
             return not self.__past_return
 
+    @property
+    def retryable(self) -> bool:
+        """Whether running it again does anything worth doing: always, unless a job says otherwise (#743)."""
+        return True
+
     @contextmanager
     def point_of_no_return(self) -> Iterator[None]:
         """Take a step no cancel can undo: obey a cancel already asked for, else refuse any until it ends (#738).

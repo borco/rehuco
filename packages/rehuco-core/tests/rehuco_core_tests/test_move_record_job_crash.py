@@ -291,7 +291,7 @@ def test_a_copy_that_crashed_and_is_given_up_on_at_once_takes_back_what_its_rese
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
 ) -> None:
     """A copy restored after a crash and given up on before it runs again takes back the file the crashed run wrote
-    unnamed: its staged folder is proven the move's by its token (#737), so all in it is the copy's.
+    unnamed, known by the name the record carries it under (#743).
 
     **Test steps:**
 

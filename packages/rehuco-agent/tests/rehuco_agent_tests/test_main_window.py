@@ -5923,6 +5923,25 @@ def test_restore_tasks_on_restart_brings_unfinished_work_back_queued(mocker: Moc
     assert restore_spy.call_args.kwargs["unfinished_state"].value == "queued"  # pylint: disable=no-member
 
 
+def test_a_start_finishes_the_replaced_moves_a_quit_stopped(mocker: MockerFixture, qtbot: QtBot) -> None:
+    """The moves another place was chosen over are taken up once the queue is back (#743).
+
+    **Test steps:**
+
+    * construct a ``MainWindow``, noting what is restored and taken up
+    * check the replaced moves were taken up after the queue was restored, and on that queue
+    """
+    calls = mocker.Mock()
+    mocker.patch("rehuco_agent.tasks.task_queue_store.TaskQueueStore.restore", calls.restore)
+    mocker.patch("rehuco_agent.main_window.finish_replaced", calls.finish)
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert [call[0] for call in calls.mock_calls] == ["restore", "finish"]
+    calls.finish.assert_called_once_with(window._MainWindow__task_queue)  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+
+
 def test_closing_the_window_pauses_waits_saves_and_shuts_down_the_task_queue(
     mocker: MockerFixture, qtbot: QtBot
 ) -> None:

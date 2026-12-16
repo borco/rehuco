@@ -59,7 +59,8 @@ def status_icon(status: JobStatus) -> str:
     The same field order :func:`~.task_queue_model.state_text` reads them in, so the glyph and the
     sentence always describe the same thing.
 
-    A done job that is not clean wears :data:`UNCLEAN_DONE_ICON` (#712).
+    A done job that is not clean wears :data:`UNCLEAN_DONE_ICON` (#712), and so does a canceled one that left something
+    behind (#743).
 
     :param status: the job to describe.
     :returns: the icon's resource path.

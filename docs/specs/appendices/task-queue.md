@@ -229,6 +229,10 @@ send a reader somewhere that no longer exists — so `resync_sources()` re-reads
 announces the ones that moved. Whoever performed the rename calls it; the queue does not go looking, and
 never learns what a rename coordinator is.
 
+**`label` is re-read in one case** ([#743](https://github.com/borco/rehuco/issues/743)): a move sent to another place
+with its copy kept is the same job in the same row, named after where it goes. Whoever sent it calls
+`resync_label()` for that row, which is announced and saved.
+
 That re-read **overlaps `run`**, unlike everything else here, so a job whose source can move must answer
 from something safe to read on another thread. That is what a `ResourceLocation` is for, and why such a
 job holds one instead of a path.
@@ -388,6 +392,12 @@ move keeps the copy it wrote, and one done with leftovers removes only those (#6
 its row kept with the reason and retryable, as a refusing `validate()` does. A copying move uses it when its root's file
 cannot be given the temporary folder's name, so the reason shows at once and not when its turn comes. One that started
 meanwhile is left alone: its run meets the same cause and fails itself.
+
+**A job that must not run again says so** (#743). `TaskJob.retryable`, true unless a job says otherwise, is on the
+row as `JobStatus.retryable`, and the dock's Retry -- toolbar and menu -- is offered only where it is true; `retry`
+does nothing for the others. A move is not retryable once another place was chosen for its record, since running it
+would take the record to the place given up, nor once it is done with only something left elsewhere, which a second
+run would not remove. It is the job's answer, so it holds after a restart.
 
 Re-entering a job blindly is safe because a job that changes anything guards its own re-entry — a
 conversion refuses to start over a leftover backup ([[acquisition-tooling#convert-mechanics]]) rather
@@ -626,6 +636,12 @@ a warning, not a success: its own glyph, the warning color and *Done, needs a lo
 the dock tells a failed row from a done one, it counts this row with the failed: *Clear failed jobs* and the *clear
 failed tasks* restart setting take it, *Clear done jobs* and *clear done tasks* leave it.
 
+**A job that failed or was canceled can say what it left behind** (#743). Such a job returns no outcome, so one
+satisfying `LeavingTaskJob` -- a protocol of its own -- is asked instead: `left_behind` is one line, empty when nothing
+stayed, and `watch_left` is told when that line changes, since a move takes its copy back on a thread of its own after
+its row ended. The line becomes the row's summary and makes it not clean. A canceled row that is not clean is drawn as
+the done one is, as *Canceled, needs a look*, and is counted and cleared with the failed rows.
+
 `SweepChecksumsJob` (#242) is the third, and it is what §3.1 was written for — **a job whose cursor is its
 own output**. It keeps nothing at all: re-entering `run` walks the folder again and skips every resource the
 last pass finished, because that pass wrote each record's dates as it went. Two things fell out of building
@@ -815,13 +831,13 @@ show or drop, so the window acts on them. The status bar's *N pending saves*, hi
 toggle on.
 
 **A failure is told whether or not its document is open** (#633). The status bar's *N tasks need a look*, beside the
-pending saves and hidden at zero, counts the rows that failed or are *Done, needs a look* (#712), a save left out since
-the pending-saves count already holds a failed one. It is counted off the rows, so it goes when they do (Retry, Clear)
-and returns after a restart with them; it never pops up, and it stands beside a document's banner, which says the same
-where the document is open. A click opens the dock with the **Needs a Look** toggle on, which narrows the table to those
-rows as Pending Saves does to its own; the two toggles are exclusive, and a saved layout keeps either. A record's move
-ending is heard app-wide as well: the record is read again where its job says it now is (`MoveLandings`), however the
-move ended, so a stray record that landed joins the catalog with no document open.
+pending saves and hidden at zero, counts the rows that failed, or ended done or canceled and need a look (#712, #743), a
+save left out since the pending-saves count already holds a failed one. It is counted off the rows, so it goes when they
+do (Retry, Clear) and returns after a restart with them; it never pops up, and it stands beside a document's banner,
+which says the same where the document is open. A click opens the dock with the **Needs a Look** toggle on, which
+narrows the table to those rows as Pending Saves does to its own; the two toggles are exclusive, and a saved layout
+keeps either. A record's move ending is heard app-wide as well: the record is read again where its job says it now is
+(`MoveLandings`), however the move ended, so a stray record that landed joins the catalog with no document open.
 
 **A move's menu leads with its places** (#712), behind their own separator. Over one move row, **Show Rehu** opens the
 record where it is now — the original until the move detaches it, then the copy — and **Show Move Source in Explorer**
@@ -829,8 +845,9 @@ and **Show Move Destination in Explorer** (*Finder* on macOS, *file manager* els
 where it goes. Once the record moved, the destination is where the record is now, a finished move's included: a
 bucket split or a rename may have taken it on from the place the move named. Once the original is removed, Show Move
 Source reveals the folder that held it. A place the job cannot name, its root unmapped, leaves its entry disabled.
-**Retry is offered on a done row that is not clean** as on a failed one: the job decides what running it again does,
-and a move removes only what its cleanup left ([[mounts-and-storage#safe-move-rename]]).
+**Retry is offered on a done row that is not clean** as on a failed one, unless its job is not retryable (#743,
+[[appendices.task-queue#kept]]): the job decides what running it again does, and a move removes only what its cleanup
+left ([[mounts-and-storage#safe-move-rename]]).
 
 **A job is reached from outside the dock by its serial** (#741), as a record's path row does for its move
 ([[plugins#tutorial-plugin]]). Revealing it opens the dock in front, selects its row and scrolls to it: a toggle that

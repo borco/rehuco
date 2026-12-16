@@ -185,13 +185,15 @@ from .migrations import (
     migrate_rehuco_data,
 )
 from .move_cleanup import MoveCleanup
+from .move_left_behind import NO_TRASH, LeftBehind, Trash
 from .move_pending import MoveStep, PendingStep
 from .move_phases import DETACHED_PHASES, MoveMode, MovePhase, MoveProgressStep
 from .move_progress import MoveProgress
 from .move_promote import PromoteRefusedError, PromoteState
 from .move_record_job import RECORD_MOVE_KIND, MoveRecordJob
 from .move_record_reservation import inherit_made
-from .move_reservation import GivenBack, MoveReservation, PlaceTakenError, place_holder
+from .move_redirect import NewPlace, Redirected, RedirectRequest
+from .move_reservation import MoveReservation, PlaceTakenError, place_holder
 from .natural_sort import natural_path_sort_key, natural_sort_key
 from .path_keys import path_key
 from .plugins import (
@@ -539,7 +541,7 @@ from .sanitized_names import (
     temporary_folder_problem,
 )
 from .save_record_job import SAVE_RECORD_KIND, SaveOutcome, SavePayload, SaveRecordJob, rebase_payload
-from .staged_copy import StagedCopy, StagedFolderError
+from .staged_copy import GivenBack, StagedCopy, StagedFolderError
 from .staged_images import (
     StagedImageName,
     parse_staged_name,
@@ -588,6 +590,7 @@ from .tasks import (
     JobState,
     JobStatus,
     JobWaiting,
+    LeavingTaskJob,
     PartialOutputJob,
     PersistableTaskJob,
     PersistingTaskQueueListener,
@@ -749,6 +752,7 @@ __all__ = [
     "ASSET_PLUGIN",
     "AUDIO_EXTENSIONS",
     "AbandonableTaskJob",
+    "LeavingTaskJob",
     "AppFolders",
     "ArchiveFacts",
     "AssetLicense",
@@ -916,6 +920,9 @@ __all__ = [
     "FolderChanged",
     "GenerateChecksumsJob",
     "GivenBack",
+    "LeftBehind",
+    "NO_TRASH",
+    "Trash",
     "HardlinkedRecord",
     "IMAGE_EXTENSIONS",
     "INDEX_KEY",
@@ -987,6 +994,9 @@ __all__ = [
     "MoveProgressStep",
     "MoveRecordJob",
     "MoveReservation",
+    "NewPlace",
+    "RedirectRequest",
+    "Redirected",
     "MoveStep",
     "Moved",
     "NOTES_KEY",

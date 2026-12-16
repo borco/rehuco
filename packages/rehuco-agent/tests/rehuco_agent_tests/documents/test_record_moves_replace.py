@@ -159,13 +159,14 @@ def to(roots: dict[UUID, Path], relative: str, root_id: UUID = ARCHIVE_ID) -> Ro
 
 
 def moves_in(queue: TaskQueue) -> list[MoveRecordJob]:
-    """The moves the queue holds, in its order.
+    """The moves the queue holds, in its order, but for a replaced one whose row goes once its copy is taken back
+    (#743).
 
     :param queue: the queue.
     :returns: the jobs.
     """
     jobs = (queue.job(status.serial) for status in queue.jobs())
-    return [job for job in jobs if isinstance(job, MoveRecordJob)]
+    return [job for job in jobs if isinstance(job, MoveRecordJob) and not job.replaced]
 
 
 def settled(moves: RecordMoves) -> Callable[[], bool]:
@@ -481,16 +482,16 @@ def test_a_failure_once_the_old_move_went_keeps_the_new_one(
 def test_a_replaced_move_whose_root_is_off_says_its_place_stays(
     qtbot: QtBot, model: Mock, queue: TaskQueue, roots: dict[UUID, Path], mocker: MockerFixture
 ) -> None:
-    """A place whose share does not answer cannot be given back, and with the row gone only the banner says so.
+    """A place whose share does not answer cannot be given back: the banner says so, and the old row stays.
 
     **Test steps:**
 
     * queue a move whose copy is never taken back, and replace it
-    * check the new move is the only one, and the banner names the place left reserved
+    * check the new move is the record's only one, the banner names the place left reserved, and the old row is there
     """
     mocker.patch(f"{MODULE}.GIVE_BACK_TIMEOUT", 0.05)
-    mocker.patch.object(MoveRecordJob, "abandon")
-    mocker.patch.object(MoveRecordJob, "release")
+    for undo in ("abandon", "release", "discard_partial"):
+        mocker.patch.object(MoveRecordJob, undo)
     moves = RecordMoves(model, queue)
     with held(queue):
         move_to(qtbot, moves, to(roots, "Jane/Foo"))
@@ -499,6 +500,7 @@ def test_a_replaced_move_whose_root_is_off_says_its_place_stays(
         qtbot.waitUntil(lambda: model.move_failed.called, timeout=WAIT)
         assert str(roots[ARCHIVE_ID] / "Jane" / "Foo") in model.move_failed.call_args.args[0]
         assert [job.into for job in moves_in(queue)] == [PurePosixPath("Smith")]
+        assert [status.state for status in queue.jobs()].count(JobState.CANCELED) == 1
 
 
 @mark.parametrize("taken", [True, False])

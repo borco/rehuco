@@ -32,8 +32,16 @@ from typing import Final, Protocol
 
 from borco_core import Presence, remove_file, remove_folder
 
-from .checksum_record import checksum_record_path
+from .checksum_record import (
+    CHECKSUM_FILES_KEY,
+    CHECKSUM_NAME_KEY,
+    checksum_record_path,
+    load_checksum_record,
+    rename_checksum_entries,
+    update_checksum_record,
+)
 from .checksum_trust import ChecksumTrust
+from .constants import REHU_SUFFIX
 from .move_pending import PendingStep
 from .move_record_buckets import LOCK_HELD_RETRY, READERS_BUSY_RETRY
 from .move_reservation import MoveReservation
@@ -90,12 +98,12 @@ def staged_place(staged: StagedCopy, temporary: Path, record: Path, new_name: st
     :param staged: the staged copy.
     :param temporary: the destination root's temporary folder.
     :param record: the record's ``.rehu``.
-    :param new_name: the record's name at its place.
+    :param new_name: the record's name at its place, unless its files were staged under another (#743).
     :returns: the folder the copy's own entry lands in, and its name there.
     """
     if is_directory_scoped(record):
         return temporary, staged.name
-    return staged.folder(temporary), new_name
+    return staged.folder(temporary), staged.stem or new_name
 
 
 def lost_place(new_name: str, staged: Path | None) -> PromoteRefusedError:
@@ -145,6 +153,7 @@ class Promotion:
         self.__move: Final = move
         self.__holder: Final = holder
         self.__trust: Final = trust
+        self.__stem: Final = staged.stem or move.new_name  # what a file record's files are staged under (#743)
         self.unsettled = False
         """Whether the step failed leaving the disk part made -- a file set whose rollback failed, or a promoted copy
         that could not be taken back -- so the step stays pending, for a retry to read off the disk (#736)."""
@@ -229,7 +238,7 @@ class Promotion:
                 os.rename(landed.parent, staged)
             else:
                 staged.mkdir(exist_ok=True)
-                RehuRenamer(landed, self.__move.new_name, self.__trust, into=staged).rename()
+                RehuRenamer(landed, self.__stem, self.__trust, into=staged).rename()
         except OSError, RenameRefusedError:
             LOG.error(
                 "%s: the original's record could not be removed, and its copy could not be taken back from %s: the "
@@ -250,11 +259,11 @@ class Promotion:
         """
         if is_directory_scoped(self.__listing.record):
             return self.__destination / self.__move.new_name
-        return self.__destination / target.name
+        return self.__destination / (self.__move.new_name + target.name[len(self.__stem) :])
 
 
 def promote_state(
-    record: Path, staged: Path, landed: Path, presence: Callable[[Path], Presence]
+    record: Path, staged: Path, landed: Path, presence: Callable[[Path], Presence], stem: str = ""
 ) -> PromoteState | None:
     """Which side of a promote a crash fell on, read off the disk.
 
@@ -262,38 +271,68 @@ def promote_state(
     :param staged: the staged folder.
     :param landed: the record's ``.rehu`` at its place (:meth:`~rehuco_core.PendingStep.landing`).
     :param presence: how a path is asked whether it is there.
+    :param stem: what a file record's files are staged under, when not the name at its place (#743).
     :returns: the state; ``None`` when an end does not answer, so nothing can be said yet.
     """
     there, here = presence(staged), presence(landed)
     if Presence.OFFLINE in (there, here):
         return None
     if there is Presence.PRESENT:
-        if here is Presence.PRESENT and not is_directory_scoped(record) and not (staged / landed.name).exists():
+        held = staged / ((stem or landed.stem) + landed.suffix)
+        if here is Presence.PRESENT and not is_directory_scoped(record) and not held.exists():
             return PromoteState.HALF_SET
         return PromoteState.NOT_TAKEN
     return PromoteState.PROMOTED if here is Presence.PRESENT else PromoteState.LOST
 
 
-def finish_set(staged: Path, destination: Path) -> None:
+def finish_set(staged: Path, destination: Path, stem: str = "", new_name: str = "") -> None:
     """Move what a crash left of a file record's set from its staged folder to its place, then remove the folder: the
     folder is the move's by its name, and holds nothing else.
 
     :param staged: the staged folder.
     :param destination: the folder the record's files land in.
+    :param stem: what the files are staged under, when the move was sent to another place since (#743); empty for files
+        that keep their names.
+    :param new_name: what takes the stem's place there.
     :raises JobFailed: a name the rest would take there is taken; nothing more was moved.
     :raises OSError: a file could not be moved.
     """
-    names = sorted(entry for entry in os.listdir(staged) if entry != REHUMOVE_SUFFIX)
-    taken = [name for name in names if (destination / name).exists()]
+    entries = sorted(entry for entry in os.listdir(staged) if entry != REHUMOVE_SUFFIX)
+    names = {entry: new_name + entry[len(stem) :] if stem else entry for entry in entries}
+    taken = [name for name in names.values() if (destination / name).exists()]
     if taken:
         raise JobFailed(
             f"The record was being put in its place when the app stopped, and {name_list(taken)} of it "
             f"{'is' if len(taken) == 1 else 'are'} taken in {destination}: the rest is still in {staged}."
         )
-    for name in names:
-        os.rename(staged / name, destination / name)
+    for entry, name in names.items():
+        os.rename(staged / entry, destination / name)
+    if stem and stem != new_name:
+        finish_entries(destination, stem, new_name)
     remove_file(staged / REHUMOVE_SUFFIX, missing_ok=True, parent_is_ours=True)
     remove_folder(staged, parent_is_ours=True)
+
+
+def finish_entries(destination: Path, stem: str, new_name: str) -> None:
+    """Rename the checksum entries of a file record's set a crash left half moved, as its rename would have once every
+    file was there (#743). **Only an entry naming no file there, whose new name does,** is renamed: the crash may have
+    come after the entries were. A record that cannot be rewritten is logged, as a rename's is.
+
+    :param destination: the folder the files are in, all of them.
+    :param stem: what they were staged under.
+    :param new_name: what they are named after now.
+    """
+    path = checksum_record_path(destination / f"{new_name}{REHU_SUFFIX}")
+    try:
+        found = [raw.get(CHECKSUM_NAME_KEY) for raw in load_checksum_record(path)[CHECKSUM_FILES_KEY]]
+        names = {
+            name: new_name + name[len(stem) :] for name in found if isinstance(name, str) and name[: len(stem)] == stem
+        }
+        old = {a: b for a, b in names.items() if not (destination / a).exists() and (destination / b).exists()}
+        if old:
+            update_checksum_record(path, lambda record: rename_checksum_entries(record, old))
+    except OSError, ValueError:
+        LOG.warning("The checksum record %s still names its files' old names.", path, exc_info=True)
 
 
 def detach_promoted(coordinator: RenameCoordinator, record: Path, landed: Path) -> None:
@@ -380,7 +419,7 @@ def settle_promote(  # pylint: disable=too-many-arguments
     if staged is None:  # pragma: no cover  (a pending promote is saved only by a staged move)
         raise JobFailed("A promote was pending with no staged copy.")
     landed = PendingStep.landing(record, destination, move.new_name)
-    state = promote_state(record, staged.folder(temporary), landed, presence)
+    state = promote_state(record, staged.folder(temporary), landed, presence, staged.stem)
     if state is None:
         return None
     if state is PromoteState.NOT_TAKEN:
@@ -395,7 +434,7 @@ def settle_promote(  # pylint: disable=too-many-arguments
     if here is Presence.OFFLINE:
         return None
     if state is PromoteState.HALF_SET:
-        finish_set(staged.folder(temporary), destination)
+        finish_set(staged.folder(temporary), destination, staged.stem, move.new_name)
     if here is Presence.PRESENT:
         detach(landed)
     move.reservation = None

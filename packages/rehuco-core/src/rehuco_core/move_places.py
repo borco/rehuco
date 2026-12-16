@@ -5,7 +5,8 @@ Every answer is read afresh from the host the app lends (:class:`~rehuco_core.re
 root may be mapped elsewhere while the move waits. **The temporary folder's name is read from the root's ``.rehuroot``**
 (#739), as each run starts and again as the staged folder is made: it may be renamed while the move waits, and a move
 resumed with its catalog closed, or another open, still finds its copy. The host's answer stands in for a root whose
-file is not known.
+file is not known. **The staged folder may be in another root than the destination's** (#743): a move sent to another
+place keeps its copy where it was started, so the temporary folder, its name and its file are that root's.
 
 Split from :mod:`~rehuco_core.move_record_job`, whose module is at pylint's line cap. It reads the move's own members
 (:class:`PlacedMove`), as the job has them.
@@ -13,6 +14,7 @@ Split from :mod:`~rehuco_core.move_record_job`, whose module is at pylint's line
 
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, Protocol
 from uuid import UUID
@@ -22,6 +24,8 @@ from borco_core import Presence
 from .checksum_trust import ChecksumTrust
 from .move_cleanup import MoveCleanup
 from .move_ends import DESTINATION_SIDE, MoveEnds
+from .move_left_behind import LeftBehind
+from .move_owed import OwedPlace
 from .move_pending import MoveStep, PendingStep
 from .move_promote import PromoteState, Promotion, promote_state, staged_place
 from .move_record_state import STATE_SOURCE_KEY, STATE_SOURCE_ROOT_KEY
@@ -53,6 +57,7 @@ class PlacedMove(Protocol):
     excluded_patterns: tuple[str, ...]
     cleanup: MoveCleanup | None
     reservation: MoveReservation | None
+    owed: tuple[OwedPlace, ...]
     staged: StagedCopy | None
     pending: PendingStep | None
     root_file: Path | None
@@ -62,6 +67,7 @@ class PlacedMove(Protocol):
         """The record, as it is now."""
 
 
+# pylint: disable-next=too-many-public-methods  # one question per place, each asked by its name
 class MovePlaces:
     """The places of one move, as this machine finds them.
 
@@ -74,13 +80,46 @@ class MovePlaces:
         self.__move: Final = move
         self.__host: Final = host
         self.__coordinator: Final = coordinator
-        self.__name: str | None = None
-        """The temporary folder's name as the root's file last had it; ``None`` until read, or when it names none."""
+        self.__names: Final[dict[UUID, str | None]] = {}
+        """Each root's temporary folder's name as its file last had it; none until read, ``None`` when it names none."""
 
     def root(self) -> Path | None:
         """The destination root's folder; ``None`` when this machine does not map it."""
-        root_id = self.__move.destination_root
+        return self.folder_of(self.__move.destination_root)
+
+    def folder_of(self, root_id: UUID | None) -> Path | None:
+        """Where this machine finds a root.
+
+        :param root_id: the root, or ``None`` for none.
+        :returns: its folder; ``None`` when this machine does not map it.
+        """
         return None if root_id is None else self.__host.root_folder(root_id)
+
+    def file_of(self, root_id: UUID) -> Path | None:
+        """A root's ``.rehuroot``, as the open catalog has it.
+
+        :param root_id: the root.
+        :returns: the file; ``None`` for a root the catalog does not list.
+        """
+        return self.__host.root_file(root_id)
+
+    @property
+    def staging_root(self) -> UUID | None:
+        """The root whose temporary folder the copy is staged in: the destination's, unless the move was sent to another
+        root since (#743)."""
+        staged = self.__move.staged
+        return self.__move.destination_root if staged is None or staged.root is None else staged.root
+
+    def staging_folder(self) -> Path:
+        """That root's folder.
+
+        :returns: the folder.
+        :raises JobFailed: the root is not mapped here.
+        """
+        root = self.folder_of(self.staging_root)
+        if root is None:
+            raise JobFailed(DESTINATION_UNMAPPED_REASON)
+        return root
 
     def root_folder(self) -> Path:
         """The destination root's folder.
@@ -103,27 +142,35 @@ class MovePlaces:
 
     def source_root_folder(self) -> Path | None:
         """The source root's folder, or ``None`` for a record under no root, or one this machine does not map."""
-        root_id = self.__move.source_root
-        return None if root_id is None else self.__host.root_folder(root_id)
+        return self.folder_of(self.__move.source_root)
 
     def temporary(self) -> Path | None:
-        """The destination root's temporary folder (#735); ``None`` when the root is unmapped. Reads no file."""
-        root_id, root = self.__move.destination_root, self.root()
+        """The temporary folder the copy is staged in (#735), its root's; ``None`` when that root is unmapped. Reads no
+        file."""
+        root_id = self.staging_root
+        root = self.folder_of(root_id)
         if root_id is None or root is None:
             return None
-        name = self.__name or self.__host.temporary_folder(root_id)
+        name = self.__names.get(root_id) or self.__host.temporary_folder(root_id)
         return root / (name or DEFAULT_TEMPORARY_FOLDER_NAMING.default())
 
     def follow_root_file(self) -> Path | None:
-        """Where the destination root's ``.rehuroot`` is (#739): as the open catalog says now, else where it last was,
-        which the move keeps.
+        """Where the ``.rehuroot`` naming the temporary folder is (#739): as the open catalog says now, else where it
+        last was, which the move keeps. The destination root's is followed too when the copy is staged in
+        another (#743).
 
         :returns: the file; ``None`` when it was never known.
         """
         move = self.__move
         found = None if move.destination_root is None else self.__host.root_file(move.destination_root)
         move.root_file = found or move.root_file
-        return move.root_file
+        staged = move.staged
+        if staged is None or staged.root is None:
+            return move.root_file
+        file = self.__host.root_file(staged.root) or staged.root_file
+        if file != staged.root_file:
+            move.staged = replace(staged, root_file=file)
+        return file
 
     def settle_name(self, presence: Callable[[Path], Presence] | None = None) -> None:
         """Read the temporary folder's name from the root's file, writing the default into one that names none, before
@@ -136,7 +183,7 @@ class MovePlaces:
         :raises JobFailed: the file could not be read, or written; nothing is staged under a name no other machine can
             learn. The move keeps its reservation, and a retry asks again.
         """
-        root_id, file = self.__move.destination_root, self.follow_root_file()
+        root_id, file = self.staging_root, self.follow_root_file()
         if self.__move.staged is None or root_id is None or file is None:
             return
         try:
@@ -145,7 +192,7 @@ class MovePlaces:
             if presence is not None and isinstance(error, OSError):
                 self.ends(presence).wait(error=error)
             raise JobFailed(f"Its root's file does not say where to stage the copy. {error}") from error
-        self.__name = settled.name
+        self.__names[root_id] = settled.name
         if settled.written is not None:
             self.__host.root_file_written(settled.written)
 
@@ -166,15 +213,15 @@ class MovePlaces:
 
         :returns: whether the name is known: ``False`` when the root's file could not be read, and never was.
         """
-        root_id, file = self.__move.destination_root, self.follow_root_file()
+        root_id, file = self.staging_root, self.follow_root_file()
         if root_id is None or file is None:
             return True
         try:
-            self.__name = stored_temporary_folder(file, root_id).temporary_folder
+            self.__names[root_id] = stored_temporary_folder(file, root_id).temporary_folder
         except (OSError, ValueError) as error:
             # a folder holding a copy is never renamed, so the name last read still finds it
             LOG.warning("%s: its root's file could not be read: %s", self.__move.label, error)
-            return self.__name is not None
+            return self.__names.get(root_id) is not None
         return True
 
     def passed_over(self, presence: Callable[[Path], Presence]) -> str:
@@ -226,11 +273,27 @@ class MovePlaces:
         staged = self.staged_folder()
         if staged is None or destination is None:
             return None
-        state = promote_state(path, staged, PendingStep.landing(path, destination, move.new_name), presence)
+        stem = "" if move.staged is None else move.staged.stem
+        state = promote_state(path, staged, PendingStep.landing(path, destination, move.new_name), presence, stem)
         return None if state is None else state in (PromoteState.PROMOTED, PromoteState.HALF_SET)
 
+    def landing(self) -> Path | None:
+        """Where the record's own entry goes, as the move last read it: a folder record's folder, or the name a file
+        record's files take; ``None`` when the destination root is unmapped. Reads no file."""
+        root = self.root()
+        return None if root is None else root.joinpath(*self.__move.into.parts, self.__move.new_name)
+
+    def still_owed(self) -> tuple[LeftBehind, ...]:
+        """The places the move no longer goes to and has not given back (#743), as its row says them."""
+        left: list[LeftBehind] = []
+        for owed in self.__move.owed:
+            root, place = self.folder_of(owed.root), PurePosixPath(owed.into, owed.name)
+            path = str(place) if root is None else str(root.joinpath(*place.parts))
+            left.append(LeftBehind(path, "reserved for this move, and could not be given back"))
+        return tuple(left)
+
     def temporary_folder(self) -> Path:
-        """The destination root's temporary folder (:meth:`temporary`).
+        """The temporary folder the copy is staged in (:meth:`temporary`).
 
         :returns: the folder.
         :raises JobFailed: the root is not mapped here.

@@ -46,6 +46,7 @@ from .task_job import (
     JobState,
     JobStatus,
     JobWaiting,
+    LeavingTaskJob,
     PartialOutputJob,
     ReleasableTaskJob,
     ReportingTaskJob,
@@ -65,6 +66,7 @@ from .transfer_pace import PACE_SAMPLE_SECONDS, PACE_SMOOTHING_SECONDS, Transfer
 
 __all__ = [
     "AbandonableTaskJob",
+    "LeavingTaskJob",
     "ChainFamily",
     "ChainRegistry",
     "DEFAULT_CHAIN_REGISTRY",

@@ -33,7 +33,7 @@ def move(serial: int, state: JobState) -> PendingMove:
     """
     job = Mock(spec=MoveRecordJob)
     job.source, job.phase, job.mode, job.pending = RECORD, MovePhase.SOURCE, MoveMode.COPY, None
-    job.reservation = None
+    job.reservation, job.replaced = None, False
     return PendingMove(JobStatus(serial, "Move", state, kind=RECORD_MOVE_KIND), job)
 
 

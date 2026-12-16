@@ -74,10 +74,11 @@ def test_a_done_job_that_is_not_clean_wears_a_glyph_of_its_own() -> None:
 
     **Test steps:**
 
-    * look up a done job that is not clean, a clean done one, and a failed one marked not clean
-    * verify only the first wears the unclean glyph, which no state glyph shares
+    * look up a done and a canceled job that are not clean, a clean done one, and a failed one marked not clean
+    * verify only the first two wear the unclean glyph, which no state glyph shares
     """
     assert status_icon(JobStatus(serial=1, label="job", state=JobState.DONE, clean=False)) == UNCLEAN_DONE_ICON
+    assert status_icon(JobStatus(serial=1, label="job", state=JobState.CANCELED, clean=False)) == UNCLEAN_DONE_ICON
     assert status_icon(status(JobState.DONE)) == STATE_ICONS[JobState.DONE]
     assert (
         status_icon(JobStatus(serial=1, label="job", state=JobState.FAILED, clean=False))

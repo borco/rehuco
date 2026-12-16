@@ -347,7 +347,7 @@ def test_a_move_says_whether_it_takes_its_copy_back(
     job.keep_partial(True)
     assert not job.takes_back
 
-    mocker.patch("rehuco_core.move_record_job.threading.Thread")
+    mocker.patch("rehuco_core.move_undo_aside.threading.Thread")
     job.discard_partial()
     assert job.partial is not None
     assert job.takes_back

@@ -101,6 +101,7 @@ from .documents.document_sub_docks import LOG_DOCK_MIN_HEIGHT
 from .documents.document_widget import DocumentWidget
 from .documents.documents_dock import DocumentsDock
 from .documents.move_landings import MoveLandings
+from .documents.pending_move import finish_replaced
 from .documents.pending_saves import PendingSaves
 from .documents.rehu_document_menu_entry import RehuDocumentMenuEntry
 from .documents.rehu_document_model import RehuDocumentModel, key_label
@@ -1974,6 +1975,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             ]
         unfinished_state = JobState.QUEUED if settings.resume_on_restart else JobState.PAUSED
         self.__task_queue_store.restore(items, unfinished_state=unfinished_state)
+        finish_replaced(self.__task_queue)
 
     def __add_task_queue_dock(self) -> QtAds.CDockWidget:
         """Build the app-wide task queue dock on the outer manager, hidden by default (#202).

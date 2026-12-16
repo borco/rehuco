@@ -873,8 +873,8 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         write ([[sync#unlanded-save]], #497). A done job that is not clean is swept with the failed ones, not the done
         ones (#712): it is the row a reader has still to look at.
 
-        :param keys: which finished states to drop, :data:`~.task_row_delegate.UNCLEAN_DONE` for the done jobs that
-            are not clean.
+        :param keys: which finished states to drop, :data:`~.task_row_delegate.UNCLEAN_DONE` for the done and
+            canceled jobs that are not clean.
         """
         self.__remove(
             [

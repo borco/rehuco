@@ -228,6 +228,7 @@ def test_a_moves_change_asks_the_disk_nothing(
 
     * draw the places with a move on its way, and check the disk was asked nothing of the one it goes to
     * redraw them for the move waiting, running again and failed, and check nothing was asked and each was drawn
+    * redraw for the move sent elsewhere in the same row (#743), and check the disk was asked of the place it left
     * redraw for the move canceled, landed and gone, and check the disk was asked again each time, once however often
       the same is redrawn
     """
@@ -247,6 +248,11 @@ def test_a_moves_change_asks_the_disk_nothing(
         assert task is not None
         assert task.icon == task_badge(moves.button.status).icon
     asked.assert_not_called()
+
+    sent = moving("Jane/Foo").button
+    moves.button = replace(sent, status=replace(sent.status, label="Move to Jane"))
+    redrawn()
+    assert [call.args[0] for call in asked.call_args_list] == [HERE, ELSEWHERE]
 
     for button in (moving(state=JobState.CANCELED).button, moving(phase=MovePhase.CLEANUP).button, None):
         asked.reset_mock()

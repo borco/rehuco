@@ -220,7 +220,7 @@ def test_an_undo_leaves_what_its_journal_never_named_and_says_so(tmp_path: Path)
     left = copy.remove_copy(CopyJournal(made=list(written.made)))
 
     assert (into / NEW_NAME / "content.zip").read_bytes() == CONTENT
-    assert str(into / NEW_NAME) in [line.split(" (")[0] for line in left]
+    assert str(into / NEW_NAME) in [item.path for item in left]
 
 
 def test_an_undo_says_which_folders_it_named_were_never_made(tmp_path: Path) -> None:

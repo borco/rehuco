@@ -399,10 +399,12 @@ def test_a_done_job_that_is_not_clean_reads_as_needing_a_look() -> None:
 
     **Test steps:**
 
-    * ask for the text of a done job that is not clean, and of a clean one
+    * ask for the text of a done and a canceled job that are not clean, and of a clean one
     * verify only the first reads as needing a look
     """
     assert state_text(JobStatus(serial=1, label="job", state=JobState.DONE, clean=False)) == "Done, needs a look"
+    canceled = JobStatus(serial=1, label="job", state=JobState.CANCELED, clean=False)
+    assert state_text(canceled) == "Canceled, needs a look"
     assert state_text(JobStatus(serial=1, label="job", state=JobState.DONE)) == "Done"
 
 
