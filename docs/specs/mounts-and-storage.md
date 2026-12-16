@@ -159,9 +159,15 @@ references** to such files and nothing more about a root: its role is to aggrega
   groups, `{count}` where the type declares it,
   the Location Replacements applied after) **plus `/` as a level separator** and **`{buckets}`, a level spreading the
   next over prefix buckets** ([[mounts-and-storage#buckets]]), each segment sanitized as a name is today and the
-  separators kept; a segment that starts with a dot refuses the layout for that record (#680). The
-  value `*` means *keep the record's current folder name*, at the root's top, under the record's own root too (#643);
-  the place the record sits at is a row of its own in the path row. **The list's order is the order the path row
+  separators kept; a segment that starts with a dot refuses the layout for that record (#680). **A `*` as the last
+  level is the record's current name** (#746), taken as it is, no replacements and no sanitizing: `*` alone keeps it at
+  the root's top, under the record's own root too (#643), and `{publisher}/*` or `{buckets}/*` keeps it elsewhere. `*`
+  is a whole level, only the last, never inside a group, and read off the template, never off a field. **The last level
+  names the record**: it is `*` or names `{title}` or `{site_id}`, and a template is passed over for a record that
+  leaves that one empty -- the title where it is named, else the site id -- a group or a fallback notwithstanding, so a
+  place offered is unique or very likely so. A name pattern follows the same rule and holds no `*`
+  ([[plugins#tutorial-plugin]]). A template breaking a rule is kept as written, drawn in red with why, and offers no
+  place. The place the record sits at is a row of its own in the path row. **The list's order is the order the path row
   offers the places in**: a template that cannot render for a record is skipped, and two rendering one place offer it
   once. A type's own list replaces the `*` one for that type. The default `{"*": ["*"]}` admits
   anything under its current name; `{"tutorial": ["{authors}/{title}{{ [{year}]}}"]}` groups tutorials under their

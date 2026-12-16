@@ -9,7 +9,9 @@ from rehuco_core import (
     PLACEHOLDERS,
     LayoutProblem,
     LocationPattern,
-    buckets_problem,
+    layout_pattern,
+    layout_template_problem,
+    layout_unfilled_placeholder,
     layout_values,
     render_layout,
 )
@@ -53,6 +55,8 @@ class RootLayoutTemplatesPage(QWidget):
         self.__ui.setupUi(self)
         self.__ui.templates_editor.known_placeholders = ALL_PLACEHOLDERS
         self.__ui.templates_editor.refused = REFUSED_TEMPLATES
+        # a row is a path template, not a name pattern: the root editor's check
+        self.__ui.templates_editor.problem_of = layout_template_problem
         self.__ui.templates_editor.defaults = DEFAULT_ROOT_LAYOUT_TEMPLATES
         self.__sample_edits: Final = (
             self.__ui.sample_title_edit,
@@ -117,13 +121,14 @@ class RootLayoutTemplatesPage(QWidget):
         rules = shared_location_replacements_settings().rules
         lines: list[str] = []
         for template in normalize_root_layout_templates(self.__ui.templates_editor.values):
-            pattern = LocationPattern(template, ALL_PLACEHOLDERS)
-            if pattern.problem or template in REFUSED_TEMPLATES:
+            if LocationPattern(template, ALL_PLACEHOLDERS).problem or template in REFUSED_TEMPLATES:
                 continue
-            if problem := buckets_problem(pattern):
+            if problem := layout_template_problem(template, ALL_PLACEHOLDERS):
                 lines.append(f"{template}: {problem}")
                 continue
-            missing = pattern.missing(values)
+            pattern = layout_pattern(template, ALL_PLACEHOLDERS)
+            unfilled = layout_unfilled_placeholder(pattern, values)
+            missing = tuple(dict.fromkeys((*pattern.missing(values), *filter(None, (unfilled,)))))
             if missing:
                 verb = "is" if len(missing) == 1 else "are"
                 lines.append(f"{template}: {', '.join(missing)} {verb} empty")

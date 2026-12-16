@@ -776,15 +776,15 @@ def test_the_try_it_preview_merges_patterns_naming_the_sample_the_same_way(page:
 
 def test_the_try_it_preview_leaves_out_a_pattern_that_names_nothing(page: LocationTemplatesPage) -> None:
     """An all-optional pattern whose groups all dropped is not offered on a document, so it shows
-    nothing here either.
+    nothing here either, a ``{title}`` the sample leaves empty included (#746).
 
     **Test steps:**
 
     * stage a pattern that is one optional group, then blank the field it depends on
     * verify the preview is empty
     """
-    editor_of(page).values = ("{{{authors}}}",)
-    page._LocationTemplatesPage__ui.sample_authors_edit.setText("")  # pyright: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    editor_of(page).values = ("{{{title}}}",)
+    page._LocationTemplatesPage__ui.sample_title_edit.setText("")  # pyright: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
 
     assert try_it_text(page) == ""
 

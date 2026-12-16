@@ -7,18 +7,22 @@ from rehuco_core import (
     BLANK_PATTERN_PROBLEM,
     BUCKETS_PLACEHOLDER,
     EMPTY_GROUP_PROBLEM,
+    KEEP_NAME_IN_PATTERN_PROBLEM,
     KNOWN_PLACEHOLDERS,
     MALFORMED_PATTERN_PROBLEM,
     PLACEHOLDERS,
     PLUGIN_PLACEHOLDERS,
     STRAY_GROUP_MARKER_PROBLEM,
     UNKNOWN_PLACEHOLDER_PROBLEM_TEMPLATE,
+    UNNAMED_PATTERN_PROBLEM,
     LocationPattern,
     known_placeholders_for,
+    location_name_is_from_record,
     location_pattern_is_valid,
     location_pattern_problem,
     location_values,
     render_location_pattern,
+    unfilled_naming_placeholder,
 )
 
 # region location_pattern_problem
@@ -95,15 +99,15 @@ def test_a_stray_or_nested_group_marker_is_refused(pattern: str) -> None:
         "{publisher} - {title}",
         "{title} [{year}]",
         "{authors} - {title}",
-        "plain text, no placeholders",
+        "a {title} among text",
         "{title}{{ [{year}]}}",
         "{{{authors} - }}{title}",
-        "{{{authors}}}",
+        "{{{title}}}",
         "{{{publisher}: }}{title}{{ ({year})}}",
     ],
 )
 def test_a_well_formed_pattern_is_valid(pattern: str) -> None:
-    """A pattern naming only known placeholders (or none at all), with every group naming one, is
+    """A pattern naming only known placeholders, the title among them, with every group naming one, is
     usable -- including a group that is nothing but its placeholder."""
     assert location_pattern_problem(pattern) == ""
     assert location_pattern_is_valid(pattern) is True
@@ -341,3 +345,64 @@ def test_placeholders_list_every_placeholder_once_in_display_order() -> None:
     assert len(set(PLACEHOLDERS)) == len(PLACEHOLDERS)
     assert set(PLACEHOLDERS) == KNOWN_PLACEHOLDERS | PLUGIN_PLACEHOLDERS.keys()
     assert PLACEHOLDERS[0] == "title"
+
+
+# region a name comes out of the record
+
+
+@mark.parametrize(
+    "pattern, problem",
+    [
+        ("FOO", UNNAMED_PATTERN_PROBLEM),
+        ("{authors}", UNNAMED_PATTERN_PROBLEM),
+        ("*", KEEP_NAME_IN_PATTERN_PROBLEM),
+        ("{title} *", KEEP_NAME_IN_PATTERN_PROBLEM),
+        ("{site_id}", ""),
+        ("{{{title}}}", ""),
+    ],
+)
+def test_a_name_pattern_must_name_the_record_and_never_keep_its_name(pattern: str, problem: str) -> None:
+    """A name pattern names ``{title}`` or ``{site_id}``, and holds no ``*`` (#746).
+
+    **Test steps:**
+
+    * ask for each pattern's problem
+    """
+    assert location_pattern_problem(pattern) == problem
+
+
+@mark.parametrize(
+    "named, title, site_id, missing",
+    [
+        (("title",), "Intro", "", ""),
+        (("title", "site_id"), " ", "a1", "title"),
+        (("site_id", "authors"), "Intro", "", "site_id"),
+        (("authors",), "", "", ""),
+    ],
+)
+def test_a_name_hangs_on_the_title_where_named_else_on_the_site_id(
+    named: tuple[str, ...], title: str, site_id: str, missing: str
+) -> None:
+    """Which empty field passes a level over (#746).
+
+    **Test steps:**
+
+    * ask which placeholder a record leaves empty, for each set a level names
+    """
+    assert unfilled_naming_placeholder(frozenset(named), {"title": title, "site_id": site_id}) == missing
+
+
+def test_a_pattern_is_passed_over_for_a_record_with_no_title() -> None:
+    """A pattern naming the title is not offered to a record without one (#746).
+
+    **Test steps:**
+
+    * ask of ``{title}{{ [{year}]}}`` for a record with and without a title
+    """
+    pattern = "{title}{{ [{year}]}}"
+
+    assert location_name_is_from_record(pattern, {"title": "Intro", "year": "2025"})
+    assert not location_name_is_from_record(pattern, {"title": "", "year": "2025"})
+
+
+# endregion

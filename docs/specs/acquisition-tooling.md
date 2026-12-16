@@ -489,12 +489,13 @@ holding `info.rehu` and its screenshots, written whole by the rule a library sca
 ([[acquisition-tooling#library-scan-job]]): `--type` names the record's type (`tutorial` by default), whose declared
 fields alone are written, as on a drop, and `--format` names the folder in the Locations grammar (`{authors} - {title}`
 by default), rendered from the record and run through the profile's Location Replacements; a folder already there is
-never written over. The browser runs headless unless `--no-headless`, whatever the profile's **Show browser** says, and
-`--persona PATH` drives Firefox on that profile. URLs run one after another, re-fetching as a scraper asks
-([[acquisition-tooling#scrape-job]]); a URL that fails says why on stderr and the run goes on, and the run ends with one
-line per URL, every `OK` above every `FAILED` (`--no-summary` leaves it out). Exit status: 0 every URL written, 1 one
-failed, 130 stopped by Ctrl+C. With only the packaged app installed, `uvx --from rehuco-node rehuco-scrape URL` runs it
-on any box with Python 3.14.
+never written over. A page leaving empty the `{title}` `--format` names, else its `{site_id}`, is not written, whatever
+its other fields would render (#746). The browser runs headless unless `--no-headless`, whatever the profile's **Show
+browser** says, and `--persona PATH` drives Firefox on that profile. URLs run one after another, re-fetching as a
+scraper asks ([[acquisition-tooling#scrape-job]]); a URL that fails says why on stderr and the run goes on, and the run
+ends with one line per URL, every `OK` above every `FAILED` (`--no-summary` leaves it out). Exit status: 0 every URL
+written, 1 one failed, 130 stopped by Ctrl+C. With only the packaged app installed, `uvx --from rehuco-node
+rehuco-scrape URL` runs it on any box with Python 3.14.
 
 A script author tests a scraper with the same command. `--scrapers-folder DIR` builds the registry over that folder for
 this run only, and `--json` prints one URL's validated result as JSON instead of writing it, so a script is developed

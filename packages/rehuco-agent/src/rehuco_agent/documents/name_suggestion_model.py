@@ -24,6 +24,7 @@ from rehuco_core import (
     is_split,
     known_placeholders_for,
     layout_templates,
+    location_name_is_from_record,
     location_name_problem,
     location_values,
     path_key,
@@ -186,7 +187,8 @@ class NameSuggestionModel(QObject):
 
         Two patterns rendering the same name are **merged** here, where the names are computed: a
         title-only record renders every shipped default to the bare title, which is one suggestion,
-        not four. A pattern rendering to nothing at all is dropped for the same reason.
+        not four. A pattern rendering to nothing at all is dropped for the same reason, and one naming ``{title}`` or
+        ``{site_id}`` the record leaves empty is passed over (#746).
 
         ``count`` is always in ``values`` -- the model carries `~RehuDocumentModel.advertised_count`
         whatever the type -- but only a type declaring it (ReferenceImages, #349) has it among its
@@ -218,6 +220,7 @@ class NameSuggestionModel(QObject):
         rendered = (
             apply_location_replacements(render_location_pattern(pattern, values, known_placeholders), rules)
             for pattern in patterns
+            if location_name_is_from_record(pattern, values, known_placeholders)
         )
         # a name starting with a dot, or the root's temporary folder's, is never made (#680, #735): not offered, rather
         # than refused once clicked

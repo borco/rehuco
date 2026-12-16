@@ -15,6 +15,7 @@ from .. import (
     INFO_REHU_FILENAME,
     LicenseTerms,
     LicenseTermsSet,
+    LocationPattern,
     PluginRegistry,
     RecordNaming,
     RehuDocument,
@@ -23,6 +24,7 @@ from .. import (
     location_name_problem,
     render_location_pattern,
     sanitize_name,
+    unfilled_naming_placeholder,
 )
 from .document_scrape_target import DocumentScrapeTarget
 from .record_staging import write_record_whole
@@ -69,8 +71,8 @@ class ScrapedRecordWriter:
 
         :param scraped: the page's validated result, with the scraper's publisher and the page read.
         :returns: the folder written.
-        :raises RecordNotWrittenError: the name renders to nothing or to a name a location refuses, or the folder is
-            there already; nothing is written.
+        :raises RecordNotWrittenError: the page leaves empty what the pattern names it by (:meth:`folder_name`), the
+            name renders to nothing or to a name a location refuses, or the folder is there already; nothing is written.
         :raises OSError: a write failed; nothing is left behind.
         """
         document = RehuDocument.new(Path(INFO_REHU_FILENAME), plugins=self.__plugins, username=self.__username)
@@ -102,9 +104,14 @@ class ScrapedRecordWriter:
 
         :param document: the record, its fields written.
         :returns: the name.
-        :raises RecordNotWrittenError: nothing is left of it, or a location refuses it.
+        :raises RecordNotWrittenError: the record leaves empty the ``{title}`` the pattern names, else its
+            ``{site_id}`` (#746), whatever its other fields would render; nothing is left of the name; or a location
+            refuses it.
         """
         naming = RecordNaming.of(document, "")
+        placeholders = LocationPattern(self.__pattern, naming.placeholders).placeholders
+        if missing := unfilled_naming_placeholder(placeholders, naming.values):
+            raise RecordNotWrittenError(f"The page has no {{{missing}}}, which {self.__pattern!r} names it by.")
         rendered = render_location_pattern(self.__pattern, naming.values, naming.placeholders)
         name = sanitize_name(apply_location_replacements(rendered, self.__rules))
         if not name:
