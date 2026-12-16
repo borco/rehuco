@@ -26,6 +26,7 @@ from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.fields.colors import ERROR_COLOR
 from rehuco_agent.fields.widgets import DestinationRow, PathMiscColumn, PlaceMarker
 from rehuco_core import (
+    PROGRESS_UNIT_BYTES,
     JobState,
     JobStatus,
     MoveMode,
@@ -175,6 +176,34 @@ def test_the_button_wears_what_the_tasks_dock_shows(model: RehuDocumentModel, su
     assert target.task.tooltip.endswith("Show in Tasks")
 
 
+def test_the_buttons_tooltip_has_the_step_as_it_is_by_then(
+    model: RehuDocumentModel, suggestions: NameSuggestionModel
+) -> None:
+    """The row is not redrawn for a move's progress, so the badge reads it when its tooltip opens (#742), beside a
+    place the fields render and on a row of the move's own.
+
+    **Test steps:**
+
+    * draw a move whose row names a step, at each of the two places, and check what is drawn leaves the figures out,
+      which would go stale
+    * have the row go further, and check what the badge says now has them
+    * have the row go from the queue, and check it says what was drawn
+    """
+    for place in ("Foo", "Bar"):
+        moves = moving(place)
+        status = replace(moves.button.status, step="copying", progress_unit=PROGRESS_UNIT_BYTES, done=1, total=4)
+        moves.button = replace(moves.button, status=status)
+        task = next(row.task for row in rows_of(model, suggestions, moves) if row.task is not None)
+        assert task.tooltip.splitlines() == ["Running", "Show in Tasks"]
+        assert task.now is not None
+
+        moves.button_status.return_value = replace(status, done=2, rate=1.0, remaining=2.0)
+        assert task.now().splitlines() == ["Running", "Copying, 2B / 4B, 1 Byte/s, 2s", "Show in Tasks"]
+
+        moves.button_status.return_value = None
+        assert task.now() == task.tooltip
+
+
 def test_a_canceled_moves_place_can_be_chosen_again(model: RehuDocumentModel, suggestions: NameSuggestionModel) -> None:
     """Nothing is going there any more: the button stays, the place is an ordinary one.
 
@@ -246,7 +275,7 @@ def test_a_moves_change_asks_the_disk_nothing(
         moves.button = moving(state=state).button
         task = redrawn()[1].task
         assert task is not None
-        assert task.icon == task_badge(moves.button.status).icon
+        assert task.icon == task_badge(moves.button.status, lambda: None).icon
     asked.assert_not_called()
 
     sent = moving("Jane/Foo").button

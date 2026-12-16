@@ -10,16 +10,17 @@ where each half goes and what color fills it. How each unit *reads* is
 from collections.abc import Iterator
 from typing import Any, Final
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QRect, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPalette
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QFontMetrics, QImage, QPainter, QPalette
 from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
-from pytest import fixture
+from pytest import fixture, mark, param
 from pytest_mock import MockerFixture
 from rehuco_agent.tasks import task_info_delegate as delegate_module
-from rehuco_agent.tasks.task_info_delegate import BAR_HEIGHT, FIGURE_WIDTH, TaskInfoDelegate
+from rehuco_agent.tasks.task_info_delegate import BAR_HEIGHT, FIGURE_WIDTH, STEP_WIDTH, TaskInfoDelegate
+from rehuco_agent.tasks.task_progress_renderers import step_text
 from rehuco_agent.tasks.task_queue_model import TaskQueueModel
 from rehuco_agent.tasks.task_row_delegate import TaskRowKey
-from rehuco_core import PROGRESS_UNIT_BYTES, JobState, JobStatus
+from rehuco_core import PROGRESS_UNIT_BYTES, RECORD_MOVE_KIND, JobState, JobStatus
 
 CELL: Final = QRect(0, 0, 400, 24)
 """Wide enough that the reason text below is never elided, and that a bar and a figure both fit."""
@@ -584,6 +585,153 @@ def test_a_finished_job_with_nothing_to_say_still_shows_its_progress(image: QIma
     )
 
     assert [call.args[-1] for call in drawn_text.call_args_list] == ["4B / 4B"]
+
+
+# endregion
+
+
+# region a move's step (#742)
+
+MOVE_CELL: Final = QRect(0, 0, 600, 24)
+"""Wide enough for a move's line and a bar beside it."""
+
+
+def moving(state: JobState = JobState.RUNNING, **fields: Any) -> JobStatus:
+    """A move's row.
+
+    :param state: its state.
+    :param fields: any other field of it.
+    :returns: the status.
+    """
+    return JobStatus(1, "move", state, progress_unit=PROGRESS_UNIT_BYTES, kind=RECORD_MOVE_KIND, **fields)
+
+
+def bars_drawn(mocker: MockerFixture, status: JobStatus, cell: QRect) -> list[QRectF]:
+    """Paint a row and say which rounded rects were drawn: its bar's groove, then the filled part.
+
+    :param mocker: pytest-mock fixture.
+    :param status: the row.
+    :param cell: the cell.
+    :returns: the rects.
+    """
+    canvas = QImage(cell.size(), QImage.Format.Format_ARGB32)
+    drawn = mocker.patch.object(QPainter, "drawRoundedRect")
+    paint(status, canvas, cell=cell)
+    return [call.args[0] for call in drawn.call_args_list]
+
+
+@mark.parametrize(
+    ("status", "fraction"),
+    [
+        param(moving(), 0, id="no step yet"),
+        param(moving(step="copying"), 0, id="step begun"),
+        param(moving(step="copying", done=1, total=4), 0.25, id="under way"),
+        param(moving(step="checking the copy"), 0, id="next step begun"),
+        param(moving(step="removing the original"), 0, id="a step that counts nothing"),
+        param(moving(JobState.PAUSED, step="copying", done=1, total=4), 0.25, id="paused"),
+        param(moving(JobState.PAUSED, step="copying"), 0, id="paused as it began"),
+    ],
+)
+def test_a_moves_bar_never_comes_and_goes(mocker: MockerFixture, status: JobStatus, fraction: float) -> None:
+    """Its groove is drawn in the one place through every step, empty while there is nothing to fill it with.
+
+    **Test steps:**
+
+    * paint a move at each point of its work
+    * check the groove is where it always is, and how much of it is filled
+    """
+    groove = QRectF(TaskInfoDelegate.bar_rect(MOVE_CELL, STEP_WIDTH))
+
+    track, chunk = bars_drawn(mocker, status, MOVE_CELL)
+
+    assert track == groove
+    assert chunk.width() == groove.width() * fraction
+
+
+def test_only_the_cells_width_takes_a_moves_bar_away(mocker: MockerFixture) -> None:
+    """A cell with no room beside the line keeps the line and drops the bar, whatever the step has counted.
+
+    **Test steps:**
+
+    * paint a move under way, and one whose step has no total, in a cell as wide as the line's slot
+    * check no bar was drawn for either
+    """
+    narrow = QRect(0, 0, STEP_WIDTH, 24)
+
+    assert not bars_drawn(mocker, moving(step="copying", done=1, total=4), narrow)
+    assert not bars_drawn(mocker, moving(step="copying"), narrow)
+
+
+@mark.parametrize(
+    "status",
+    [
+        param(moving(JobState.QUEUED), id="a queued move"),
+        param(moving(JobState.CANCELED, step="removing the original"), id="a canceled move"),
+        param(running(0, None), id="a job that is no move"),
+    ],
+)
+def test_no_empty_bar_for_what_is_not_a_move_under_way(mocker: MockerFixture, status: JobStatus) -> None:
+    """A move that never ran has no progress to show, and another job with no total draws no bar (#248).
+
+    **Test steps:**
+
+    * paint each
+    * check no bar was drawn
+    """
+    assert not bars_drawn(mocker, status, MOVE_CELL)
+
+
+def test_a_moves_line_starts_at_its_slots_left_edge(image: QImage, mocker: MockerFixture) -> None:
+    """So a speed that appears or goes changes only the tail of it.
+
+    **Test steps:**
+
+    * paint a move whose line is a known one
+    * check it was drawn in the wide slot, aligned left
+    """
+    mocker.patch.object(delegate_module, "step_text", return_value="XX")
+    drawn_text = mocker.patch.object(QPainter, "drawText")
+
+    paint(moving(step="copying"), image, cell=MOVE_CELL)
+
+    drawn_text.assert_called_once()
+    rect, alignment, text = drawn_text.call_args.args
+    assert text == "XX"
+    assert TaskInfoDelegate.figure_rect(MOVE_CELL, STEP_WIDTH).contains(rect)
+    assert alignment & Qt.AlignmentFlag.AlignLeft
+
+
+@mark.parametrize(
+    "status",
+    [
+        param(moving(step="copying " * 50), id="a step"),
+        param(moving(JobState.FAILED, message="the share does not answer " * 50), id="a failure"),
+        param(moving(JobState.WAITING, message="the share does not answer " * 50), id="a wait"),
+    ],
+)
+def test_a_text_longer_than_the_cell_is_elided_and_widens_nothing(
+    image: QImage, mocker: MockerFixture, status: JobStatus
+) -> None:
+    """The text takes the size of the column, never the column the text's.
+
+    **Test steps:**
+
+    * paint a row whose text is longer than its cell, the elided text made a known one: off-screen, an icon font another
+      test loaded measures letters as next to nothing, so no length is sure to be too long
+    * check its text was elided at its end to the rect it was drawn in, inside the cell
+    * check the size the cell asks for is the one a row with nothing to say asks for
+    """
+    drawn_text = mocker.patch.object(QPainter, "drawText")
+    elided = mocker.patch.object(QFontMetrics, "elidedText", return_value="XX…")
+
+    option = paint(status, image)
+
+    rect, _alignment, text = drawn_text.call_args.args
+    assert text == "XX…"
+    assert CELL.contains(rect)
+    elided.assert_called_once_with(status.message or step_text(status), Qt.TextElideMode.ElideRight, rect.width())
+    delegate, long, short = TaskInfoDelegate(), OneRowModel(status), OneRowModel(moving(JobState.QUEUED))
+    assert delegate.sizeHint(option, long.index(0, 0)) == delegate.sizeHint(option, short.index(0, 0))
 
 
 # endregion

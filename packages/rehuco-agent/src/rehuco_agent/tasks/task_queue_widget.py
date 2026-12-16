@@ -39,7 +39,7 @@ from ..dock_maximize import attach_maximize_handler
 from ..fields.colors import DONE_COLOR, ERROR_COLOR, INFO_COLOR, QUEUED_COLOR, WARNING_COLOR
 from ..glyphs import TAB_CLOSE_GLYPH
 from ..settings.logs_settings import shared_logs_settings
-from .job_verbs import PAUSABLE_STATES, TRY_NOW_TEXT, TRY_NOW_TOOLTIP, JobVerbs
+from .job_verbs import PAUSABLE_STATES, TRY_NOW_TEXT, TRY_NOW_TOOLTIP, JobVerbs, cancelable_serials
 from .partial_copy_question import GiveUp, PartialCopyQuestion
 from .task_info_delegate import TaskInfoDelegate
 from .task_queue_model import INFO_COLUMN, LABEL_COLUMN, STARTS_OVER_HINT, STATE_COLUMN, TaskQueueModel
@@ -815,12 +815,12 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         self.__cancel(self.__selected_serials(), self)
 
     def __cancel(self, serials: list[int], over: QWidget) -> None:
-        """Cancel jobs, asking first.
+        """Cancel jobs, asking first, those a cancel does nothing to left out (#742).
 
         :param serials: the rows.
         :param over: the widget the question is shown over.
         """
-        serials = self.__without_pending_saves(serials)
+        serials = cancelable_serials(self.__queue, self.__without_pending_saves(serials))
         if not serials or self.__partial_copies.ask(GiveUp.CANCEL, serials, over):
             return
         count = len(serials)

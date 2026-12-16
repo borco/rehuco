@@ -13,7 +13,7 @@ from .already_queued import job_already_queued
 from .needs_a_look_indicator import NeedsALookIndicator
 from .pending_saves_indicator import PendingSavesIndicator
 from .task_info_delegate import TaskInfoDelegate
-from .task_progress_renderers import PROGRESS_RENDERERS, progress_text
+from .task_progress_renderers import PROGRESS_RENDERERS, progress_text, step_text
 from .task_queue_model import TaskQueueModel, state_text
 from .task_queue_status_indicator import TaskQueueStatusIndicator
 from .task_queue_store import TASK_QUEUE_FILENAME, TaskQueueStore, task_queue_path
@@ -47,5 +47,6 @@ __all__ = [
     "state_text",
     "status_icon",
     "status_key",
+    "step_text",
     "task_queue_path",
 ]

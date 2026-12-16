@@ -9,6 +9,7 @@ from typing import Any, Final, override
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, Qt, Signal
 from rehuco_core import JobState, JobStatus, StopRequest, TaskQueue
 
+from .task_progress_renderers import step_text
 from .task_row_delegate import UNCLEAN_DONE, status_key
 
 type ModelIndex = QModelIndex | QPersistentModelIndex
@@ -331,7 +332,8 @@ class TaskQueueModel(QAbstractTableModel):
     @staticmethod
     def __tooltip(status: JobStatus) -> str:
         """The full story the row's cells do not spell out: what state it is in, the failure reason in
-        full, the resume cost, and whether this row is about to be lost at quit.
+        full, the step a move is in with its figures (#742), the resume cost, and whether this row is about to be lost
+        at quit.
 
         **The state leads, because the column showing it is icons now** (#248): a glyph is faster to
         scan and slower to learn, so the sentence it stands for has to be one hover away rather than
@@ -346,6 +348,8 @@ class TaskQueueModel(QAbstractTableModel):
             lines = [state_text(status)]
             if status.message:
                 lines.append(status.message)
+        if step := step_text(status):
+            lines.append(step)
         if status.summary:
             lines.append(status.summary)
         lines.append(resume_hint(status))

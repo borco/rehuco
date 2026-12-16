@@ -111,6 +111,8 @@ def open_menu(widget: TaskQueueWidget, serial: int, over: QWidget, show_task: Mo
             {"pause", "resume", "try_now", "cancel", "clear"},
             id="a save not landed",
         ),
+        param(JobStatus(1, "", JobState.RUNNING, cancelable=False), {"pause"}, id="past the point"),
+        param(JobStatus(1, "", JobState.PAUSED, cancelable=False), {"resume"}, id="paused past the point"),
     ],
 )
 def test_what_applies_to_a_row(status: JobStatus, verbs: set[str]) -> None:
@@ -124,6 +126,20 @@ def test_what_applies_to_a_row(status: JobStatus, verbs: set[str]) -> None:
     found = JobVerbs.over([status])
 
     assert {field.name for field in fields(found) if getattr(found, field.name)} == verbs
+
+
+@mark.parametrize(("other", "cancel"), [(JobState.QUEUED, True), (JobState.DONE, False)])
+def test_cancel_applies_while_any_row_takes_one(other: JobState, cancel: bool) -> None:
+    """A move past its point of no return beside another job: Cancel is for the other, if it is not over (#742).
+
+    **Test steps:**
+
+    * ask what applies to such a move and a job in each state
+    * check whether Cancel does
+    """
+    past = JobStatus(1, "", JobState.RUNNING, cancelable=False)
+
+    assert JobVerbs.over([past, JobStatus(2, "", other)]).cancel is cancel
 
 
 def test_nothing_applies_to_no_rows() -> None:
@@ -410,6 +426,38 @@ def test_an_entry_that_no_longer_applies_does_nothing(
     entries["Pause"].trigger()
 
     rig.queue.pause_job.assert_not_called()
+
+
+def test_a_move_past_its_point_of_no_return_is_not_canceled(
+    widget: TaskQueueWidget, rig: Rig, over: QWidget, show_task: Mock, mocker: MockerFixture
+) -> None:
+    """It may pass the point while its menu is open, or after the dock last drew its row (#742).
+
+    **Test steps:**
+
+    * open a running move's menu, have it pass the point before the dock hears, and choose Cancel there, then the
+      dock's own over the selected row
+    * check nothing was asked or canceled
+    * have the dock hear, and check its Cancel and a new menu's are disabled
+    """
+    question = mocker.patch(QUESTION, return_value=QMessageBox.StandardButton.Yes)
+    serial = rig.add("move", JobState.RUNNING)
+    rig.settle()
+    select_rows(widget, 0)
+    cancel = ui_of(widget).cancel_action  # type: ignore[attr-defined]
+    entries = open_menu(widget, serial, over, show_task)
+    rig.set_state("move", JobState.RUNNING, cancelable=False)
+
+    entries["Cancel"].trigger()
+    assert cancel.isEnabled()
+    cancel.trigger()
+
+    question.assert_not_called()
+    rig.queue.cancel.assert_not_called()
+
+    rig.settle()
+    assert not cancel.isEnabled()
+    assert not open_menu(widget, serial, QWidget(over), show_task)["Cancel"].isEnabled()
 
 
 def test_no_menu_for_a_job_that_is_gone(widget: TaskQueueWidget, over: QWidget, show_task: Mock) -> None:

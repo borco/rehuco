@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Self
 
-from rehuco_core import FINISHED_JOB_STATES, JobState, JobStatus
+from rehuco_core import FINISHED_JOB_STATES, JobState, JobStatus, TaskQueue
 
 from .task_row_delegate import UNCLEAN_DONE, TaskRowKey, status_key
 from .task_rows_filter import is_pending_save
@@ -30,6 +30,27 @@ TRY_NOW_TEXT: Final = "Try Now"
 TRY_NOW_TOOLTIP: Final = "Try the selected waiting jobs again now, rather than when their wait ends."
 """What Resume says when everything it would act on is waiting (#497): a waiting job was never held, so
 *resuming* it reads as undoing a pause nobody asked for; what the engine does is try it at once."""
+
+
+def can_cancel(status: JobStatus) -> bool:
+    """Whether Cancel has something to act on: a job not over, and not past the point where a cancel takes anything
+    back (#742, :attr:`~rehuco_core.JobStatus.cancelable`).
+
+    :param status: the row.
+    :returns: whether it does.
+    """
+    return status.state not in FINISHED_JOB_STATES and status.cancelable
+
+
+def cancelable_serials(queue: TaskQueue, serials: Sequence[int]) -> list[int]:
+    """The rows among ``serials`` a Cancel acts on, as the queue has them now.
+
+    :param queue: the queue.
+    :param serials: the rows.
+    :returns: them, in the order given.
+    """
+    cancelable = {status.serial for status in queue.jobs() if can_cancel(status)}
+    return [serial for serial in serials if serial in cancelable]
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +90,7 @@ class JobVerbs:
             pause=bool(states & PAUSABLE_STATES),
             resume=bool(resumable),
             try_now=bool(resumable) and all(status.state is JobState.WAITING for status in resumable),
-            cancel=bool(states - FINISHED_JOB_STATES),
+            cancel=any(can_cancel(status) for status in statuses),
             retry=bool(statuses)
             and all(status.retryable and status_key(status) in RETRIABLE_KEYS for status in statuses),
             # an unfinished job leaves by Cancel, which asks what it asks (#634); a save not landed goes to its owner
