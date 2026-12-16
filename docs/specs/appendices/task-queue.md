@@ -510,12 +510,12 @@ until it is merged.
 
 | Issue | Model | Size | Needs | Work |
 | --- | --- | --- | --- | --- |
-| 1 | `opus` | M | — | core: `priority` on the job, its status and the queue file; the next job chosen by number, then place; `ask_again`; `give_way`, the move's `can_give_way`, the reason on the stopped row; a job that cannot start stops and holds nobody |
-| 2 | `opus` | S | — | core: a copy resumed in the same session passes over the files it already wrote or read back whole |
-| 3 | `opus` | M | 1 | core: the uid and the parent in the queue and its file; a child held until its parent succeeds; its number and row kept under the parent's; the tree moved and removed together |
-| 4 | `sonnet` | M | 1 | agent: the number each surface gives its jobs; an asked-again row taking the lower one; one unfinished scan per root, 5 when the user asks and 15 when the app does; the priority and *Stopped for:* in the dock and the path row's tooltip |
-| 5 | `sonnet` | M | 3 | agent: an import's check as the child of its conversion, a root's scan as the child of its clear; importing again adds no pair; *Retry Failed* retries the row; *Waiting for:* in the dock, and the dialog listing what a Clear of a parent deletes |
-| 6 | `sonnet` | XS | — | core, a bug: the import's scan lists a folder twice, to convert and to retire its manifest, when a record with a `.rehu`, a `.checksum` and a manifest still has its `.tc`; by [[acquisition-tooling#tc-to-rehu]] the conversion retires the manifest, so no retirement is planned beside one |
+| [#763](https://github.com/borco/rehuco/issues/763) | `opus` | M | — | core: `priority` on the job, its status and the queue file; the next job chosen by number, then place; `ask_again`; `give_way`, the move's `can_give_way`, the reason on the stopped row; a job that cannot start stops and holds nobody |
+| [#764](https://github.com/borco/rehuco/issues/764) | `opus` | S | — | core: a copy resumed in the same session passes over the files it already wrote or read back whole |
+| [#765](https://github.com/borco/rehuco/issues/765) | `opus` | M | [#763](https://github.com/borco/rehuco/issues/763) | core: the uid and the parent in the queue and its file; a child held until its parent succeeds; its number and row kept under the parent's; the tree moved and removed together |
+| [#766](https://github.com/borco/rehuco/issues/766) | `sonnet` | M | [#763](https://github.com/borco/rehuco/issues/763) | agent: the number each surface gives its jobs; an asked-again row taking the lower one; one unfinished scan per root, 5 when the user asks and 15 when the app does; the priority and *Stopped for:* in the dock and the path row's tooltip |
+| [#767](https://github.com/borco/rehuco/issues/767) | `sonnet` | M | [#765](https://github.com/borco/rehuco/issues/765) | agent: an import's check as the child of its conversion, a root's scan as the child of its clear; importing again adds no pair; *Retry Failed* retries the row; *Waiting for:* in the dock, and the dialog listing what a Clear of a parent deletes |
+| [#768](https://github.com/borco/rehuco/issues/768) | `sonnet` | XS | — | core, a bug: the import's scan lists a folder twice, to convert and to retire its manifest, when a record with a `.rehu`, a `.checksum` and a manifest still has its `.tc`; by [[acquisition-tooling#tc-to-rehu]] the conversion retires the manifest, so no retirement is planned beside one |
 
 ### 3.7 A job can wait for its parent
 
