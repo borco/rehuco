@@ -392,6 +392,9 @@ of the list runs before every 5 above it. It is still one job at a time per chai
   only, so moving a job to the top no longer runs it next while a lower number is queued.
 - **A job that has a parent is passed over until that one has succeeded** (§3.7): an import's check follows its
   conversion whatever the rows or the numbers say.
+- **A job that cannot start is as if it were not in line.** Paused, failed, canceled, waiting, or held by its parent, it
+  stops no running job and holds back no job of any number: under a failed 0, every 5 runs as if the 0 were not there.
+  It and its children wait until what holds it is put right.
 - **Asking again for what is already queued adds no row**: the one there takes the lower of the two numbers
   ([[data-model#checksums]]), though never one below its parent's (§3.7). So a Verify pressed on a converted document
   whose import check is still queued makes that check a 0. A row the user paused stays held; one held only because the
@@ -415,7 +418,8 @@ again, is run beside the new one.
 > A running job of any other number is asked to give way while a job of priority 0 is queued in its chain, and no
 > longer.
 
-Only 0 does this: a 5 runs before a queued 10 and waits for a running one. Nobody touches the Tasks dock, since the
+Only 0 does this, and only one that can start: a 0 still held by its parent (§3.7) stops nobody. A 5 runs before a
+queued 10 and waits for a running one. Nobody touches the Tasks dock, since the
 stopped job goes on by itself afterward, and **nothing already done is done again** but the file, or a sweep's record,
 in hand.
 
@@ -501,17 +505,17 @@ end ([[mounts-and-storage#bucket-rebalance]]).
 
 #### The issues that build it
 
-These build §3.7 too. In this order, each read again against the code of the day. All six branch from `rehumove` until
-it is merged.
+These build §3.7 too. Each is read again against the code of the day. All six are for 0.5.1 and branch from `rehumove`
+until it is merged.
 
 | Issue | Model | Size | Needs | Work |
 | --- | --- | --- | --- | --- |
-| 1 | `opus` | M | — | core: `priority` on the job, its status and the queue file, the next job chosen by it, `ask_again`; `give_way` in `TaskJob` and `TaskJobBase`, the move's `can_give_way`, the reason on the stopped row |
+| 1 | `opus` | M | — | core: `priority` on the job, its status and the queue file; the next job chosen by number, then place; `ask_again`; `give_way`, the move's `can_give_way`, the reason on the stopped row; a job that cannot start stops and holds nobody |
 | 2 | `opus` | S | — | core: a copy resumed in the same session passes over the files it already wrote or read back whole |
-| 3 | `opus` | M | 1 | core: the uid and the parent in the queue and its file, a child held until its parent succeeds, its number and place kept under the parent's, the tree moved and removed together |
-| 4 | `sonnet` | S | 1, 2 | agent: the number each surface gives its jobs, an asked-again row taking the lower one, the priority and the reason in the dock and the path row's tooltip |
-| 5 | `sonnet` | S | 1, 3 | agent: one unfinished scan per root, 5 when the user asks and 15 when the app does; a clear is the parent of its scan |
-| 6 | `sonnet` | S | 3, 4 | agent: the import wizard's checks are children of their conversions, importing again adds no pair, *Retry Failed* retries the row; *Waiting for:* in the dock, and the dialog listing what a Clear of a parent deletes |
+| 3 | `opus` | M | 1 | core: the uid and the parent in the queue and its file; a child held until its parent succeeds; its number and row kept under the parent's; the tree moved and removed together |
+| 4 | `sonnet` | M | 1 | agent: the number each surface gives its jobs; an asked-again row taking the lower one; one unfinished scan per root, 5 when the user asks and 15 when the app does; the priority and *Stopped for:* in the dock and the path row's tooltip |
+| 5 | `sonnet` | M | 3 | agent: an import's check as the child of its conversion, a root's scan as the child of its clear; importing again adds no pair; *Retry Failed* retries the row; *Waiting for:* in the dock, and the dialog listing what a Clear of a parent deletes |
+| 6 | `sonnet` | XS | — | core, a bug: the import's scan lists a folder twice, to convert and to retire its manifest, when a record with a `.rehu`, a `.checksum` and a manifest still has its `.tc`; by [[acquisition-tooling#tc-to-rehu]] the conversion retires the manifest, so no retirement is planned beside one |
 
 ### 3.7 A job can wait for its parent
 
@@ -542,8 +546,8 @@ numbers below keep the dock telling the same story; they are not what the rule r
 - **A child's row is never above its parent's.** Moved up, it stops right below it. A parent that is moved, up or down,
   takes its children and theirs along, right below it and in the order they had.
 - **A parent paused, waiting, failed or canceled holds its children**, which stay `queued` and show *Waiting for:* with
-  the parent's label. They are not paused: once the parent is resumed or retried and succeeds they run by themselves,
-  and one the user paused is still paused.
+  the parent's label, and hold nobody up meanwhile (§3.6). They are not paused: once the parent is resumed or retried
+  and succeeds they run by themselves, and one the user paused is still paused.
 - **Resume on a paused child** puts it back in line, where it still waits for its parent.
 - **Removing a parent that has not succeeded removes its children, and theirs, too**, since they could never run. In the
   dock that is a Clear of a failed or canceled parent, and **a dialog lists every task about to be deleted first**: the
