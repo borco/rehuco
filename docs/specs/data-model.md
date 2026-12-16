@@ -720,7 +720,8 @@ shows an image its checksum does not cover:
   is left alone rather than given a second one: the queue is serial, so a duplicate would only make the first take
   longer to matter, and two identical runs over the same terabyte is never what was meant. Matched on the row a reader
   can see — the job's label and its source — rather than on an identity the surface would have to keep, which is what
-  keeps it true for a job restored from the last session.
+  keeps it true for a job restored from the last session. *Designed, not built*: the row already there takes
+  the lower of the two priorities ([[appendices.task-queue#priority]]).
 - **A verify never creates the record it is checking against, unless it was told it may** (#204, #242). By default a
   resource with no manifest is offered *Generate*, and a verify enqueued against one refuses at validation with a
   sentence naming the record rather than quietly adopting every file it finds. *Create missing checksum on verify*
@@ -907,7 +908,8 @@ The cache is the stdlib `sqlite3` module in rehuco-core, Qt-free, one connection
   that does not list is recorded as unreachable and nothing under it changes. One that lists is wholly online: what
   the scan did not find is removed — including the contents of a branch that would not list, which the scan names.
   The root is probed again when the walk ends, and a scan whose root went away meanwhile is not applied. A record
-  found again keeps its row id; one that could not be read keeps a row naming why.
+  found again keeps its row id; one that could not be read keeps a row naming why. *Designed, not built*: a root has one
+  unfinished scan, whoever asks for it ([[appendices.task-queue#priority]]).
 - **A record has one row, whatever the disk did** (#498). Adding a root that overlaps another is refused
   ([[multiplicity#instances]]), but nesting can appear after that check — a root moved into another, a share mounted
   inside one, a hand-edited `.rehuco` — so the scan is where it is enforced:
