@@ -554,7 +554,7 @@ def test_a_move_already_in_the_queue_is_taken_up(qtbot: QtBot, model: Mock, queu
     * check only the record's own move reached the banner
     """
     job = MagicMock(spec=MoveRecordJob)
-    job.outcome, job.source, job.phase = None, RECORD, MovePhase.SOURCE
+    job.outcome, job.source, job.phase, job.reservation = None, RECORD, MovePhase.SOURCE, None
     queue.jobs.return_value = (
         JobStatus(1, "Move", JobState.PAUSED, source=RECORD, kind=RECORD_MOVE_KIND),
         JobStatus(2, "Move", JobState.PAUSED, source=ARCHIVE / "info.rehu", kind=RECORD_MOVE_KIND),

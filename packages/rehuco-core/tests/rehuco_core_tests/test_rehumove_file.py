@@ -3,6 +3,7 @@
 import json
 import os
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Final
 
@@ -64,7 +65,7 @@ class FakeDisk:  # pylint: disable=too-many-instance-attributes,too-few-public-m
         self.close = mocker.patch(f"{MODULE}.os.close")
         self.unlink = mocker.patch.object(Path, "unlink", autospec=True)
         mocker.patch.object(Path, "stat", autospec=True, side_effect=self.__stat)
-        self.read = mocker.patch.object(Path, "read_text", autospec=True, side_effect=self.__read)
+        self.read = mocker.patch(f"{MODULE}.shared_read_open", side_effect=self.__read)
 
     def __write(self, descriptor: int, data: bytes) -> int:
         """Keep what is written.
@@ -88,18 +89,16 @@ class FakeDisk:  # pylint: disable=too-many-instance-attributes,too-few-public-m
             raise FileNotFoundError(path)
         return os.stat_result((0, 0, 0, 0, 0, 0, len(self.text.encode("utf-8")), 0, 0, 0))
 
-    def __read(self, path: Path, encoding: str) -> str:
-        """The file's text, or no file.
+    def __read(self, path: Path) -> BytesIO:
+        """The file opened, or no file.
 
         :param path: the file.
-        :param encoding: the encoding asked for.
-        :returns: the text.
+        :returns: its bytes.
         :raises FileNotFoundError: there is no file.
         """
-        assert encoding == "utf-8-sig"
         if self.text is None:
             raise FileNotFoundError(path)
-        return self.text
+        return BytesIO(self.text.encode("utf-8"))
 
 
 @fixture(name="disk")
@@ -291,7 +290,7 @@ def test_a_reservation_that_is_not_text_or_too_large_is_refused(disk: FakeDisk, 
     * check each raises, saying why
     """
     disk.text = HOLDER.to_text()
-    disk.read.side_effect = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+    disk.read.side_effect = [BytesIO(b"\xff")]
 
     with raises(RehumoveFileError, match="not UTF-8"):
         read_rehumove(PATH)

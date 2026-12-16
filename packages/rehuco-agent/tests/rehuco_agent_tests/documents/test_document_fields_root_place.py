@@ -65,6 +65,8 @@ def moves_stand_in(*, leaving: bool = False) -> Mock:
     """
     moves = Mock(spec=RecordMoves)
     moves.leaving.return_value = leaving
+    moves.button = None
+    moves.reserved.return_value = False
     return moves
 
 

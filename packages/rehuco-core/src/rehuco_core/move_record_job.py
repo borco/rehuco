@@ -260,8 +260,8 @@ class MoveRecordJob(TaskJobBase):
         self.__outcome: JobOutcome | None = None
         self.__state_lock: Final = threading.Lock()
         self.__steps: Final = MoveStepLog(LOG, lambda: self.label)
-        self.__cancel_asked = False
-        self.__keep_partial = False
+        self.__cancel_asked = self.__keep_partial = False
+        self.takes_back = False  # whether it was told to remove what it copied, done or not yet (#741)
         self.__working: Final = threading.Lock()
         """Held by a run, and by an idle cancel's undo, so the two never work on the copy at once."""
         self.label = label if label is not None else self.__derived_label()
@@ -334,11 +334,12 @@ class MoveRecordJob(TaskJobBase):
         :param keep: ``True`` to leave it.
         """
         with self.__state_lock:
-            self.__keep_partial = keep
+            self.__keep_partial, self.takes_back = keep, not keep
 
     def discard_partial(self) -> None:
         """Take the copy back on a thread of its own: this job failed or was canceled with its copy kept, and its row
         is being cleared."""
+        self.takes_back = True
         threading.Thread(target=self.__undo_copy, name="move-undo", daemon=True).start()
 
     def release(self) -> None:
@@ -414,8 +415,7 @@ class MoveRecordJob(TaskJobBase):
         not remove goes back to removing that, and only that (#712)."""
         super().reset()
         with self.__state_lock:
-            self.__cancel_asked = False
-            self.__keep_partial = False
+            self.__cancel_asked = self.__keep_partial = self.takes_back = False
         self.__outcome = None
         if self.leftover is not None:
             self.cleanup, self.leftover, self.phase = self.leftover, None, MovePhase.CLEANUP

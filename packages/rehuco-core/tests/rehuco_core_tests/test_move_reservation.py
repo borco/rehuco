@@ -13,6 +13,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
@@ -111,7 +112,7 @@ class FakeDisk:
         mocker.patch.object(Path, "mkdir", autospec=True, side_effect=self.mkdir)
         mocker.patch.object(Path, "rmdir", autospec=True, side_effect=self.__rmdir)
         mocker.patch.object(Path, "stat", autospec=True, side_effect=self.__stat)
-        mocker.patch.object(Path, "read_text", autospec=True, side_effect=self.__read)
+        mocker.patch("rehuco_core.rehumove_file.shared_read_open", side_effect=self.__read)
         self.create = mocker.patch(f"{MODULE}.create_rehumove", side_effect=self.__create)
         self.remove_file = mocker.patch(f"{MODULE}.remove_file", side_effect=self.unlink)
         self.remove_folder = mocker.patch(f"{MODULE}.remove_folder", side_effect=self.rmdir)
@@ -244,18 +245,16 @@ class FakeDisk:
             raise FileNotFoundError(path)
         return os.stat_result((0, 0, 0, 0, 0, 0, len(self.files[path].encode("utf-8")), 0, 0, 0))
 
-    def __read(self, path: Path, encoding: str = "utf-8") -> str:
-        """A file's text.
+    def __read(self, path: Path) -> BytesIO:
+        """A file opened.
 
         :param path: the file.
-        :param encoding: unused.
-        :returns: the text.
+        :returns: its bytes.
         :raises FileNotFoundError: no file there.
         """
-        del encoding
         if path not in self.files:
             raise FileNotFoundError(path)
-        return self.files[path]
+        return BytesIO(self.files[path].encode("utf-8"))
 
     def __create(self, path: Path, written: RehumoveHolder) -> None:
         """Make a ``.rehumove`` only where nothing is, as :func:`~rehuco_core.rehumove_file.create_rehumove` does.

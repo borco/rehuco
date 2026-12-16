@@ -13,7 +13,7 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.fields.path_field import REVEAL_HINT
-from rehuco_agent.fields.widgets import DestinationRow, ExpandToggleButton, LocationLine, PathEditor
+from rehuco_agent.fields.widgets import DestinationRow, LocationLine, PathEditor, PathMiscColumn
 
 from rehuco_agent_tests.fields.field_testers import PathFieldTester as PathField
 
@@ -202,7 +202,7 @@ def build_editor(
     current_name: str = "current",
     selected: list[str] | None = None,
     changed: Emitter | None = None,
-) -> tuple[PathField, PathEditor, ExpandToggleButton]:
+) -> tuple[PathField, PathEditor, PathMiscColumn]:
     """Build a suggestions-enabled PathField and return it with its editor and misc toggle.
 
     :param model: the model to bind the field against.
@@ -210,7 +210,7 @@ def build_editor(
     :param current_name: the resource's current name.
     :param selected: list appended to when a suggestion is clicked.
     :param changed: optional emitter whose ``changed`` signal triggers a live refresh.
-    :returns: the field, its ``PathEditor``, and its misc ``ExpandToggleButton``.
+    :returns: the field, its ``PathEditor``, and its ``PathMiscColumn``.
     """
     field = PathField(
         "location",
@@ -223,7 +223,7 @@ def build_editor(
     editor = widgets.editor
     misc = widgets.misc
     assert isinstance(editor, PathEditor)
-    assert isinstance(misc, ExpandToggleButton)
+    assert isinstance(misc, PathMiscColumn)
     return field, editor, misc
 
 
@@ -256,11 +256,11 @@ def test_misc_toggle_drives_the_editor_expand_state(qtbot: QtBot, model: RehuDoc
     qtbot.addWidget(editor)
     qtbot.addWidget(misc)
 
-    misc.setChecked(True)
+    misc.toggle.setChecked(True)
     assert editor.expanded is True
 
     editor.expanded = False
-    assert misc.isChecked() is False
+    assert misc.toggle.isChecked() is False
 
 
 def test_clicking_a_suggestion_calls_the_selection_callback(qtbot: QtBot, model: RehuDocumentModel) -> None:

@@ -20,6 +20,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Self
 
+from borco_core import shared_read_open
+
 from .rehu_parse_limits import oversized_file_reason
 from .root_location import machine_name
 
@@ -229,7 +231,9 @@ def read_rehumove(path: Path) -> RehumoveHolder | None:
     if oversized is not None:
         raise RehumoveFileError(f"{path.name}: refusing to parse -- {oversized}")
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        # a row read while its move gives the place back must not stand in the way of that (#741)
+        with shared_read_open(path) as file:
+            text = file.read().decode("utf-8-sig")
     except FileNotFoundError:
         return None
     except UnicodeDecodeError as error:

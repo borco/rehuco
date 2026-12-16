@@ -191,7 +191,7 @@ from .move_progress import MoveProgress
 from .move_promote import PromoteRefusedError, PromoteState
 from .move_record_job import RECORD_MOVE_KIND, MoveRecordJob
 from .move_record_reservation import inherit_made
-from .move_reservation import GivenBack, MoveReservation, PlaceTakenError
+from .move_reservation import GivenBack, MoveReservation, PlaceTakenError, place_holder
 from .natural_sort import natural_path_sort_key, natural_sort_key
 from .path_keys import path_key
 from .plugins import (
@@ -1330,6 +1330,7 @@ __all__ = [
     "paths_overlap",
     "payload_changes",
     "place_chains",
+    "place_holder",
     "place_holds",
     "plan_progress_renames",
     "plan_screenshot_renumbering",

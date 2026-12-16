@@ -11,7 +11,7 @@ from borco_pyside.qtads import (
     QtAdsPinGuard,
 )
 from borco_pyside.widgets import MessageBanner
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QPoint, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMainWindow, QVBoxLayout, QWidget
 from rehuco_core import TaskQueue
@@ -72,6 +72,12 @@ class DocumentWidget(QMainWindow):  # pylint: disable=too-many-instance-attribut
     filter_requested: Signal = Signal(str)
     """Re-emits a field's clicked ``filter://`` link (a `FilterRequester`) on up to ``DocumentsDock``, the hop
     :attr:`status_message` makes ([[plugins#filter-urls]])."""
+
+    task_requested: Signal = Signal(int)
+    """Re-emits the path row's task button's click on up to ``DocumentsDock``, with the task's serial (#741)."""
+
+    task_menu_requested: Signal = Signal(int, QPoint)
+    """Re-emits that button's request for its menu: the task's serial and the global position."""
 
     maximized_restored: Signal = Signal(object)
     """Relays the overlay of a maximized view a session remembered, just reopened, up to ``DocumentsDock`` (#576)."""
@@ -157,6 +163,8 @@ class DocumentWidget(QMainWindow):  # pylint: disable=too-many-instance-attribut
         old = self.__sub_docks
         old.status_message.disconnect(self.status_message)
         old.filter_requested.disconnect(self.filter_requested)
+        old.task_requested.disconnect(self.task_requested)
+        old.task_menu_requested.disconnect(self.task_menu_requested)
         old.tools_requested.disconnect(self.tools_requested)
         old.record_activated.disconnect(self.record_activated)
         old.maximized_restored.disconnect(self.maximized_restored)
@@ -182,6 +190,8 @@ class DocumentWidget(QMainWindow):  # pylint: disable=too-many-instance-attribut
         )
         sub_docks.status_message.connect(self.status_message)
         sub_docks.filter_requested.connect(self.filter_requested)
+        sub_docks.task_requested.connect(self.task_requested)
+        sub_docks.task_menu_requested.connect(self.task_menu_requested)
         sub_docks.tools_requested.connect(self.tools_requested)
         sub_docks.record_activated.connect(self.record_activated)
         sub_docks.maximized_restored.connect(self.maximized_restored)

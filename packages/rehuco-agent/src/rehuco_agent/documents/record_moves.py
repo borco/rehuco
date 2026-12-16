@@ -59,7 +59,7 @@ from ..settings.checksum_settings import shared_checksum_settings
 from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.move_settings import MoveSettings, shared_move_settings
 from .name_suggestion_model import RootDestination
-from .pending_move import PendingMove, already_going, drop, move_of, moves_of, replaced, shown_move
+from .pending_move import PendingMove, already_going, button_move, drop, move_of, moves_of, replaced, shown_move
 from .rehu_document_model import RehuDocumentModel
 
 LOG: Final = logging.getLogger(__name__)
@@ -125,8 +125,8 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
     """
 
     pending_changed = Signal()
-    """Fires when the move :attr:`pending` names is another, is in another state, was asked to stop, or is gone
-    (#740)."""
+    """Fires when the move :attr:`pending` or :attr:`button` names is another, is in another state or says something
+    else of it, was asked to stop, or is gone (#740, #741)."""
 
     class Marshaler(QObject):
         """Carries "a move was queued, changed state or went" across the thread boundary, and nothing else."""
@@ -154,18 +154,41 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
         self.__generation = 0
         """Which record this is, counted up as another is loaded: an answer about the one before is not this one's."""
         self.__shown: PendingMove | None = None
+        self.__button: PendingMove | None = None
+        self.__reservations: Final[dict[str, tuple[int, MoveRecordJob]]] = {}
+        """The record's moves heard of so far that held a place, those gone since among them, by what their reservation
+        goes by."""
         self.__marshaler: Final = RecordMoves.Marshaler(self)
         self.__marshaler.going.connect(self.__on_going, Qt.ConnectionType.QueuedConnection)
         self.__marshaler.queue_changed.connect(self.__on_queue_changed, Qt.ConnectionType.QueuedConnection)
         model.path_changed.connect(self.__on_path_changed)  # type: ignore[attr-defined]
         queue.add_listener(self)
         self.__adopt()
-        self.__shown = shown_move(moves_of(queue, model.path))
+        self.__read_moves()
 
     @property
     def pending(self) -> PendingMove | None:
         """The record's move, as last heard: waiting its turn, under way, or failed and not cleared (#740)."""
         return self.__shown
+
+    @property
+    def button(self) -> PendingMove | None:
+        """The move the path row's task button stands for, as last heard: :attr:`pending`, else a canceled one whose
+        row is not cleared (#741)."""
+        return self.__button
+
+    def reserved(self, token: str) -> bool:
+        """Whether a reservation is one of this record's own moves', and keeps nothing from the record (#741): choosing
+        the place of a move in the queue replaces it, and one gone gives its place back on a thread of its own, a
+        little after its row went. One cleared with its copy kept keeps the place.
+
+        :param token: what the reservation goes by.
+        :returns: whether the record can be sent there all the same.
+        """
+        if token not in self.__reservations:
+            return False
+        serial, job = self.__reservations[token]
+        return self.__queue.job(serial) is job or job.takes_back or job.partial is None
 
     def leaving(self, place: RootDestination) -> bool:
         """Whether the pending move takes the record somewhere other than the folder ``place`` is in: a rename to
@@ -199,18 +222,31 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
 
     def __refresh(self) -> None:
         """Read the record's move again, and say so when it is another or in another state."""
-        before, self.__shown = self.__shown, shown_move(moves_of(self.__queue, self.__model.path))
-        if RecordMoves.__named(before) != RecordMoves.__named(self.__shown):
+        before = RecordMoves.__named(self.__shown), RecordMoves.__named(self.__button)
+        self.__read_moves()
+        if before != (RecordMoves.__named(self.__shown), RecordMoves.__named(self.__button)):
             self.pending_changed.emit()
 
+    def __read_moves(self) -> None:
+        """Read the record's move, and the one its button stands for, off the queue."""
+        moves = moves_of(self.__queue, self.__model.path)
+        self.__shown, self.__button = shown_move(moves), button_move(moves)
+        for move in moves:
+            if move.job.reservation is not None:
+                # pylint: disable-next=unsupported-assignment-operation
+                self.__reservations[move.job.reservation.token] = move.status.serial, move.job
+
     @staticmethod
-    def __named(move: PendingMove | None) -> tuple[int, JobState, StopRequest | None] | None:
+    def __named(move: PendingMove | None) -> tuple[int, JobState, StopRequest | None, str | None] | None:
         """What of a move its change is told by.
 
         :param move: the move.
-        :returns: its serial, its state and what it was asked, or ``None`` for none.
+        :returns: its serial, its state, what it was asked and its message, or ``None`` for none.
         """
-        return None if move is None else (move.status.serial, move.status.state, move.status.stop_requested)
+        if move is None:
+            return None
+        status = move.status
+        return status.serial, status.state, status.stop_requested, status.message
 
     def __on_path_changed(self, _path: Path | None) -> None:
         """Let go of the moves of a record another was loaded in place of, and take up the new record's.
@@ -219,6 +255,7 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
         """
         if self.__model.loading:
             self.__pending.clear()
+            self.__reservations.clear()
             self.__queueing = None
             self.__generation += 1
             self.__adopt()

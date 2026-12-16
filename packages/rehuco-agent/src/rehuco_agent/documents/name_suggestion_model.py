@@ -429,6 +429,25 @@ class NameSuggestionModel(QObject):
             )
         return tuple(places)
 
+    def destination_at(
+        self, root_id: UUID, relative: PurePosixPath, bucketed: tuple[int, ...] = ()
+    ) -> RootDestination | None:
+        """A place under a root, whatever the layouts render now (#741): where a move queued before an edit still goes.
+        Reads no file, so a root that does not answer is named all the same.
+
+        :param root_id: the root.
+        :param relative: the place under it.
+        :param bucketed: the levels of ``relative`` whose buckets are not read.
+        :returns: the place, its template empty; ``None`` when this machine does not map the root.
+        """
+        roots = () if self.__catalog_roots is None else self.__catalog_roots.mapped_roots()
+        root = next((root for root in roots if root.root_id == root_id), None)
+        if root is None:
+            return None
+        return RootDestination(
+            root.label or root.location, relative, root.path, root_id, False, None, None, bucketed=bucketed
+        )
+
     @staticmethod
     def __is_here(root: MappedRoot, place: Placement, entry: Path, own: bool) -> bool:
         """Whether the record already sits at a place: at its path, or for a bucketed one under any chain of its

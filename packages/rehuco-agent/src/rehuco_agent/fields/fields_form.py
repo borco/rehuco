@@ -390,7 +390,10 @@ class FieldsForm:
         :param header_height: ``editor.header_height``, passed in already resolved.
         """
         label_height = label.sizeHint().height() if label is not None else 0
-        misc_height = misc.sizeHint().height() if misc is not None else 0
+        # a misc control that grows below its first line is aligned by that line, as the editor is (#741)
+        misc_height = 0
+        if misc is not None:
+            misc_height = misc.header_height if isinstance(misc, HeaderPinned) else misc.sizeHint().height()
         reference = max(header_height, label_height, misc_height)
         if label is not None:
             grid.addWidget(FieldsForm.__pin_to_top(label, (reference - label_height) // 2), row, LABEL_COLUMN)

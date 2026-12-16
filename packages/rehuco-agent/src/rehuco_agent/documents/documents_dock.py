@@ -18,7 +18,7 @@ from borco_pyside.qtads import (
     QtAdsPinGuard,
     remove_dock_widget,
 )
-from PySide6.QtCore import QTimer, Signal
+from PySide6.QtCore import QPoint, QTimer, Signal
 from PySide6.QtWidgets import QMainWindow, QWidget
 from rehuco_core import INFO_REHU_FILENAME, LockReasonKind, TaskQueue
 from rehuco_core.access import LoadedRecord, ResourceKey
@@ -109,6 +109,13 @@ class DocumentsDock(QMainWindow):  # pylint: disable=too-many-instance-attribute
     filter_requested: Signal = Signal(str)
     """Relays a document field's clicked ``filter://`` link (a `FilterRequester`) up from each
     :class:`DocumentWidget` to ``MainWindow``, which hands it to the Root Catalog ([[plugins#filter-urls]])."""
+
+    task_requested: Signal = Signal(int)
+    """Relays a path row's task button's click up from each :class:`DocumentWidget` to ``MainWindow``, with the task's
+    serial, for the Tasks dock to show (#741)."""
+
+    task_menu_requested: Signal = Signal(int, QPoint)
+    """Relays that button's request for its menu: the task's serial and the global position."""
 
     open_requested: Signal = Signal(object)
     """Emitted with the :class:`~pathlib.Path` of a record one of the open documents asked to have
@@ -636,6 +643,8 @@ class DocumentsDock(QMainWindow):  # pylint: disable=too-many-instance-attribute
         dock.document_widget.status_message.connect(self.status_message)
         # and its clicked filter links, which the window hands to the Root Catalog
         dock.document_widget.filter_requested.connect(self.filter_requested)
+        dock.document_widget.task_requested.connect(self.task_requested)
+        dock.document_widget.task_menu_requested.connect(self.task_menu_requested)
         dock.document_widget.tools_requested.connect(self.tools_requested)
         # and relay its Files sub-dock's open requests the same way, up to the window that owns what
         # "open" means (#266)
