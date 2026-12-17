@@ -5952,7 +5952,7 @@ def test_closing_the_window_pauses_waits_saves_and_shuts_down_the_task_queue(
     * construct a real ``MainWindow`` with nothing dirty to prompt about
     * patch the queue's pause/wait_until_idle/shutdown and the store's save
     * close the window
-    * verify all four ran, in order
+    * verify all four ran, in order, the pause asked as the app's
     """
     window = MainWindow()
     qtbot.addWidget(window)
@@ -5960,14 +5960,14 @@ def test_closing_the_window_pauses_waits_saves_and_shuts_down_the_task_queue(
     store = window._MainWindow__task_queue_store  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
 
     calls: list[str] = []
-    mocker.patch.object(queue, "pause", side_effect=lambda: calls.append("pause"))
+    mocker.patch.object(queue, "pause", side_effect=lambda *, by_app=False: calls.append(f"pause by_app={by_app}"))
     mocker.patch.object(queue, "wait_until_idle", side_effect=lambda: calls.append("wait") or True)
     mocker.patch.object(store, "save", side_effect=lambda: calls.append("save"))
     mocker.patch.object(queue, "shutdown", side_effect=lambda: calls.append("shutdown"))
 
     window.close()
 
-    assert calls == ["pause", "wait", "save", "shutdown"]
+    assert calls == ["pause by_app=True", "wait", "save", "shutdown"]  # the app's hold, not the user's (#763)
 
 
 def at_risk_status(*, safely_interruptible: bool = True, persistable: bool = True) -> JobStatus:

@@ -20,7 +20,7 @@ from pytest_mock import MockerFixture
 from rehuco_agent.settings.persistent_settings import config_folder
 from rehuco_agent.tasks import TASK_QUEUE_FILENAME, TaskQueueStore, task_queue_path
 from rehuco_agent.tasks import task_queue_store as store_module
-from rehuco_core import JobControl, JobState, TaskJobBase, TaskJobRegistry, TaskQueue
+from rehuco_core import PRIORITY_URGENT, JobControl, JobState, TaskJobBase, TaskJobRegistry, TaskQueue
 
 QUEUE_PATH: Final = Path.cwd() / "fake" / TASK_QUEUE_FILENAME
 TIMEOUT: Final = 5.0
@@ -530,6 +530,33 @@ def test_a_reorder_is_written(store: TaskQueueStore, queue: TaskQueue, disk: Fak
     # the gate is not persistable, so `serialize` skips it and the file holds only the two below it
     assert [item["label"] for item in disk.items()] == ["second", "first"]
 
+    gate.let_finish()
+
+
+def test_whose_hold_a_row_is_in_and_a_lowered_number_are_written(
+    store: TaskQueueStore, queue: TaskQueue, disk: FakeDisk
+) -> None:
+    """Both are in the file and change no state, so a crash before the next save must not undo them (#763).
+
+    **Test steps:**
+
+    * hold the worker, queue a job behind it, and pause the queue as the app
+    * pause the job by hand, then ask again for it with a 0
+    * verify the file says it is held after the first, and holds the 0 after the second
+    """
+    gate = GateJob()
+    store.restore([])
+    queue.enqueue(gate)
+    assert gate.entered.wait(TIMEOUT)
+    serial = queue.enqueue(CounterJob("held"))
+    queue.pause(by_app=True)
+    assert "held" not in disk.items()[0]
+
+    queue.pause_job(serial)
+    assert disk.items()[0]["held"] is True
+    queue.ask_again(serial, PRIORITY_URGENT)
+
+    assert disk.items()[0]["priority"] == PRIORITY_URGENT
     gate.let_finish()
 
 

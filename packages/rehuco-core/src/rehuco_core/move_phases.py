@@ -83,3 +83,12 @@ def progress_step(phase: MovePhase, mode: MoveMode) -> MoveProgressStep | None:
             return MoveProgressStep.REMOVING_ORIGINAL
         case _:
             return None
+
+
+def landed_phase(chains: tuple[object, ...]) -> MovePhase:
+    """The phase after the record is at its place: its buckets settled, when it went into any.
+
+    :param chains: the buckets the place went into (:attr:`~rehuco_core.MoveRecordJob.chains`).
+    :returns: :attr:`MovePhase.SPLIT` or :attr:`MovePhase.DONE`.
+    """
+    return MovePhase.SPLIT if chains else MovePhase.DONE
