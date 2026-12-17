@@ -474,9 +474,9 @@ wins over it: a pause holds the job, a cancel cancels it. Asked to give way and 
 - a job that meanwhile waits, fails, or pauses itself with a reason ends as it says.
 
 In code: `TaskJob.priority`, an `int` given to the job as it is made and read once, as it is queued;
-`TaskQueue.ask_again(serial, priority)` for a row already there; `TaskJob.give_way()` and its taking back, which only
-record, as `pause()` does. The four numbers are named constants of `rehuco_core.tasks`, and nothing but 0 is compared
-with a constant. `TaskJobBase` keeps the request and looks at it in `checkpoint()`, after the user's, while its
+`TaskQueue.ask_again(serial, priority)` for a row already there; `TaskJob.give_way()` and its taking back, `go_on()`,
+which only record, as `pause()` does. The four numbers are named constants of `rehuco_core.tasks`, and nothing but 0 is
+compared with a constant. `TaskJobBase` keeps the request and looks at it in `checkpoint()`, after the user's, while its
 `can_give_way` is true: `resumes_where_it_stopped`, unless a job narrows it, as the move does.
 
 #### What the Tasks dock shows
@@ -502,6 +502,11 @@ with a constant. `TaskJobBase` keeps the request and looks at it in `checkpoint(
 stopped job needs nothing more: it is there as a queued one, with the state it stopped in. After a quit or a crash both
 jobs come back as unfinished work does (§6.3), held, or queued with *resume tasks on restart*, the 0 running first;
 resumed by hand, a 0 still stops the job that runs. A crash before the running job stopped is a crash of a running job.
+
+**Whose hold a paused row is in is in the file too** (#763): a row someone paused, by itself or with the whole queue,
+or that paused itself saying why, is marked `held`; the pause a quit asks is the app's, and its rows are not. So a row
+asked for again after a restart goes back in line when only the restart held it, and stays held when someone did. A
+file from an older build marks nothing, and every hold in it reads as the restart's.
 
 #### What stays as it is
 
@@ -751,8 +756,9 @@ it captured. A job that starts over comes back at zero, because restoring a bar 
 about to reset would be a lie with a witness. Note that nothing here asks *how* a job resumes, only
 whether it says it does.
 
-**Written on structural change, never on progress.** Enqueue, remove, reorder, retry, state transitions,
-a running job's checkpoint (below), shutdown — O(jobs), not O(work units), so a five thousand file
+**Written on structural change, never on progress.** Enqueue, remove, reorder, retry, state transitions, a
+lowered number and a change of whose hold a row is in (#763, [[appendices.task-queue#priority]]), a running job's
+checkpoint (below), shutdown — O(jobs), not O(work units), so a five thousand file
 checksum sweep writes about twice rather than five thousand times. What is being avoided is **`fsync`
 latency on the worker thread**, not SSD wear: the file is tens of KB and endurance is a non-issue, but an
 atomic write is a durability barrier by design (~0.1–1 ms on SSD, 5–15 ms on spinning disk, worse on an

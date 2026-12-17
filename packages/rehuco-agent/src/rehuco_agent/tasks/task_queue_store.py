@@ -80,7 +80,7 @@ class TaskQueueStore:
         self.__registry: Final = registry
         self.__path: Final = path if path is not None else task_queue_path()
         self.__lock: Final = RLock()
-        self.__states: dict[int, JobState] = {}
+        self.__states: dict[int, tuple[JobState, int, bool]] = {}
 
     # region loading
 
@@ -116,7 +116,7 @@ class TaskQueueStore:
         """
         self.__queue.restore(items, self.__registry, unfinished_state=unfinished_state)
         with self.__lock:
-            self.__states = {status.serial: status.state for status in self.__queue.jobs()}
+            self.__states = {status.serial: TaskQueueStore.__shape(status) for status in self.__queue.jobs()}
         self.__queue.add_listener(self)
 
     # endregion
@@ -160,22 +160,33 @@ class TaskQueueStore:
         """
         del index
         with self.__lock:
-            self.__states[status.serial] = status.state
+            self.__states[status.serial] = TaskQueueStore.__shape(status)
         self.save()
 
     def job_updated(self, status: JobStatus) -> None:
         """Save if this job *moved*, and ignore it if it only got further.
 
         The whole of the write-on-structure rule: a job hashing a large tree reports once per file and
-        changes state twice.
+        changes state twice. A lowered priority and a change of whose hold a paused job is in count as moves too
+        (#763): both are written down.
 
         :param status: the job as it now is.
         """
+        shape = TaskQueueStore.__shape(status)
         with self.__lock:
-            if self.__states.get(status.serial) == status.state:
+            if self.__states.get(status.serial) == shape:
                 return
-            self.__states[status.serial] = status.state
+            self.__states[status.serial] = shape
         self.save()
+
+    @staticmethod
+    def __shape(status: JobStatus) -> tuple[JobState, int, bool]:
+        """What of a job is written down and changes: its state, its priority and whose hold it is in (#763).
+
+        :param status: the job as it now is.
+        :returns: what :meth:`job_updated` compares to decide whether to save.
+        """
+        return status.state, status.priority, status.held
 
     def job_captured(self, status: JobStatus) -> bool:
         """Save: a running job handed its state over (#736), and a crash from here on must come back to it.
