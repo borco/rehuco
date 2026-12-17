@@ -880,6 +880,29 @@ def test_an_undo_reports_what_will_not_go(tmp_path: Path, mocker: MockerFixture)
     assert (target / "sub").is_dir()
 
 
+def test_an_undo_reports_a_folder_that_will_not_go(tmp_path: Path, mocker: MockerFixture) -> None:
+    """A folder the copy made that will not be removed once emptied is reported with why, and the files in it are
+    gone all the same.
+
+    **Test steps:**
+
+    * copy a folder record, and make removing its ``sub`` folder refuse
+    * take the copy back
+    * check ``sub`` is reported, empty
+    """
+    record = make_folder_record(tmp_path / "a")
+    copy = copier(record, tmp_path / "b")
+    journal = CopyJournal()
+    copy.copy(journal)
+    mocker.patch.object(Path, "rmdir", autospec=True, side_effect=failing_for("sub", Path.rmdir))
+
+    left = copy.remove_copy(journal)
+
+    sub = copy.target.parent / "sub"
+    assert str(sub) in [item.path for item in left]
+    assert not any(sub.iterdir())
+
+
 # endregion
 
 

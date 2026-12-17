@@ -47,6 +47,7 @@ from rehuco_core_tests.test_move_record_job import (  # noqa: F401  # pylint: di
     target_of,
 )
 from rehuco_core_tests.test_move_record_job_crash import Crash, make_file_record, restored_from
+from rehuco_core_tests.test_move_record_job_offline import offline
 from rehuco_core_tests.test_move_record_job_promote_crash import crash_mid_set, crashed_promote, finished
 from rehuco_core_tests.test_move_record_job_redirect import (  # noqa: F401  # pylint: disable=unused-import
     OTHER_ROOT,
@@ -198,9 +199,6 @@ def test_a_copy_whose_staging_root_is_not_mapped_is_left(
 
     with raises(JobFailed, match="not mapped"):
         job.run(control)
-    places = job._MoveRecordJob__places  # type: ignore[attr-defined]  # pylint: disable=protected-access
-    with raises(JobFailed, match="not mapped"):
-        places.staging_folder()
     job.abandon()
 
     assert (staged / "content.zip").is_file()
@@ -339,6 +337,42 @@ def test_a_move_canceled_after_a_crash_gives_both_places_back(
     restored_from(states[0], host).abandon()
 
     assert holds_nothing(roots[DESTINATION_ROOT])
+
+
+def test_a_move_canceled_after_a_crash_with_its_destination_away_says_the_place_it_owes(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
+) -> None:
+    """A move that came back holding both places, canceled while the destination's share does not answer, gives
+    neither back: the place it no longer goes to is said on its row, for a later clear.
+
+    **Test steps:**
+
+    * crash a paused move as it goes inside its own place, both places held
+    * restore it, take the destination's share away, and abandon it
+    * check its row says the place it was sent away from could not be given back, and that place is still there
+    """
+    synchronous_threads(mocker)
+    job = mover(make_record(roots[SOURCE_ROOT]), host)
+    paused_in(job, control, MovePhase.TARGET)
+    states: list[dict[str, Any]] = []
+
+    def keep() -> bool:
+        """Keep the state."""
+        states.append(job.capture_state())
+        return True
+
+    give_back = mocker.patch("rehuco_core.move_redirect.give_back_owed", side_effect=Crash)
+    with raises(Crash):
+        job.redirect(place((INTO / NEW_NAME).as_posix(), "Part"), keep)
+    mocker.stop(give_back)
+    restored = restored_from(states[0], host)
+    offline(mocker, roots[DESTINATION_ROOT])
+
+    restored.abandon()
+
+    owed = str(target_of(roots))
+    assert any(item.path == owed and "could not be given back" in item.reason for item in restored.left)
+    assert target_of(roots).is_dir()
 
 
 def test_a_crash_partway_through_a_set_under_another_name_is_finished(

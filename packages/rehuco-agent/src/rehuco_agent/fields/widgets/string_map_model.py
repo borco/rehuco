@@ -99,6 +99,11 @@ class StringMapModel(QAbstractTableModel):
             flags nothing.
         """
         self.__value_problem = value_problem
+        self.recheck_values()
+
+    def recheck_values(self) -> None:
+        """Repaint every row's value, for a check that reads other rows too (#747): an edit to one row can flag or clear
+        any other."""
         if self.__entries:
             self.dataChanged.emit(self.index(0, VALUE_COLUMN), self.index(len(self.__entries) - 1, VALUE_COLUMN))
 

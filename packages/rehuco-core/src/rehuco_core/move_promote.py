@@ -198,7 +198,7 @@ class Promotion:
         :raises PromoteRefusedError: the place is not this move's any more.
         """
         reservation = self.__move.reservation
-        if reservation is None:
+        if reservation is None:  # pragma: no cover  (a staged move reserves its place before it copies, #744)
             return
         if not reservation.vacate(self.__destination, self.__move.new_name):
             raise PromoteRefusedError(f"the place is not this move's reservation any more ({reservation.token})")

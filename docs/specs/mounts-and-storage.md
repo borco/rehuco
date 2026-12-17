@@ -166,8 +166,16 @@ references** to such files and nothing more about a root: its role is to aggrega
   names the record**: it is `*` or names `{title}` or `{site_id}`, and a template is passed over for a record that
   leaves that one empty -- the title where it is named, else the site id -- a group or a fallback notwithstanding, so a
   place offered is unique or very likely so. A name pattern follows the same rule and holds no `*`
-  ([[plugins#tutorial-plugin]]). A template breaking a rule is kept as written, drawn in red with why, and offers no
-  place. The place the record sits at is a row of its own in the path row. **The list's order is the order the path row
+  ([[plugins#tutorial-plugin]]). **No group before a `{buckets}` holds a `/`** (#747): a level that may drop out would
+  leave the record to say which folder is bucketed. **Two templates of a root, of any types, are apart** when a fixed
+  name of each differs before either reaches a placeholder or `{buckets}` -- compared as the folders they render, the
+  Location Replacements applied, sanitized and case folded, so `Ünï` and `Uni` are one name, and `A: B` and `A - B`
+  under a rule that makes them so; one not apart from a folder another
+  buckets, with a level inside it and no `{buckets}` there, breaks a rule (#747): `{publisher}/{title}` beside
+  `{buckets}/{site_id}`, never `BAR/{title}` beside `FOO/{buckets}/{title}`, nor `*` beside it, which puts nothing
+  inside `FOO`. A template breaking a rule is kept as written, drawn in red with why -- naming the other template for
+  #747's -- and offers no place; a `.rehuroot` holding one is read and written unchanged. The place the record sits at
+  is a row of its own in the path row. **The list's order is the order the path row
   offers the places in**: a template that cannot render for a record is skipped, and two rendering one place offer it
   once. A type's own list replaces the `*` one for that type. The default `{"*": ["*"]}` admits
   anything under its current name; `{"tutorial": ["{authors}/{title}{{ [{year}]}}"]}` groups tutorials under their
@@ -911,6 +919,11 @@ render no place it sits at; a click on a row drawn before is refused the same wa
 ask again as they start moving or place a record, and pause with the reason. Moving a record **out** is free, and a
 copy with files there goes on. A `.rehubuckets` **folder** locks nothing: it splits nothing. A balance joins a folder no
 rule governs ([[mounts-and-storage#bucket-rebalance]]), and the rule put back makes it a working split folder again.
+**Before a folder splits, the layouts guard it** (#747): a template that could lead into a folder another template of
+the root buckets, without bucketing it too, cannot be used ([[mounts-and-storage#rehuroot]]), so the path row offers
+none of its places and a library scan placing by it alone pauses with the reason; a balance joins nothing of such a
+root until the two are apart. A move queued before the layouts changed is not asked again: the lock above meets it once
+the folder has split.
 
 **Naming a record by its store id is what makes buckets cheap.** An id never collides, where two items of one
 publisher can share a title; it never changes, so correcting a title moves nothing; and an id made of hex digits

@@ -307,6 +307,24 @@ def test_a_layout_that_cannot_be_used_says_nothing_is_ungoverned(template: str) 
         assert BucketRules(items, root(layouts), ()).of(PurePosixPath("Fab")) is Bucketing.UNKNOWN
 
 
+def test_a_template_leading_into_a_bucketed_folder_says_nothing_is_ungoverned() -> None:
+    """A template that could lead into a folder another buckets cannot be used (#747), so the root's split folders
+    are not joined for it: nothing is known until the two are apart.
+
+    **Test steps:**
+
+    * ask about a split folder no rule buckets, with one item beneath, under the library's rule alone and beside a
+      template that leads into its bucketed folders
+    * verify the first is not governed and the second unknown
+    """
+    items = [fab_item("Old/0/0abc/info.rehu", "0abc")]
+    old = PurePosixPath("Old")
+
+    assert BucketRules(items, root({"asset": (LIBRARY,)}), ()).of(old) is Bucketing.UNGOVERNED
+    overlapping = root({"asset": (LIBRARY,), "*": ("{site}/{title}",)})
+    assert BucketRules(items, overlapping, ()).of(old) is Bucketing.UNKNOWN
+
+
 def test_a_root_no_scan_has_read_says_nothing_is_ungoverned() -> None:
     """One record cached by an opening, astray, is no evidence about a library never scanned; with no rule left at all
     none is needed.

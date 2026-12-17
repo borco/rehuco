@@ -751,6 +751,28 @@ def test_a_reserved_folder_in_use_is_raised_and_goes_when_asked_again(disk: Fake
     assert not disk.exists(ROOT / "Smith")
 
 
+def test_a_reserved_folder_that_will_not_go_nor_be_read_is_raised(disk: FakeDisk, record: Path) -> None:
+    """A reserved folder that will not go and cannot be listed either shows nothing of anyone else's in it: the
+    failure is raised, as for an empty one, and asked again it goes.
+
+    **Test steps:**
+
+    * reserve a place, and give it back with removing and listing its folder refused
+    * check that was raised
+    * give it back again, and check nothing of it is left
+    """
+    reservation = reserve(record)
+    listing = disk.os.listdir.side_effect
+    disk.remove_folder.side_effect = failing_for(disk.rmdir, RESERVED, PermissionError(13, "in use"))
+    disk.os.listdir.side_effect = PermissionError(13, "denied")
+    with raises(PermissionError, match="in use"):
+        reservation.give_back(ROOT, INTO, NAME, LABEL)
+
+    disk.remove_folder.side_effect, disk.os.listdir.side_effect = disk.rmdir, listing
+    assert reservation.give_back(ROOT, INTO, NAME, LABEL) is None
+    assert not disk.exists(ROOT / "Smith")
+
+
 def test_a_folder_made_on_the_way_in_use_is_said(disk: FakeDisk, record: Path) -> None:
     """A folder made on the way, empty, that will not go is nobody else's: it is said, with why.
 
@@ -913,6 +935,24 @@ def test_a_reserved_folder_that_will_not_go_is_not_vacated(disk: FakeDisk, recor
     disk.remove_folder.side_effect = failing_for(disk.rmdir, RESERVED, PermissionError(13, "denied"))
 
     assert reservation.vacate(place(), NAME) is False
+
+
+def test_a_reserved_folder_gone_already_is_vacated(disk: FakeDisk, record: Path) -> None:
+    """A reserved folder that is gone by the time its ``.rehumove`` went leaves the place clear all the same.
+
+    **Test steps:**
+
+    * reserve a folder record's place, and make its folder vanish as it is removed
+    * vacate it
+    * check it said so
+    """
+    reservation = reserve(record)
+    disk.remove_folder.side_effect = failing_for(
+        disk.rmdir, RESERVED, FileNotFoundError(2, "gone"), before=lambda: disk.rmdir(RESERVED)
+    )
+
+    assert reservation.vacate(place(), NAME) is True
+    assert not disk.exists(RESERVED)
 
 
 # endregion
