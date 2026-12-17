@@ -27,6 +27,7 @@ from rehuco_core import (
     PartialRenameError,
     RehuRenamer,
     RenameCoordinator,
+    RenameYieldTimeout,
     VerifiedCopy,
     lock_path_for,
     read_rehumove,
@@ -414,6 +415,59 @@ def test_a_detach_finished_after_a_crash_waits_for_the_original_s_lock(
         restored.run(control)
 
     assert record.is_file()
+    assert restored.pending is not None and restored.pending.step is MoveStep.PROMOTE
+
+
+def test_a_detach_finished_after_a_crash_waits_for_the_original_s_readers(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
+) -> None:
+    """An original whose readers do not let go in time is not detached under them: the move waits, the step still
+    pending, the original whole.
+
+    **Test steps:**
+
+    * move a folder record, crashing as the original's ``.rehu`` is about to be removed
+    * restore a job from the last state, and run it with the rename barrier giving up on the readers
+    * check it waits, the original is whole, and the promote is still pending
+    """
+    record = make_record(roots[SOURCE_ROOT])
+    mocker.patch.object(VerifiedCopy, "remove_record", side_effect=Crash)
+    state = crashed_promote(mover(record, host), control)
+    mocker.stopall()
+    restored = restored_from(state, host)
+    mocker.patch.object(RenameCoordinator, "run", autospec=True, side_effect=RenameYieldTimeout("readers busy"))
+
+    with raises(JobWaiting, match="readers busy"):
+        restored.run(control)
+
+    assert record.is_file()
+    assert restored.pending is not None and restored.pending.step is MoveStep.PROMOTE
+
+
+def test_a_detach_after_a_crash_whose_original_will_not_go_keeps_the_promote_pending(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
+) -> None:
+    """An original that still refuses to go when the detach is finished after a crash fails the run with that
+    refusal, the promote still pending for the next one to read off the disk.
+
+    **Test steps:**
+
+    * move a folder record, crashing as the original's ``.rehu`` is about to be removed
+    * restore a job from the last state, and run it with removing the original refused
+    * check it failed with that, the original and the promoted copy are whole, and the promote is still pending
+    """
+    record = make_record(roots[SOURCE_ROOT])
+    mocker.patch.object(VerifiedCopy, "remove_record", side_effect=Crash)
+    state = crashed_promote(mover(record, host), control)
+    mocker.stopall()
+    restored = restored_from(state, host)
+    mocker.patch("rehuco_core.move_promote.remove_file", side_effect=PermissionError(13, "Access is denied"))
+
+    with raises(PermissionError):
+        restored.run(control)
+
+    assert record.is_file()
+    assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
     assert restored.pending is not None and restored.pending.step is MoveStep.PROMOTE
 
 

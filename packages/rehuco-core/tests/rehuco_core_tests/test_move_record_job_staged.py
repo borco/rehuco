@@ -6,13 +6,15 @@ The fixtures and helpers of :mod:`test_move_record_job`, :mod:`test_move_record_
 :mod:`test_move_record_job_reserve` are imported by name.
 """
 
+import logging
+import os
 import shutil
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 from uuid import UUID
 
-from pytest import mark, raises
+from pytest import LogCaptureFixture, mark, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     DEFAULT_TEMPORARY_FOLDER,
@@ -21,6 +23,7 @@ from rehuco_core import (
     JobFailed,
     MovePhase,
     MoveReservation,
+    MoveStep,
     PlaceTakenError,
     PromoteRefusedError,
     Relocation,
@@ -127,6 +130,31 @@ def test_a_file_record_s_staged_set_is_promoted_under_its_new_name(
     assert not any((roots[DESTINATION_ROOT] / DEFAULT_TEMPORARY_FOLDER).iterdir())
 
 
+def test_a_file_record_s_emptied_staged_folder_that_will_not_go_is_said(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture, caplog: LogCaptureFixture
+) -> None:
+    """A file record's staged folder that will not go once its set was promoted does not fail the move: the record is
+    at its place, and the folder left is said in the log.
+
+    **Test steps:**
+
+    * move a file record, making the removal of its emptied staged folder refuse
+    * check its files are at their place, the original is gone, the staged folder is left empty, and the log says so
+    """
+    record = make_file_record(roots[SOURCE_ROOT])
+    job = mover(record, host)
+    mocker.patch("rehuco_core.move_promote.remove_folder", side_effect=PermissionError(13, "in use"))
+
+    with caplog.at_level(logging.WARNING):
+        job.run(control)
+
+    assert (target_of(roots).parent / f"{NEW_NAME}.zip").read_bytes() == CONTENT
+    assert not record.exists()
+    (staged,) = (roots[DESTINATION_ROOT] / DEFAULT_TEMPORARY_FOLDER).iterdir()
+    assert not any(staged.iterdir())
+    assert "could not remove its emptied staged folder" in caplog.text
+
+
 @mark.parametrize("make", [make_record, make_file_record], ids=["folder record", "file record"])
 def test_everyone_holding_a_path_hears_original_to_final_and_never_the_staged_folder(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, make: Any
@@ -194,6 +222,41 @@ def test_a_copy_whose_original_is_deleted_meanwhile_fails_and_keeps_its_staged_c
     assert (staged_of(roots) / REHUMOVE_SUFFIX).is_file()
     assert (target_of(roots) / REHUMOVE_SUFFIX).is_file()
     assert job.reservation is not None
+
+
+def test_a_promoted_copy_that_cannot_be_taken_back_keeps_the_promote_pending(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture, caplog: LogCaptureFixture
+) -> None:
+    """An original's ``.rehu`` that refuses to go after the copy was renamed in, with the copy refusing to go back to
+    the temporary folder too, leaves the record in both places: the run fails with the original's refusal, says so,
+    and keeps the promote pending, for the next run to read off the disk.
+
+    **Test steps:**
+
+    * move a folder record, making the removal of the original's record and the rename back both refuse
+    * check it failed, the original and the promoted copy are whole, the log says the record is in both places, and
+      the promote is still pending
+    """
+    record = make_record(roots[SOURCE_ROOT])
+    mocker.patch.object(VerifiedCopy, "remove_record", side_effect=PermissionError(13, "Access is denied"))
+    rename = os.rename
+
+    def renaming(source: Any, target: Any) -> None:
+        """Rename, refusing to take the promoted copy back."""
+        if Path(source) == target_of(roots):
+            raise PermissionError(13, "in use")
+        rename(source, target)
+
+    mocker.patch("rehuco_core.move_promote.os.rename", side_effect=renaming)
+    job = mover(record, host)
+
+    with caplog.at_level(logging.ERROR), raises(PermissionError, match="Access is denied"):
+        job.run(control)
+
+    assert record.is_file()
+    assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
+    assert "the record is in both places now" in caplog.text
+    assert job.pending is not None and job.pending.step is MoveStep.PROMOTE
 
 
 def test_a_record_put_at_the_place_in_the_gap_is_left_untouched_and_the_copy_kept(
@@ -311,6 +374,40 @@ def test_a_refused_copy_s_staged_folder_is_taken_back(
 # region a copy saved before staging
 
 
+def saved_before_staging(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, *, reserved: bool, wrote: bool = True
+) -> dict[str, Any]:
+    """Crash a folder record's move once its copy wrote something, and turn its state and the disk into one saved by a
+    build before #737: the copy at its place, no staged copy, with its reservation or without.
+
+    :param roots: the roots' folders, the record made in the source one.
+    :param host: the host mapping them.
+    :param control: the engine's face to the move.
+    :param reserved: whether the move held its reservation.
+    :param wrote: whether the copy wrote anything at its place; when not, the reserved place holds its ``.rehumove``
+        alone and the journal names nothing.
+    :returns: the state.
+    """
+    (record,) = roots[SOURCE_ROOT].rglob("info.rehu")
+    states = crashing_run(mover(record, host, check_source=False), control)
+    # what such a build wrote down: the files written under its place, and its folder when no reservation made it
+    journal = {"written": [f"{NEW_NAME}/content.zip"], "made": [] if reserved else [NEW_NAME]}
+    state = states[-1] | {"staged": None, "journal": journal if wrote else {"written": [], "made": []}}
+    if not reserved:
+        state["reservation"] = None
+        shutil.rmtree(target_of(roots))
+    staged = staged_of(roots)
+    if wrote:
+        (staged / REHUMOVE_SUFFIX).unlink()
+        target_of(roots).mkdir(parents=True, exist_ok=True)
+        for entry in staged.iterdir():
+            entry.rename(target_of(roots) / entry.name)
+        staged.rmdir()
+    else:
+        shutil.rmtree(staged)
+    return state
+
+
 @mark.parametrize("reserved", [False, True], ids=["unreserved", "reserved"])
 def test_a_copy_saved_writing_straight_to_its_place_finishes_there(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, reserved: bool
@@ -326,22 +423,8 @@ def test_a_copy_saved_writing_straight_to_its_place_finishes_there(
     * check the record is at its place, the original gone, and no ``.rehumove`` is left
     """
     record = make_record(roots[SOURCE_ROOT])
-    job = mover(record, host, check_source=False)
-    states = crashing_run(job, control)
-    # what such a build wrote down: the files written under its place, and its folder when no reservation made it
-    journal = {"written": [f"{NEW_NAME}/content.zip"], "made": [] if reserved else [NEW_NAME]}
-    state = states[-1] | {"staged": None, "journal": journal}
-    if not reserved:
-        state["reservation"] = None
-        shutil.rmtree(target_of(roots))
-    staged = staged_of(roots)
-    (staged / REHUMOVE_SUFFIX).unlink()
-    target_of(roots).mkdir(parents=True, exist_ok=True)
-    for entry in staged.iterdir():
-        entry.rename(target_of(roots) / entry.name)
-    staged.rmdir()
+    restored = restored_from(saved_before_staging(roots, host, control, reserved=reserved), host)
 
-    restored = restored_from(state, host)
     restored.run(control)
 
     assert restored.phase is MovePhase.DONE
@@ -349,6 +432,53 @@ def test_a_copy_saved_writing_straight_to_its_place_finishes_there(
     assert restored.source == target_of(roots) / "info.rehu"
     assert not record.parent.exists()
     assert rehumoves(roots[DESTINATION_ROOT]) == []
+
+
+def test_a_copy_saved_writing_straight_to_its_place_that_wrote_nothing_gives_its_place_back(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture
+) -> None:
+    """A move saved by a build before #737, holding its reservation and having written nothing yet, is canceled: its
+    place is given back, and there is nothing to say it took back.
+
+    **Test steps:**
+
+    * turn a crashed move into one saved before staging, its reservation held, nothing written
+    * restore it and abandon it
+    * check the destination holds nothing, and the move holds no reservation
+    """
+    synchronous_threads(mocker)
+    make_record(roots[SOURCE_ROOT])
+    restored = restored_from(saved_before_staging(roots, host, control, reserved=True, wrote=False), host)
+
+    restored.abandon()
+
+    assert holds_nothing(roots[DESTINATION_ROOT])
+    assert restored.reservation is None
+
+
+def test_a_copy_saved_writing_straight_to_its_place_whose_reservation_cannot_be_read_is_left(
+    roots: dict[UUID, Path], host: MagicMock, control: MagicMock, mocker: MockerFixture, caplog: LogCaptureFixture
+) -> None:
+    """A move saved by a build before #737 whose reservation cannot be read when it is canceled removes nothing at its
+    place: nothing proves the files there are its own. It forgets the reservation and what it wrote, and says why.
+
+    **Test steps:**
+
+    * turn a crashed move into one saved before staging, its reservation held and its copy at its place
+    * restore it, make reading the reservation fail, and abandon it
+    * check the copy is still at its place, the move holds no reservation, and the log says why
+    """
+    synchronous_threads(mocker)
+    make_record(roots[SOURCE_ROOT])
+    restored = restored_from(saved_before_staging(roots, host, control, reserved=True), host)
+    mocker.patch.object(MoveReservation, "held_at", autospec=True, side_effect=PermissionError(13, "denied"))
+
+    with caplog.at_level(logging.WARNING):
+        restored.abandon()
+
+    assert (target_of(roots) / "content.zip").read_bytes() == CONTENT
+    assert restored.reservation is None
+    assert "its reservation could not be read" in caplog.text
 
 
 # endregion

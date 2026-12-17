@@ -667,14 +667,6 @@ class VerifiedCopy:
             LOG.warning("Could not remove the checksum record of %s yet.", reconciled.record, exc_info=True)
         return Relocation(reconciled.pairs)
 
-    def absent(self, journal: CopyJournal) -> list[str]:
-        """What the journal names that is not there: named before a crash, never written or made (#736).
-
-        :param journal: what the copy wrote and made.
-        :returns: the entries, as the journal spells them.
-        """
-        return [entry for entry in (*journal.written, *journal.made) if not self.__place(entry).exists()]
-
     def name_there(self, journal: CopyJournal) -> None:
         """Name in the journal what is at the target under a name the record carries and the journal does not know: a
         file a crashed run wrote after the journal was last written down (#736). A name the record does not carry is

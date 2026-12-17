@@ -110,17 +110,6 @@ class MovePlaces:
         staged = self.__move.staged
         return self.__move.destination_root if staged is None or staged.root is None else staged.root
 
-    def staging_folder(self) -> Path:
-        """That root's folder.
-
-        :returns: the folder.
-        :raises JobFailed: the root is not mapped here.
-        """
-        root = self.folder_of(self.staging_root)
-        if root is None:
-            raise JobFailed(DESTINATION_UNMAPPED_REASON)
-        return root
-
     def root_folder(self) -> Path:
         """The destination root's folder.
 
@@ -386,7 +375,7 @@ class MovePlaces:
         :raises ValueError: the move has no staged copy.
         """
         staged = self.__move.staged
-        if staged is None:
+        if staged is None:  # pragma: no cover  (asked only by a staged move: its folder made, promoted or settled)
             raise ValueError("A move copying straight to its place has no staged folder.")
         return staged.holder(
             record_id=self.__move.record_id, source_root=source[STATE_SOURCE_ROOT_KEY], source=source[STATE_SOURCE_KEY]

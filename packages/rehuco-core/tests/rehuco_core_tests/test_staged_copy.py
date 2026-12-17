@@ -5,11 +5,12 @@ The disk is the :class:`~rehuco_core_tests.test_move_reservation.FakeDisk` the r
 answered for this module too: taking a staged copy back is a reservation's give-back, aimed at the temporary folder.
 """
 
+import logging
 from dataclasses import replace
 from typing import Any, Final
 from uuid import UUID
 
-from pytest import fixture, mark, param, raises
+from pytest import LogCaptureFixture, fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     DEFAULT_TEMPORARY_FOLDER,
@@ -215,6 +216,23 @@ def test_a_staged_folder_that_is_not_the_move_s_is_refused(disk: FakeDisk, found
     assert disk.names(FOLDER) == before
 
 
+def test_a_staged_folder_whose_token_cannot_be_read_is_not_the_move_s(disk: FakeDisk) -> None:
+    """A folder of the staged name whose ``.rehumove`` cannot be read as one holds no token of the move's: it is not
+    adopted, and nothing is written in it.
+
+    **Test steps:**
+
+    * put a folder of the staged name holding a ``.rehumove`` that is not JSON
+    * check it is not held, and making the staged folder is refused
+    """
+    disk.write(FOLDER / REHUMOVE_SUFFIX, "not json")
+
+    assert STAGED.held(TEMPORARY) is False
+    with raises(StagedFolderError):
+        STAGED.make(TEMPORARY, ours())
+    assert disk.names(FOLDER) == [REHUMOVE_SUFFIX]
+
+
 # endregion
 
 # region promoted and taken back
@@ -269,6 +287,28 @@ def test_a_token_is_written_back_only_into_the_move_s_folder_that_lost_it(disk: 
     STAGED.restore_token(TEMPORARY, ours())
     written = read_rehumove(FOLDER / REHUMOVE_SUFFIX)
     assert written is not None and written.token == "theirs"
+
+
+def test_a_token_that_cannot_be_written_back_is_said(
+    disk: FakeDisk, mocker: MockerFixture, caplog: LogCaptureFixture
+) -> None:
+    """A token that cannot be written back is said in the log, and the promote's failure stays the one reported.
+
+    **Test steps:**
+
+    * make the staged folder, remove its token, and make the write fail
+    * restore the token
+    * check nothing was raised, the folder holds no token, and the log names it
+    """
+    STAGED.make(TEMPORARY, ours())
+    disk.unlink(FOLDER / REHUMOVE_SUFFIX)
+    mocker.patch(f"{MODULE}.create_rehumove", side_effect=PermissionError(13, "Access is denied"))
+
+    with caplog.at_level(logging.WARNING):
+        STAGED.restore_token(TEMPORARY, ours())
+
+    assert STAGED.held(TEMPORARY) is None
+    assert "Could not write" in caplog.text
 
 
 @mark.parametrize("strange", [False, True], ids=["all the copy's", "holding a stranger"])
