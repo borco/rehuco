@@ -30,6 +30,7 @@ from .root_destination import (
     destination,
     has_bucketed_layout,
     is_bucketed_template,
+    layout_overlap_problem,
     layout_placeholders,
     layout_template_problem,
     layout_templates,
@@ -111,7 +112,8 @@ class BucketRules:
     A folder counts as governed wherever a record's bucketed place leads into it, whether or not the record sits there:
     a library whose records all drifted from their places is still the library its layout buckets. **No folder is called
     ungoverned by mistake**: a template that cannot be used may be a mistyped ``{buckets}``, so a root with one has
-    none; nor has a root with buckets that no scan has read, of which the cache may know one record astray.
+    none -- one that could lead into a folder another buckets too (#747), since the two may be meant otherwise; nor has
+    a root with buckets that no scan has read, of which the cache may know one record astray.
 
     :param records: the root's records, as the cache has them.
     :param root: the root, its layouts and fallbacks.
@@ -132,8 +134,10 @@ class BucketRules:
         plugins: PluginRegistry = DEFAULT_PLUGIN_REGISTRY,
     ) -> None:
         self.__usable: Final = not any(
-            layout_template_problem(template, layout_placeholders(main_key, plugins))
+            layout_template_problem(template, placeholders)
+            or layout_overlap_problem(template, placeholders, root.layouts, rules, plugins=plugins)
             for main_key, templates in root.layouts.items()
+            for placeholders in (layout_placeholders(main_key, plugins),)
             for template in templates
         )
         self.__scanned: Final = scanned
