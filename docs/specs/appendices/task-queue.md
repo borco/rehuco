@@ -136,10 +136,17 @@ job to stop at its next checkpoint, from which it resumes (§7).
 **The refusal is the job's answer, as a late `resume()` is**: `cancel()` returns whether it was taken, decided
 under the job's own lock, so a cancel pressed as the step begins is either obeyed before anything changed or
 refused -- never taken and then lost. `TaskJobBase.point_of_no_return()` wraps such a step: a cancel already asked
-for stops it before it begins, none is taken inside it, and one is taken again when the step failed. A job that
-stays past the point overrides `cancelable`. A refused cancel changes nothing on the row, a pause already asked for
-included, and a cancel the job had taken before it learned it was past the point -- a move finding after a crash
-that its copy was promoted -- is passed over. Removing the row stays allowed (§4.1).
+for stops it before it begins, none is taken inside it, and one is taken again when the step failed. It tells the
+engine as the step begins and as it ends, through `JobControl.changed` (#769), so the row offers Cancel exactly
+while the job takes one. A job that stays past the point overrides `cancelable`. A refused cancel changes nothing on
+the row, a pause already asked for included, and a cancel the job had taken before it learned it was past the
+point -- a move finding after a crash that its copy was promoted -- is passed over. Removing the row stays allowed
+(§4.1).
+
+**A cancel the run never saw is still the job's to obey** (#769). One landing after the run ended paused or
+waiting, before the engine wrote that down, turns the row canceled, and the job is given up on as an idle one is
+(`abandon()`). A `resume()` coming after the job obeyed a cancel takes back the request, not the cancel: the run
+undoes what it must on its way out, as for any cancel.
 
 > [!NOTE]
 > Three methods are therefore called **on a different thread from `run()`**, and only ever on the one
@@ -183,12 +190,14 @@ and has no opinion about one, and it does not hold the stop request either — b
 middle of something it cannot be right about. Stated as a rule because it is what keeps the protocol
 from growing: **a new kind of resumable work is a new class, not a new engine feature.**
 
-This is why `JobControl` has only four methods. Progress is the only thing the engine genuinely needs
+This is why `JobControl` has only five methods. Progress is the only thing the engine genuinely needs
 from a running job, because it cannot observe it and a view cannot draw without it. Three of them say it:
 `report` the figures, `begin` (#738) a new step, which starts them over, and `pace` (#738) the speed and the time
 left. The engine carries what they say and works none of it out; `TransferPace` is there for a job to measure
 with. The fourth, `capture` (#736), is a written-down job saying *my state is worth writing now*, which only the
-job can know (§6.1). Everything else a job might want to say, it says by returning or raising.
+job can know (§6.1). The fifth, `changed` (#769), says that what the job says of itself on its status changed --
+whether a cancel can still take it back -- so the engine reads it again. Everything else a job might want to say,
+it says by returning or raising.
 
 Exactly one bit crosses that boundary, and it is named for a *consequence* rather than a mechanism:
 `resumes_where_it_stopped`. Nothing outside the class may assume there is a cursor at all, and the only
@@ -620,8 +629,9 @@ with the queue's lock held, and does its taking back elsewhere: a queued, waitin
 removes its staged copy and gives its reservation back, unless the dock was told to keep the copy, which
 keeps both, and one past its point of no return finishes removing the original ([[mounts-and-storage#safe-move-rename]],
 [[mounts-and-storage#staged-move]]). Every other job is untroubled, as before; the
-running job still hears through `cancel`. One that refuses it (#738) goes on without its row, and is given up on the
-same way if its run then pauses, waits or fails: nobody is left to resume or retry it.
+running job still hears through `cancel`, and is given up on too when its run had already ended paused or waiting as
+the cancel came (#769). One that refuses it (#738) goes on without its row, and is given up on the same way if its
+run then pauses, waits or fails: nobody is left to resume or retry it.
 
 **A finished job that holds something gives it back when its row is cleared** (#744). Being finished, it is never
 abandoned, yet a failed or canceled move still holds the place it reserved. A job satisfying `ReleasableTaskJob` --

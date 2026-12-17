@@ -263,7 +263,7 @@ def test_a_cancel_is_refused_inside_a_step_no_cancel_can_undo_and_taken_after(jo
     """
     job.pause()
 
-    with job.point_of_no_return():
+    with job.point_of_no_return(NoControl().changed):
         assert not job.cancelable
         assert job.cancel() is False
 
@@ -271,6 +271,23 @@ def test_a_cancel_is_refused_inside_a_step_no_cancel_can_undo_and_taken_after(jo
         job.checkpoint()
     assert job.cancelable
     assert job.cancel() is True
+
+
+def test_the_engine_is_told_as_the_step_begins_and_as_it_ends(job: CountingJob) -> None:
+    """Whether a cancel can take the job back changes on both sides of the step, so the engine is told each time,
+    reading what the job says then (#769).
+
+    **Test steps:**
+
+    * take a step that fails, noting what the job says each time the engine is told
+    * check it was told twice: not cancelable inside, cancelable after
+    """
+    told: list[bool] = []
+
+    with raises(OSError), job.point_of_no_return(lambda: told.append(job.cancelable)):
+        raise OSError("the original changed")
+
+    assert told == [False, True]
 
 
 def test_a_step_that_fails_leaves_the_job_cancelable(job: CountingJob) -> None:
@@ -281,7 +298,7 @@ def test_a_step_that_fails_leaves_the_job_cancelable(job: CountingJob) -> None:
     * take the step and raise inside it
     * check a cancel is taken
     """
-    with raises(OSError), job.point_of_no_return():
+    with raises(OSError), job.point_of_no_return(NoControl().changed):
         raise OSError("the place is taken")
 
     assert job.cancel() is True
@@ -298,7 +315,7 @@ def test_a_cancel_already_asked_for_stops_the_step_before_it_begins(job: Countin
     job.cancel()
     begun: list[bool] = []
 
-    with raises(JobCanceled), job.point_of_no_return():
+    with raises(JobCanceled), job.point_of_no_return(NoControl().changed):
         begun.append(True)
 
     assert not begun
@@ -378,3 +395,6 @@ class NoControl:
     def capture(self) -> bool:
         """Ignore a state handed over: these tests are not about writing the queue down."""
         return True
+
+    def changed(self) -> None:
+        """Ignore a job's say changing: these tests are not about a row."""

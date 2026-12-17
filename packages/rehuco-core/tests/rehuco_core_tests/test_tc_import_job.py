@@ -75,6 +75,9 @@ class FakeControl:
         """Ignore a state handed over: these tests are not about writing the queue down."""
         return True
 
+    def changed(self) -> None:
+        """Ignore a job's say changing: these tests are not about a row."""
+
 
 class FinishedListener:
     """Waits for a known number of jobs to reach a state they never leave on their own.

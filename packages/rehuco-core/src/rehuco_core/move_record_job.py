@@ -495,15 +495,16 @@ class MoveRecordJob(TaskJobBase):
             self.phase = MovePhase.DONE
 
     def resume(self) -> bool:
-        """Drop the pending request, a cancel included; but not one another place was chosen over (#743).
+        """Drop the pending request, a cancel included; but not one another place was chosen over (#743), nor one
+        already obeyed, whose run takes the copy back on its way out (#769).
 
         :returns: see :meth:`~rehuco_core.tasks.TaskJobBase.resume`.
         """
         if self.replaced:
             return False
         with self.__state_lock:
-            self.__cancel_asked = False
-        return super().resume()
+            self.__cancel_asked &= not (taken_back := super().resume())  # kept for a cancel too late to take back
+            return taken_back
 
     @property
     def redirectable(self) -> bool:
@@ -859,7 +860,7 @@ class MoveRecordJob(TaskJobBase):
                 raise JobWaiting("A save of this record has not landed yet.", SAVE_PENDING_RETRY)
             settled = True
             with BUCKETS_GUARD:
-                step, promotion = self.__detach_step(copy, reconciled, cleanup)
+                step, promotion = self.__detach_step(copy, reconciled, cleanup, control.changed)
                 self.pending = PendingStep(MoveStep.DETACH if self.staged is None else MoveStep.PROMOTE, cleanup)
                 try:
                     # said and saved first: a crash from here on comes back knowing the original may be detached (#736)
@@ -890,7 +891,7 @@ class MoveRecordJob(TaskJobBase):
             self.__trust.forget(path)
 
     def __detach_step(
-        self, copy: VerifiedCopy, listing: SourceListing, cleanup: MoveCleanup
+        self, copy: VerifiedCopy, listing: SourceListing, cleanup: MoveCleanup, changed: Callable[[], None]
     ) -> tuple[Callable[[], Relocation], Promotion | None]:
         """The step making the original stop being a record, run inside the rename barrier, its lock held: the staged
         copy promoted first, when there is one; from then on a cancel leaves the copy alone.
@@ -898,6 +899,7 @@ class MoveRecordJob(TaskJobBase):
         :param copy: the copy.
         :param listing: what the copy was reconciled against.
         :param cleanup: what of the original is left to remove once it is detached.
+        :param changed: tells the engine the move's say changed, as the step begins and ends (#769).
         :returns: the step, and the promote it takes, if any.
         :raises PromoteRefusedError: the reservation, found again, is not the move's any more; nothing was touched.
         """
@@ -908,7 +910,7 @@ class MoveRecordJob(TaskJobBase):
 
         def detach() -> Relocation:
             """Promote the staged copy, then detach the original; or, for a copy saved before #737, only detach it."""
-            with self.point_of_no_return():  # left past it only once the phase says so (#738)
+            with self.point_of_no_return(changed):  # left past it only once the phase says so (#738)
                 if promotion is None:
                     with held_for_removal(listing.record):
                         relocation = copy.detach_source(listing)

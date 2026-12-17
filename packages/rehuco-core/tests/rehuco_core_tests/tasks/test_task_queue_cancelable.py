@@ -1,6 +1,7 @@
 """Tests for a job that stops being cancelable, as the queue treats it (#738)."""
 
 from collections.abc import Iterator
+from contextlib import suppress
 from threading import Event
 from typing import Final
 
@@ -59,6 +60,29 @@ class DetachingJob(SampleJob):
             ends, self.__ends = self.__ends, None
             raise ends
         self.checkpoint()
+
+
+class SteppingJob(SampleJob):
+    """A job that takes one step no cancel can undo, the step failing, held inside the step and again after it."""
+
+    def __init__(self) -> None:
+        super().__init__("stepping")
+        self.inside: Final = Event()
+        self.fail: Final = Event()
+        self.after: Final = Event()
+        self.release: Final = Event()
+
+    def run(self, control: JobControl) -> None:
+        """Take the step and fail it, then go on.
+
+        :param control: the engine's face to this job.
+        """
+        with suppress(OSError), self.point_of_no_return(control.changed):
+            self.inside.set()
+            self.fail.wait(TIMEOUT)
+            raise OSError("the original changed")
+        self.after.set()
+        self.release.wait(TIMEOUT)
 
 
 def test_a_running_job_past_the_point_refuses_a_cancel(queue: TaskQueue, listener: RecordingListener) -> None:
@@ -153,6 +177,52 @@ def test_a_cancel_taken_before_the_point_does_not_cancel_a_job_found_past_it(
     assert wait_for_state(listener, serial, state)
     assert queue.jobs()[0].stop_requested is None
     queue.resume_job(serial)
+    assert wait_for_state(listener, serial, JobState.DONE)
+
+
+@mark.parametrize(("ends", "state"), IDLE_ENDS)
+def test_a_cancel_overtaking_a_pause_or_a_wait_gives_the_job_up(
+    queue: TaskQueue, listener: RecordingListener, ends: type[Exception], state: JobState
+) -> None:
+    """A cancel landing after the run ended paused, or waiting, but before the engine wrote that down, cancels the
+    row and tells the job it was given up on: its run ended before the cancel came, so it took nothing back (#769).
+
+    **Test steps:**
+
+    * cancel a running job still cancelable, then let its run end paused, or waiting
+    * check the row is canceled, not in that state, and the job was told once
+    """
+    job = DetachingJob(ends())
+    job.detached = False
+    serial = queue.enqueue(job)
+    assert job.entered.wait(TIMEOUT)
+    assert queue.cancel(serial) is True
+
+    job.release.set()
+
+    assert wait_for_state(listener, serial, JobState.CANCELED)
+    assert state not in listener.states_of(serial)
+    assert job.abandoned == 1
+
+
+def test_a_row_follows_a_step_no_cancel_can_undo(queue: TaskQueue, listener: RecordingListener) -> None:
+    """The row says the job cannot be canceled as the step begins, and can again as a failed step ends, with no
+    report from the job between (#769).
+
+    **Test steps:**
+
+    * run a job into its step and check the last row the listener was told of
+    * fail the step and check the last row again, the job still running
+    """
+    job = SteppingJob()
+    serial = queue.enqueue(job)
+    assert job.inside.wait(TIMEOUT)
+
+    assert (listener.updated[-1].serial, listener.updated[-1].cancelable) == (serial, False)
+    job.fail.set()
+    assert job.after.wait(TIMEOUT)
+    assert (listener.updated[-1].state, listener.updated[-1].cancelable) == (JobState.RUNNING, True)
+    job.release.set()
     assert wait_for_state(listener, serial, JobState.DONE)
 
 

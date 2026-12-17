@@ -64,6 +64,9 @@ class FakeControl:
         """Ignore a state handed over: these tests are not about writing the queue down."""
         return True
 
+    def changed(self) -> None:
+        """Ignore a job's say changing: these tests are not about a row."""
+
 
 @fixture(name="cache")
 def fixture_cache(mocker: MockerFixture) -> MagicMock:
