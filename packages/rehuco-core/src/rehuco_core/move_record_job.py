@@ -82,7 +82,7 @@ from .move_ends import DESTINATION_SIDE, SOURCE_SIDE, MoveEnds
 from .move_left_behind import LeftBehind, Trash, left_behind_text
 from .move_owed import OwedPlace
 from .move_pending import MoveStep, PendingStep
-from .move_phases import COPYING_PHASES, DETACHED_PHASES, MoveMode, MovePhase
+from .move_phases import COPYING_PHASES, DETACHED_PHASES, MoveMode, MovePhase, landed_phase
 from .move_places import MovePlaces
 from .move_progress import MoveProgress
 from .move_promote import PromoteRefusedError, Promotion, lost_place
@@ -452,6 +452,12 @@ class MoveRecordJob(TaskJobBase):
         """Whether a cancel can still take anything back: not once a copy's original stopped being a record (#738)."""
         return super().cancelable and not (self.mode is MoveMode.COPY and self.phase in DETACHED_PHASES)
 
+    @property
+    def can_give_way(self) -> bool:
+        """Whether a job of priority 0 stops it now: only while a copy copies its files (#763,
+        [[appendices.task-queue#priority]]); every other step runs to its end, since a check stopped starts over."""
+        return self.mode is MoveMode.COPY and self.phase is MovePhase.MOVE
+
     def cancel(self) -> bool:
         """Record the cancel; the run it stops takes the copy back on its way out.
 
@@ -611,7 +617,7 @@ class MoveRecordJob(TaskJobBase):
                 self.__finish(control)
             case MovePhase.CLEANUP:
                 self.__clean_up()
-                self.phase = self.__landed()
+                self.phase = landed_phase(self.chains)
             case MovePhase.SPLIT:
                 self.__split()
             case _:  # pragma: no cover  (run's loop never enters with DONE)
@@ -693,7 +699,7 @@ class MoveRecordJob(TaskJobBase):
         self.__steps.renamed(path, destination, self.new_name)
         remove_left(self, MoveEnds.entry_folder(path), self.__places.source_root_folder())
         self.__outcome = moved_outcome(destination)
-        self.phase = MovePhase.TARGET if self.check_renamed else self.__landed()
+        self.phase = MovePhase.TARGET if self.check_renamed else landed_phase(self.chains)
 
     def __keep(self, capture: Callable[[], bool]) -> None:
         """Have this move written down as it is, before it makes or removes what a crash must find named (#736).
@@ -756,13 +762,6 @@ class MoveRecordJob(TaskJobBase):
         reclaim_place(self, self.__path(), self.__places.root_folder(), self.__saved_source(), claim)
         self.__places.settle_name(presence_of)
 
-    def __landed(self) -> MovePhase:
-        """The phase after the record is at its place: its buckets settled, when it went into any.
-
-        :returns: :attr:`MovePhase.SPLIT` or :attr:`MovePhase.DONE`.
-        """
-        return MovePhase.SPLIT if self.chains else MovePhase.DONE
-
     def __split(self) -> None:
         """Settle each bucketed level the place went into, the innermost first, with the limit as it is now
         (:func:`~rehuco_core.move_record_buckets.settle_chain`); a level settled is not settled again by a retry.
@@ -803,7 +802,7 @@ class MoveRecordJob(TaskJobBase):
             raise VerifiedCopyError(
                 f"The record was moved, but did not verify there ({checksum_report_summary(report)})."
             )
-        self.phase = self.__landed()
+        self.phase = landed_phase(self.chains)
 
     def __verify(self, path: Path, control: MoveProgress, *, create_if_missing: bool) -> ChecksumReport:
         """Verify the record at ``path`` with this move's settings.

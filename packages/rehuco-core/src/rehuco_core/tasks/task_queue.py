@@ -29,6 +29,8 @@ from .persistable_task_job import PersistableTaskJob, TaskQueueItem
 from .task_job import (
     DISK_CHAIN,
     FINISHED_JOB_STATES,
+    PRIORITY_DEFAULT,
+    PRIORITY_URGENT,
     AbandonableTaskJob,
     JobCanceled,
     JobFailed,
@@ -77,6 +79,11 @@ RESTORED_UNFINISHED_STATES: Final = frozenset({JobState.QUEUED, JobState.PAUSED}
 Which of the two :meth:`TaskQueue.restore` is asked for is a setting a surface owns -- come back held,
 or come back running -- and nothing else is a legal answer: a restored job has neither run nor been
 stopped in this session, so every other state would be a claim about a session that is over."""
+
+STOPPED_FOR_MESSAGE: Final = "Stopped for: {label}"
+"""The message of a job that gave way to one of :data:`~rehuco_core.tasks.PRIORITY_URGENT` and is back in line (#763,
+[[appendices.task-queue#priority]]), formatted with that job's label. It goes when the job runs again, or is paused or
+canceled."""
 
 
 # Eight, and each is one thing the engine keeps: its lock, the jobs, who is watching, the next serial, the job
@@ -139,10 +146,10 @@ class TaskQueue:
     # Each is a distinct fact about one job: its identity and label, the job itself, the
     # context it was enqueued in, what it declared about itself (the chain it takes turns in and its kind included),
     # where it has got to, in which step and how fast, what it reported, why it failed or what it waits for and until
-    # when, what it was asked, and what it last gave the queue to write down.
+    # when, what it was asked, what it last gave the queue to write down, how soon it runs, and whose hold it is in.
     # `resume_requested` alone stays off the status: it exists for one gap -- a pause taken back too
     # late to stop the unwind -- and its only observable effect is the state that outcome is recorded
-    # as.
+    # as. `giving_way` and `stopped_for` likewise: a row asked to give way reads as running until it stops (#763).
     @dataclass
     # pylint: disable-next=too-many-instance-attributes
     class Entry:
@@ -179,6 +186,14 @@ class TaskQueue:
         clean: bool = True
         stop_requested: StopRequest | None = None
         resume_requested: bool = False
+        priority: int = PRIORITY_DEFAULT
+        giving_way: bool = False
+        """Whether the running job is asked now to give way to a queued job of priority 0 (#763)."""
+        stopped_for: str | None = None
+        """The label of the job it was last asked to give way to in this run, for the row's message once it stops."""
+        app_held: bool = False
+        """Whether a paused job is held by the app rather than by anyone's word: by the pause a quit asks, or by a
+        restore that brought it back held (#763). :meth:`TaskQueue.ask_again` puts such a job back in line."""
 
         @property
         def lane(self) -> str | int:
@@ -215,6 +230,8 @@ class TaskQueue:
                 remaining=self.remaining,
                 cancelable=self.job.cancelable,
                 retryable=self.job.retryable,
+                priority=self.priority,
+                held=self.state is JobState.PAUSED and not self.app_held,
             )
 
         def unfinished(self) -> bool:
@@ -403,6 +420,8 @@ class TaskQueue:
         and :meth:`resync_sources` re-reads it when a rename has moved that place (#241).
         Whether it is a :class:`~rehuco_core.tasks.PersistableTaskJob` is settled here too, and a job
         that is one is asked for its state now, so that a queue written while it runs still holds it.
+        So is its :attr:`~rehuco_core.tasks.TaskJob.priority` (#763), which only :meth:`ask_again` lowers afterward:
+        the lowest number of a chain runs next, and a 0 asks the running job of another number to give way.
 
         **The caller's context is captured here and the job runs inside it**
         ([[appendices.task-queue#scopes]]): a thread does not inherit a context, so a job enqueued
@@ -419,7 +438,7 @@ class TaskQueue:
         """
         with self.__condition:
             entry = self.__accept(job)
-            self.__condition.notify_all()
+            self.__line_changed()
             return entry.serial
 
     def resync_sources(self) -> None:
@@ -479,7 +498,7 @@ class TaskQueue:
                 self.__notify_updated(entry)
                 self.__tell_keepers(entry)
 
-    def pause(self) -> None:
+    def pause(self, *, by_app: bool = False) -> None:
         """Ask every unfinished job to pause.
 
         **One pause concept, not two** ([[appendices.task-queue#pause-concept]]): this is
@@ -490,13 +509,19 @@ class TaskQueue:
         A :attr:`~rehuco_core.tasks.JobState.WAITING` job is left waiting (#497): its wait is the job's own, and
         quitting pauses everything before the queue is written, so a save waiting for its share would otherwise
         come back held instead of landing by itself. :meth:`pause_job` holds one.
+
+        **Whose hold it is** is kept, and written down (#763): the user's, by default, which nothing but a resume
+        lifts; or, ``by_app``, the app's -- the pause a quit asks -- which :meth:`ask_again` lifts too. A job someone
+        already paused, or asked to, stays theirs.
+
+        :param by_app: whether the app asks, rather than someone.
         """
         with self.__condition:
             with self.__watching_paused():
                 for entry in self.__entries:
                     if entry.unfinished() and entry.state is not JobState.WAITING:
-                        self.__ask_stop(entry, StopRequest.PAUSE)
-            self.__condition.notify_all()
+                        self.__ask_stop(entry, StopRequest.PAUSE, by_app=by_app)
+            self.__line_changed()
 
     def resume(self) -> None:
         """Put every *paused* job back in line.
@@ -513,7 +538,7 @@ class TaskQueue:
                 for entry in self.__entries:
                     if entry.stop_requested is StopRequest.PAUSE or entry.state is JobState.PAUSED:
                         self.__ask_resume(entry)
-            self.__condition.notify_all()
+            self.__line_changed()
 
     def pause_job(self, serial: int) -> None:
         """Ask one job to pause.
@@ -536,7 +561,7 @@ class TaskQueue:
                 return
             with self.__watching_paused():
                 self.__ask_stop(entry, StopRequest.PAUSE)
-            self.__condition.notify_all()
+            self.__line_changed()
 
     def resume_job(self, serial: int) -> bool:
         """Tell one job to carry on, and say whether the stop was taken back in time.
@@ -564,7 +589,7 @@ class TaskQueue:
                 return False
             with self.__watching_paused():
                 taken_back = self.__ask_resume(entry)
-            self.__condition.notify_all()
+            self.__line_changed()
             return taken_back
 
     def cancel(self, serial: int) -> bool:
@@ -595,7 +620,7 @@ class TaskQueue:
                 return False
             with self.__watching_paused():
                 taken = self.__ask_stop(entry, StopRequest.CANCEL)
-            self.__condition.notify_all()
+            self.__line_changed()
             return taken
 
     def move(self, serial: int, index: int) -> None:
@@ -605,6 +630,9 @@ class TaskQueue:
         later, and a finished one has no position left to matter. ``index`` is clamped into the run of
         movable jobs, so a job can never be placed ahead of the one already running -- that would
         promise an order the queue cannot deliver.
+
+        **A move changes a job's turn among the jobs of its own number only** (#763): the lowest number of a chain
+        runs first wherever its row is, so moving a job to the top runs it next only while no lower number is queued.
 
         :param serial: which job, as returned by :meth:`enqueue`.
         :param index: where to put it, in the queue's own order; clamped as above.
@@ -621,6 +649,33 @@ class TaskQueue:
             self.__entries.insert(target, entry)
             order = tuple(held.serial for held in self.__entries)
             self.__notify(lambda listener: listener.jobs_reordered(order))
+            self.__line_changed()  # which 0 is topmost names the one a running job gives way to
+
+    def ask_again(self, serial: int, priority: int) -> bool:
+        """Ask once more for a job already in the queue, instead of adding a row (#763,
+        [[appendices.task-queue#priority]]).
+
+        The row takes the lower of its number and ``priority``, so a job asked for with more urgency runs sooner. A
+        row the app held -- by quitting, or by a restore that brought it back held -- goes back in line; one someone
+        paused stays held, and a waiting one stays waiting.
+
+        :param serial: which job, as returned by :meth:`enqueue` or :meth:`restore`.
+        :param priority: the number it is asked for with.
+        :returns: ``False`` when the job has finished or is not in the queue, so the caller queues a new one.
+        """
+        with self.__condition:
+            entry = self.__entry(serial)
+            if entry is None or not entry.unfinished():
+                return False
+            with self.__watching_paused():
+                lowered = priority < entry.priority
+                entry.priority = min(entry.priority, priority)
+                if entry.state is JobState.PAUSED and entry.app_held:
+                    self.__ask_resume(entry)
+                elif lowered:
+                    self.__notify_updated(entry)  # whoever keeps the queue on disk writes a number that changed
+            self.__line_changed()
+            return True
 
     def remove(self, *serials: int) -> None:
         """Drop the named jobs from the queue.
@@ -655,7 +710,7 @@ class TaskQueue:
                         self.__release(entry)
                 self.__entries = [entry for entry in self.__entries if entry.serial not in wanted]
                 self.__notify(lambda listener: listener.jobs_removed(removed))
-            self.__condition.notify_all()
+            self.__line_changed()
 
     def keep(self, serial: int) -> bool:
         """Take a job's state now and have the queue written, for a step its enqueuer takes on its behalf before it
@@ -688,7 +743,7 @@ class TaskQueue:
                 entry.state = JobState.FAILED
                 entry.message = reason
                 self.__notify_updated(entry)
-            self.__condition.notify_all()
+            self.__line_changed()
             return True
 
     def retry(self, serial: int) -> None:
@@ -728,10 +783,11 @@ class TaskQueue:
                 entry.clean = True
                 entry.stop_requested = None
                 entry.resume_requested = False
+                entry.app_held = False
                 self.__capture(entry)
                 self.__ensure_worker(entry.lane)
                 self.__notify_updated(entry)
-            self.__condition.notify_all()
+            self.__line_changed()
 
     # endregion
 
@@ -817,7 +873,7 @@ class TaskQueue:
                 serials.append(entry.serial)
             if dropped:
                 LOG.warning("%d saved task(s) could not be restored by this build and were dropped.", dropped)
-            self.__condition.notify_all()
+            self.__line_changed()
             return tuple(serials)
 
     # endregion
@@ -866,7 +922,7 @@ class TaskQueue:
             with self.__watching_paused():
                 for entry in self.__entries:
                     if entry.state is JobState.RUNNING:
-                        self.__ask_stop(entry, StopRequest.PAUSE)
+                        self.__ask_stop(entry, StopRequest.PAUSE, by_app=True)
             self.__condition.notify_all()
             workers = tuple(self.__workers.values())
             self.__workers.clear()
@@ -881,9 +937,10 @@ class TaskQueue:
 
     # region internals
 
-    # seven, because a restored job is accepted with everything an earlier session left it holding; the
-    # alternative is a second acceptance path that would have to keep the first one's invariants.
-    # pylint: disable-next=too-many-arguments
+    # nine, because a restored job is accepted with everything an earlier session left it holding; the
+    # alternative is a second acceptance path that would have to keep the first one's invariants. Its locals are those
+    # arguments.
+    # pylint: disable-next=too-many-arguments,too-many-locals
     def __accept(
         self,
         job: TaskJob,
@@ -895,6 +952,8 @@ class TaskQueue:
         message: str | None = None,
         summary: str | None = None,
         clean: bool = True,
+        priority: int | None = None,
+        app_held: bool = False,
     ) -> TaskQueue.Entry:
         """Take a job into the queue and tell the listeners, whether it is new or restored.
 
@@ -914,6 +973,8 @@ class TaskQueue:
             is due at once.
         :param summary: what it found or left behind, for a job restored as over.
         :param clean: whether that left nothing to act on (#712).
+        :param priority: its number, for a restored job whose row kept one; ``None`` to ask the job (#763).
+        :param app_held: whether a job held is held by the app rather than by anyone's word (#763).
         :returns: the entry now in the queue.
         :raises ValueError: if the job's chain belongs to no registered family.
         :raises RuntimeError: if the queue has been shut down.
@@ -943,6 +1004,8 @@ class TaskQueue:
             due=monotonic() if state is JobState.WAITING else None,
             summary=summary,
             clean=clean,
+            priority=job.priority if priority is None else priority,
+            app_held=app_held,
         )
         self.__next_serial += 1
         if isinstance(job, LeavingTaskJob):
@@ -1003,6 +1066,9 @@ class TaskQueue:
                 summary=summary if isinstance(summary, str) else None,
                 # not clean only when a job that was over was saved as exactly that (#712): anything else reads as clean
                 clean=saved not in FINISHED_JOB_STATES or item.get("clean") is not False,
+                priority=self.__saved_priority(item.get("priority")),
+                # held by the restart unless someone had held it (#763): a file from before then reads every hold so
+                app_held=restored is JobState.PAUSED and not (saved is JobState.PAUSED and item.get("held") is True),
             )
         except ValueError as error_raised:
             # a job class whose chain family this build no longer registers: one dropped row, never a failed start
@@ -1021,6 +1087,18 @@ class TaskQueue:
         """
         kept = restored in (JobState.FAILED, JobState.WAITING) or restored is saved is JobState.PAUSED
         return item.get("message", item.get("error")) if kept else None
+
+    @staticmethod
+    def __saved_priority(value: object) -> int:
+        """Read the number a saved item was written with (#763).
+
+        :param value: whatever was under ``priority``.
+        :returns: it, or :data:`~rehuco_core.tasks.PRIORITY_DEFAULT` when it is missing or no number a job can have
+            -- a file from before #763, or one edited by hand.
+        """
+        if isinstance(value, int) and not isinstance(value, bool) and value >= PRIORITY_URGENT:
+            return value
+        return PRIORITY_DEFAULT
 
     @staticmethod
     def __saved_state(value: object) -> JobState | None:
@@ -1129,7 +1207,10 @@ class TaskQueue:
             "message": entry.message,
             "summary": entry.summary,
             "clean": entry.clean,
+            "priority": entry.priority,
         }
+        if entry.state is JobState.PAUSED and not entry.app_held:
+            item["held"] = True
         if entry.resumes_where_it_stopped:
             item["done"] = captured.done
             item["total"] = captured.total
@@ -1207,7 +1288,7 @@ class TaskQueue:
         if before != after:
             self.__notify(lambda listener: listener.queue_paused_changed(after))
 
-    def __ask_stop(self, entry: TaskQueue.Entry, request: StopRequest) -> bool:
+    def __ask_stop(self, entry: TaskQueue.Entry, request: StopRequest, *, by_app: bool = False) -> bool:
         """Ask one unfinished job to stop, the way its state allows.
 
         The running job is **told** -- the request is recorded inside it, and it acts wherever its work
@@ -1216,13 +1297,24 @@ class TaskQueue:
         no request: :attr:`~rehuco_core.tasks.JobStatus.stop_requested` is only ever true of a job that
         has not yet obeyed ([[appendices.task-queue#pause-concept]]).
 
+        A pause someone asks makes the hold theirs; one the app asks is the app's only on a job nobody held before
+        (#763) -- a pause taken back too late to stop the job holds nothing of anyone's. A change of hold is announced,
+        since it is written down.
+
         :param entry: the job to ask.
         :param request: what to ask of it.
+        :param by_app: whether the app asks a pause, rather than someone.
         :returns: ``False`` for a cancel the job refused (#738), with nothing about the entry changed.
         """
         running = entry.state is JobState.RUNNING
         if request is StopRequest.CANCEL and not (entry.job.cancel() if running else entry.job.cancelable):
             return False
+        app_held = entry.app_held
+        if request is StopRequest.PAUSE and not by_app:
+            entry.app_held = False
+        elif request is StopRequest.PAUSE and entry.state is not JobState.PAUSED:
+            held = entry.stop_requested is StopRequest.PAUSE and not entry.resume_requested
+            entry.app_held = entry.app_held or not held
         entry.resume_requested = False
         if running:
             changed = entry.stop_requested is not request
@@ -1243,8 +1335,9 @@ class TaskQueue:
                 self.__abandon(entry)
             elif entry.state in (JobState.QUEUED, JobState.WAITING):
                 entry.state = JobState.PAUSED
+                entry.message = None  # a queued job's is why it gave way, no longer true of a held one (#763)
                 changed = True
-        if changed:
+        if changed or entry.app_held is not app_held:
             self.__notify_updated(entry)
         return True
 
@@ -1290,6 +1383,7 @@ class TaskQueue:
             entry.state = JobState.QUEUED
             entry.stop_requested = None
             entry.resume_requested = False
+            entry.app_held = False
             entry.due = None
             entry.message = None
             self.__ensure_worker(entry.lane)
@@ -1386,25 +1480,69 @@ class TaskQueue:
                 if entry is None:
                     continue
                 if not self.__validated(entry):
-                    self.__condition.notify_all()
+                    self.__line_changed()
                     continue
                 with self.__watching_paused():
                     entry.state = JobState.RUNNING
+                    entry.message = entry.stopped_for = None  # why it last gave way is over as it runs again (#763)
+                    entry.giving_way = False
                     self.__running[lane] = entry
                     self.__notify_updated(entry)
+                self.__ask_to_give_way()
                 control = TaskQueue.Control(self.__condition, entry, self.__notify_updated, self.__keep_running)
             self.__run(entry, control)
 
     def __next_queued(self, lane: str | int) -> TaskQueue.Entry | None:
         """Find the job ``lane`` runs next.
 
+        **The lowest number first, and of equal numbers the topmost row** (#763,
+        [[appendices.task-queue#priority]]): rows never move for it. Only a queued job counts, so one paused, failed,
+        canceled or waiting holds back no job of any number.
+
         :param lane: the chain, or an unchained job's serial.
-        :returns: the first queued entry of that lane in the queue's order, or ``None`` when there is none.
+        :returns: that queued entry of the lane, or ``None`` when there is none.
         """
-        for entry in self.__entries:
-            if entry.state is JobState.QUEUED and entry.lane == lane:
-                return entry
-        return None
+        queued = (entry for entry in self.__entries if entry.state is JobState.QUEUED and entry.lane == lane)
+        return min(queued, key=lambda entry: entry.priority, default=None)
+
+    def __line_changed(self) -> None:
+        """Settle what a change to the line asks of the running jobs, then wake the workers (#763).
+
+        Called with the condition held, at the end of every call that changes a job's state, number or place.
+        """
+        self.__ask_to_give_way()
+        self.__condition.notify_all()
+
+    def __ask_to_give_way(self) -> None:
+        """Ask each running job to give way while a job of priority 0 is queued in its chain, and no longer (#763,
+        [[appendices.task-queue#priority]]).
+
+        A running 0 is never asked: one 0 never stops another. Only a queued 0 asks, so one paused, failed, canceled
+        or waiting stops nobody, and one canceled, removed or paused before the running job stopped takes the asking
+        back. A wait that ends is put back in line only between two jobs, on the lane's own worker, so it never
+        stops a job already running. A running job removed from the queue is left alone: it is being canceled.
+
+        Called with the condition held.
+        """
+        for lane, running in self.__running.items():
+            if self.__entry(running.serial) is not running:
+                continue
+            urgent = None
+            if running.priority != PRIORITY_URGENT:
+                urgent = next(
+                    (
+                        entry
+                        for entry in self.__entries
+                        if entry.lane == lane and entry.state is JobState.QUEUED and entry.priority == PRIORITY_URGENT
+                    ),
+                    None,
+                )
+            if urgent is not None and not (running.giving_way and running.stopped_for == urgent.label):
+                running.job.give_way()
+                running.giving_way, running.stopped_for = True, urgent.label
+            elif urgent is None and running.giving_way:
+                running.job.go_on()
+                running.giving_way = False
 
     def __requeue_due(self, lane: str | int) -> float | None:
         """Put every job of ``lane`` whose wait has ended back in line, and say how long until the next one's does.
@@ -1453,12 +1591,20 @@ class TaskQueue:
         wait a cancel turned into a cancel is given up on, as an idle one is: its run ended before the cancel came, so
         it took nothing back (#769).
 
+        **A job that gave way goes back in line** (#763): a pause with no reason that nobody asked for, by a job asked
+        to give way in this run, is recorded :attr:`~rehuco_core.tasks.JobState.QUEUED` with :data:`STOPPED_FOR_MESSAGE`
+        -- also when the job it gave way to was taken out of the line as it unwound. Whatever the user asked meanwhile
+        wins, as above, and a wait, a failure or a pause the job gave a reason for ends as it says. The request to give
+        way is taken back at the end of every run, so none reaches the next.
+
         :param entry: the job to run.
         :param control: what it is handed.
         """
         state, message, retry_after = entry.context.run(self.__invoke, entry, control)
         with self.__condition:
             self.__running.pop(entry.lane, None)
+            entry.job.go_on()
+            entry.giving_way = False
             outcome = TaskQueue.__outcome_of(entry) if state is JobState.DONE else None
             if outcome is not None and not outcome.clean:
                 entry.context.run(TaskQueue.__log_unclean, entry, outcome)
@@ -1471,6 +1617,8 @@ class TaskQueue:
                     elif state is JobState.PAUSED and entry.resume_requested:
                         state, message = JobState.QUEUED, None
                         entry.stop_requested = None
+                    elif state is JobState.PAUSED and entry.stop_requested is None:
+                        state, message = TaskQueue.__paused_unasked(entry, message)
                     elif state is JobState.WAITING:
                         if entry.stop_requested is StopRequest.PAUSE:
                             state, message = JobState.PAUSED, None
@@ -1479,6 +1627,8 @@ class TaskQueue:
                     if state in (JobState.PAUSED, JobState.CANCELED, JobState.WAITING):
                         entry.stop_requested = None
                     entry.resume_requested = False
+                    # a pause the job gave a reason for is held as one someone asked is, whoever asked meanwhile (#763)
+                    entry.app_held = entry.app_held and not (state is JobState.PAUSED and message is not None)
                     entry.state = state
                     entry.message = message
                     entry.rate = entry.remaining = None
@@ -1490,7 +1640,22 @@ class TaskQueue:
                     self.__notify_updated(entry)
             elif state in (JobState.PAUSED, JobState.WAITING, JobState.FAILED):
                 self.__abandon(entry)
-            self.__condition.notify_all()
+            self.__line_changed()
+
+    @staticmethod
+    def __paused_unasked(entry: TaskQueue.Entry, reason: str | None) -> tuple[JobState, str | None]:
+        """What a pause nobody asked for is recorded as (#763): a job that gave way goes back in line, saying for
+        whom; any other is held.
+
+        Called with the condition held.
+
+        :param entry: the job that paused.
+        :param reason: the reason it gave, or ``None``.
+        :returns: the state and the message to record.
+        """
+        if reason is None and entry.stopped_for is not None:
+            return JobState.QUEUED, STOPPED_FOR_MESSAGE.format(label=entry.stopped_for)
+        return JobState.PAUSED, reason
 
     @staticmethod
     def __outcome_of(entry: TaskQueue.Entry) -> JobOutcome | None:

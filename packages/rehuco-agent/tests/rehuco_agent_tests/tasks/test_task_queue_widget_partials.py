@@ -130,6 +130,7 @@ def add_move(rig: Rig, jobs: dict[int, Mock], label: str, state: JobState, parti
         progress_unit=MoveRecordJob.progress_unit,
         safely_interruptible=MoveRecordJob.safely_interruptible,
         resumes_where_it_stopped=MoveRecordJob.resumes_where_it_stopped,
+        priority=MoveRecordJob.priority,
     )
     jobs[serial] = job
     return job

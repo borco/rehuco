@@ -13,7 +13,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Final
 
-from .task_job import DISK_CHAIN, JobCanceled, JobControl, JobPaused, StopRequest
+from .task_job import DISK_CHAIN, PRIORITY_DEFAULT, JobCanceled, JobControl, JobPaused, StopRequest
 
 
 class TaskJobBase:
@@ -72,11 +72,16 @@ class TaskJobBase:
     """Whom this job takes turns with (#563): this machine's disks, unless a job names the one resource it
     would hammer -- or ``None``, to run beside everything else."""
 
+    priority: int = PRIORITY_DEFAULT
+    """How soon this job runs among the queued jobs of its chain (#763); set, like :attr:`label`, by whoever makes
+    it."""
+
     def __init__(self) -> None:
         self.__lock: Final = RLock()
         self.__stop: StopRequest | None = None
         self.__acted = False
         self.__past_return = False
+        self.__give_way = False
 
     @property
     def cancelable(self) -> bool:
@@ -147,16 +152,41 @@ class TaskJobBase:
         A cancel still pending on a job no longer :attr:`cancelable` is passed over (#738): it was taken before the
         job learned it was past that point, and there is nothing left to take back.
 
+        **Giving way is looked at after the user's request** (#763), which wins over it, and only while
+        :attr:`can_give_way`: acting on it uses the request up, and is no acknowledgment of the user's, so
+        :meth:`resume` still answers about that one alone.
+
         :raises JobCanceled: when a cancel is pending.
-        :raises JobPaused: when a pause is pending.
+        :raises JobPaused: when a pause is pending, or the job was asked to give way and can.
         """
         with self.__lock:
             if self.__stop is None or (self.__stop is StopRequest.CANCEL and not self.cancelable):
+                if self.__give_way and self.can_give_way:
+                    self.__give_way = False
+                    raise JobPaused()
                 return
             self.__acted = True
             if self.__stop is StopRequest.CANCEL:
                 raise JobCanceled(self.label)
             raise JobPaused()
+
+    @property
+    def can_give_way(self) -> bool:
+        """Whether a request to :meth:`give_way` is acted on at a checkpoint now (#763): when the job resumes where it
+        stopped, since one that starts over would lose what it did. Narrowed by a job that resumes in some of its
+        steps only, as a move does.
+        """
+        return self.resumes_where_it_stopped
+
+    def give_way(self) -> None:
+        """Record a request to give way, beside what the user asked (:meth:`~rehuco_core.tasks.TaskJob.give_way`)."""
+        with self.__lock:
+            self.__give_way = True
+
+    def go_on(self) -> None:
+        """Take a request to give way back (:meth:`~rehuco_core.tasks.TaskJob.go_on`)."""
+        with self.__lock:
+            self.__give_way = False
 
     def pause(self) -> None:
         """Record a pause request, replacing whatever was asked before."""
@@ -192,12 +222,13 @@ class TaskJobBase:
     def reset(self) -> None:
         """Throw away what was kept, so the next run starts from the beginning.
 
-        Clears the request slot too, since a retried job must not inherit a stop nobody asked of *it*.
-        Subclasses that keep a cursor override this, and call up.
+        Clears the request slot too, and a request to give way, since a retried job must not inherit a stop nobody
+        asked of *it*. Subclasses that keep a cursor override this, and call up.
         """
         with self.__lock:
             self.__stop = None
             self.__acted = False
+            self.__give_way = False
 
     def run(self, control: JobControl) -> None:
         """Do the work, on the worker thread.

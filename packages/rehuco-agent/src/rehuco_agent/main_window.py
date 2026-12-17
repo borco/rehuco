@@ -2171,7 +2171,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # taken back rather than left pointing at a queue that is about to be shut down
         self.__resource_events.stop_carrying_renames()
         self.__resource_events.detach()
-        self.__task_queue.pause()
+        self.__task_queue.pause(by_app=True)  # the app's hold, so a row asked for again goes back in line (#763)
         if not self.__task_queue.wait_until_idle():
             LOG.warning("The task queue did not settle before quitting; the unfinished job may be lost.")
         self.__task_queue_store.save()
