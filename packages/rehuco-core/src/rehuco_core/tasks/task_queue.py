@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import Context, copy_context
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from threading import Condition, RLock, Thread, current_thread
 from time import monotonic
@@ -37,6 +38,8 @@ from .task_job import (
     JobState,
     JobStatus,
     JobWaiting,
+    LeavingTaskJob,
+    ReleasableTaskJob,
     ReportingTaskJob,
     StopRequest,
     TaskJob,
@@ -79,7 +82,7 @@ stopped in this session, so every other state would be a claim about a session t
 # Eight, and each is one thing the engine keeps: its lock, the jobs, who is watching, the next serial, the job
 # each chain is running, the thread serving each chain, whether it is shutting down, and the families a chain must
 # belong to. They are read and written together under the one lock, which is why they live in one class.
-# pylint: disable-next=too-many-instance-attributes
+# pylint: disable-next=too-many-instance-attributes,too-many-public-methods
 class TaskQueue:
     """Runs jobs one at a time per chain, chains side by side, and lets them be paused, reordered, removed and retried.
 
@@ -133,10 +136,10 @@ class TaskQueue:
         done: int
         total: int | None
 
-    # Twenty, and each is a distinct fact about one job: its identity and label, the job itself, the
+    # Each is a distinct fact about one job: its identity and label, the job itself, the
     # context it was enqueued in, what it declared about itself (the chain it takes turns in and its kind included),
-    # where it has got to, what it reported, why it failed or what it waits for and until when, what it was asked, and
-    # what it last gave the queue to write down.
+    # where it has got to, in which step and how fast, what it reported, why it failed or what it waits for and until
+    # when, what it was asked, and what it last gave the queue to write down.
     # `resume_requested` alone stays off the status: it exists for one gap -- a pause taken back too
     # late to stop the unwind -- and its only observable effect is the state that outcome is recorded
     # as.
@@ -166,6 +169,9 @@ class TaskQueue:
         state: JobState = JobState.QUEUED
         done: int = 0
         total: int | None = None
+        step: str | None = None
+        rate: float | None = None
+        remaining: float | None = None
         message: str | None = None
         due: float | None = None
         """When a :attr:`~rehuco_core.tasks.JobState.WAITING` job's wait ends, on :func:`time.monotonic`'s clock."""
@@ -204,6 +210,11 @@ class TaskQueue:
                 clean=self.clean,
                 chain=self.chain,
                 kind=self.kind,
+                step=self.step,
+                rate=self.rate,
+                remaining=self.remaining,
+                cancelable=self.job.cancelable,
+                retryable=self.job.retryable,
             )
 
         def unfinished(self) -> bool:
@@ -217,8 +228,8 @@ class TaskQueue:
         """The engine's face to the one running job -- what satisfies
         :class:`~rehuco_core.tasks.JobControl`.
 
-        Two methods, because stopping is the job's own business now: all the engine offers a running job
-        is somewhere to put its progress, and a way to have its state written down while it runs (#736).
+        Stopping is the job's own business: all the engine offers a running job is somewhere to put its
+        progress, and a way to have its state written down while it runs (#736).
 
         **Satisfied structurally, not inherited**, like every other protocol implementer in this repo.
         Inheriting bought a checked ``@override`` back when the protocol had three members; with one,
@@ -264,6 +275,30 @@ class TaskQueue:
                 self.__entry.total = total
                 self.__notify(self.__entry)
 
+        def begin(self, step: str | None) -> None:
+            """Record which step this job is in, its progress started over, and tell the listeners (#738).
+
+            :param step: the step, or ``None`` for one with no name.
+            """
+            with self.__condition:
+                self.__entry.step = step
+                self.__entry.done = 0
+                self.__entry.total = None
+                self.__entry.rate = None
+                self.__entry.remaining = None
+                self.__notify(self.__entry)
+
+        def pace(self, rate: float | None, remaining: float | None) -> None:
+            """Record how fast this job's step goes and tell the listeners (#738).
+
+            :param rate: units a second, or ``None``.
+            :param remaining: seconds left in the step, or ``None``.
+            """
+            with self.__condition:
+                self.__entry.rate = rate
+                self.__entry.remaining = remaining
+                self.__notify(self.__entry)
+
         def capture(self) -> bool:
             """Ask this job for its state now, from its own run, and have the queue written (#736).
 
@@ -272,6 +307,11 @@ class TaskQueue:
             """
             with self.__condition:
                 return self.__keep(self.__entry)
+
+        def changed(self) -> None:
+            """Tell the listeners this job's own say changed, from a fresh snapshot of it (#769)."""
+            with self.__condition:
+                self.__notify(self.__entry)
 
     def __init__(self, chains: ChainRegistry = DEFAULT_CHAIN_REGISTRY) -> None:
         self.__chains: Final = chains
@@ -409,6 +449,36 @@ class TaskQueue:
                 entry.source = source
                 self.__notify_updated(entry)
 
+    def resync_label(self, serial: int) -> None:
+        """Re-read a job's :attr:`~rehuco_core.tasks.TaskJob.label` and announce it when it is another: a move sent to
+        another place with its copy kept is the same job, named after where it goes (#743). Called by whoever changed
+        the job, as :meth:`resync_sources` is.
+
+        :param serial: which job, as returned by :meth:`enqueue`.
+        """
+        with self.__condition:
+            entry = self.__entry(serial)
+            if entry is not None and entry.job.label != entry.label:
+                entry.label = entry.job.label
+                self.__notify_updated(entry)
+                self.__tell_keepers(entry)
+
+    def resync_left(self, serial: int) -> None:
+        """Re-read what a failed or canceled job left behind, and announce it when its row said otherwise (#743): one
+        canceled while it was not running takes back what it left after its row said so.
+
+        :param serial: which job, as returned by :meth:`enqueue`.
+        """
+        with self.__condition:
+            entry = self.__entry(serial)
+            if entry is None or entry.state not in (JobState.FAILED, JobState.CANCELED):
+                return
+            before = entry.summary
+            TaskQueue.__read_left(entry)
+            if entry.summary != before:
+                self.__notify_updated(entry)
+                self.__tell_keepers(entry)
+
     def pause(self) -> None:
         """Ask every unfinished job to pause.
 
@@ -497,8 +567,8 @@ class TaskQueue:
             self.__condition.notify_all()
             return taken_back
 
-    def cancel(self, serial: int) -> None:
-        """Ask the job with ``serial`` to stop for good.
+    def cancel(self, serial: int) -> bool:
+        """Ask the job with ``serial`` to stop for good, and say whether the request was taken.
 
         A queued or paused job is canceled outright and never runs again -- and is told so, when it asked to be
         (:class:`~rehuco_core.tasks.AbandonableTaskJob`), to take back what an earlier run left. The running one is
@@ -510,17 +580,23 @@ class TaskQueue:
         work genuinely finished, and calling that *canceled* would report an intention rather than an
         outcome. The request is kept on the status either way, so nothing about it is lost.
 
+        **A job past the point a cancel can take anything back refuses it** (#738,
+        :attr:`~rehuco_core.tasks.TaskJob.cancelable`), running or not, and its row is left as it was: a paused one
+        stays paused, to be resumed and finished. :meth:`remove` still drops such a row.
+
         A finished job, and a serial belonging to nothing, are both no-ops.
 
         :param serial: which job, as returned by :meth:`enqueue`.
+        :returns: ``False`` when nothing was asked: the job refused, has finished, or is not in the queue.
         """
         with self.__condition:
             entry = self.__entry(serial)
             if entry is None or not entry.unfinished():
-                return
+                return False
             with self.__watching_paused():
-                self.__ask_stop(entry, StopRequest.CANCEL)
+                taken = self.__ask_stop(entry, StopRequest.CANCEL)
             self.__condition.notify_all()
+            return taken
 
     def move(self, serial: int, index: int) -> None:
         """Move a queued or paused job to position ``index``.
@@ -554,8 +630,10 @@ class TaskQueue:
         dropping it silently would throw away the thing worth acting on.
 
         Removing the *running* job cancels it first, and it goes on running until it notices --
-        stopping is cooperative, so a detached job may outlive its row. An unfinished job that is not running is
-        told it was given up on, when it asked to be (:class:`~rehuco_core.tasks.AbandonableTaskJob`). The engine
+        stopping is cooperative, so a detached job may outlive its row, and one that refuses the cancel (#738) goes
+        on without one. An unfinished job that is not running is told it was given up on, when it asked to be
+        (:class:`~rehuco_core.tasks.AbandonableTaskJob`), and so is one whose run ends with work left; a finished one
+        that holds something is told to give it back (:class:`~rehuco_core.tasks.ReleasableTaskJob`, #744). The engine
         drops its terminal notification rather than announce a job the caller has already removed.
 
         Serials belonging to nothing are ignored, so a caller never has to filter its selection.
@@ -573,9 +651,45 @@ class TaskQueue:
                         self.__ask_stop(entry, StopRequest.CANCEL)
                     elif entry.serial in wanted and entry.unfinished():
                         self.__abandon(entry)
+                    elif entry.serial in wanted:
+                        self.__release(entry)
                 self.__entries = [entry for entry in self.__entries if entry.serial not in wanted]
                 self.__notify(lambda listener: listener.jobs_removed(removed))
             self.__condition.notify_all()
+
+    def keep(self, serial: int) -> bool:
+        """Take a job's state now and have the queue written, for a step its enqueuer takes on its behalf before it
+        runs -- a move reserving its place (#744) -- the way a running job asks through its
+        :meth:`~rehuco_core.tasks.JobControl.capture`.
+
+        :param serial: the job, as returned by :meth:`enqueue`.
+        :returns: ``False`` when the job is no longer in the queue, or a listener that keeps the queue on disk could
+            not write it; the step is then not to be taken.
+        """
+        with self.__condition:
+            entry = self.__entry(serial)
+            return entry is not None and self.__keep_running(entry)
+
+    def fail(self, serial: int, reason: str) -> bool:
+        """Fail a job still waiting for its turn, for an enqueuer that found, before it ran, that it cannot: a copy
+        whose root's file could not be written (#739). Kept and retryable like any failure, and worded like one a
+        :meth:`~rehuco_core.tasks.PersistableTaskJob.validate` refused.
+
+        :param serial: the job, as returned by :meth:`enqueue`.
+        :param reason: the sentence its row shows.
+        :returns: ``False`` for a job not queued any more: one that started meets the cause itself.
+        """
+        with self.__condition:
+            entry = self.__entry(serial)
+            if entry is None or entry.state is not JobState.QUEUED:
+                return False
+            LOG.warning("Task cannot start: %s -- %s", entry.label, reason)
+            with self.__watching_paused():
+                entry.state = JobState.FAILED
+                entry.message = reason
+                self.__notify_updated(entry)
+            self.__condition.notify_all()
+            return True
 
     def retry(self, serial: int) -> None:
         """Put a finished job back in line and run it **from the top**.
@@ -594,19 +708,21 @@ class TaskQueue:
         afterward never restores it to the very cursor Retry has just thrown away.
 
         A job that has not finished is a no-op: retrying something still running or still waiting has
-        no meaning, and interpreting it as a restart would throw away work nobody asked to lose.
+        no meaning, and interpreting it as a restart would throw away work nobody asked to lose. So is one that says
+        it is not to be run again (#743, :attr:`~rehuco_core.tasks.TaskJob.retryable`).
 
         :param serial: which job, as returned by :meth:`enqueue`.
         """
         with self.__condition:
             entry = self.__entry(serial)
-            if entry is None or entry.unfinished():
+            if entry is None or entry.unfinished() or not entry.job.retryable:
                 return
             entry.job.reset()
             with self.__watching_paused():
                 entry.state = JobState.QUEUED
                 entry.done = 0
                 entry.total = None
+                entry.step = None
                 entry.message = None
                 entry.summary = None
                 entry.clean = True
@@ -796,8 +912,8 @@ class TaskQueue:
         :param total: units expected, or ``None``.
         :param message: why it failed or what it waits for, for a job restored as failed or waiting; a waiting one
             is due at once.
-        :param summary: what it found, for a job restored as done.
-        :param clean: whether what it found left nothing to act on, for a job restored as done (#712).
+        :param summary: what it found or left behind, for a job restored as over.
+        :param clean: whether that left nothing to act on (#712).
         :returns: the entry now in the queue.
         :raises ValueError: if the job's chain belongs to no registered family.
         :raises RuntimeError: if the queue has been shut down.
@@ -829,6 +945,8 @@ class TaskQueue:
             clean=clean,
         )
         self.__next_serial += 1
+        if isinstance(job, LeavingTaskJob):
+            job.watch_left(partial(self.resync_left, entry.serial))
         self.__capture(entry)
         with self.__watching_paused():
             self.__entries.append(entry)
@@ -871,7 +989,7 @@ class TaskQueue:
         # a wait is not a hold, so it comes back waiting and due now, whatever unfinished work is revived in (#497)
         restored = saved if saved in FINISHED_JOB_STATES or saved is JobState.WAITING else unfinished_state
         message = self.__saved_message(item, saved, restored)
-        summary = item.get("summary") if saved is JobState.DONE else None
+        summary = item.get("summary") if saved in FINISHED_JOB_STATES else None
         done, total = self.__saved_progress(item, job)
         label = item.get("label")
         try:
@@ -883,8 +1001,8 @@ class TaskQueue:
                 total=total,
                 message=message if isinstance(message, str) else None,
                 summary=summary if isinstance(summary, str) else None,
-                # not clean only when a done job was saved as exactly that (#712): anything else reads as clean
-                clean=saved is not JobState.DONE or item.get("clean") is not False,
+                # not clean only when a job that was over was saved as exactly that (#712): anything else reads as clean
+                clean=saved not in FINISHED_JOB_STATES or item.get("clean") is not False,
             )
         except ValueError as error_raised:
             # a job class whose chain family this build no longer registers: one dropped row, never a failed start
@@ -974,6 +1092,15 @@ class TaskQueue:
         if not entry.persistable or self.__entry(entry.serial) is not entry:
             return True
         self.__capture(entry)
+        return self.__tell_keepers(entry)
+
+    def __tell_keepers(self, entry: TaskQueue.Entry) -> bool:
+        """Have whoever keeps the queue on disk write it, with the state ``entry`` last handed over. Called with the
+        condition held.
+
+        :param entry: the job it is about.
+        :returns: ``False`` when one could not write it, or failed while being told.
+        """
         status = entry.status()
         written: list[bool] = []
 
@@ -1080,7 +1207,7 @@ class TaskQueue:
         if before != after:
             self.__notify(lambda listener: listener.queue_paused_changed(after))
 
-    def __ask_stop(self, entry: TaskQueue.Entry, request: StopRequest) -> None:
+    def __ask_stop(self, entry: TaskQueue.Entry, request: StopRequest) -> bool:
         """Ask one unfinished job to stop, the way its state allows.
 
         The running job is **told** -- the request is recorded inside it, and it acts wherever its work
@@ -1091,14 +1218,16 @@ class TaskQueue:
 
         :param entry: the job to ask.
         :param request: what to ask of it.
+        :returns: ``False`` for a cancel the job refused (#738), with nothing about the entry changed.
         """
+        running = entry.state is JobState.RUNNING
+        if request is StopRequest.CANCEL and not (entry.job.cancel() if running else entry.job.cancelable):
+            return False
         entry.resume_requested = False
-        if entry.state is JobState.RUNNING:
+        if running:
             changed = entry.stop_requested is not request
             entry.stop_requested = request
-            if request is StopRequest.CANCEL:
-                entry.job.cancel()
-            else:
+            if request is StopRequest.PAUSE:
                 entry.job.pause()
         else:
             changed = entry.stop_requested is not None
@@ -1117,10 +1246,11 @@ class TaskQueue:
                 changed = True
         if changed:
             self.__notify_updated(entry)
+        return True
 
     @staticmethod
     def __abandon(entry: TaskQueue.Entry) -> None:
-        """Tell a job given up on while it was not running, if it asked to be told (#339); what it raises is logged.
+        """Tell a job given up on that will not run again, if it asked to be told (#339); what it raises is logged.
 
         :param entry: the job canceled or removed.
         """
@@ -1130,6 +1260,19 @@ class TaskQueue:
             entry.job.abandon()
         except Exception:  # pylint: disable=broad-exception-caught
             LOG.exception("%s could not take back what it left.", entry.label)
+
+    @staticmethod
+    def __release(entry: TaskQueue.Entry) -> None:
+        """Tell a finished job whose row was removed, if it holds something (#744); what it raises is logged.
+
+        :param entry: the job removed.
+        """
+        if not isinstance(entry.job, ReleasableTaskJob):
+            return
+        try:
+            entry.job.release()
+        except Exception:  # pylint: disable=broad-exception-caught
+            LOG.exception("%s could not give back what it held.", entry.label)
 
     def __ask_resume(self, entry: TaskQueue.Entry) -> bool:
         """Tell one job to carry on, and find out whether its stop was taken back in time.
@@ -1293,6 +1436,9 @@ class TaskQueue:
         row it deleted has just failed would be announcing a job that, as far as anyone watching is
         concerned, no longer exists.
 
+        **One that ended with work left is then given up on** (#738): a job that refused the cancel, or was past the
+        point of obeying it, and then paused, waited or failed will never run again, so it is told as an idle one is.
+
         **An unclean finish is logged even then** (#712): a job removed while it ran and finishing anyway may still
         have left something to act on, and with its row gone the log is the one place left to say so.
 
@@ -1302,7 +1448,10 @@ class TaskQueue:
         be stranded -- nothing ever picks a paused job up. A pause taken back too late to stop the
         unwind re-queues the job, because that costs one re-entry and nothing else. A **waiting** outcome yields
         to a stop asked for meanwhile in the same way: a cancel cancels it and a pause holds it, since either is
-        the user's word and the wait was only the job's (#497).
+        the user's word and the wait was only the job's (#497). **A cancel the job took and then went past the point
+        of obeying** (#738) wins over neither: the job has work left that only finishing settles. A job whose pause or
+        wait a cancel turned into a cancel is given up on, as an idle one is: its run ended before the cancel came, so
+        it took nothing back (#769).
 
         :param entry: the job to run.
         :param control: what it is handed.
@@ -1314,17 +1463,16 @@ class TaskQueue:
             if outcome is not None and not outcome.clean:
                 entry.context.run(TaskQueue.__log_unclean, entry, outcome)
             if self.__entry(entry.serial) is entry:
+                canceled = entry.stop_requested is StopRequest.CANCEL and entry.job.cancelable
                 with self.__watching_paused():
-                    if state is JobState.PAUSED:
-                        if entry.stop_requested is StopRequest.CANCEL:
-                            state, message = JobState.CANCELED, None
-                        elif entry.resume_requested:
-                            state, message = JobState.QUEUED, None
-                            entry.stop_requested = None
+                    if canceled and state in (JobState.PAUSED, JobState.WAITING):
+                        state, message = JobState.CANCELED, None
+                        self.__abandon(entry)  # its run ended before the cancel came, so it took nothing back (#769)
+                    elif state is JobState.PAUSED and entry.resume_requested:
+                        state, message = JobState.QUEUED, None
+                        entry.stop_requested = None
                     elif state is JobState.WAITING:
-                        if entry.stop_requested is StopRequest.CANCEL:
-                            state, message = JobState.CANCELED, None
-                        elif entry.stop_requested is StopRequest.PAUSE:
+                        if entry.stop_requested is StopRequest.PAUSE:
                             state, message = JobState.PAUSED, None
                         else:
                             entry.due = monotonic() + retry_after
@@ -1333,9 +1481,15 @@ class TaskQueue:
                     entry.resume_requested = False
                     entry.state = state
                     entry.message = message
+                    entry.rate = entry.remaining = None
+                    if state is JobState.DONE:
+                        entry.step = None
                     entry.summary = None if outcome is None else outcome.summary
                     entry.clean = outcome is None or outcome.clean
+                    TaskQueue.__read_left(entry)
                     self.__notify_updated(entry)
+            elif state in (JobState.PAUSED, JobState.WAITING, JobState.FAILED):
+                self.__abandon(entry)
             self.__condition.notify_all()
 
     @staticmethod
@@ -1355,6 +1509,23 @@ class TaskQueue:
         except Exception as error:  # pylint: disable=broad-exception-caught
             LOG.warning("Task outcome could not be read: %s", entry.label, exc_info=error)
             return None
+
+    @staticmethod
+    def __read_left(entry: TaskQueue.Entry) -> None:
+        """Have a failed or canceled row say what its job left behind, if it did (#743); what it raises is logged.
+        Any other row is left as it is.
+
+        :param entry: the job.
+        """
+        if entry.state not in (JobState.FAILED, JobState.CANCELED):
+            return
+        left: str | None = None
+        if isinstance(entry.job, LeavingTaskJob):
+            try:
+                left = entry.job.left_behind
+            except Exception as error:  # pylint: disable=broad-exception-caught
+                LOG.warning("What a task left behind could not be read: %s", entry.label, exc_info=error)
+        entry.summary, entry.clean = left, left is None
 
     @staticmethod
     def __log_unclean(entry: TaskQueue.Entry, outcome: JobOutcome) -> None:

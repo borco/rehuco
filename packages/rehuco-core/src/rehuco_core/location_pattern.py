@@ -9,6 +9,10 @@ inside a group is kept verbatim, which is how a group carries its own separator.
 ``{{`` away from :meth:`str.format`'s literal-brace meaning: a literal brace in a folder name is never wanted,
 and a group that can drop out is.
 
+**A name comes out of the record** (#746): a level that names a file or folder must name ``{title}`` or ``{site_id}``
+(:data:`NAMING_PLACEHOLDERS`), and is passed over for a record that leaves it empty, so what is offered is unique, or
+very likely so.
+
 The agent's rename suggestions and a root's layouts (:mod:`rehuco_core.root_destination`) both render through
 it, so the two can never disagree on what a pattern means.
 """
@@ -18,6 +22,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Final
 
 from .rehu_document import AuthorEntry, author_name
+from .rehuroot_file import KEEP_NAME
 
 KNOWN_PLACEHOLDERS: Final = frozenset({"title", "publisher", "authors", "author_0", "year", "site", "site_id"})
 """The fields every type's pattern may interpolate ([[field-schema#field-mapping]]), regardless of which plugin it
@@ -40,6 +45,15 @@ PLACEHOLDERS: Final = ("title", "publisher", "authors", "author_0", "year", "cou
 """Every placeholder a template of any type may name for a value, in the order a page shows them:
 :data:`KNOWN_PLACEHOLDERS` and the :data:`PLUGIN_PLACEHOLDERS` names (#637). :data:`BUCKETS_PLACEHOLDER` names no
 value, so it is not one of them."""
+
+NAMING_PLACEHOLDERS: Final = ("title", "site_id")
+"""The placeholders that make a name the record's own (#746), ``{title}`` first: where a level names it, ``{site_id}``
+beside it does not stand in for it."""
+
+UNNAMED_PATTERN_PROBLEM: Final = "A name must come out of the record: name {title} or {site_id}."
+KEEP_NAME_IN_PATTERN_PROBLEM: Final = (
+    "* keeps the record's current name: it belongs to a root's layout, not to a name pattern."
+)
 
 BLANK_PATTERN_PROBLEM: Final = (
     "A pattern is a format string interpolating {title} / {publisher} / {authors} / {author_0} / {year}."
@@ -265,7 +279,39 @@ def location_pattern_problem(pattern: str, known_placeholders: frozenset[str] = 
     :param known_placeholders: the placeholders this pattern may name (#349).
     :returns: one of the ``*_PROBLEM`` strings, or ``""``.
     """
-    return LocationPattern(pattern, known_placeholders).problem
+    parsed = LocationPattern(pattern, known_placeholders)
+    if parsed.problem:
+        return parsed.problem
+    if KEEP_NAME in pattern:
+        return KEEP_NAME_IN_PATTERN_PROBLEM
+    if parsed.placeholders.isdisjoint(NAMING_PLACEHOLDERS):
+        return UNNAMED_PATTERN_PROBLEM
+    return ""
+
+
+def unfilled_naming_placeholder(placeholders: frozenset[str], values: Mapping[str, str]) -> str:
+    """The placeholder a level's name hangs on that a record leaves empty (#746): ``title`` where the level names it,
+    else ``site_id``. A group around it, or a root's fallback for it, changes nothing.
+
+    :param placeholders: the placeholders the level names, inside its groups too.
+    :param values: the record's fields, keyed by placeholder name.
+    :returns: the empty placeholder; ``""`` when the name comes out of the record, or the level names neither.
+    """
+    naming = next((name for name in NAMING_PLACEHOLDERS if name in placeholders), "")
+    return "" if not naming or values[naming].strip() else naming
+
+
+def location_name_is_from_record(
+    pattern: str, values: Mapping[str, str], known_placeholders: frozenset[str] = KNOWN_PLACEHOLDERS
+) -> bool:
+    """Whether a name pattern's name comes out of this record, so it may be offered for it (#746).
+
+    :param pattern: the raw pattern string.
+    :param values: the record's fields, keyed by placeholder name.
+    :param known_placeholders: the placeholders this pattern may name (#349).
+    :returns: whether the record fills what the name hangs on.
+    """
+    return not unfilled_naming_placeholder(LocationPattern(pattern, known_placeholders).placeholders, values)
 
 
 def location_pattern_is_valid(pattern: str, known_placeholders: frozenset[str] = KNOWN_PLACEHOLDERS) -> bool:

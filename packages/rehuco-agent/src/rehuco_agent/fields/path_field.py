@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Final, override
 
 from borco_pyside.file_browser import reveal_in_file_browser
-from PySide6.QtCore import SignalInstance
+from PySide6.QtCore import QPoint, SignalInstance
 
 from .field import Field, FieldBinding, FieldEditorWidgets, FieldsTab, FieldViewerWidgets
-from .widgets import DestinationRow, ExpandToggleButton, LocationLine, PathEditor
+from .widgets import DestinationRow, LocationLine, PathEditor, PathMiscColumn
 
 REVEAL_HINT: Final = {"win32": "Show in Explorer", "darwin": "Reveal in Finder"}.get(
     sys.platform, "Show in file manager"
@@ -58,11 +58,16 @@ class PathField(Field[str]):  # pylint: disable=too-many-instance-attributes
         one that always may. Pulled whenever the suggestions are.
     :param blocked: called with no arguments for why no suggestion may be chosen, empty when they may (#681); omit for
         one whose always may. Pulled whenever the suggestions are.
+    :param destinations_changed: fires when a place changes by something other than the suggestions' fields -- the
+        record's move (#741) -- to pull ``redrawn_destinations``, the names left alone.
+    :param redrawn_destinations: called with no arguments for the places as ``destinations_changed`` leaves them.
+    :param on_task_requested: called with a task's serial when the button beside its place is clicked (#741).
+    :param on_task_menu_requested: called with the serial and a global position when that button's menu is asked for.
     """
 
     TYPE = "path"
 
-    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals
         self,
         name: str,
         label: str | None = None,
@@ -79,12 +84,20 @@ class PathField(Field[str]):  # pylint: disable=too-many-instance-attributes
         on_destination_selected: Callable[[int], None] | None = None,
         renamable: Callable[[], bool] | None = None,
         blocked: Callable[[], str] | None = None,
+        destinations_changed: SignalInstance | None = None,
+        redrawn_destinations: Callable[[], Sequence[DestinationRow]] | None = None,
+        on_task_requested: Callable[[int], None] | None = None,
+        on_task_menu_requested: Callable[[int, QPoint], None] | None = None,
     ) -> None:
         super().__init__(name, label, viewer_tab=viewer_tab, editor_tab=editor_tab)
         self.__destinations = destinations
         self.__on_destination_selected = on_destination_selected
         self.__renamable = renamable
         self.__blocked = blocked
+        self.__destinations_changed = destinations_changed
+        self.__redrawn_destinations = redrawn_destinations
+        self.__on_task_requested = on_task_requested
+        self.__on_task_menu_requested = on_task_menu_requested
         self.__suggestions = suggestions
         self.__on_suggestion_selected = on_suggestion_selected
         self.__current_name = current_name
@@ -123,13 +136,15 @@ class PathField(Field[str]):  # pylint: disable=too-many-instance-attributes
         self.bind_external(binding.changed, lambda value: self.__on_value_changed(editor, value))
         if self.__suggestions_changed is not None:
             self.bind_external(self.__suggestions_changed, lambda *_: self.__refresh(editor))
+        if self.__destinations_changed is not None and (redrawn := self.__redrawn_destinations) is not None:
+            self.bind_external(self.__destinations_changed, lambda *_: editor.set_destinations(redrawn()))
 
-        # expand/collapse toggle for the middle column, two-way bound to the editor's expand state
-        toggle = ExpandToggleButton()
-        toggle.setChecked(editor.expanded)
-        toggle.toggled.connect(lambda checked: setattr(editor, "expanded", checked))
-        editor.expanded_changed.connect(toggle.setChecked)
-        return FieldEditorWidgets(self.editor_tab, self.make_label(), editor, toggle)
+        misc = PathMiscColumn(editor)
+        if self.__on_task_requested is not None:
+            misc.button.task_requested.connect(self.__on_task_requested)
+        if self.__on_task_menu_requested is not None:
+            misc.button.menu_requested.connect(self.__on_task_menu_requested)
+        return FieldEditorWidgets(self.editor_tab, self.make_label(), editor, misc)
 
     def __make_location_line(self, binding: FieldBinding[str]) -> LocationLine:
         """Build the native path as a link, bound to ``binding`` --

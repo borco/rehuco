@@ -50,10 +50,12 @@ from .checksum_trust import ChecksumTrust
 from .constants import CHECKSUM_RECORD_SUFFIX, EXCLUDED_FILE_PATTERNS, REHU_SUFFIX
 from .content_digest import digest_content
 from .content_reading import read_content_chunks
+from .move_left_behind import NO_TRASH, LeftBehind, Trash, holding, remove_if_empty, strangers
 from .record_file_lock import is_lock_name
 from .rehu_checksums import ChecksumCheckpoint, ChecksumProgress, ChecksumReport, verify_checksums
 from .rehu_content_files import MAX_NAMED_UNREADABLE, enumerate_content_files
 from .rehu_rename import RehuRenamer
+from .rehumove_file import is_rehumove_name
 from .relocation import Relocation
 from .rename_coordination import RenameCoordinator, ResourceLocation
 from .resource_scoping import is_directory_scoped
@@ -375,9 +377,11 @@ class VerifiedCopy:
     :param new_name: the record's name there: its folder's, or its files' stem.
     :param coordinator: the rename barrier the reads go through.
     :param excluded_patterns: the globs deciding which files are content.
+    :param reserved: whether a folder record's own folder at the target is the move's reservation (#744), proven by
+        its token: the copy writes into it, and never names it as made, since giving the reservation back removes it.
     """
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments
         self,
         source: Path,
         into: Path,
@@ -385,12 +389,14 @@ class VerifiedCopy:
         *,
         coordinator: RenameCoordinator,
         excluded_patterns: tuple[str, ...] = EXCLUDED_FILE_PATTERNS,
+        reserved: bool = False,
     ) -> None:
         self.__location: Final = coordinator.track(source)
         self.__into: Final = into
         self.__new_name: Final = new_name
         self.__coordinator: Final = coordinator
         self.__excluded_patterns: Final = excluded_patterns
+        self.__reserved: Final = reserved and is_directory_scoped(source)
 
     @property
     def source(self) -> Path:
@@ -416,7 +422,9 @@ class VerifiedCopy:
         :raises OSError: a folder of the record would not list.
         """
         source = self.source
-        pairs = tuple(RehuRenamer(source, self.__new_name, into=self.__into).plan())
+        # a move's reservation is never carried (#744), even one left beside the record
+        plan = RehuRenamer(source, self.__new_name, into=self.__into).plan()
+        pairs = tuple((path, target) for path, target in plan if not is_rehumove_name(path.name))
         files: dict[str, Signature] = {}
         if not is_directory_scoped(source):
             for path, _ in pairs:
@@ -436,7 +444,7 @@ class VerifiedCopy:
                     if entry.is_dir():
                         folders.append(entry.path)
                         pending.append(entry.path)
-                    elif not is_lock_name(entry.name):
+                    elif not (is_lock_name(entry.name) or is_rehumove_name(entry.name)):
                         stat = entry.stat()
                         files[entry.path] = (stat.st_size, stat.st_mtime_ns)
         return SourceListing(source, files, tuple(folders), pairs)
@@ -476,6 +484,7 @@ class VerifiedCopy:
         progress: ChecksumProgress | None = None,
         checkpoint: ChecksumCheckpoint | None = None,
         claim: Callable[[], None] | None = None,
+        passed_over: Callable[[int], None] | None = None,
     ) -> CopyTally:
         """Write every carried file to the target, skipping a content file already there whose hash matches the record.
 
@@ -489,6 +498,8 @@ class VerifiedCopy:
         :param progress: told how far the copy has got, in bytes.
         :param checkpoint: the caller's place to stop, called between chunks and never caught.
         :param claim: told each time the journal names something about to be made where nothing was the copy's yet.
+        :param passed_over: told each time a file found at the target was read there, before ``progress`` hears of it:
+            its size when it is whole and not copied, else zero (#738).
         :returns: how many files this run wrote, their size, and how many an earlier run had written.
         :raises FileExistsError: the target's place holds something this copy did not write.
         :raises OSError: a file could not be read or written.
@@ -508,21 +519,19 @@ class VerifiedCopy:
 
         count(0)
         self.__make_folders(carried, journal, claim)
-        skipped = already = 0
+        already: list[int] = []
         for carried_file in carried.files:
             if self.__is_own_record(carried_file):
                 self.__copy_record(carried, carried_file, journal, claim)
                 count(carried_file.source.stat().st_size)
-            elif self.__already_there(carried_file, recorded, checkpoint):
+            elif self.__already_there(carried_file, recorded, checkpoint, passed_over):
                 # named, so a cancel takes it back too: a crashed run may have written it unnamed (#736)
                 journal.wrote(self.__entry(carried_file.target))
-                there = carried_file.source.stat().st_size
-                count(there)
-                skipped += there
-                already += 1
+                already.append(carried_file.source.stat().st_size)
+                count(already[-1])
             else:
                 self.copy_file(carried_file, journal, on_chunk=count, checkpoint=checkpoint, claim=claim)
-        return CopyTally(len(carried.files) - already, done[0] - skipped, already)
+        return CopyTally(len(carried.files) - len(already), done[0] - sum(already), len(already))
 
     def verify_target(
         self,
@@ -627,9 +636,29 @@ class VerifiedCopy:
         :raises SourceChangedError: the source is not as it was reconciled; nothing was removed.
         :raises OSError: the source could not be listed, or its ``.rehu`` not removed -- it is then still whole.
         """
+        self.check_unchanged(reconciled)
+        return self.remove_record(reconciled)
+
+    def check_unchanged(self, reconciled: SourceListing) -> None:
+        """List the source once more, and refuse it unless it is exactly as it was reconciled: the same files, each of
+        the same size and date.
+
+        :param reconciled: what :meth:`reconcile` answered.
+        :raises SourceChangedError: the source is not as it was reconciled.
+        :raises OSError: the source could not be listed.
+        """
         now = self.listing()
         if (now.record, now.files, now.folders) != (reconciled.record, reconciled.files, reconciled.folders):
             raise SourceChangedError("The record changed while being moved.")
+
+    @staticmethod
+    def remove_record(reconciled: SourceListing) -> Relocation:
+        """Make the source stop being a record: its ``.rehu`` goes, then its ``.checksum``.
+
+        :param reconciled: what :meth:`reconcile` answered, checked unchanged (:meth:`check_unchanged`).
+        :returns: what moved -- the listing's pairs, to where the copy is.
+        :raises OSError: its ``.rehu`` could not be removed -- it is then still whole.
+        """
         ours = reconciled.record.parent in {Path(folder) for folder in reconciled.folders}
         remove_file(reconciled.record, parent_is_ours=ours)
         try:
@@ -638,7 +667,38 @@ class VerifiedCopy:
             LOG.warning("Could not remove the checksum record of %s yet.", reconciled.record, exc_info=True)
         return Relocation(reconciled.pairs)
 
-    def remove_copy(self, journal: CopyJournal, absent: list[str] | None = None) -> list[str]:
+    def name_there(self, journal: CopyJournal) -> None:
+        """Name in the journal what is at the target under a name the record carries and the journal does not know: a
+        file a crashed run wrote after the journal was last written down (#736). A name the record does not carry is
+        someone else's.
+
+        :param journal: what the copy wrote and made; gains them.
+        :raises RenameRefusedError: see :meth:`listing`.
+        :raises OSError: see :meth:`listing`.
+        """
+        carried = self.carried()
+        for item in carried.files:
+            if item.target.exists():
+                journal.wrote(self.__entry(item.target))
+        for folder in carried.folders:
+            entry = self.__entry(folder)
+            own = self.__reserved and entry == self.__new_name
+            if not own and entry not in journal.made and folder.exists():
+                journal.made.append(entry)
+
+    def holds_strangers(self, trash: Trash) -> bool:
+        """Whether a folder record's own folder holds anything but its ``.rehumove`` and trash, or a file record's,
+        staged in a folder of its own, does.
+
+        :param trash: the files that keep no folder.
+        :returns: whether something is there.
+        """
+        source = self.source
+        return bool(strangers(self.__into / self.__new_name if is_directory_scoped(source) else self.__into, trash))
+
+    def remove_copy(
+        self, journal: CopyJournal, absent: list[str] | None = None, trash: Trash = NO_TRASH
+    ) -> list[LeftBehind]:
         """Take away what a copy wrote and made -- a canceled copy's undo, the source untouched.
 
         A copy writes its files afresh and makes its folders, so none carries the source's read-only mode or
@@ -653,10 +713,14 @@ class VerifiedCopy:
         :param journal: what the copy wrote and made.
         :param absent: told each file and folder the journal names that was not there -- named before a crash,
             never made (#736) -- so a caller counting what was taken back does not count it.
-        :returns: what could not be removed, as a sentence per item.
+        :param trash: the files that keep no folder the copy made.
+        :returns: what stayed: an item the system would not remove, or a folder holding something not the copy's.
         """
         made_here = {self.__place(made) for made in journal.made}
-        left: list[str] = []
+        if self.__reserved:
+            made_here.add(self.__into / self.__new_name)
+        left: list[LeftBehind] = []
+        told: set[Path] = set()
         for written in reversed(journal.written):
             path = self.__place(written)
             if absent is not None and not path.exists():
@@ -664,16 +728,23 @@ class VerifiedCopy:
             try:
                 remove_file(path, missing_ok=True, parent_is_ours=path.parent in made_here)
             except OSError as error:
-                left.append(f"{path} ({error.strerror or error})")
+                left.append(LeftBehind.failed(path, error))
+                told.add(path)
         for made in reversed(journal.made):
             path = self.__place(made)
+            if absent is not None and not path.exists():
+                absent.append(made)
             try:
-                remove_folder(path, parent_is_ours=path.parent in made_here)
-            except FileNotFoundError:
-                if absent is not None:
-                    absent.append(made)
+                gone = remove_if_empty(path, trash, parent_is_ours=path.parent in made_here)
             except OSError as error:
-                left.append(f"{path} ({error.strerror or error})")
+                left.append(LeftBehind.failed(path, error))
+            else:
+                if gone:
+                    continue
+                # one left only for what was said of already is not said again
+                if names := [name for name in strangers(path, trash) if path / name not in told]:
+                    left.append(holding(path, names))
+            told.add(path)
         return left
 
     def copy_file(
@@ -698,6 +769,8 @@ class VerifiedCopy:
         if checkpoint is not None:
             checkpoint()
         self.__note(journal, item.target, claim)
+        # before its bytes are read, so a file edited meanwhile does not give its copy the date of the edit (#743)
+        stat = item.source.stat()
         chunks = read_content_chunks(item.location, self.__coordinator)
         try:
             with item.target.open("wb") as target:
@@ -711,7 +784,6 @@ class VerifiedCopy:
                 os.fsync(target.fileno())
         finally:
             chunks.close()
-        stat = item.source.stat()
         os.utime(item.target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
 
     def __is_own_record(self, item: CarriedFile) -> bool:
@@ -765,13 +837,18 @@ class VerifiedCopy:
             return {}
 
     def __already_there(
-        self, item: CarriedFile, recorded: dict[str, tuple[str, str]], checkpoint: ChecksumCheckpoint | None
+        self,
+        item: CarriedFile,
+        recorded: dict[str, tuple[str, str]],
+        checkpoint: ChecksumCheckpoint | None,
+        passed_over: Callable[[int], None] | None,
     ) -> bool:
         """Whether a content file's copy is already at the target, whole: its hash is the one the record holds.
 
         :param item: the file.
         :param recorded: the record's hashes.
         :param checkpoint: called between chunks of the hash.
+        :param passed_over: told once the file was read, as :meth:`copy` says.
         :returns: ``False`` for a file that is not content, not recorded, or not at the target.
         """
         entry = None if item.content is None else recorded.get(item.content)
@@ -779,16 +856,22 @@ class VerifiedCopy:
             return False
         algorithm, digest = entry
         location = self.__coordinator.track(item.target)
-        return digest_content(location, (algorithm,), self.__coordinator, checkpoint=checkpoint)[0] == digest
+        whole = digest_content(location, (algorithm,), self.__coordinator, checkpoint=checkpoint)[0] == digest
+        if passed_over is not None:
+            passed_over(item.source.stat().st_size if whole else 0)
+        return whole
 
     def __check_place_is_ours(self, carried: CarriedSet, journal: CopyJournal) -> None:
         """Refuse a target place that holds anything a run of this copy did not put there.
 
         :param carried: the record's set.
         :param journal: what this copy wrote and made.
-        :raises FileExistsError: the record's own entry is at the target, and this copy never wrote or made it.
+        :raises FileExistsError: the record's own entry is at the target, and this copy never wrote or made it -- a
+            folder record's reserved folder aside (#744).
         """
         ours = set(journal.written) | set(journal.made)
+        if self.__reserved:
+            ours.add(self.__new_name)
         for _, target in carried.pairs:
             if target.exists() and self.__entry(target) not in ours:
                 raise FileExistsError(f'"{target.name}" already exists in {target.parent}.')

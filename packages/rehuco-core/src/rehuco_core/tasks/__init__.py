@@ -17,6 +17,7 @@ The package is split by what a reader is here for:
   share a chain by accident.
 - :mod:`~rehuco_core.tasks.task_queue_listener` -- the observation seam a dock or a status page
   implements.
+- :mod:`~rehuco_core.tasks.transfer_pace` -- how fast a step goes and how long is left of it.
 - :mod:`~rehuco_core.tasks.task_queue` -- :class:`~rehuco_core.tasks.TaskQueue` itself, and its worker
   thread.
 
@@ -45,7 +46,9 @@ from .task_job import (
     JobState,
     JobStatus,
     JobWaiting,
+    LeavingTaskJob,
     PartialOutputJob,
+    ReleasableTaskJob,
     ReportingTaskJob,
     StopRequest,
     TaskJob,
@@ -59,9 +62,11 @@ from .task_queue import (
     TaskQueue,
 )
 from .task_queue_listener import PersistingTaskQueueListener, TaskQueueListener
+from .transfer_pace import PACE_SAMPLE_SECONDS, PACE_SMOOTHING_SECONDS, TransferPace
 
 __all__ = [
     "AbandonableTaskJob",
+    "LeavingTaskJob",
     "ChainFamily",
     "ChainRegistry",
     "DEFAULT_CHAIN_REGISTRY",
@@ -80,12 +85,15 @@ __all__ = [
     "JobWaiting",
     "LIBRARY_CHAIN",
     "MOVABLE_JOB_STATES",
+    "PACE_SAMPLE_SECONDS",
+    "PACE_SMOOTHING_SECONDS",
     "PROGRESS_UNIT_BYTES",
     "PROGRESS_UNIT_RESOURCES",
     "PartialOutputJob",
     "PersistableTaskJob",
     "PersistingTaskQueueListener",
     "RESTORED_UNFINISHED_STATES",
+    "ReleasableTaskJob",
     "ReportingTaskJob",
     "StopRequest",
     "TaskJob",
@@ -94,4 +102,5 @@ __all__ = [
     "TaskQueue",
     "TaskQueueItem",
     "TaskQueueListener",
+    "TransferPace",
 ]

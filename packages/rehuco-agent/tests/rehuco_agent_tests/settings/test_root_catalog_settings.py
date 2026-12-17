@@ -16,10 +16,12 @@ from rehuco_agent.settings.root_catalog_settings import (
     LABEL_KEY,
     LAYOUTS_KEY,
     SCAN_AFTER_ADDING_KEY,
+    TEMPORARY_FOLDER_KEY,
     RootCatalogSettings,
     RootLayout,
     shared_root_catalog_settings,
 )
+from rehuco_core import DEFAULT_TEMPORARY_FOLDER
 
 from rehuco_agent_tests.conftest import FakeSettings
 
@@ -298,3 +300,51 @@ def test_a_fallback_map_that_cannot_be_read_is_dropped_and_logged(
 
     assert reloaded.default_layouts == (RootLayout("Kept", {"*": ("*",)}, {}),)
     assert "fallbacks are not an object of strings" in caplog.text
+
+
+def test_the_default_temporary_folder_is_saved_and_read_back(stored: FakeSettings) -> None:
+    """A fresh install names a root's temporary folder as the app does; a name chosen round-trips, and is told to
+    whoever listens (#739).
+
+    **Test steps:**
+
+    * load from an empty store and check the app's own name
+    * choose a name, save it and load it into a second object
+    * check the second object has it and said so
+    """
+    settings = RootCatalogSettings()
+    settings.load(stored)  # type: ignore[arg-type]
+    assert settings.temporary_folder == DEFAULT_TEMPORARY_FOLDER
+    settings.temporary_folder = "__STAGE"
+    settings.save(stored)  # type: ignore[arg-type]
+    reloaded = RootCatalogSettings()
+    heard: list[object] = []
+    reloaded.temporary_folder_changed.connect(heard.append)
+
+    reloaded.load(stored)  # type: ignore[arg-type]
+
+    assert reloaded.temporary_folder == "__STAGE"
+    assert heard == ["__STAGE"]
+
+
+@mark.parametrize("name", ["", "a/b", ".hidden", "CON", "x"])
+def test_a_stored_name_that_cannot_be_a_temporary_folders_is_dropped(
+    stored: FakeSettings, caplog: LogCaptureFixture, name: str
+) -> None:
+    """A name edited by hand that no temporary folder may have gives way to the app's own, and the log says so (#739).
+
+    **Test steps:**
+
+    * store the name and load the settings
+    * check the app's own name and a warning
+    """
+    stored.beginGroup(GROUP)
+    stored.setValue(TEMPORARY_FOLDER_KEY, name)
+    stored.endGroup()
+    settings = RootCatalogSettings()
+
+    with caplog.at_level(logging.WARNING):
+        settings.load(stored)  # type: ignore[arg-type]
+
+    assert settings.temporary_folder == DEFAULT_TEMPORARY_FOLDER
+    assert "The default temporary folder was dropped" in caplog.text

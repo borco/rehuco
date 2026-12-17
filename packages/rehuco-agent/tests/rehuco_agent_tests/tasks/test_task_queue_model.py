@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 from threading import Event, get_ident
 from time import monotonic, sleep
 from typing import Final, override
+from unittest.mock import Mock
 
 from PySide6.QtCore import QModelIndex, Qt
 from pytest import fixture, mark
@@ -28,6 +29,7 @@ from rehuco_agent.tasks.task_queue_model import (
 )
 from rehuco_core import (
     FINISHED_JOB_STATES,
+    PROGRESS_UNIT_BYTES,
     JobControl,
     JobOutcome,
     JobState,
@@ -399,10 +401,12 @@ def test_a_done_job_that_is_not_clean_reads_as_needing_a_look() -> None:
 
     **Test steps:**
 
-    * ask for the text of a done job that is not clean, and of a clean one
+    * ask for the text of a done and a canceled job that are not clean, and of a clean one
     * verify only the first reads as needing a look
     """
     assert state_text(JobStatus(serial=1, label="job", state=JobState.DONE, clean=False)) == "Done, needs a look"
+    canceled = JobStatus(serial=1, label="job", state=JobState.CANCELED, clean=False)
+    assert state_text(canceled) == "Canceled, needs a look"
     assert state_text(JobStatus(serial=1, label="job", state=JobState.DONE)) == "Done"
 
 
@@ -648,6 +652,40 @@ def test_a_finished_rows_tooltip_carries_what_the_run_found(
     tooltip = model.data(model.index(0, 0), Qt.ItemDataRole.ToolTipRole)
 
     assert tooltip.splitlines()[:2] == ["Done", "Checksums verified: 3 matched."]
+
+
+@mark.parametrize(
+    ("step", "lines"),
+    [("copying", ["Running", "Copying, 3B / 4B, 2 Bytes/s, 1s", RESUMES_HINT]), (None, ["Running", RESUMES_HINT])],
+)
+def test_a_moves_tooltip_carries_its_step_whole(
+    delete_at_teardown: DeleteAtTeardown, step: str | None, lines: list[str]
+) -> None:
+    """The info column elides the line in a narrow dock, so the tooltip repeats it (#742).
+
+    **Test steps:**
+
+    * hold a running move with a step and its figures, and one naming no step
+    * check the tooltip's lines
+    """
+    status = JobStatus(
+        1,
+        "move",
+        JobState.RUNNING,
+        done=3,
+        total=4,
+        progress_unit=PROGRESS_UNIT_BYTES,
+        resumes_where_it_stopped=True,
+        persistable=True,
+        step=step,
+        rate=2.0,
+        remaining=0.5,
+    )
+    queue = Mock(spec=TaskQueue)
+    queue.jobs.return_value = (status,)
+    model = delete_at_teardown(TaskQueueModel(queue))
+
+    assert model.data(model.index(0, 0), Qt.ItemDataRole.ToolTipRole).splitlines() == lines
 
 
 def test_the_headers_are_the_column_titles(queue: TaskQueue, delete_at_teardown: DeleteAtTeardown) -> None:

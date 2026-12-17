@@ -169,6 +169,10 @@ class StringMapEditor(ItemListEditor):
         """
         self.__model.set_value_problem(value_problem)
 
+    def recheck_values(self) -> None:
+        """Flag every row's value again, for a check that reads other rows too (#747)."""
+        self.__model.recheck_values()
+
     def set_fixed_keys(self, keys: Sequence[str]) -> None:
         """Make the table one row per key, in that order: the key column read-only and no way to add, duplicate or
         delete a row (#637). Show the values with :attr:`mapping`.

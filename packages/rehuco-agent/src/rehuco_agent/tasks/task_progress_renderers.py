@@ -12,10 +12,11 @@ because they *are* the same question asked twice.
 """
 
 from collections.abc import Callable, Mapping
+from math import ceil
 from typing import Final
 
 import humanize
-from rehuco_core import PROGRESS_UNIT_BYTES, PROGRESS_UNIT_RESOURCES, JobStatus
+from rehuco_core import PROGRESS_UNIT_BYTES, PROGRESS_UNIT_RESOURCES, JobState, JobStatus
 
 type ProgressRenderer = Callable[[JobStatus], str]
 """What a unit's renderer is: a job's numbers in, one line of text out.
@@ -116,3 +117,46 @@ def progress_text(status: JobStatus) -> str:
         return ""
     renderer = PROGRESS_RENDERERS.get(status.progress_unit, render_counts)
     return renderer(status)
+
+
+def rate_text(status: JobStatus) -> str:
+    """How fast ``status``'s step goes -- ``"12.4 MB/s"``, or a bare ``"3/s"`` in a unit that is not bytes.
+
+    :param status: the job to describe.
+    :returns: the text; ``""`` while there is no speed.
+    """
+    if status.rate is None:
+        return ""
+    if status.progress_unit == PROGRESS_UNIT_BYTES:
+        return f"{humanize.naturalsize(round(status.rate))}/s"
+    return f"{round(status.rate)}/s"
+
+
+def time_left_text(seconds: float) -> str:
+    """A time left, rounded up -- ``"42s"``, ``"3m"``, ``"1h 20m"``, ``"2h"``.
+
+    :param seconds: the time.
+    :returns: the text.
+    """
+    whole = ceil(seconds)
+    if whole < 60:
+        return f"{whole}s"
+    hours, minutes = divmod(ceil(whole / 60), 60)
+    if not hours:
+        return f"{minutes}m"
+    return f"{hours}h {minutes}m" if minutes else f"{hours}h"
+
+
+def step_text(status: JobStatus) -> str:
+    """What a job whose work has steps is doing (#742): the step, how far it is, its speed and the time left --
+    ``"Copying, 3.0G / 8.2G, 12.4 MB/s, 3m"`` -- leaving out whatever there is nothing to say of.
+
+    :param status: the job to describe.
+    :returns: the line; ``""`` for a job that names no step, and for a canceled one: it is doing nothing any more, and
+        what it copied may be gone.
+    """
+    if not status.step or status.state is JobState.CANCELED:
+        return ""
+    left = "" if status.remaining is None else time_left_text(status.remaining)
+    parts = (status.step[0].upper() + status.step[1:], progress_text(status), rate_text(status), left)
+    return ", ".join(part for part in parts if part)

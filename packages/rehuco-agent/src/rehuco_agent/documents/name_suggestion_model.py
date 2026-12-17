@@ -24,6 +24,7 @@ from rehuco_core import (
     is_split,
     known_placeholders_for,
     layout_templates,
+    location_name_is_from_record,
     location_name_problem,
     location_values,
     path_key,
@@ -186,7 +187,8 @@ class NameSuggestionModel(QObject):
 
         Two patterns rendering the same name are **merged** here, where the names are computed: a
         title-only record renders every shipped default to the bare title, which is one suggestion,
-        not four. A pattern rendering to nothing at all is dropped for the same reason.
+        not four. A pattern rendering to nothing at all is dropped for the same reason, and one naming ``{title}`` or
+        ``{site_id}`` the record leaves empty is passed over (#746).
 
         ``count`` is always in ``values`` -- the model carries `~RehuDocumentModel.advertised_count`
         whatever the type -- but only a type declaring it (ReferenceImages, #349) has it among its
@@ -218,6 +220,7 @@ class NameSuggestionModel(QObject):
         rendered = (
             apply_location_replacements(render_location_pattern(pattern, values, known_placeholders), rules)
             for pattern in patterns
+            if location_name_is_from_record(pattern, values, known_placeholders)
         )
         # a name starting with a dot, or the root's temporary folder's, is never made (#680, #735): not offered, rather
         # than refused once clicked
@@ -428,6 +431,25 @@ class NameSuggestionModel(QObject):
                 for place, is_here in zip(offered, here, strict=True)
             )
         return tuple(places)
+
+    def destination_at(
+        self, root_id: UUID, relative: PurePosixPath, bucketed: tuple[int, ...] = ()
+    ) -> RootDestination | None:
+        """A place under a root, whatever the layouts render now (#741): where a move queued before an edit still goes.
+        Reads no file, so a root that does not answer is named all the same.
+
+        :param root_id: the root.
+        :param relative: the place under it.
+        :param bucketed: the levels of ``relative`` whose buckets are not read.
+        :returns: the place, its template empty; ``None`` when this machine does not map the root.
+        """
+        roots = () if self.__catalog_roots is None else self.__catalog_roots.mapped_roots()
+        root = next((root for root in roots if root.root_id == root_id), None)
+        if root is None:
+            return None
+        return RootDestination(
+            root.label or root.location, relative, root.path, root_id, False, None, None, bucketed=bucketed
+        )
 
     @staticmethod
     def __is_here(root: MappedRoot, place: Placement, entry: Path, own: bool) -> bool:

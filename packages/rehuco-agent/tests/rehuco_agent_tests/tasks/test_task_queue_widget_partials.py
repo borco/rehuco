@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, Mock, create_autospec
 
 from borco_core import Presence, PresenceScan
 from PySide6.QtWidgets import QMessageBox
-from pytest import fixture
+from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.tasks.task_queue_widget import TaskQueueWidget
@@ -124,6 +124,8 @@ def add_move(rig: Rig, jobs: dict[int, Mock], label: str, state: JobState, parti
         label=label,
         partial=partial,
         chain=None,
+        cancelable=True,
+        retryable=True,
         source=None,
         progress_unit=MoveRecordJob.progress_unit,
         safely_interruptible=MoveRecordJob.safely_interruptible,
@@ -331,6 +333,132 @@ def test_a_cancel_asks_nothing_about_the_copy_of_a_finished_move(
     scan.assert_not_called()
     assert not asked.shown
     failed.keep_partial.assert_not_called()
+
+
+@mark.parametrize("partial", [None, PLACE])
+def test_a_cancel_counts_and_cancels_only_what_takes_one(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    widget: TaskQueueWidget,
+    rig: Rig,
+    jobs: dict[int, Mock],
+    mocker: MockerFixture,
+    qtbot: QtBot,
+    partial: Path | None,
+) -> None:
+    """A move past its point of no return and a finished job are skipped, in either question (#742).
+
+    **Test steps:**
+
+    * script a move that can be canceled, with a partial copy and without, one past the point and a done job; select
+      all and press Cancel, going ahead
+    * check the question was about one job, and only that one was canceled
+    """
+    add_move(rig, jobs, "Move - Intro", JobState.RUNNING, partial)
+    past = add_move(rig, jobs, "Move - Basics", JobState.RUNNING, OTHER_PLACE)
+    rig.set_state("Move - Basics", JobState.RUNNING, cancelable=False)
+    rig.add("done", JobState.DONE)
+    rig.settle()
+    answering(mocker, {})
+    asked = Asked(mocker, "Remove Partial Copy")
+    plain = mocker.patch(QUESTION, return_value=QMessageBox.StandardButton.Yes)
+    select_rows(widget, 0, 1, 2)
+
+    ui_of(widget).cancel_action.trigger()  # type: ignore[attr-defined]
+
+    if partial is None:
+        assert plain.call_args.args[2] == "Cancel this job?"
+    else:
+        wait_for_question(qtbot, asked)
+        assert only_question(asked)[0] == "Cancel this job?"
+    rig.queue.cancel.assert_called_once_with(rig.serial("Move - Intro"))
+    past.keep_partial.assert_not_called()
+
+
+def test_a_move_that_passes_the_point_while_its_place_is_asked_for_is_left_out(
+    widget: TaskQueueWidget, rig: Rig, jobs: dict[int, Mock], mocker: MockerFixture, qtbot: QtBot
+) -> None:
+    """The scan takes a while, and the job goes on meanwhile (#742).
+
+    **Test steps:**
+
+    * script two moves with partial copies, select both, press Cancel, and have the second pass the point before the
+      places answer
+    * check the question is about the first alone, and only that one was canceled
+    """
+    add_move(rig, jobs, "Move - Intro", JobState.RUNNING, PLACE)
+    past = add_move(rig, jobs, "Move - Basics", JobState.RUNNING, OTHER_PLACE)
+    rig.settle()
+    scan = mocker.patch(f"{MODULE}.PresenceScan")
+    asked = Asked(mocker, "Remove Partial Copy")
+    select_rows(widget, 0, 1)
+    ui_of(widget).cancel_action.trigger()  # type: ignore[attr-defined]
+    rig.set_state("Move - Basics", JobState.RUNNING, cancelable=False)
+
+    _places, answer = scan.call_args.args
+    for place in (PLACE, OTHER_PLACE):
+        answer(place, Presence.PRESENT)
+    wait_for_question(qtbot, asked)
+
+    question = only_question(asked)
+    assert question[0] == "Cancel this job?"
+    assert str(OTHER_PLACE) not in question[1]
+    rig.queue.cancel.assert_called_once_with(rig.serial("Move - Intro"))
+    past.keep_partial.assert_not_called()
+
+
+def test_nothing_is_asked_once_no_move_is_left_to_cancel(
+    widget: TaskQueueWidget, rig: Rig, jobs: dict[int, Mock], mocker: MockerFixture, qtbot: QtBot
+) -> None:
+    """The only move ended while its copy's place was asked for (#742).
+
+    **Test steps:**
+
+    * press Cancel over a move with a partial copy, have it end, then have the place answer
+    * check no question was shown and nothing was canceled
+    """
+    add_move(rig, jobs, "Move - Intro", JobState.RUNNING, PLACE)
+    rig.settle()
+    scan = mocker.patch(f"{MODULE}.PresenceScan")
+    asked = Asked(mocker, "Remove Partial Copy")
+    select_rows(widget, 0)
+    ui_of(widget).cancel_action.trigger()  # type: ignore[attr-defined]
+    rig.set_state("Move - Intro", JobState.DONE)
+
+    _places, answer = scan.call_args.args
+    answer(PLACE, Presence.PRESENT)
+    qtbot.wait(20)
+
+    assert not asked.shown
+    rig.queue.cancel.assert_not_called()
+
+
+def test_a_move_that_passes_the_point_while_the_question_is_open_is_told_nothing(
+    widget: TaskQueueWidget, rig: Rig, jobs: dict[int, Mock], mocker: MockerFixture, qtbot: QtBot
+) -> None:
+    """The question is modal to the reader, not to the job (#742).
+
+    **Test steps:**
+
+    * press Cancel over a move with a partial copy, and have it pass the point as the question is answered
+    * check its job was told nothing about the copy, and nothing was canceled
+    """
+    job = add_move(rig, jobs, "Move - Intro", JobState.RUNNING, PLACE)
+    rig.settle()
+    answering(mocker, {})
+    asked = Asked(mocker, "Remove Partial Copy")
+    press = asked.exec
+
+    def pass_the_point(box: QMessageBox) -> int:
+        rig.set_state("Move - Intro", JobState.RUNNING, cancelable=False)
+        return press(box)
+
+    mocker.patch.object(QMessageBox, "exec", new=pass_the_point)
+    select_rows(widget, 0)
+
+    ui_of(widget).cancel_action.trigger()  # type: ignore[attr-defined]
+    wait_for_question(qtbot, asked)
+
+    job.keep_partial.assert_not_called()
+    rig.queue.cancel.assert_not_called()
 
 
 def test_a_cancel_asked_again_while_the_first_waits_for_its_scan_is_dropped(

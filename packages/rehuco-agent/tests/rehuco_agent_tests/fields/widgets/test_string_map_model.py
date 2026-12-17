@@ -201,6 +201,23 @@ def test_a_changed_checker_is_announced_for_every_value(qtbot: QtBot, model: Str
         model.set_value_problem(lambda _key, _value: "")
 
 
+def test_a_recheck_repaints_every_rows_value(qtbot: QtBot, model: StringMapModel) -> None:
+    """A check that reads other rows has every value repainted on demand, the first row too (#747).
+
+    **Test steps:**
+
+    * ask for a recheck
+    * verify the data changed from the first row's value to the last row's
+    """
+    with qtbot.waitSignal(model.dataChanged) as blocker:
+        model.recheck_values()
+
+    assert blocker.args is not None
+    top_left, bottom_right, *_roles = blocker.args
+    assert (top_left.row(), top_left.column()) == (0, VALUE_COLUMN)
+    assert (bottom_right.row(), bottom_right.column()) == (model.rowCount() - 1, VALUE_COLUMN)
+
+
 def test_fixed_keys_make_one_read_only_row_per_key_and_keep_only_filled_values(model: StringMapModel) -> None:
     """Fixing the keys shows exactly those rows, in order, their values from the map; a key outside them is dropped,
     and a row with an empty value is not in the map (#637).

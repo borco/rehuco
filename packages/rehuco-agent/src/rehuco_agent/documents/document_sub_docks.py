@@ -21,7 +21,7 @@ from borco_pyside.logging import LogWidget
 from borco_pyside.qtads import QtAdsFocusTracker, QtAdsLayout, QtAdsMaximizeHandler, QtAdsTitleBarActionVisibility
 from borco_pyside.theming import ActionIconThemeHandler, GlyphActionIconThemeHandler
 from borco_pyside.widgets import MessageBanner, MessageBannerSeverity, ToolBarStretch
-from PySide6.QtCore import QEvent, QMimeData, QObject, Qt, QUrl, Signal, SignalInstance
+from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, Qt, QUrl, Signal, SignalInstance
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QDropEvent, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolBar, QWidget, QWidgetAction
 from rehuco_core import (
@@ -656,6 +656,13 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
     ``DocumentWidget`` -> ``DocumentsDock`` -> ``MainWindow`` hop :attr:`status_message` makes, to the window that
     hands it to the Root Catalog ([[plugins#filter-urls]])."""
 
+    task_requested: Signal = Signal(int)
+    """The path row's task button was clicked (#741): relays the task's serial up the same hop, to the window that
+    shows it in the Tasks dock."""
+
+    task_menu_requested: Signal = Signal(int, QPoint)
+    """That button's menu was asked for: relays the task's serial and the global position, as :attr:`task_requested`."""
+
     maximized_restored: Signal = Signal(object)
     """Emitted with the overlay of a maximized view a session remembered, just reopened, for the area to stack."""
 
@@ -795,6 +802,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             name_suggestions=self.__name_suggestions,
             image_organizer=self.__image_organizer,
             record_moves=self.__record_moves,
+            on_task_requested=self.task_requested.emit,
+            on_task_menu_requested=self.task_menu_requested.emit,
         )
         # a field that reports a transient status message (the authors viewer's hovered-link URL, a
         # StatusReporter) emits it rather than reaching for the status bar itself; collect those and
@@ -1976,6 +1985,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             name_suggestions=self.__name_suggestions,
             image_organizer=self.__image_organizer,
             record_moves=self.__record_moves,
+            on_task_requested=self.task_requested.emit,
+            on_task_menu_requested=self.task_menu_requested.emit,
         )
         # re-route the rebuilt form's fresh fields' status messages; the outgoing form's fields drop
         # their connection as they are collected (Qt severs a dead QObject sender's connections).
@@ -2315,7 +2326,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         Two independent swaps, never both active at once (a legacy ``.tc`` has no ``.rehu`` on disk at
         any version yet, so it is never :attr:`~RehuDocumentModel.upgradable`):
 
-        - **legacy_tc**: Save/Revert hide, the two convert actions take their place.
+        - **legacy_tc**: Save/Revert hide, the two convert actions take their place -- but for a move's staged copy
+          (:attr:`~RehuDocumentModel.in_transit`, #739), which nothing may write to.
         - **upgradable**: Save hides, :attr:`upgrade_action` takes its place -- the meaningful write
           action on a clean, older-format document is the upgrade, not a no-op Save; once dirty (or
           once the upgrade lands), :attr:`~RehuDocumentModel.upgradable` drops and Save reappears.
@@ -2327,8 +2339,9 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         upgradable = self.__model.upgradable
         self.__save_action.setVisible(not legacy_tc and not upgradable)
         self.__revert_action.setVisible(not legacy_tc)
-        self.__convert_keep_backups_action.setVisible(legacy_tc)
-        self.__convert_discard_originals_action.setVisible(legacy_tc)
+        convertible = legacy_tc and not self.__model.in_transit
+        self.__convert_keep_backups_action.setVisible(convertible)
+        self.__convert_discard_originals_action.setVisible(convertible)
         self.__upgrade_action.setVisible(upgradable)
 
     def __on_save_triggered(self) -> None:

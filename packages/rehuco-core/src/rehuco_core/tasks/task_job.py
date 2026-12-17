@@ -9,6 +9,7 @@ is the state of a job, a control is what that job is handed, a status is that jo
 and the two exceptions are how a job reports that it stopped.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -191,11 +192,12 @@ class JobFailed(Exception):
 class JobControl(Protocol):
     """What a running job is handed: the way to say how far it has got, and to have what it keeps written down.
 
-    Two methods, because **stopping is not the engine's business**
+    Nothing here is about stopping, because **stopping is not the engine's business**
     ([[appendices.task-queue#job-responsibility]]). A job holds its own stop request, decides where
     its work divides, and decides what obeying costs; the engine only needs to be told about progress,
-    which it cannot observe and a view cannot draw without -- and, for a job that is written down, when
-    its state is worth writing while it runs (#736), which only the job can know.
+    which it cannot observe and a view cannot draw without -- how far, and for a job whose work has steps, which
+    step and how fast (#738) -- and, for a job that is written down, when its state is worth writing while it runs
+    (#736), which only the job can know.
 
     Called on the worker thread, from inside the job's own ``run``.
     """
@@ -209,6 +211,26 @@ class JobControl(Protocol):
         :param total: units expected in all, or ``None`` when the job cannot say -- a scan that
             discovers as it walks genuinely does not know, and an honest *indeterminate* is what a
             view can draw. Deliberately not a percentage: only the job knows what it is counting.
+        """
+
+    def begin(self, step: str | None) -> None:
+        """Say which step of its work this job is in now, and start its progress over (#738).
+
+        Every figure belongs to the step it was reported in, so the units done and expected, the rate and the
+        remaining time all start afresh. A job whose work is one step never calls this.
+
+        :param step: the step, as :attr:`JobStatus.step` carries it; ``None`` for a stretch with no name.
+        """
+
+    def pace(self, rate: float | None, remaining: float | None) -> None:
+        """Say how fast this step goes, and how long is left of it (#738).
+
+        The job works both out, since only it knows which of its units were work and which it passed over
+        (:class:`~rehuco_core.tasks.TransferPace` does the arithmetic). Kept until the next call, the next step or
+        the end of the run, so it is worth calling when the figures change rather than beside every report.
+
+        :param rate: units a second, or ``None`` while nothing can be said.
+        :param remaining: seconds left in this step, or ``None`` likewise.
         """
 
     def capture(self) -> bool:  # pyright: ignore[reportReturnType]
@@ -226,6 +248,13 @@ class JobControl(Protocol):
         :returns: ``False`` when whoever keeps the queue on disk could not write it, so a job about to make
             something a crash must find named can wait rather than go on unrecorded; ``True`` otherwise, also when
             nobody keeps this job on disk.
+        """
+
+    def changed(self) -> None:
+        """Say that what this job says of itself changed -- whether a cancel can still take it back (#769).
+
+        The engine reads it again and tells whoever watches, so a view offering Cancel follows the job at once
+        rather than at its next report. Called with none of the job's own locks held.
         """
 
 
@@ -346,6 +375,25 @@ class TaskJob(Protocol):
         Read once at enqueue and carried on every :class:`JobStatus`. Not persisted: a rebuilt job declares it again.
         """
 
+    @property
+    def cancelable(self) -> bool:  # pyright: ignore[reportReturnType]
+        """Whether a cancel can still take anything back (#738, [[appendices.task-queue#jobs]]).
+
+        ``False`` once only finishing is safe: a move whose original stopped being a record. **Read live**, at every
+        snapshot and before an idle job is canceled, from whichever thread asks and with the queue's lock held, so it
+        answers from memory and never calls the queue.
+        """
+
+    @property
+    def retryable(self) -> bool:  # pyright: ignore[reportReturnType]
+        """Whether running this job again, once its row is over, does anything worth doing (#743,
+        [[appendices.task-queue#kept]]).
+
+        ``False`` when it would undo or repeat what something else did since: a move another place was chosen over.
+        :meth:`~rehuco_core.tasks.TaskQueue.retry` then does nothing, and no surface offers it. Read live, as
+        :attr:`cancelable` is.
+        """
+
     def run(self, control: JobControl) -> None:
         """Do the work, on the worker thread.
 
@@ -373,13 +421,17 @@ class TaskJob(Protocol):
         exactly as one that never looked for a cancel always has.
         """
 
-    def cancel(self) -> None:
-        """Be asked to stop for good.
+    def cancel(self) -> bool:  # pyright: ignore[reportReturnType]
+        """Be asked to stop for good, and say whether the request was taken.
 
         Called on the caller's thread while ``run`` executes, and replaces any pause already asked
         for. What the job undoes on the way out -- a conversion's rollback
         ([[acquisition-tooling#convert-mechanics]]) -- is its own business and invisible to the
         engine.
+
+        :returns: ``False`` when this job is no longer :attr:`cancelable` (#738), the request dropped and a pause
+            already asked for left standing. Answered here rather than read beforehand, since the job may pass that
+            point between the two.
         """
 
     def resume(self) -> bool:  # pyright: ignore[reportReturnType]
@@ -447,6 +499,29 @@ class ReportingTaskJob(TaskJob, Protocol):
 
 
 @runtime_checkable
+class LeavingTaskJob(TaskJob, Protocol):
+    """A job that may leave something behind when it fails or is canceled, and says so on its row (#743).
+
+    What a *finished* job found is its :attr:`ReportingTaskJob.outcome`; this is asked of one that did not finish,
+    whose row would otherwise say nothing of what stayed on the disk.
+    """
+
+    @property
+    def left_behind(self) -> str | None:
+        """What it left behind, as a sentence for its row; ``None`` for nothing.
+
+        Called with the queue's lock held, so it answers from memory.
+        """
+
+    def watch_left(self, told: Callable[[], None]) -> None:
+        """Hear whom to tell when :attr:`left_behind` may have changed while the row is over: a canceled job that was
+        not running takes back what it left on a thread of its own, after its row said *canceled*.
+
+        :param told: to be called then, on that thread, with no lock held.
+        """
+
+
+@runtime_checkable
 class AbandonableTaskJob(TaskJob, Protocol):
     """A job that left something behind when it stopped part-way, and takes it back when it is given up on (#339).
 
@@ -457,9 +532,27 @@ class AbandonableTaskJob(TaskJob, Protocol):
 
     def abandon(self) -> None:
         """Hear that the engine canceled or removed this job while it was not running -- queued, paused or waiting
-        -- so it will never run again unless retried.
+        -- so it will never run again unless retried; or that it removed this job while it ran, and the run then
+        paused, waited or failed instead of obeying the cancel (#738).
 
         Called on whichever thread asked, with the queue's lock held: return at once, and do the taking back
+        elsewhere.
+        """
+
+
+@runtime_checkable
+class ReleasableTaskJob(TaskJob, Protocol):
+    """A job that holds something for as long as its row is in the queue, finished or not -- a move's reservation of
+    its place (#744) -- and gives it back when the row is cleared.
+
+    Separate from :class:`AbandonableTaskJob`, which is told only of an unfinished job given up on: a failed or
+    canceled row the user clears is told here, and a job with nothing held is unchanged.
+    """
+
+    def release(self) -> None:
+        """Hear that this job's finished row was removed from the queue, so it will never run again.
+
+        Called on whichever thread asked, with the queue's lock held: return at once, and do the giving back
         elsewhere.
         """
 
@@ -488,11 +581,11 @@ class PartialOutputJob(TaskJob, Protocol):
         on a thread of its own; returns at once."""
 
 
-# Fifteen, and each is a distinct fact a reader of one row wants: who it is, what it is doing, how far
-# it has got and in what, what went wrong or what it waits for, what has been asked of it, what stopping it would
-# cost, whether it will still be here tomorrow, whom it takes turns with, and what kind of job it is. The last seven
-# are the job's own declarations, copied here so that a status answers without reaching back for the job object --
-# which a reader on another thread has no business holding.
+# Each is a distinct fact a reader of one row wants: who it is, what it is doing, how far it has got and in what, in
+# which step and how fast, what went wrong or what it waits for, what has been asked of it, what stopping it would
+# cost and whether it still can be, whether it will still be here tomorrow, whom it takes turns with, and what kind of
+# job it is. The job's own declarations are copied here so that a status answers without reaching back for the job
+# object -- which a reader on another thread has no business holding.
 @dataclass(frozen=True)
 # pylint: disable-next=too-many-instance-attributes
 class JobStatus:
@@ -536,10 +629,11 @@ class JobStatus:
         restart. **The opt-out has to be visible** ([[appendices.task-queue#lifetime]]): a surface that
         knows a row is about to be lost at quit can say so, where one that does not would let it vanish
         silently.
-    :param summary: what a finished job found, as its :attr:`ReportingTaskJob.outcome` says it, else ``None``
-        (#457). Kept with a finished job across a restart, like :attr:`message`.
+    :param summary: what a finished job found, as its :attr:`ReportingTaskJob.outcome` says it, or what a
+        failed or canceled one left behind (:attr:`LeavingTaskJob.left_behind`, #743), else ``None``
+        (#457). Kept with a job that is over across a restart, like :attr:`message`.
     :param clean: whether a finished job's outcome left nothing to act on, as :attr:`JobOutcome.clean` says it (#712);
-        ``True`` for a job that reports none, and for every job that has not finished. ``False`` is a done job the
+        ``True`` for a job that reports none, and for every job that is not over. ``False`` is a job the
         user should look at: a surface draws it apart from one that finished well. Kept across a restart, like
         :attr:`summary`.
     :param chain: the job's :attr:`TaskJob.chain`, read once at enqueue (#563): which jobs it takes turns with,
@@ -547,6 +641,16 @@ class JobStatus:
     :param kind: the job's :attr:`~rehuco_core.tasks.PersistableTaskJob.kind`, read once at enqueue, or ``None``
         for a job that is not written down (#497) -- so a surface can pick out one family of rows, a document's
         pending saves, without holding job objects.
+    :param step: which step of its work the job is in, as :meth:`JobControl.begin` named it (#738), or the one it
+        stopped in; ``None`` for a job that names none, or is done. A name a surface may show as it is, open like
+        :attr:`progress_unit`. Not kept across a restart: a job names its step again as it runs.
+    :param rate: how fast the step goes, in :attr:`progress_unit` a second, or ``None`` when nothing can be said --
+        always, for a job that is not running.
+    :param remaining: how long the step still takes, in seconds, or ``None`` likewise.
+    :param cancelable: whether the job would take a cancel, as its :attr:`TaskJob.cancelable` says it (#738). Nothing
+        about the state: a finished job can say ``True``, and is not canceled all the same.
+    :param retryable: whether running the job again does anything worth doing, as its :attr:`TaskJob.retryable` says it
+        (#743). Nothing about the state either: a job not over is not retried, whatever it says.
     """
 
     serial: int
@@ -565,6 +669,11 @@ class JobStatus:
     clean: bool = True
     chain: str | None = DISK_CHAIN
     kind: str | None = None
+    step: str | None = None
+    rate: float | None = None
+    remaining: float | None = None
+    cancelable: bool = True
+    retryable: bool = True
 
     @property
     def scope(self) -> JobScope:

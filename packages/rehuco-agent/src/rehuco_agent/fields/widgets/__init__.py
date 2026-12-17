@@ -39,6 +39,7 @@ from .membership_table_model import MembershipTableModel
 from .memberships_editor import CollectionsEditor, LearningPathsEditor, MembershipsEditor
 from .overlay_surface import OverlayMode, viewer_mode_for
 from .path_editor import DestinationRow, PathEditor
+from .path_misc_column import PathMiscColumn
 from .place_marker import PlaceMarker
 from .rating_slider import RatingSlider
 from .single_choice_combo_box import SingleChoiceComboBox
@@ -50,6 +51,7 @@ from .sources_editor import SourcesEditor
 from .string_map_editor import StringMapEditor
 from .string_map_model import StringMapModel
 from .string_map_value_editor import StringMapValueEditor
+from .task_state_button import TaskBadge, TaskStateButton
 from .thumbnail_loader import ThumbnailLoader
 from .thumbnail_row import ThumbnailRow
 from .type_badge import TypeBadge
@@ -96,6 +98,8 @@ __all__ = [
     "PathImageSource",
     "ScreenshotKey",
     "ScreenshotRowsImageSource",
+    "TaskBadge",
+    "TaskStateButton",
     "ThumbnailLoader",
     "ThumbnailRow",
     "decode_image",
@@ -110,6 +114,7 @@ __all__ = [
     "MeasurementResult",
     "DestinationRow",
     "PathEditor",
+    "PathMiscColumn",
     "PlaceMarker",
     "RatingSlider",
     "SingleChoiceComboBox",

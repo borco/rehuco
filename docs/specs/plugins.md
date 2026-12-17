@@ -684,15 +684,17 @@ file. A third, the **Tag Browser**, lists the values its records share ([[plugin
   root is -- and shown in the column while it is typed; a button beside the field gives the root its default name, the
   one it was added with, which is also the empty field's placeholder. The **Temporary folder** is the folder at the
   root's top where a copying move stages its copy ([[mounts-and-storage#staged-move]]), its name written to the root's
-  file when the field is left: an invalid name is refused with the reason; the field is grayed while the folder is not
-  empty, its tooltip saying it holds a copy in transit; and a change renames the folder when it exists, or is refused,
-  changing nothing ([[mounts-and-storage#rehuroot]]). **A root whose file stores a name that cannot be one is drawn
+  file when the field is left: an invalid name is refused with the reason, and a change renames the folder when it exists,
+  or is refused, changing nothing ([[mounts-and-storage#rehuroot]]). The field is grayed, its tooltip saying why, until
+  the folder was seen empty: while it holds a copy in transit or anything else, while the root is offline or not mapped
+  on this machine, and while a rename is under way. The folder is looked at again every few seconds, so the field comes
+  on by itself once a move's copy left. **A root whose file stores a name that cannot be one is drawn
   with a warning glyph** (#735), its one row and its storage line saying *Its temporary folder needs a usable name*
   and the reason as their tooltip; it is not scanned or moved into, **Edit** still opens it, and a usable name typed
-  in the field puts it back in use at once -- mapped as at an open, and scanned. Until #739 the field takes a name
-  only for such a root, and shows the name in use for any other. The folder shows in the root's column with what it
-  holds, as
-  files and folders, never as records; a `.rehu` in it opens read-only. The **Layouts** and **Fallbacks** are two tables
+  in the field puts it back in use at once -- mapped as at an open, and scanned. The folder shows in
+  the root's column with what it holds, as files and folders, never as records; a `.rehu` in it opens read-only. Its
+  rows offer Open, *Open in file explorer*, *Copy path* and *Refresh*, and neither *Create a rehu* nor a checksum verb:
+  what is there is the move's. The **Layouts** and **Fallbacks** are two tables
   (#637); each edit is written to the root's file at once. In **Layouts** the type is picked from `*` and the installed
   types or typed, a type may repeat (#638) and **the order of the rows is the order the path row offers them in**, which
   the table's move up / down buttons change, and a row with no type, no template, or alike in type and template to an
@@ -1182,13 +1184,17 @@ The tutorial type's four surfaces, composed over the shared field toolkit ([[plu
   own name is bucketed is such a move too, into the new name's bucket, where it is asked whether it is taken. A place
   whose path leads into a split folder its layout does not bucket is shown as an occupied one is, with the reason, and
   so is every name offered a record lying in one. A name starting with a dot is never offered, and a typed one is
-  refused (#680). **Only a place that can be built is shown**: none for a root this machine does not map or cannot reach
-  now, a layout naming neither the record's type nor `*`, or one needing a placeholder the record leaves empty with no
-  fallback on the root — and none at all for a record whose own root cannot be reached. A host with no task queue offers
+  refused (#680). **A name comes out of the record** (#746): a Locations name pattern names `{title}` or `{site_id}` and
+  holds neither `*` nor `{buckets}`, an invalid one kept and flagged, and a pattern or a layout naming one the record
+  leaves empty offers it nothing ([[mounts-and-storage#rehuroot]]). **Only a place that can be built is shown**: none
+  for a root this machine does not map or cannot reach now, a layout naming neither the record's type nor `*`, or one
+  needing a placeholder the record leaves empty with no fallback on the root — and none at all for a record whose own
+  root cannot be reached. A host with no task queue offers
   only the record's own root's place. A place something already occupies shows disabled with the same blocked icon as an
   occupied name below, and the place the record already sits at disabled and plain, as the current name is: under its
   own root it is a row of its own, first, whenever the layout puts the record somewhere else or cannot place it (a `*`
-  layout puts it at the root's top, #643); when the layout's place is where it sits there is one row. Hovering a place
+  layout puts it at the root's top, #643, and a `*` last level under the levels before it, #746); when the layout's
+  place is where it sits there is one row. Hovering a place
   shows the path rendered for the record, then grayed the full path it would land at (the root's folder on this machine,
   joined with it) and the path template that produced it, `*` included (#639). **A place that can be chosen carries
   icons after its text** (#649), each saying what choosing it involves, in this order, and the tooltip adds a line for
@@ -1197,16 +1203,23 @@ The tutorial type's four surfaces, composed over the shared field toolkit ([[plu
   than renamed; *verified* when the move verifies the record's checksums — a copy always, a rename when the Files page's
   box for the storage it lands on is ticked, so the icon follows an Apply at once. The place the record is at and an
   occupied one show none of these. **A record with a move pending shows it** (#741, [[mounts-and-storage#staged-move]]):
-  the move's destination is disabled and marked as its target, with a tooltip of its own, and stays visible when the
-  field is collapsed. One **task-state icon** sits in the field's middle column, level with that row, only while the
-  record has a move -- the Tasks dock's state glyphs and colors: scheduled, running, paused, waiting, failed -- its
-  tooltip the move's step, speed and time left ([[appendices.task-queue#dock]]); a click shows the Tasks dock with the
-  job selected and scrolled into view, whatever the dock's filters. Both follow the job as its state changes, and go
-  when its row does. The names offered above stay enabled: a rename in place is allowed while a move is pending, and
-  the copy lands under the name the move was queued with. Another place chosen replaces a move that has copied
-  nothing, keeps the copy of one that has when the place is on the copy's volume, and asks first, with the move's
-  progress live, when it is not (#740, #743, #742); a move that failed because its place was taken at its last step
-  keeps the other places on that volume enabled, and choosing one sends the checked copy there. **A place another
+  the move's destination is disabled, its icons kept, with a tooltip of its own, and stays visible when the field is
+  collapsed. One **task-state button** sits in the field's middle column, level with that row, only while the record
+  has a move pending, or canceled and not cleared from the queue -- the Tasks dock's state glyphs and colors, its
+  tooltip the move's state and message, and its step, speed and time left (#742, [[appendices.task-queue#dock]]),
+  read as it opens, since the row is not redrawn for progress. It is the one mark of a move: the row gets none of its
+  own. A click shows the Tasks dock with the job selected and
+  scrolled into view, whatever the dock's filters, and a right-click the job's own menu. Both follow the job as its
+  state changes, and a move that waits and tries again asks the disk nothing: its share may not answer. A destination
+  the record's fields no longer render, the title edited since, is a row of its own, first among the places. Once the
+  move is removing its original the record is at its new place, and the button sits beside that row. A canceled move
+  keeps its button until its row is cleared or another move is pending, and its place can be chosen again, its own
+  reservation standing in no way; cleared with its copy kept, it keeps the place, as another record's does. The names
+  offered above stay enabled: a rename in place is allowed while a move is pending, and the copy lands under the name
+  the move was queued with. Another place chosen replaces the record's move, with
+  whatever it copied, and asks nothing; but a move that copied something goes there with its copy, in its own row, when
+  the place is on the copy's volume (#740, #743, [[mounts-and-storage#staged-move]]) -- one that failed because its
+  place was taken at its last step included, which sends the checked copy there. **A place another
   move reserved** -- a folder holding a `.rehumove`, or a file record's `<stem>.rehumove` -- is disabled as an occupied
   one is, its tooltip naming who holds it: the record, the machine and user, and when the move was queued, in place of
   *Something is already there*. The folders a move leaves empty stay, unless the Files page's *Remove the left-behind

@@ -5,6 +5,7 @@ what is under test is when the move asks it; :mod:`test_prefix_buckets` is where
 runs the real one, end to end.
 """
 
+import threading
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 from unittest.mock import MagicMock
@@ -15,7 +16,9 @@ from pytest_mock import MockerFixture
 from rehuco_core import (
     BUCKETS_GUARD,
     BUCKETS_MARKER,
+    DEFAULT_TEMPORARY_FOLDER,
     MIN_SPLIT_LIMIT,
+    REHUMOVE_SUFFIX,
     BucketChain,
     BucketedPlace,
     JobFailed,
@@ -29,9 +32,10 @@ from rehuco_core import (
     RecordMoveHost,
     RenameCoordinator,
     RenameYieldTimeout,
-    move_record_job,
+    move_record_buckets,
     resolve_buckets,
 )
+from rehuco_core.move_record_buckets import move_splitter
 from rehuco_core.move_record_state import STATE_BUCKETED_KEY, STATE_CHAINS_KEY
 
 from rehuco_core_tests.test_move_record_job import (  # noqa: F401  # pylint: disable=unused-import
@@ -77,7 +81,7 @@ def fixture_splitter(mocker: MockerFixture) -> MagicMock:
     :param mocker: pytest-mock fixture.
     :returns: the class's stand-in; its ``return_value`` is the splitter.
     """
-    return mocker.patch(f"{MODULE}.BucketSplitter")
+    return mocker.patch("rehuco_core.move_record_buckets.BucketSplitter")
 
 
 @fixture(name="split_layout")
@@ -120,14 +124,15 @@ def test_a_rename_into_a_bucketed_place_lands_in_its_bucket_then_splits(
     ("named", "passed_over"),
     [
         param("__STAGING", PassedOverFolders((FAKE_ROOTS[DESTINATION_ROOT] / "__STAGING",)), id="named"),
-        param(None, PassedOverFolders(), id="none-known"),
+        param(None, PassedOverFolders((FAKE_ROOTS[DESTINATION_ROOT] / DEFAULT_TEMPORARY_FOLDER,)), id="none-known"),
     ],
 )
 def test_a_split_after_a_move_passes_over_the_destination_roots_temporary_folder(
     mocker: MockerFixture, control: MagicMock, splitter: MagicMock, named: str | None, passed_over: PassedOverFolders
 ) -> None:
     """The splitter is handed the destination root's temporary folder, asked of the host as the split starts, so a
-    split of the root's top never moves it; with none known, nothing is passed over (#735).
+    split of the root's top never moves it; with none known, the default is passed over, which is where a copy would be
+    staged (#735).
 
     **Test steps:**
 
@@ -138,6 +143,7 @@ def test_a_split_after_a_move_passes_over_the_destination_roots_temporary_folder
     host = MagicMock(spec=RecordMoveHost)
     host.root_folder.side_effect = FAKE_ROOTS.get
     host.temporary_folder.side_effect = {SOURCE_ROOT: "__SOURCE", DESTINATION_ROOT: named}.get
+    host.root_file.return_value = None
     mocker.patch.object(Path, "is_dir", return_value=True)
     job = bucketed_mover(FAKE_ROOTS[SOURCE_ROOT] / "Intro" / "info.rehu", host)
     job.phase = MovePhase.SPLIT
@@ -229,8 +235,8 @@ def test_a_split_waits_for_a_locked_record_or_a_busy_reader(
     with raises(JobWaiting) as busy:
         job.run(control)
 
-    assert locked.value.retry_after == move_record_job.LOCK_HELD_RETRY
-    assert busy.value.retry_after == move_record_job.READERS_BUSY_RETRY
+    assert locked.value.retry_after == move_record_buckets.LOCK_HELD_RETRY
+    assert busy.value.retry_after == move_record_buckets.READERS_BUSY_RETRY
     assert job.phase is MovePhase.SPLIT
     assert job.chains == (BucketChain(LAYOUT, ("i",)),)
 
@@ -403,32 +409,31 @@ def test_a_retried_rename_reads_its_buckets_again(
     splitter.return_value.settle.assert_called_once_with(split_layout, ())
 
 
-def test_a_copy_with_files_there_goes_on_into_the_bucket_it_read(
+def test_a_copy_goes_on_into_the_bucket_its_reservation_is_in(
     roots: dict[UUID, Path], host: MagicMock, control: MagicMock, split_layout: Path, mocker: MockerFixture
 ) -> None:
-    """A copy stopped part-way keeps the folder its files are in; one that wrote nothing reads its buckets again (#681).
+    """A copy stopped part-way finds its reservation again on each run, by its name and the folders there are, and goes
+    on into the bucket that holds it (#744) -- never a place read afresh.
 
     **Test steps:**
 
-    * have a copy stopped after it wrote a file, then resumed
-    * verify the buckets were read once; with nothing written, twice
+    * have a copy stopped as it copies, then run it twice more
+    * verify the buckets were read once a run, and each run went into the bucket holding the reservation
     """
-    resolve = mocker.spy(move_record_job, "resolve_buckets")
-    copy = mocker.patch(f"{MODULE}.VerifiedCopy")
+    resolve = mocker.spy(move_record_buckets, "resolve_buckets")
+    copy = mocker.patch("rehuco_core.move_places.VerifiedCopy")
     copy.return_value.copy.side_effect = OSError("stopped")
     job = bucketed_mover(make_record(roots[SOURCE_ROOT]), host, mode=MoveMode.COPY, check_source=False)
     mocker.patch(f"{MODULE}.check_move_source", return_value=False)
 
     with raises(OSError, match="stopped"):
         job.run(control)
-    with raises(OSError, match="stopped"):
-        job.run(control)
-    assert resolve.call_count == 2
-
-    job.journal.made.append(str(split_layout / "i" / NAME))
-    with raises(OSError, match="stopped"):
-        job.run(control)
-    assert resolve.call_count == 2
+    assert (split_layout / "i" / NAME / REHUMOVE_SUFFIX).is_file()
+    for _ in range(2):
+        with raises(OSError, match="stopped"):
+            job.run(control)
+        assert job.into == LAYOUT / "i"
+    assert resolve.call_count == 3
 
 
 def test_a_move_reads_its_buckets_with_the_guard_held(
@@ -450,7 +455,7 @@ def test_a_move_reads_its_buckets_with_the_guard_held(
         guarded.append(BUCKETS_GUARD.locked())
         return resolve_buckets(*arguments)
 
-    mocker.patch(f"{MODULE}.resolve_buckets", side_effect=resolve)
+    mocker.patch("rehuco_core.move_record_buckets.resolve_buckets", side_effect=resolve)
 
     bucketed_mover(make_record(roots[SOURCE_ROOT]), host).run(control)
 
@@ -486,3 +491,38 @@ def test_a_place_in_a_folder_no_rule_buckets_pauses_the_move(
     job.resume()
     job.run(control)
     assert (split_layout / NAME / "info.rehu").is_file()
+
+
+def test_a_move_s_split_is_guarded_against_a_place_read_meanwhile(tmp_path: Path) -> None:
+    """A move's split holds :data:`~rehuco_core.BUCKETS_GUARD` over each folder it splits (#744): a copy reserving its
+    place on another thread waits for it, rather than land beside the buckets of a folder already listed.
+
+    **Test steps:**
+
+    * crowd a folder, and settle it with a move's splitter, trying the guard from another thread at each move
+    * check the guard was held each time
+    """
+    free: list[bool] = []
+
+    def probe() -> None:
+        """Try the guard from a thread of its own, as a copy being queued would."""
+
+        def attempt() -> None:
+            taken = BUCKETS_GUARD.acquire(blocking=False)  # pylint: disable=consider-using-with  # released below
+            free.append(taken)
+            if taken:
+                BUCKETS_GUARD.release()
+
+        thread = threading.Thread(target=attempt)
+        thread.start()
+        thread.join()
+
+    host = MagicMock(spec=RecordMoveHost)
+    host.split_limit.return_value = MIN_SPLIT_LIMIT
+    for index in range(MIN_SPLIT_LIMIT + 1):
+        (tmp_path / f"{index:04x}.rehu").write_text("{}", encoding="utf-8")
+
+    move_splitter(host, tmp_path, None, RenameCoordinator(), probe).settle(tmp_path, ())
+
+    assert len(free) > MIN_SPLIT_LIMIT
+    assert not any(free)

@@ -17,8 +17,9 @@ is a fact about the root rather than about one catalog or one machine. The shape
 (:class:`~rehuco_core.root_mappings.RootMappings`). **``label``** and **``location``** are what a ``.rehuco`` root used
 to hold inline. **``layouts``** says where a record of each type lives under the root, by the type's main key or ``*``
 for any type not named: a list of path templates, offered in order (:func:`~rehuco_core.root_destination.destinations`;
-a plain string reads as a list of one, #638), each a template or ``*`` for *keep the record's current name at the root's
-top*, under the record's own root too (#643).
+a plain string reads as a list of one, #638), each a template whose last level is ``*`` (*keep the record's current
+name*, #746) or names it by ``{title}`` or ``{site_id}``; ``*`` alone keeps the name at the root's top, under the
+record's own root too (#643).
 **``fallbacks``** names what a placeholder renders as when a record leaves it empty. **``temporary_folder``** names
 the folder at the root's top where a copying move stages its copy (#735): never scanned, never a bucket entry, never a
 destination. A file without it reads as naming none: the Settings default stands in, then the app's own

@@ -79,6 +79,7 @@ from .roots_node import (
     RootsNodeKind,
     ShownRoot,
     root_where,
+    same_root,
 )
 
 ROOT_MIME_TYPE: Final = "application/x-rehuco-root"
@@ -205,8 +206,7 @@ class RootsFolderModel(QAbstractItemModel):
         :param root: what the file says it is now.
         """
         current = self.__own_root(node)
-        # a root's maps are not part of its equality, which a frozen dataclass hashes by
-        if current == root and current.layouts == root.layouts and current.fallbacks == root.fallbacks:
+        if same_root(current, root):
             return
         node.root = root
         node.name = root.label

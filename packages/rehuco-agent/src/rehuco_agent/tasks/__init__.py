@@ -13,11 +13,12 @@ from .already_queued import job_already_queued
 from .needs_a_look_indicator import NeedsALookIndicator
 from .pending_saves_indicator import PendingSavesIndicator
 from .task_info_delegate import TaskInfoDelegate
-from .task_progress_renderers import PROGRESS_RENDERERS, progress_text
-from .task_queue_model import TaskQueueModel
+from .task_progress_renderers import PROGRESS_RENDERERS, progress_text, step_text
+from .task_queue_model import TaskQueueModel, state_text
 from .task_queue_status_indicator import TaskQueueStatusIndicator
 from .task_queue_store import TASK_QUEUE_FILENAME, TaskQueueStore, task_queue_path
-from .task_queue_widget import TaskQueueWidget
+from .task_queue_widget import SHOW_TASK_TEXT, TASK_STATE_COLORS, TaskQueueWidget
+from .task_row_delegate import status_key
 from .task_rows_filter import RowPredicate, TaskRowsFilter, is_pending_save, needs_a_look
 from .task_state_delegate import TaskStateDelegate
 from .task_status_icons import PENDING_STOP_ICONS, STATE_ICONS, status_icon
@@ -26,7 +27,9 @@ __all__ = [
     "PENDING_STOP_ICONS",
     "PROGRESS_RENDERERS",
     "STATE_ICONS",
+    "SHOW_TASK_TEXT",
     "TASK_QUEUE_FILENAME",
+    "TASK_STATE_COLORS",
     "NeedsALookIndicator",
     "PendingSavesIndicator",
     "TaskInfoDelegate",
@@ -41,6 +44,9 @@ __all__ = [
     "job_already_queued",
     "needs_a_look",
     "progress_text",
+    "state_text",
     "status_icon",
+    "status_key",
+    "step_text",
     "task_queue_path",
 ]

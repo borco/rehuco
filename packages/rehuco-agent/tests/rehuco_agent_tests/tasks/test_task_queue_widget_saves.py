@@ -18,12 +18,11 @@ from PySide6.QtCore import QItemSelectionModel
 from pytest import fixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.tasks.job_verbs import TRY_NOW_TEXT, TRY_NOW_TOOLTIP
 from rehuco_agent.tasks.task_queue_model import LABEL_COLUMN
 from rehuco_agent.tasks.task_queue_widget import (
     PENDING_SAVES_STATE_KEY,
     QUEUE_DOCK_NAME,
-    TRY_NOW_TEXT,
-    TRY_NOW_TOOLTIP,
     TaskQueueWidget,
 )
 from rehuco_core import SAVE_RECORD_KIND, JobState

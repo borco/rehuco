@@ -13,9 +13,11 @@ from pathlib import Path
 from typing import Final
 
 from .checksum_reporting import checksum_report_summary
+from .move_left_behind import LeftBehind, left_behind_text
 from .move_phases import MoveMode, MovePhase
 from .rehu_checksums import ChecksumReport
-from .resource_scoping import is_directory_scoped
+from .resource_scoping import is_directory_scoped, resource_name
+from .tasks import JobOutcome
 from .verified_copy import CopyJournal, CopyTally, Leftover, LeftoversRemoved, name_list
 
 MAX_NAMED_LEFTOVERS: Final = 3
@@ -65,6 +67,34 @@ def leftovers_text(left: Sequence[Leftover], held: str) -> str:
     first = ", ".join(item.within(held) for item in left[:MAX_NAMED_LEFTOVERS])
     stayed = f"{leftover_counts(left)} of the original could not be removed ({reasons})"
     return f"{stayed}, the first: {first}. The log names each."
+
+
+def move_label(path: Path | None) -> str:
+    """A move's own name for itself.
+
+    :param path: the record's ``.rehu``; ``None`` for a move that cannot name it.
+    :returns: for example ``Move - Sculpting Series``.
+    """
+    return "Move" if path is None else f"Move - {resource_name(path)}"
+
+
+def moved_outcome(
+    destination: Path, left: Sequence[Leftover] = (), held: str = "", behind: Sequence[LeftBehind] = ()
+) -> JobOutcome:
+    """What a move that reached its place found, as its row says it.
+
+    :param destination: the folder the record's own entry landed in.
+    :param left: what of the original could not be removed.
+    :param held: the folder the record's own entry was in.
+    :param behind: what it left at a place it no longer went to (#743).
+    :returns: the outcome, clean when nothing stayed.
+    """
+    said = [f"Moved to {destination}"]
+    if left:
+        said.append(leftovers_text(left, held))
+    if behind:
+        said.append(left_behind_text(behind))
+    return JobOutcome("; ".join(said), clean=len(said) == 1)
 
 
 def size_text(size: int) -> str:

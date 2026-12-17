@@ -7,6 +7,8 @@ poor trade if every client had to reason about a lock to get a checkpoint. This 
 done once.
 """
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
 from typing import Final
@@ -74,6 +76,49 @@ class TaskJobBase:
         self.__lock: Final = RLock()
         self.__stop: StopRequest | None = None
         self.__acted = False
+        self.__past_return = False
+
+    @property
+    def cancelable(self) -> bool:
+        """Whether a cancel can still take anything back: always, but inside :meth:`point_of_no_return` (#738).
+
+        Overridden by a job that stays past that point once it is done with it, calling up for the rest.
+        """
+        with self.__lock:
+            return not self.__past_return
+
+    @property
+    def retryable(self) -> bool:
+        """Whether running it again does anything worth doing: always, unless a job says otherwise (#743)."""
+        return True
+
+    @contextmanager
+    def point_of_no_return(self, changed: Callable[[], None]) -> Iterator[None]:
+        """Take a step no cancel can undo: obey a cancel already asked for, else refuse any until it ends (#738).
+
+        Both under the one lock :meth:`cancel` takes, so a cancel either stops the step before it begins or is told
+        it came too late -- never recorded against a step already under way. Leaving makes the job cancelable again,
+        for a step that failed and changed nothing; a job the step took past the point says so itself, by overriding
+        :attr:`cancelable`, before it leaves. A pending pause is not looked at: it waits for the next
+        :meth:`checkpoint`. The engine is told as the step begins and as it ends, with the lock let go, so a row
+        offers Cancel exactly while the job takes one (#769).
+
+        :param changed: tells the engine, as :meth:`~rehuco_core.tasks.JobControl.changed` does.
+        :returns: the step, as a context.
+        :raises JobCanceled: a cancel was pending; the step is not to be taken.
+        """
+        with self.__lock:
+            if self.__stop is StopRequest.CANCEL:
+                self.__acted = True
+                raise JobCanceled(self.label)
+            self.__past_return = True
+        try:
+            changed()
+            yield
+        finally:
+            with self.__lock:
+                self.__past_return = False
+            changed()
 
     @property
     def stop_requested(self) -> StopRequest | None:
@@ -99,11 +144,14 @@ class TaskJobBase:
         job that never calls it runs to completion and cannot be interrupted, and a job that calls it
         between two halves of an atomic step can be stopped in the middle of one.
 
+        A cancel still pending on a job no longer :attr:`cancelable` is passed over (#738): it was taken before the
+        job learned it was past that point, and there is nothing left to take back.
+
         :raises JobCanceled: when a cancel is pending.
         :raises JobPaused: when a pause is pending.
         """
         with self.__lock:
-            if self.__stop is None:
+            if self.__stop is None or (self.__stop is StopRequest.CANCEL and not self.cancelable):
                 return
             self.__acted = True
             if self.__stop is StopRequest.CANCEL:
@@ -115,10 +163,16 @@ class TaskJobBase:
         with self.__lock:
             self.__stop = StopRequest.PAUSE
 
-    def cancel(self) -> None:
-        """Record a cancel request, replacing whatever was asked before."""
+    def cancel(self) -> bool:
+        """Record a cancel request, replacing whatever was asked before.
+
+        :returns: ``False`` when this job is no longer :attr:`cancelable` (#738), nothing recorded.
+        """
         with self.__lock:
+            if not self.cancelable:
+                return False
             self.__stop = StopRequest.CANCEL
+            return True
 
     def resume(self) -> bool:
         """Drop the pending request, and say whether it had been acted on.

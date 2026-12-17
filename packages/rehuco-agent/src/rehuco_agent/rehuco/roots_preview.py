@@ -22,6 +22,7 @@ from PySide6.QtCore import (
     Qt,
     QThreadPool,
     QUrl,
+    Signal,
 )
 from PySide6.QtGui import QAction, QDesktopServices, QFont, QFontMetrics, QImage, QPalette, QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QLineEdit, QSizePolicy, QToolButton, QWidget
@@ -111,7 +112,7 @@ PACK_TEXTS: Final = {
 }
 """What the *Pack* row says for a state that is not a pack; a pack names its record instead."""
 
-MINIMUM_WIDTH: Final = 300
+MINIMUM_WIDTH: Final = 310
 """The least width the pane is given, in pixels -- above what any row's lines ask for, so what is shown never changes
 the width the pane needs and the splitter beside it never has to move when another row is selected."""
 
@@ -120,6 +121,9 @@ DEFAULT_NAME_ICON: Final = ":/icons/settings_reset_to_defaults.svg"
 
 TITLE_ICON_SIZE: Final = 16
 """The state icon beside the title is as big as the one in the column."""
+
+LOOKING_REASON: Final = "Looking at whether the folder is empty..."
+"""Why a root's temporary folder cannot be renamed until the folder is known to be empty (#739)."""
 
 NO_FALLBACKS: Final = "None"
 """What the *Fallbacks* row says for a root that has none."""
@@ -186,6 +190,10 @@ class RootsPreview(QWidget):
         when not given.
     """
 
+    root_edited = Signal(object)
+    """Emitted with the root each time it is shown in its editors, or ``None`` when none is (#739): whoever names its
+    temporary folder answers with :meth:`set_temporary_folder_note`."""
+
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         model: RootsFolderModel,
@@ -224,13 +232,16 @@ class RootsPreview(QWidget):
         self.__fixable = False
         """Whether the root shown is kept out of use by its temporary folder's name, which its editor then takes
         (#735)."""
+        self.__folder_note = LOOKING_REASON
+        """Why the root's temporary folder cannot be renamed now (#739); empty when it can."""
+        self.__folder_tooltip = self.root_temporary_folder_edit.toolTip()
         self.__mapped = False
         """Whether this machine maps the root shown: its Location editor points it elsewhere when it does, and maps it
         when it does not (#717)."""
         self.__editing = False
         """Whether the edit mode is on, as :meth:`set_editing` last said (#578)."""
-        self.__root_file = ""
-        """The full path the *Root file* row shows, which the label itself may have elided."""
+        self.__root_file = self.__folder_name = ""
+        """What the *Root file* and *Temporary folder* rows say in full, which the labels may have elided."""
         self.__default_name = ""
         self.__images: Final = RecordImages()
         self.__default_name_action: Final = QAction("Use Default Name", self)
@@ -263,11 +274,13 @@ class RootsPreview(QWidget):
 
     @property
     def root_texts(self) -> dict[str, str]:
-        """What the read-only root rows say, by row: ``name``, ``file``, ``layouts`` and ``fallbacks``, for tests."""
+        """What the read-only root rows say, by row: ``name``, ``file``, ``temporary_folder``, ``layouts`` and
+        ``fallbacks``, for tests."""
         ui = self.__ui
         return {
             "name": ui.root_name_value.text(),
             "file": self.__root_file,
+            "temporary_folder": self.__folder_name,
             "layouts": ui.root_layouts_value.text(),
             "fallbacks": ui.root_fallbacks_value.text(),
         }
@@ -382,6 +395,15 @@ class RootsPreview(QWidget):
         self.__editable = editable
         self.__enable_root_editors()
 
+    def set_temporary_folder_note(self, note: str) -> None:
+        """Say why the temporary folder of the root in its editors cannot be renamed now (#739): its field is grayed,
+        with the reason as its tooltip.
+
+        :param note: the reason; empty to let it be edited.
+        """
+        self.__folder_note = note
+        self.__enable_root_editors()
+
     def __enable_root_editors(self) -> None:
         """Let the editors be used only while the file may be edited and the root shown has a file to write to -- the
         Location button of a root this machine does not map too while it may not, since mapping writes no file
@@ -390,7 +412,10 @@ class RootsPreview(QWidget):
         self.root_name_edit.setEnabled(usable)
         self.root_layouts_editor.setEnabled(usable)
         self.root_edit_pane.root_file_button.setEnabled(usable)
-        self.root_temporary_folder_edit.setEnabled(usable and self.__fixable)
+        # a root kept out of use by its folder's name is edited to be fixed, whatever the folder holds (#735)
+        note = "" if self.__fixable else self.__folder_note
+        self.root_temporary_folder_edit.setEnabled(usable and not note)
+        self.root_temporary_folder_edit.setToolTip(note or self.__folder_tooltip)
         self.root_edit_pane.location_button.setEnabled(self.__renamable and (self.__editable or not self.__mapped))
         self.__update_default_name()
 
@@ -602,6 +627,8 @@ class RootsPreview(QWidget):
             ui.root_storage_value: root is not None,
             ui.root_file_label: root is not None and root.file is not None and not editing,
             ui.root_file_value: root is not None and root.file is not None and not editing,
+            ui.root_temporary_folder_label: self.__renamable and not editing,
+            ui.root_temporary_folder_value: self.__renamable and not editing,
             ui.edit_root_button: self.__renamable,
             ui.root_edit_pane: editing,
             ui.root_name_label: root is not None and not editing,
@@ -615,6 +642,7 @@ class RootsPreview(QWidget):
             widget.setVisible(visible)
         if root is None:
             self.__shown_root = None
+            self.root_edited.emit(None)
             return
         layouts, fallbacks = root.layouts, root.fallbacks
         ui.root_name_value.setText(root.label or root_where(root))
@@ -622,6 +650,9 @@ class RootsPreview(QWidget):
         ui.root_fallbacks_value.setText(RootsPreview.__rows_lines(fallbacks.items()) or NO_FALLBACKS)
         self.__root_file = "" if root.file is None else str(root.file)
         ui.root_file_value.set_text(self.__root_file)
+        # the name in use; none while the one stored cannot be, which is then typed in the field
+        self.__folder_name = "" if self.__fixable else DEFAULT_TEMPORARY_FOLDER_NAMING.of(root.temporary_folder)
+        ui.root_temporary_folder_value.set_text(self.__folder_name)
         self.__mapped = isinstance(root, MappedRoot)
         ui.root_edit_pane.root_file_edit.setText(self.__root_file)
         ui.root_edit_pane.location_button.setText("Browse..." if self.__mapped else "Map...")
@@ -635,11 +666,9 @@ class RootsPreview(QWidget):
             edit.setText(root.label)
             edit.blockSignals(blocked)
             self.root_layouts_editor.set_values(layouts, fallbacks)
-            # the name in use; none while the one stored cannot be, which is then typed here
-            self.root_temporary_folder_edit.setText(
-                "" if self.__fixable else DEFAULT_TEMPORARY_FOLDER_NAMING.of(root.temporary_folder)
-            )
+            self.root_temporary_folder_edit.setText(self.__folder_name)
         self.__enable_root_editors()
+        self.root_edited.emit(root if editing else None)
         if isinstance(root, MappedRoot):
             ui.root_storage_value.setText(ROOT_STORAGE_LABELS[root.storage])
             ui.root_storage_value.setToolTip("")

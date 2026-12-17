@@ -8,16 +8,17 @@ own "misc" grid column (see `FieldsForm`/`PathField`); this widget only exposes 
 import html
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, override
 
 from borco_pyside.core import SimpleProperty
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, Signal
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QWidget
 from rehuco_core import sanitize_name
 
 from .location_line import LocationLine
 from .marked_label import MarkedLabel
 from .place_marker import NO_MARKERS, PLACE_MARKER_ICONS, PLACE_MARKER_TOOLTIPS, PlaceMarker
+from .task_state_button import TaskBadge
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +36,10 @@ class DestinationRow:  # pylint: disable=too-many-instance-attributes
         occupied or blocked shows none of them.
     :param blocked: why nothing may be put there, shown as an occupied row is, with this for its reason (#681); empty
         when something may.
+    :param task: the record's move whose place this is, for the button beside the row (#741); such a row stays shown
+        while the editor is collapsed.
+    :param target: whether that move is taking the record here: shown disabled, its markers kept.
+    :param note: a line the tooltip ends with, under the markers'; empty for none.
     """
 
     text: str
@@ -45,6 +50,9 @@ class DestinationRow:  # pylint: disable=too-many-instance-attributes
     template: str = ""
     markers: PlaceMarker = NO_MARKERS
     blocked: str = ""
+    task: TaskBadge | None = None
+    target: bool = False
+    note: str = ""
 
 
 class PathEditor(QWidget):  # pylint: disable=too-many-instance-attributes
@@ -74,7 +82,9 @@ class PathEditor(QWidget):  # pylint: disable=too-many-instance-attributes
 
     **The roots' places** (#579, #339), :meth:`set_destinations`, are more rows under a separator: where each root's
     layout puts the record. Clicking one emits :attr:`destination_selected` with its index; each is disabled the same
-    two ways a name is.
+    two ways a name is. **The place a move is taking the record to** (#741) is disabled too, its markers kept, and stays
+    shown while the editor is collapsed; :attr:`task_badge` and :attr:`task_row_center` tell the form's middle column
+    which task to show beside it, and where.
 
     :param open_hint: tooltip hint of the current name, which is the link revealing the resource.
     :param parent: optional Qt parent.
@@ -86,6 +96,8 @@ class PathEditor(QWidget):  # pylint: disable=too-many-instance-attributes
     #339)."""
     open_requested = Signal()
     """The current name, drawn as a link, was clicked (#621); the owner reveals the resource."""
+    task_row_changed = Signal()
+    """:attr:`task_badge` or :attr:`task_row_center` may have changed (#741)."""
     expanded_changed = Signal(bool)
     expanded = SimpleProperty(False)
     """Whether the suggestions panel is open; ``set_expanded`` is the slot-usable setter (the owner
@@ -113,18 +125,21 @@ class PathEditor(QWidget):  # pylint: disable=too-many-instance-attributes
         self.__suggestions_widget: Final = QWidget()
         panel_layout = QVBoxLayout(self.__suggestions_widget)
         panel_layout.setContentsMargins(0, 0, 0, 0)
-        names = QWidget()
-        self.__suggestions_layout: Final = QVBoxLayout(names)
+        self.__names_widget: Final = QWidget()
+        self.__suggestions_layout: Final = QVBoxLayout(self.__names_widget)
         self.__suggestions_layout.setContentsMargins(0, 0, 0, 0)
         self.__separator: Final = QFrame()
         self.__separator.setFrameShape(QFrame.Shape.HLine)
         self.__separator.setFrameShadow(QFrame.Shadow.Sunken)
-        places = QWidget()
-        self.__destinations_layout: Final = QVBoxLayout(places)
+        self.__places_widget: Final = QWidget()
+        self.__destinations_layout: Final = QVBoxLayout(self.__places_widget)
         self.__destinations_layout.setContentsMargins(0, 0, 0, 0)
-        panel_layout.addWidget(names)
+        panel_layout.addWidget(self.__names_widget)
         panel_layout.addWidget(self.__separator)
-        panel_layout.addWidget(places)
+        panel_layout.addWidget(self.__places_widget)
+        # a row moves in the editor when any box around it does, and Qt tells only the box
+        for box in (self.__suggestions_widget, self.__places_widget):
+            box.installEventFilter(self)
         self.__render_destinations()
 
         layout = QVBoxLayout(self)
@@ -140,6 +155,37 @@ class PathEditor(QWidget):  # pylint: disable=too-many-instance-attributes
         """The current-name line's natural height, stable regardless of :attr:`expanded`
         (`HeaderPinned` contract, [[plugins#field-toolkit]])."""
         return self.__name_line.sizeHint().height()
+
+    @property
+    def task_badge(self) -> TaskBadge | None:
+        """The record's move, as the button beside its row shows it; ``None`` while it has none (#741)."""
+        row = self.__task_row()
+        return None if row is None else self.__destinations[row].task
+
+    @property
+    def task_row_center(self) -> int | None:
+        """The vertical center of the row of :attr:`task_badge`, in this widget; ``None`` while there is none."""
+        row = self.__task_row()
+        if row is None:
+            return None
+        label = self.__destination_labels[row]
+        return label.mapTo(self, QPoint(0, label.height() // 2)).y()
+
+    def __task_row(self) -> int | None:
+        """Which place is the record's move's."""
+        return next((index for index, row in enumerate(self.__destinations) if row.task is not None), None)
+
+    @override
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802  (Qt API name)
+        """Say the task's row may be elsewhere when it, or a box around it, is moved or resized.
+
+        :param watched: the row, or the box.
+        :param event: what happened to it.
+        :returns: whether the event is consumed -- never.
+        """
+        if event.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show) and self.__task_row() is not None:
+            self.task_row_changed.emit()
+        return super().eventFilter(watched, event)
 
     def set_current_name(self, name: str) -> None:
         """Set the resource's current name and re-render.
@@ -237,7 +283,17 @@ class PathEditor(QWidget):  # pylint: disable=too-many-instance-attributes
 
         :param value: the new expand state.
         """
-        self.__suggestions_widget.setVisible(value)
+        del value
+        self.__show_rows()
+
+    def __show_rows(self) -> None:
+        """Show every name and place while expanded, and only the place of the record's move while collapsed (#741)."""
+        task_row = self.__task_row()
+        self.__names_widget.setVisible(self.expanded)
+        self.__separator.setVisible(self.expanded and bool(self.__destinations))
+        for index, label in enumerate(self.__destination_labels):
+            label.setVisible(self.expanded or index == task_row)
+        self.__suggestions_widget.setVisible(self.expanded or task_row is not None)
 
     def __rebuild(self) -> None:
         """Recreate one clickable label per current sanitized suggestion, replacing the old set."""
@@ -305,22 +361,27 @@ class PathEditor(QWidget):  # pylint: disable=too-many-instance-attributes
         for index in range(count):
             label = MarkedLabel()
             label.linkActivated.connect(lambda _href, index=index: self.destination_selected.emit(index))
+            label.installEventFilter(self)
             self.__destinations_layout.addWidget(label)
             self.__destination_labels.append(label)
 
     def __render_destinations(self) -> None:
-        """Show each place by the same three states as a name: already there, occupied, or a live link."""
-        self.__separator.setVisible(bool(self.__destinations))
+        """Show each place by the same three states as a name: already there, occupied, or a live link -- and the place
+        a move is taking the record to (#741), disabled with its markers kept.
+        """
         for row, label in zip(self.__destinations, self.__destination_labels, strict=True):
-            unavailable = not row.here and (row.occupied or bool(row.blocked))
-            label.setEnabled(not row.here and not unavailable)
+            unavailable = not (row.here or row.target) and (row.occupied or bool(row.blocked))
+            live = not (row.here or row.target or unavailable)
+            label.setEnabled(live)
             markers = NO_MARKERS if row.here else PlaceMarker.BLOCKED if unavailable else row.markers
             label.set_text(
                 row.text,
-                href="" if row.here or unavailable else "#",
+                href="#" if live else "",
                 tooltip=self.__destination_tooltip(row, markers),
                 icons=self.__icons_of(markers),
             )
+        self.__show_rows()
+        self.task_row_changed.emit()
 
     @staticmethod
     def __icons_of(markers: PlaceMarker) -> list[str]:
@@ -352,6 +413,7 @@ class PathEditor(QWidget):  # pylint: disable=too-many-instance-attributes
             html.escape(row.blocked if row.blocked and marker is PlaceMarker.BLOCKED else PLACE_MARKER_TOOLTIPS[marker])
             for marker in markers
         ]
+        lines += [html.escape(row.note)] if row.note else []
         # no wrapping: a path is read whole, and the tooltip grows to the widest line. A block's white-space does it;
         # <nobr> only keeps spaces whole, so Qt still breaks after a drive's colon (QTBUG-1135)
         return "".join(f'<div style="white-space:pre">{line}</div>' for line in lines)

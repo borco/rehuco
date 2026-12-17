@@ -39,6 +39,7 @@ from .root_catalog import RootCatalog
 from .root_holds import RootHolds
 from .root_place_editor import RootPlaceEditor
 from .root_properties_editor import RootPropertiesEditor
+from .root_temporary_folders import RootTemporaryFolders
 from .roots_adding import RootsAdding
 from .roots_checksum_verbs import RootsChecksumVerbs
 from .roots_column_view import RootsColumnView
@@ -216,8 +217,10 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         ):
             signal.connect(self.__on_roots_current_changed)
         # parented to the panel, which keeps it alive
+        folders = RootTemporaryFolders(catalog, self.__preview, rename_coordinator, self)
+        commit = self.__commit_root_edit
         RootPropertiesEditor(
-            catalog, self.__roots_model, self.__preview, self.__current_root_row, self.__commit_root_edit, self
+            catalog, self.__roots_model, self.__preview, self.__current_root_row, commit, folders, self
         )
         RootPlaceEditor(catalog, self.__preview, self.__current_root_row, holds, self)
         self.__follow_the_catalog(catalog)

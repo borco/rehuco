@@ -1,5 +1,5 @@
-"""Draws a task row's `Info` cell -- a progress bar and its figure side by side, the failure reason for
-a failed job, what a waiting one waits for, or nothing (#202, #248, #497).
+"""Draws a task row's `Info` cell -- a progress bar and its figure, or a move's step, side by side, the failure reason
+for a failed job, what a waiting one waits for, or nothing (#202, #248, #497, #742).
 """
 
 from typing import Final, override
@@ -7,9 +7,9 @@ from typing import Final, override
 from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QStyleOptionViewItem
-from rehuco_core import JobState, JobStatus
+from rehuco_core import RECORD_MOVE_KIND, JobState, JobStatus
 
-from .task_progress_renderers import progress_text
+from .task_progress_renderers import progress_text, step_text
 from .task_queue_model import TaskQueueModel
 from .task_row_delegate import TEXT_HPADDING, ModelIndex, TaskRowDelegate, TaskRowKey, status_key
 
@@ -20,6 +20,11 @@ Wide enough for every figure the shipped renderers produce but the largest catal
 UI font, a byte pair is 48-85px and a resource count 73-117px, so a four-digit sweep is the one case
 that elides. Fixed rather than fitted to the text, so a running row's figure does not walk left and
 right as its digits change, and so the bars of two rows start and end at the same place."""
+
+STEP_WIDTH: Final = 370
+"""How much of a move's cell is kept for its step, how far it is, its speed and the time left (#742), in pixels.
+
+Fixed for the same reason. Measured in the UI font, the longest line a move writes fits."""
 
 BAR_HEIGHT: Final = 14
 """How tall the bar is drawn, in pixels -- DownThemAll's own figure for a 26px row, and short enough to
@@ -68,9 +73,15 @@ class TaskInfoDelegate(TaskRowDelegate):
     ``QStyleOptionProgressBar`` with ``maximum = 0``, on the reasoning that an honest *indeterminate*
     beats a bar stalled at either extreme. That reasoning was right about the alternatives and wrong
     about the medium: Qt's busy indicator is an *animation*, and a delegate repaints only when its row's
-    data changes, so it never runs and the cell paints as garbage. A bar is drawn only where there is a
-    fraction to draw; everything else is the figure alone, or nothing. Restoring the branch would
+    data changes, so it never runs and the cell paints as garbage. But for a move's, a bar is drawn only
+    where there is a fraction to draw; everything else is the figure alone, or nothing. Restoring the branch would
     restore the garbage.
+
+    **A move's bar never comes and goes** (#742). Its work is steps, each starting over with no total yet and one
+    counting nothing at all, so a bar that followed the fraction would blink at every step. Once a move runs or names a
+    step its groove is drawn, empty while there is no fraction, and only the cell's width decides whether it shows. Its
+    slot is wider (:data:`STEP_WIDTH`), whatever the step, so the bar keeps its width too, and its line starts at the
+    slot's left edge, so a speed that appears or goes moves nothing before it.
 
     ``done > total`` still clamps the bar to full while the numbers underneath disagree -- the engine
     clamps nothing, so a reader is shown the true figures rather than a corrected lie.
@@ -117,15 +128,21 @@ class TaskInfoDelegate(TaskRowDelegate):
         """
         if not status.progress_unit:
             return
-        text = progress_text(status)
+        stepped = status.kind == RECORD_MOVE_KIND or status.step is not None
+        width = STEP_WIDTH if stepped else FIGURE_WIDTH
+        step = step_text(status)
+        text = step or progress_text(status)
         if text:
-            figure = TaskInfoDelegate.figure_rect(option.rect)
-            self.paint_text(painter, figure, text, alignment=Qt.AlignmentFlag.AlignRight)
+            alignment = Qt.AlignmentFlag.AlignLeft if stepped else Qt.AlignmentFlag.AlignRight
+            self.paint_text(painter, TaskInfoDelegate.figure_rect(option.rect, width), text, alignment=alignment)
+        groove = TaskInfoDelegate.bar_rect(option.rect, width)
         total = status.total
         if total is not None and total > 0:
-            self.__paint_bar(painter, option, status_key(status), status.done / total)
+            self.__paint_bar(painter, groove, status_key(status), status.done / total)
+        elif stepped and (status.state is JobState.RUNNING or step):
+            self.__paint_bar(painter, groove, status_key(status), 0)
 
-    def __paint_bar(self, painter: QPainter, option: QStyleOptionViewItem, state: TaskRowKey, fraction: float) -> None:
+    def __paint_bar(self, painter: QPainter, groove: QRect, state: TaskRowKey, fraction: float) -> None:
         """Draw the bar: an outlined groove, filled to ``fraction`` in the state's own color.
 
         **Drawn here rather than through the style** (#251's rule, applied to the one cell that had
@@ -137,11 +154,10 @@ class TaskInfoDelegate(TaskRowDelegate):
         looks the same on all three platforms.
 
         :param painter: the painter to draw with.
-        :param option: the item's rect, palette and state.
+        :param groove: where the bar goes; empty for a cell with no room for it.
         :param state: the row's job state, which colors the filled part.
         :param fraction: how much of the work is done, clamped to full above ``1.0``.
         """
-        groove = TaskInfoDelegate.bar_rect(option.rect)
         if groove.width() <= 0:
             return
         ink = painter.pen().color()
@@ -175,24 +191,26 @@ class TaskInfoDelegate(TaskRowDelegate):
         return muted
 
     @staticmethod
-    def figure_rect(cell: QRect) -> QRect:
+    def figure_rect(cell: QRect, width: int = FIGURE_WIDTH) -> QRect:
         """The cell's right-hand slot, where the progress figure goes.
 
         :param cell: the whole cell.
+        :param width: how wide the slot is, :data:`STEP_WIDTH` for a move's.
         :returns: the figure's rect, never wider than the cell itself.
         """
-        width = min(FIGURE_WIDTH, cell.width())
+        width = min(width, cell.width())
         return QRect(cell.right() - width + 1, cell.top(), width, cell.height())
 
     @staticmethod
-    def bar_rect(cell: QRect) -> QRect:
+    def bar_rect(cell: QRect, width: int = FIGURE_WIDTH) -> QRect:
         """What is left of the cell for the bar, vertically centered at :data:`BAR_HEIGHT`.
 
         :param cell: the whole cell.
+        :param width: how wide the figure's slot is.
         :returns: the bar's rect; empty when the cell is too narrow to hold both.
         """
         left = cell.left() + TEXT_HPADDING
-        right = TaskInfoDelegate.figure_rect(cell).left() - TEXT_HPADDING
+        right = TaskInfoDelegate.figure_rect(cell, width).left() - TEXT_HPADDING
         if right <= left:
             return QRect()
         height = min(BAR_HEIGHT, cell.height())

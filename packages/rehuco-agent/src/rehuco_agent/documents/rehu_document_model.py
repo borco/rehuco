@@ -70,7 +70,7 @@ from rehuco_core import (
     video_data_keys,
 )
 from rehuco_core.access import FileSignature, KeyRelocation, LoadedRecord, Records, ResourceKey
-from rehuco_core.lock_reasons import SAVE_BLOCKING_LOCK_KINDS
+from rehuco_core.lock_reasons import IN_TRANSIT_MESSAGE, SAVE_BLOCKING_LOCK_KINDS
 from rehuco_core.scraping.scrape_application import ScrapeApplication, ScrapeTarget
 
 from ..fields.field import Field, FieldBinding
@@ -256,6 +256,8 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         exactly what a coordinator holding no readers does anyway.
     :param reader: what the record is read through off the GUI thread when it is opened, reverted or loaded (#564);
         a reader of this model's own when not given.
+    :param in_transit_of: asked whether a path is a move's staged copy, in its root's temporary folder, which is read
+        and never changed (#739); ``None`` for a model no registry holds.
     """
 
     @dataclass(frozen=True, slots=True)
@@ -665,6 +667,7 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         pending: bool = False,
         pending_save_of: Callable[[ResourceKey], SavePayload | None] | None = None,
         reader: RecordReader | None = None,
+        in_transit_of: Callable[[Path], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self.__document = document
@@ -697,6 +700,9 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         self.__pending_save_of: Final = pending_save_of
         """Where a record's save that has not landed is found -- its saved state on this machine
         ([[sync#unlanded-save]]); ``None`` for a model no save owner looks after."""
+        self.__in_transit_of: Final = in_transit_of
+        """Whether a path is a move's staged copy, as the open catalog's roots say now (#739); ``None`` for a model no
+        registry holds."""
         self.__pending = pending
         """See :attr:`pending`; set only by :meth:`create_pending`, cleared at the file seam that
         replaces the placeholder with real content (:meth:`revert`, which :meth:`load_pending`
@@ -769,6 +775,7 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         rename_coordinator: RenameCoordinator | None = None,
         pending_save_of: Callable[[ResourceKey], SavePayload | None] | None = None,
         reader: RecordReader | None = None,
+        in_transit_of: Callable[[Path], bool] | None = None,
     ) -> RehuDocumentModel:
         """Start a new, empty document, optionally already bound to a save path.
 
@@ -785,6 +792,7 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         :param rename_coordinator: forwarded to the constructor; see its own docstring (#241).
         :param pending_save_of: forwarded to the constructor; see the class docstring.
         :param reader: forwarded to the constructor; see the class docstring.
+        :param in_transit_of: forwarded to the constructor; see the class docstring.
         :returns: the new model, wrapping a fresh in-memory `RehuDocument` that already carries its own
             ``id`` (:meth:`~rehuco_core.RehuDocument.new`, [[data-model#stable-identity]]). Starts **not**
             :attr:`saved_on_disk` -- it has never been persisted to its path, so Revert is disabled until
@@ -797,6 +805,7 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
             rename_coordinator=rename_coordinator,
             pending_save_of=pending_save_of,
             reader=reader,
+            in_transit_of=in_transit_of,
         )
         model.saved_on_disk = False
         if path is not None:
@@ -815,6 +824,7 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         rename_coordinator: RenameCoordinator | None = None,
         pending_save_of: Callable[[ResourceKey], SavePayload | None] | None = None,
         reader: RecordReader | None = None,
+        in_transit_of: Callable[[Path], bool] | None = None,
     ) -> RehuDocumentModel:
         """Start a **pending** stand-in for an existing file that has deliberately not been read yet --
         session restore's deferred document load (#66).
@@ -835,6 +845,7 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         :param rename_coordinator: forwarded to the constructor; see its own docstring (#241).
         :param pending_save_of: forwarded to the constructor; see the class docstring.
         :param reader: forwarded to the constructor; see the class docstring.
+        :param in_transit_of: forwarded to the constructor; see the class docstring.
         :returns: the pending model; empty, clean, and unlocked until :meth:`load_pending` runs.
         """
         return cls(
@@ -845,6 +856,7 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
             pending=True,
             pending_save_of=pending_save_of,
             reader=reader,
+            in_transit_of=in_transit_of,
         )
 
     @property
@@ -950,6 +962,23 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         bind to ``lock_reasons_changed``, since a derived read-only property carries no notify signal of
         its own."""
         return bool(self.lock_reasons)
+
+    @property
+    def in_transit(self) -> bool:
+        """Whether the record is a move's staged copy (#739, [[data-model#lock-vocabulary]]): read-only, and never
+        renamed, moved, converted or given checksums either, since the move is about to put it in place or remove
+        it."""
+        return self.__document.in_transit
+
+    def refresh_transit(self) -> None:
+        """Ask again whether the record is a move's staged copy, after the open catalog's roots changed: a document
+        restored before its catalog opened is locked once that is open."""
+        if self.__asked_in_transit() != self.__document.in_transit:
+            self.__mirror_locks()
+
+    def __asked_in_transit(self) -> bool:
+        """Whether the record is a move's staged copy, as the open catalog's roots say now."""
+        return self.__in_transit_of is not None and self.path is not None and self.__in_transit_of(self.path)
 
     @property
     def label(self) -> str:
@@ -1421,6 +1450,8 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         self.__clear_rename_failure()
         if self.path is None:
             return self.__rename_failed(f'Cannot {verb} to "{target}": this document has no location yet.')
+        if self.in_transit:
+            return self.__rename_failed(f'Cannot {verb} to "{target}": {IN_TRANSIT_MESSAGE}')
         if self.__pending_save_for(cast(ResourceKey, self.key)) is not None:
             # the save is the record here until it lands ([[sync#unlanded-save]]); a second write of the record
             # made now, to move it, would run ahead of it and the two would conflict
@@ -1646,7 +1677,8 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         :param overwrite: whether an already-converted ``.rehu`` at the target path may be replaced.
         :param deleter: how a discarded backup is actually removed; ``None`` leaves that choice to
             `~rehuco_agent.recycle_bin_deleter.configured_deleter` (#301).
-        :raises ValueError: this document isn't :attr:`~RehuDocument.legacy_tc`, or has no local path.
+        :raises ValueError: this document isn't :attr:`~RehuDocument.legacy_tc`, has no local path, or is
+            :attr:`in_transit`.
         :raises OSError: propagated from :func:`rehuco_core.convert_tc` (``FileExistsError`` for an
             unconfirmed overwrite or a stale backup; any other ``OSError`` from the underlying file
             operations) -- this model's ``document``/``locked``/``dirty`` are left untouched. Not
@@ -1656,6 +1688,8 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         """
         if not self.__document.legacy_tc:
             raise ValueError("only a legacy .tc-backed document can be converted")
+        if self.in_transit:
+            raise ValueError(IN_TRANSIT_MESSAGE)
         key = self.key
         if self.path is None or key is None:
             raise ValueError("no path to convert -- document was not loaded from a file")
@@ -2556,7 +2590,9 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
 
     def __mirror_locks(self) -> None:
         """Mirror what keeps the document from being edited, whole or in part, from :attr:`document`: its lock reasons
-        and, as notices of a part (#568, #688), the sidecars that could not be read."""
+        and, as notices of a part (#568, #688), the sidecars that could not be read. Whether it is a move's staged copy
+        is asked afresh first (#739): every document adopted passes here."""
+        self.__document.in_transit = self.__asked_in_transit()
         self.unreadable_sidecars = [sidecar.reason for sidecar in self.__document.unreadable_sidecars]
         self.license_unreadable = self.__document.license_unreadable
         self.user_state_locked = self.__document.own_sidecar_unreadable

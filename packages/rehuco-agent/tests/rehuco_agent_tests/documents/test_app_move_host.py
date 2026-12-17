@@ -4,6 +4,7 @@ and moves read off the queue, and its settings as they are now.
 
 import json
 import logging
+import threading
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
@@ -12,6 +13,7 @@ from uuid import UUID
 
 from pytest import LogCaptureFixture, mark, param
 from pytest_mock import MockerFixture
+from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.app_move_host import AppMoveHost
 from rehuco_agent.settings.location_replacements_settings import LocationReplacementsSettings
 from rehuco_agent.settings.move_settings import MoveSettings
@@ -26,8 +28,11 @@ from rehuco_core import (
     MappedRoot,
     MovePhase,
     MoveRecordJob,
+    MoveReservation,
     RebalanceBucketsJob,
+    RehurootFile,
     ReplacementRule,
+    StagedCopy,
     TaskJob,
     TaskQueue,
     TemporaryFolderNaming,
@@ -37,6 +42,10 @@ from rehuco_core.root_mappings import FORMAT_VERSION, FORMAT_VERSION_KEY, PATH_K
 from .test_name_suggestion_model import RootsSignals, catalog_of
 
 ROOT_ID: Final = UUID("00000000-0000-0000-0000-000000000001")
+RESERVED: Final = MoveReservation("token", folder_record=True)
+"""A copy's reservation of its place (#744)."""
+STAGED: Final = StagedCopy("Intro_token", "token")
+"""A copy staged in the root's temporary folder (#737)."""
 
 # a root's folder, and a mappings file never read, for the tests that read no disk (#735): asking for a temporary
 # folder reads the open catalog alone
@@ -79,6 +88,7 @@ def test_an_unreadable_mappings_file_maps_nothing(tmp_path: Path, caplog: LogCap
     assert "Could not read the root mappings" in caplog.text
 
 
+@mark.usefixtures("qapp")
 def test_a_roots_temporary_folder_is_read_from_the_open_catalog_as_its_roots_change() -> None:
     """A root's temporary folder is the open catalog's name for it, read again when its roots change; a root it does
     not list, or any root before a catalog is followed, has the default -- a move resumed before a catalog opens still
@@ -107,6 +117,65 @@ def test_a_roots_temporary_folder_is_read_from_the_open_catalog_as_its_roots_cha
     assert host.temporary_folder(ROOT_ID) == "Renamed"
 
 
+@mark.usefixtures("qapp")
+def test_a_roots_file_is_read_from_the_open_catalog_as_its_roots_change() -> None:
+    """A root's ``.rehuroot`` is the one the open catalog read it from, asked again when its roots change; none before
+    a catalog is followed, for a root it does not list, or for one with no file (#739).
+
+    **Test steps:**
+
+    * ask a host following no catalog
+    * follow a catalog mapping a root with a file and one without, and ask for both and for another
+    * move the first root's file in the catalog, and check the new one is answered once its roots say they changed
+    """
+    signals = RootsSignals()
+    file = Path("/fake/lib.rehuroot")
+    root = MappedRoot(ROOT_ID, "Tutorials", "//nas/tutorials", FAKE_ROOT, file=file)
+    catalog = catalog_of(signals, root, replace(root, root_id=UUID(int=3), file=None))
+    host = AppMoveHost(FAKE_MAPPINGS)
+    assert host.root_file(ROOT_ID) is None
+
+    host.follow_catalog(catalog)
+
+    assert host.root_file(ROOT_ID) == file
+    assert host.root_file(UUID(int=2)) is None
+    assert host.root_file(UUID(int=3)) is None
+
+    catalog.mapped_roots.return_value = (replace(root, file=Path("/fake/moved.rehuroot")),)
+    signals.roots_changed.emit()
+    assert host.root_file(ROOT_ID) == Path("/fake/moved.rehuroot")
+
+
+def test_a_roots_file_a_copy_wrote_is_handed_to_the_open_catalog(qtbot: QtBot) -> None:
+    """The file a copy wrote on its own thread reaches the open catalog on the GUI thread, so an edit of the root made
+    next is made over it; with no catalog followed there is nobody to tell (#739).
+
+    **Test steps:**
+
+    * hand a host following no catalog a file, then follow a catalog and hand it one from another thread
+    * check the catalog was given the second, on the GUI thread
+    """
+    host = AppMoveHost(FAKE_MAPPINGS)
+    signals = RootsSignals()
+    catalog = catalog_of(signals)
+    written = Mock(spec=RehurootFile)
+    given: list[tuple[object, bool]] = []
+    catalog.adopt_root_file.side_effect = lambda file: given.append(
+        (file, threading.current_thread() is threading.main_thread())
+    )
+
+    host.root_file_written(Mock(spec=RehurootFile))
+    host.follow_catalog(catalog)
+    thread = threading.Thread(target=host.root_file_written, args=(written,))
+    thread.start()
+    thread.join()
+    assert not given
+    qtbot.waitUntil(lambda: bool(given), timeout=5000)
+
+    assert given == [(written, True)]
+
+
+@mark.usefixtures("qapp")
 @mark.parametrize(
     "settings_default, expected",
     [
@@ -227,6 +296,8 @@ def bucketed_mover(phase: MovePhase = MovePhase.MOVE, **options: Any) -> Mock:
         "destination_root": ROOT_ID,
         "chains": (BucketChain(PurePosixPath("fab"), ("0",)),),
         "partial": None,
+        "reservation": None,
+        "staged": None,
     }
     return Mock(spec=MoveRecordJob, phase=phase, **(attributes | options))
 
@@ -246,6 +317,37 @@ def mover_out(phase: MovePhase) -> Mock:
         param(bucketed_mover(), JobState.RUNNING, RECORD_MOVE_KIND, True, id="running"),
         param(bucketed_mover(), JobState.PAUSED, RECORD_MOVE_KIND, True, id="paused"),
         param(bucketed_mover(MovePhase.SPLIT), JobState.WAITING, RECORD_MOVE_KIND, True, id="waiting-to-split"),
+        param(bucketed_mover(reservation=RESERVED), JobState.QUEUED, RECORD_MOVE_KIND, False, id="reserved-queued"),
+        param(bucketed_mover(reservation=RESERVED), JobState.PAUSED, RECORD_MOVE_KIND, False, id="reserved-paused"),
+        param(bucketed_mover(reservation=RESERVED), JobState.RUNNING, RECORD_MOVE_KIND, True, id="reserved-running"),
+        param(
+            bucketed_mover(reservation=RESERVED, partial=Path("/r")),
+            JobState.PAUSED,
+            RECORD_MOVE_KIND,
+            True,
+            id="reserved-paused-half-copied",
+        ),
+        param(
+            bucketed_mover(reservation=RESERVED, staged=STAGED, partial=Path("/r/__TMP/Intro_token")),
+            JobState.PAUSED,
+            RECORD_MOVE_KIND,
+            False,
+            id="staged-paused-half-copied",
+        ),
+        param(
+            bucketed_mover(reservation=RESERVED, staged=STAGED, partial=Path("/r/__TMP/Intro_token")),
+            JobState.RUNNING,
+            RECORD_MOVE_KIND,
+            True,
+            id="staged-running",
+        ),
+        param(
+            bucketed_mover(staged=STAGED, partial=Path("/r/__TMP/Intro_token")),
+            JobState.FAILED,
+            RECORD_MOVE_KIND,
+            False,
+            id="staged-failed-copy-kept",
+        ),
         param(bucketed_mover(), JobState.FAILED, RECORD_MOVE_KIND, False, id="failed"),
         param(bucketed_mover(partial=Path("/r")), JobState.FAILED, RECORD_MOVE_KIND, True, id="failed-half-copied"),
         param(bucketed_mover(partial=Path("/r")), JobState.CANCELED, RECORD_MOVE_KIND, True, id="canceled-copy-kept"),
@@ -264,7 +366,9 @@ def test_a_move_whose_files_a_rebalance_would_take_is_told(
     tmp_path: Path, job: TaskJob | None, state: JobState, kind: str, waits: bool
 ) -> None:
     """A rebalance waits for a move that read its buckets under the root until it ends, or while part of its copy is
-    there, and for one out of the root about to remove its original (#681).
+    there, and for one out of the root about to remove its original (#681) -- but not for a copy only holding its
+    reservation, which is found again by name wherever the rebalance carries it, until it runs (#744) -- nor for one
+    whose copy waits in the root's temporary folder, which a rebalance never touches (#737).
 
     **Test steps:**
 
@@ -294,15 +398,16 @@ def test_a_move_whose_files_a_rebalance_would_take_is_told(
         param(JobState.DONE, False, id="done"),
     ],
 )
-@mark.parametrize("end", ["source_root", "destination_root"])
+@mark.parametrize("end", ["source_root", "destination_root", "staged"])
 def test_a_move_names_a_root_in_every_state_short_of_done(
     tmp_path: Path, state: JobState, names: bool, end: str
 ) -> None:
-    """A root is held by any move row of the Tasks list that names it at either end, until the row is done (#717).
+    """A root is held by any move row of the Tasks list that names it at either end, or that has its copy staged there
+    (#743), until the row is done (#717).
 
     **Test steps:**
 
-    * follow a queue holding one move that names the root at one end, in each state
+    * follow a queue holding one move that names the root at one end or stages its copy there, in each state
     * ask which move names the root
     * verify its label, or none once it is done
     """
@@ -310,8 +415,8 @@ def test_a_move_names_a_root_in_every_state_short_of_done(
     queue.jobs.return_value = (
         Mock(spec=JobStatus, serial=1, kind=RECORD_MOVE_KIND, state=state, label="Move to Library"),
     )
-    move = Mock(spec=MoveRecordJob, source_root=None, destination_root=None)
-    setattr(move, end, ROOT_ID)
+    move = Mock(spec=MoveRecordJob, source_root=None, destination_root=None, staged=None)
+    setattr(move, end, StagedCopy("Foo_token", "token", root=ROOT_ID) if end == "staged" else ROOT_ID)
     queue.job.return_value = move
     host = AppMoveHost(tmp_path / "root-mappings.json")
     assert host.move_naming(ROOT_ID) is None
@@ -347,7 +452,7 @@ def test_a_rebalance_of_the_root_names_it_until_it_is_done(tmp_path: Path, state
     [
         param(
             RECORD_MOVE_KIND,
-            Mock(spec=MoveRecordJob, source_root=UUID(int=2), destination_root=UUID(int=3)),
+            Mock(spec=MoveRecordJob, source_root=UUID(int=2), destination_root=UUID(int=3), staged=None),
             id="elsewhere",
         ),
         param(RECORD_MOVE_KIND, None, id="gone-meanwhile"),

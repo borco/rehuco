@@ -871,3 +871,50 @@ def test_a_records_files_are_its_own_and_no_other_records() -> None:
     names = ["foo.rehu", "foo.tc", "Foo00.jpg", "foo.zip", "foo.rehu.lock", "foobar.zip", "foo1.tc", "foo1_x.zip"]
 
     assert files_of_record(names, "foo.rehu") == ["foo.rehu", "foo.tc", "Foo00.jpg", "foo.zip"]
+
+
+# region a move's reservation (#744)
+def test_a_name_a_move_reserved_is_refused_and_reported(mocker: MockerFixture) -> None:
+    """A file record never takes a name a queued move holds by its ``<stem>.rehumove``: the conflict names the
+    reservation, and the rename is refused with nothing moved.
+
+    **Test steps:**
+
+    * mock a ``new_name.rehumove`` beside the file record
+    * ask for the conflict on that name, then rename to it
+    * verify the conflict is the reservation, and the rename is refused with nothing moved
+    """
+    reserved = DIRECTORY / f"{NEW_NAME}.rehumove"
+    mock_rename = mock_environment(mocker, existing=frozenset({reserved}))
+
+    assert rehu_rename_conflict(FILE_PATH, NEW_NAME) == reserved
+    with raises(FileExistsError, match=f'"{NEW_NAME}" is reserved by a move'):
+        rename_rehu_resource(FILE_PATH, NEW_NAME)
+    mock_rename.assert_not_called()
+
+
+def test_a_record_recased_carries_its_own_reservation(mocker: MockerFixture) -> None:
+    """A record whose own ``<stem>.rehumove`` sits beside it is not refused by it: the reservation is in its set,
+    and moves with it.
+
+    **Test steps:**
+
+    * mock a file record with its own reservation, the recased reservation reading as that same file
+    * rename the record to its name in another case
+    * verify the record and its reservation were both renamed
+    """
+    recased = FILE_PATH.stem.upper()
+    own = DIRECTORY / "old_file.rehumove"
+    mock_rename = mock_environment(
+        mocker, siblings=(FILE_PATH, own), existing=frozenset({DIRECTORY / f"{recased}.rehumove"})
+    )
+    mocker.patch.object(Path, "samefile", autospec=True, return_value=True)
+
+    rename_rehu_resource(FILE_PATH, recased)
+
+    assert sorted(renames(mock_rename)) == sorted(
+        [(FILE_PATH, DIRECTORY / f"{recased}.rehu"), (own, DIRECTORY / f"{recased}.rehumove")]
+    )
+
+
+# endregion

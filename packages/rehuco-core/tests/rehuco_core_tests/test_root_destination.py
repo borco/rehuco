@@ -3,6 +3,9 @@
 Pure: roots are built by hand, records named directly or from a document in memory.
 """
 
+# one module per module under test; splitting it would scatter the grammar's cases
+# pylint: disable=too-many-lines
+
 from pathlib import PurePosixPath
 from typing import Final
 from uuid import uuid4
@@ -10,6 +13,7 @@ from uuid import uuid4
 from pytest import mark, param
 from pytest_mock import MockerFixture
 from rehuco_core import (
+    BUCKETS_AFTER_OPTIONAL_LEVEL_PROBLEM,
     BUCKETS_IN_GROUP_PROBLEM,
     BUCKETS_LAST_PROBLEM,
     BUCKETS_NOT_A_LEVEL_PROBLEM,
@@ -17,8 +21,13 @@ from rehuco_core import (
     BUCKETS_SHOWN,
     BUCKETS_TWICE_PROBLEM,
     DEFAULT_PLUGIN_REGISTRY,
+    KEEP_IN_GROUP_PROBLEM,
+    KEEP_NOT_A_LEVEL_PROBLEM,
+    KEEP_NOT_LAST_PROBLEM,
     KNOWN_PLACEHOLDERS,
+    OVERLAP_PROBLEM,
     UNKNOWN_PLACEHOLDER_PROBLEM_TEMPLATE,
+    UNNAMED_LEVEL_PROBLEM,
     LayoutProblem,
     LocationPattern,
     Placement,
@@ -29,6 +38,8 @@ from rehuco_core import (
     ReplacementRule,
     TemporaryFolderNaming,
     destinations,
+    layout_overlap_problem,
+    layout_pattern,
     layout_placeholders,
     layout_template_problem,
     layout_templates,
@@ -195,7 +206,7 @@ def test_a_root_with_no_label_is_named_by_its_location() -> None:
     * refuse a record under an unlabeled root
     * verify the reason names the location
     """
-    answer = destination(root({"*": "{authors}"}, label=""), naming(), ())
+    answer = destination(root({"*": "{authors}/{title}"}, label=""), naming(title="Intro"), ())
 
     assert answer == Refusal("The record has no authors, and //nas/data/Tutorials names no fallback for it.")
 
@@ -232,14 +243,14 @@ def test_a_level_inside_an_optional_group_drops_out_with_it(authors: str, expect
 
 @mark.parametrize(
     "template",
-    [param("{title}/{{{year}}}", id="a-level-that-drops-out"), param("{title}/???", id="a-level-sanitized-away")],
+    [param("{{{year}}}/{title}", id="a-level-that-drops-out"), param("???/{title}", id="a-level-sanitized-away")],
 )
 def test_a_level_that_renders_to_nothing_forbids_the_root(template: str) -> None:
     """A folder with no name cannot be made, so the root refuses the record.
 
     **Test steps:**
 
-    * render a template whose second level drops out, or sanitizes to nothing
+    * render a template whose first level drops out, or sanitizes to nothing
     * verify the refusal
     """
     answer = destination(root({"*": template}), naming(title="Intro"), ())
@@ -558,10 +569,18 @@ def test_a_buckets_level_marks_the_level_after_it(
         param("{buckets}{buckets}/{title}", BUCKETS_NOT_A_LEVEL_PROBLEM, id="twice-in-one-level"),
         param("{title}/{buckets}", BUCKETS_LAST_PROBLEM, id="last"),
         param("{buckets}/{buckets}/{title}", BUCKETS_TWICE_PROBLEM, id="right-after-another"),
+        param("{{{year}/}}{buckets}/{title}", BUCKETS_AFTER_OPTIONAL_LEVEL_PROBLEM, id="after-an-optional-level"),
+        param("FOO{{/{year}}}/{buckets}/{title}", BUCKETS_AFTER_OPTIONAL_LEVEL_PROBLEM, id="after-a-level-in-a-group"),
+        param(
+            "{buckets}/{site}{{/{year}}}/{buckets}/{title}",
+            BUCKETS_AFTER_OPTIONAL_LEVEL_PROBLEM,
+            id="the-second-after-an-optional-level",
+        ),
     ],
 )
 def test_a_buckets_level_out_of_place_is_a_templates_problem(template: str, problem: str) -> None:
-    """``{buckets}`` is a whole level, outside every group, followed by a level that is not one too.
+    """``{buckets}`` is a whole level, outside every group, followed by a level that is not one too, and after no group
+    holding a ``/``: a level that may drop out would leave the record to say which folder is bucketed (#747).
 
     **Test steps:**
 
@@ -583,6 +602,10 @@ def test_a_usable_buckets_template_has_no_problem() -> None:
     """
     assert layout_template_problem("{site}/ {buckets} /{site_id}", BUCKETING) == ""
     assert layout_template_problem("{title}", BUCKETING) == ""
+    # a group before {buckets} with no / in it, a level that is filled, and an optional level with no {buckets} after
+    assert layout_template_problem("{site}{{ [{year}]}}/{buckets}/{title}", BUCKETING) == ""
+    assert layout_template_problem("{year}/{buckets}/{title}", BUCKETING) == ""
+    assert layout_template_problem("{buckets}/{site}{{/{year}}}/{title}", BUCKETING) == ""
 
 
 def test_buckets_needs_a_layouts_placeholders() -> None:
@@ -603,33 +626,31 @@ def test_a_level_after_buckets_that_drops_out_refuses_the_record() -> None:
 
     **Test steps:**
 
-    * ask for the place ``{title}/{buckets}{{/{authors}}}`` gives a record with no authors, and with them
-    * verify the refusal, then the place with its author bucketed
+    * ask for the place ``{title}/{buckets}{{/{title} {authors}}}`` gives a record with no authors, and with them
+    * verify the refusal, then the place with its last level bucketed
     """
-    template = "{title}/{buckets}{{/{authors}}}"
+    template = "{title}/{buckets}{{/{title} {authors}}}"
 
     assert destination(root({"*": template}), naming(title="Intro"), ()) == Refusal(
         "Tutorials's layout for a tutorial renders no level after {buckets}."
     )
     assert destinations(root({"*": template}), naming(title="Intro", authors="Jane"), ()) == (
-        Placement(PurePosixPath("Intro", "Jane"), template, (1,)),
+        Placement(PurePosixPath("Intro", "Intro Jane"), template, (1,)),
     )
 
 
-def test_a_bucketed_place_and_a_plain_one_are_two_places() -> None:
-    """The same path with buckets and without is offered twice: they end in different folders.
+def test_a_plain_place_beside_the_same_bucketed_one_is_not_offered() -> None:
+    """The same path without buckets would put the record among the buckets of the folder the other template buckets,
+    so only the bucketed place is offered (#747), whatever the row order.
 
     **Test steps:**
 
     * ask a root with ``fab/{title}`` and ``fab/{buckets}/{title}`` for a record
-    * verify both places, in row order
+    * verify the bucketed place alone
     """
     answer = destinations(several(("fab/{title}", "fab/{buckets}/{title}")), naming(title="Intro"), ())
 
-    assert answer == (
-        Placement(PurePosixPath("fab", "Intro"), "fab/{title}"),
-        Placement(PurePosixPath("fab", "Intro"), "fab/{buckets}/{title}", (1,)),
-    )
+    assert answer == (Placement(PurePosixPath("fab", "Intro"), "fab/{buckets}/{title}", (1,)),)
 
 
 def test_a_bucketed_place_shows_its_buckets_unresolved() -> None:
@@ -838,6 +859,281 @@ def test_render_layout_refuses_a_level_rendering_the_temporary_folder() -> None:
     assert render_layout(pattern, values, {}, (), temporary_folder="__TMP") is LayoutProblem.TEMPORARY_LEVEL
     assert render_layout(pattern, values, {}, ()) == Placement(PurePosixPath("Jane", "__TMP"), "")
     assert render_layout(pattern, hidden, {}, (), temporary_folder="__TMP") is LayoutProblem.HIDDEN_LEVEL
+
+
+# endregion
+
+
+# region a * level and a last level naming the record
+
+
+BUCKETING_PLACEHOLDERS: Final = KNOWN_PLACEHOLDERS | {BUCKETS_PLACEHOLDER}
+"""What a ``*`` type's template may name."""
+
+
+@mark.parametrize(
+    "template, expected",
+    [
+        param("*", PurePosixPath("old: name?"), id="alone"),
+        param("{publisher}/*", PurePosixPath("Pub", "old: name?"), id="under-a-publisher"),
+    ],
+)
+def test_a_star_level_keeps_the_current_name_as_it_is(template: str, expected: PurePosixPath) -> None:
+    """A ``*`` level is the record's current name: no replacements, no sanitizing (#746).
+
+    **Test steps:**
+
+    * place a record whose name holds characters a rule replaces and the sanitize step drops, under ``*`` and
+      ``{publisher}/*``
+    * verify the name is kept as it is, the other level rendered
+    """
+    record = naming(publisher="Pub", folder_name="old: name?")
+
+    assert destination(root({"*": template}), record, COLON) == expected
+
+
+def test_a_star_after_buckets_is_bucketed() -> None:
+    """``{buckets}/*`` buckets the current name (#746).
+
+    **Test steps:**
+
+    * place a record under ``{buckets}/*``
+    * verify its name alone, marked bucketed
+    """
+    assert destinations(root({"*": "{buckets}/*"}), naming(), ()) == (
+        Placement(PurePosixPath("old name"), "{buckets}/*", (0,)),
+    )
+
+
+def test_a_field_rendering_a_star_is_a_name() -> None:
+    """``*`` is read off the template, never off a field (#746).
+
+    **Test steps:**
+
+    * place a record whose title is ``*`` under ``{title}``
+    * verify the sanitized title, not the current name, decides
+    """
+    answer = destination(root({"*": "{publisher}/{title}"}), naming(publisher="Pub", title="*"), ())
+
+    assert answer == Refusal("Tutorials's layout for a tutorial renders a folder with no name.")
+
+
+@mark.parametrize(
+    "template, problem",
+    [
+        param("*/{title}", KEEP_NOT_LAST_PROBLEM, id="not-last"),
+        param("*/*", KEEP_NOT_LAST_PROBLEM, id="twice"),
+        param("{publisher} - *", KEEP_NOT_A_LEVEL_PROBLEM, id="not-a-level"),
+        param("{title}/**", KEEP_NOT_A_LEVEL_PROBLEM, id="two-stars"),
+        param("{title}{{/{year}/*}}", KEEP_IN_GROUP_PROBLEM, id="in-a-group"),
+        param("FOO", UNNAMED_LEVEL_PROBLEM, id="plain-text"),
+        param("{publisher}/{authors}", UNNAMED_LEVEL_PROBLEM, id="no-title"),
+        param("{title}/{year}", UNNAMED_LEVEL_PROBLEM, id="title-not-last"),
+        param("{title}/", UNNAMED_LEVEL_PROBLEM, id="trailing-slash"),
+        param("{buckets}/{authors}", UNNAMED_LEVEL_PROBLEM, id="bucketed-authors"),
+        param("*", "", id="keep"),
+        param("{publisher}/*", "", id="keep-last"),
+        param("{title} [{year}] - {authors}", "", id="title-among-others"),
+        param("{publisher}/{{{site_id} }}{authors}", "", id="site-id-in-a-group"),
+    ],
+)
+def test_the_star_and_last_level_rules(template: str, problem: str) -> None:
+    """A template is usable only when its ``*`` is a whole last level and its last level names the record (#746).
+
+    **Test steps:**
+
+    * ask for the problem of each template
+    * verify it, and that a root holding an unusable one refuses the record with it
+    """
+    assert layout_template_problem(template, BUCKETING_PLACEHOLDERS) == problem
+    if problem:
+        assert destination(root({"*": template}), naming(title="Intro"), ()) == Refusal(
+            f"Tutorials's layout for a tutorial cannot be used: {problem}"
+        )
+
+
+@mark.parametrize(
+    "template, values, missing",
+    [
+        param("{title} {site_id}", {"site_id": "a1"}, "title", id="title-beside-a-site-id"),
+        param("{publisher}/{{{title}}}", {}, "title", id="title-in-a-group"),
+        param("{title}", {"title": "  "}, "title", id="blank-title"),
+        param("{authors} {site_id}", {"authors": "Jane"}, "site_id", id="site-id-alone"),
+    ],
+)
+def test_a_template_naming_a_field_the_record_leaves_empty_is_passed_over(
+    template: str, values: dict[str, str], missing: str
+) -> None:
+    """A fallback or a group notwithstanding, the last level's name must come out of the record (#746).
+
+    **Test steps:**
+
+    * place a record that leaves the naming field empty, under a root with a fallback for it
+    * verify the refusal naming the field
+    """
+    fallbacks = {"title": "Untitled", "site_id": "none"}
+
+    assert destination(root({"*": template}, fallbacks), naming(**values), ()) == Refusal(
+        f"The record has no {missing}, which Tutorials's layout for a tutorial names it by."
+    )
+
+
+def test_a_passed_over_template_leaves_the_others_their_places() -> None:
+    """One template passed over does not take the root's other places with it (#746).
+
+    **Test steps:**
+
+    * place a record with no title under ``{title}`` and ``*``
+    * verify the ``*`` place alone
+    """
+    two = RehucoRoot(uuid4(), "Tutorials", "//nas/data/Tutorials", {"*": ("{title}", "*")}, {})
+
+    assert destinations(two, naming(), ()) == (Placement(PurePosixPath("old name"), "*"),)
+
+
+def test_a_kept_name_is_never_the_temporary_folders() -> None:
+    """A ``*`` level may not be the root's temporary folder (#735, #746).
+
+    **Test steps:**
+
+    * place a folder named as the temporary folder under ``{publisher}/*``
+    * verify the refusal
+    """
+    record = naming(publisher="Pub", folder_name="_Scratch")
+    laid_out = root({"*": "{publisher}/*"}, temporary_folder="_scratch")
+
+    assert destination(laid_out, record, ()) == Refusal(
+        "Tutorials's layout for a tutorial renders the root's temporary folder, where no record is put."
+    )
+
+
+def test_a_star_with_no_record_is_previewed_as_itself() -> None:
+    """A preview has no current name, so a ``*`` level shows as ``*`` (#746).
+
+    **Test steps:**
+
+    * render ``{publisher}/*`` with no name to keep
+    * verify the place ends in ``*``
+    """
+    values = layout_values(naming(publisher="Pub").values)
+    place = render_layout(layout_pattern("{publisher}/*", BUCKETING_PLACEHOLDERS), values, {}, ())
+
+    assert isinstance(place, Placement)
+    assert place.relative == PurePosixPath("Pub", "*")
+
+
+# endregion
+
+
+# region a template leading into a folder another buckets (#747)
+
+
+@mark.parametrize(
+    ("bucketing", "other", "invalid"),
+    [
+        param("{buckets}/{site_id}", "{publisher}/{title}", True, id="the-top-bucketed"),
+        param("FOO/{buckets}/{title}", "BAR/{title}", False, id="fixed-names-differ"),
+        param("FOO/{buckets}/{title}", "{publisher}/{title}", True, id="a-publisher-may-be-foo"),
+        param("{publisher}/{buckets}/{title}", "{publisher}/{buckets}/*", False, id="both-bucket-the-folder"),
+        param("Foo/{buckets}/{title}", "fOO/{title}", True, id="names-fold-case"),
+        param("FOO/{buckets}/{title}", "FOO/BAR/{title}", True, id="a-fixed-folder-inside"),
+        param("FOO/{buckets}/{title}", "*", False, id="nothing-inside-the-folder"),
+        param("{buckets}/{site_id}", "*", True, id="a-kept-name-among-the-buckets"),
+        param("FOO/{buckets}/{title}", "{publisher}{{ - {year}}}/{title}", True, id="a-group-is-filled"),
+        param("FOO/{buckets}/{title}", "FOO{{/{year}}}/{title}", True, id="a-level-that-may-drop-out"),
+        param("Ünï/{buckets}/{title}", "Uni/{title}", True, id="names-transliterate-alike"),
+        param("FOO./{buckets}/{title}", "FOO/{title}", True, id="names-sanitize-alike"),
+    ],
+)
+def test_a_template_not_apart_from_a_bucketed_folder_is_the_invalid_one(
+    bucketing: str, other: str, invalid: bool
+) -> None:
+    """Two templates of a root are apart when a fixed name of each differs, case folded, before either reaches a
+    placeholder or ``{buckets}``; the one that could lead into the other's bucketed folder without bucketing it is
+    invalid (#747).
+
+    **Test steps:**
+
+    * ask each of the two templates for its problem beside the other
+    * verify the bucketing one is always fine, and the other names the bucketing one when they are not apart
+    """
+    layouts = {"*": (bucketing, other)}
+
+    assert layout_overlap_problem(bucketing, BUCKETING_PLACEHOLDERS, layouts, ()) == ""
+    assert layout_overlap_problem(other, BUCKETING_PLACEHOLDERS, layouts, ()) == (
+        OVERLAP_PROBLEM.format(other=bucketing) if invalid else ""
+    )
+
+
+def test_fixed_names_are_compared_as_the_location_replacements_render_them() -> None:
+    """Two fixed names the Location Replacements turn into one folder are one name, so the templates are not apart;
+    without the rule they are (#747).
+
+    **Test steps:**
+
+    * ask ``A - B/{title}`` for its problem beside ``A: B/{buckets}/{title}``, with a rule turning the colon into a
+      dash and with none
+    * verify it is invalid under the rule, and the place refused through the root; fine without the rule
+    """
+    bucketing, other = "A: B/{buckets}/{title}", "A - B/{title}"
+    layouts = {"*": (bucketing, other)}
+
+    assert layout_overlap_problem(other, BUCKETING_PLACEHOLDERS, layouts, COLON) == OVERLAP_PROBLEM.format(
+        other=bucketing
+    )
+    assert destinations(several((bucketing, other)), naming(title="Intro"), COLON) == (
+        Placement(PurePosixPath("A - B", "Intro"), bucketing, (1,)),
+    )
+    assert layout_overlap_problem(other, BUCKETING_PLACEHOLDERS, layouts, ()) == ""
+
+
+def test_two_templates_bucketing_different_folders_are_both_invalid() -> None:
+    """Each template counts against the other, so two that bucket different depths are both flagged (#747).
+
+    **Test steps:**
+
+    * ask ``{buckets}/{publisher}/{title}`` and ``{publisher}/{buckets}/{title}`` for their problems beside each other
+    * verify each names the other
+    """
+    top, inner = "{buckets}/{publisher}/{title}", "{publisher}/{buckets}/{title}"
+    layouts = {"*": (top, inner)}
+
+    assert layout_overlap_problem(top, BUCKETING_PLACEHOLDERS, layouts, ()) == OVERLAP_PROBLEM.format(other=inner)
+    assert layout_overlap_problem(inner, BUCKETING_PLACEHOLDERS, layouts, ()) == OVERLAP_PROBLEM.format(other=top)
+
+
+def test_a_template_that_cannot_be_used_is_in_nobodys_way() -> None:
+    """A template with a problem of its own buckets nothing, and has no overlap problem of its own (#747).
+
+    **Test steps:**
+
+    * ask ``{publisher}/{title}`` beside ``{buckets}`` alone, which buckets no level, and the other way round
+    * verify neither has an overlap problem
+    """
+    layouts = {"*": ("{buckets}", "{publisher}/{title}")}
+
+    assert layout_overlap_problem("{publisher}/{title}", BUCKETING_PLACEHOLDERS, layouts, ()) == ""
+    assert layout_overlap_problem("{buckets}", BUCKETING_PLACEHOLDERS, layouts, ()) == ""
+
+
+def test_a_template_of_another_type_counts_against_it() -> None:
+    """The rule reads the root's templates of every type: a type's template refuses a record when another type's
+    buckets the folder it leads into (#747).
+
+    **Test steps:**
+
+    * place a tutorial and a record of another type under a root bucketing the tutorials at its top and putting any
+      other type under its publisher
+    * verify the tutorial's bucketed place, and the other record refused, naming the tutorials' template
+    """
+    laid_out = root({"tutorial": "{buckets}/{site_id}", "*": "{publisher}/{title}"})
+
+    assert destinations(laid_out, naming(site_id="ab12"), ()) == (
+        Placement(PurePosixPath("ab12"), "{buckets}/{site_id}", (0,)),
+    )
+    assert destination(laid_out, naming("course", publisher="Pub", title="Intro"), ()) == Refusal(
+        "Tutorials's layout for a course cannot be used: " + OVERLAP_PROBLEM.format(other="{buckets}/{site_id}")
+    )
 
 
 # endregion

@@ -821,25 +821,26 @@ def test_a_finished_jobs_summary_survives_a_restart(
         second.shutdown()
 
 
-def test_a_summary_is_only_taken_back_for_a_done_job_and_only_as_text(
+def test_a_summary_is_only_taken_back_for_a_job_that_is_over_and_only_as_text(
     queue: TaskQueue, registry: TaskJobRegistry
 ) -> None:
-    """A summary describes a run that ended well; one on any other row, or not text, is not trusted.
+    """A summary says what a job found, or left behind (#743); one on a row not over, or not text, is not trusted.
 
     **Test steps:**
 
-    * restore a failed job carrying a summary, and a done one whose summary is not text
-    * verify neither row has one
+    * restore a canceled job and a paused one carrying a summary, and a done one whose summary is not text
+    * verify only the first row has one
     """
     not_text: Any = 7
     items: list[TaskQueueItem] = [
-        {"kind": "counter", "label": "failed", "job_state": "failed", "state": {"cursor": 0}, "summary": "stale"},
+        {"kind": "counter", "label": "canceled", "job_state": "canceled", "state": {"cursor": 0}, "summary": "left"},
+        {"kind": "counter", "label": "paused", "job_state": "paused", "state": {"cursor": 0}, "summary": "stale"},
         {"kind": "counter", "label": "odd", "job_state": "done", "state": {"cursor": 0}, "summary": not_text},
     ]
 
-    queue.restore(items, registry)
+    queue.restore(items, registry, unfinished_state=JobState.PAUSED)
 
-    assert [status.summary for status in queue.jobs()] == [None, None]
+    assert [status.summary for status in queue.jobs()] == ["left", None, None]
 
 
 def test_a_finished_job_that_was_not_clean_is_not_clean_after_a_restart(
@@ -868,19 +869,19 @@ def test_a_finished_job_that_was_not_clean_is_not_clean_after_a_restart(
 
 
 def test_a_saved_item_without_a_clean_flag_restores_clean(queue: TaskQueue, registry: TaskJobRegistry) -> None:
-    """A queue file written before #712 has no flag, and a flag that is not a bool, or sits on a row not done, is
+    """A queue file written before #712 has no flag, and a flag that is not a bool, or sits on a row not over, is
     not trusted: each reads as clean.
 
     **Test steps:**
 
-    * restore a done job with no flag, a done job whose flag is not a bool and a failed job saved as not clean
+    * restore a done job with no flag, a done job whose flag is not a bool and a paused job saved as not clean
     * verify every row is clean
     """
     not_bool: Any = "no"
     items: list[TaskQueueItem] = [
         {"kind": "counter", "label": "old", "job_state": "done", "state": {"cursor": 0}},
         {"kind": "counter", "label": "odd", "job_state": "done", "state": {"cursor": 0}, "clean": not_bool},
-        {"kind": "counter", "label": "failed", "job_state": "failed", "state": {"cursor": 0}, "clean": False},
+        {"kind": "counter", "label": "paused", "job_state": "paused", "state": {"cursor": 0}, "clean": False},
     ]
 
     queue.restore(items, registry)

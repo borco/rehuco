@@ -7,7 +7,7 @@ The engine's use of it is :mod:`test_task_queue`.
 """
 
 import pytest
-from pytest import fixture, mark
+from pytest import fixture, mark, raises
 from rehuco_core import JobCanceled, JobControl, JobPaused, StopRequest, TaskJobBase
 
 # region Sample classes
@@ -36,6 +36,19 @@ class CountingJob(TaskJobBase):
 # pylint: disable-next=abstract-method
 class BareJob(TaskJobBase):
     """A job that implements nothing beyond the base -- what the ``NotImplementedError`` guards."""
+
+
+class DetachedJob(CountingJob):
+    """A job that stays past its point of no return once it says it is."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.detached = False
+
+    @property
+    def cancelable(self) -> bool:
+        """Whether a cancel can still take anything back."""
+        return super().cancelable and not self.detached
 
 
 # endregion
@@ -236,6 +249,100 @@ def test_reset_drops_a_request_nobody_asked_of_the_retried_job(job: CountingJob)
 
 # endregion
 
+# region The point of no return
+
+
+def test_a_cancel_is_refused_inside_a_step_no_cancel_can_undo_and_taken_after(job: CountingJob) -> None:
+    """Inside the step a cancel is refused and nothing is recorded; once it is over the job is cancelable again.
+
+    **Test steps:**
+
+    * ask for a pause, take the step, and cancel inside it
+    * check the cancel was refused and the pause still stands
+    * cancel after the step and check it was taken
+    """
+    job.pause()
+
+    with job.point_of_no_return(NoControl().changed):
+        assert not job.cancelable
+        assert job.cancel() is False
+
+    with raises(JobPaused):
+        job.checkpoint()
+    assert job.cancelable
+    assert job.cancel() is True
+
+
+def test_the_engine_is_told_as_the_step_begins_and_as_it_ends(job: CountingJob) -> None:
+    """Whether a cancel can take the job back changes on both sides of the step, so the engine is told each time,
+    reading what the job says then (#769).
+
+    **Test steps:**
+
+    * take a step that fails, noting what the job says each time the engine is told
+    * check it was told twice: not cancelable inside, cancelable after
+    """
+    told: list[bool] = []
+
+    with raises(OSError), job.point_of_no_return(lambda: told.append(job.cancelable)):
+        raise OSError("the original changed")
+
+    assert told == [False, True]
+
+
+def test_a_step_that_fails_leaves_the_job_cancelable(job: CountingJob) -> None:
+    """A step that raised changed nothing for good, so a cancel is taken again.
+
+    **Test steps:**
+
+    * take the step and raise inside it
+    * check a cancel is taken
+    """
+    with raises(OSError), job.point_of_no_return(NoControl().changed):
+        raise OSError("the place is taken")
+
+    assert job.cancel() is True
+
+
+def test_a_cancel_already_asked_for_stops_the_step_before_it_begins(job: CountingJob) -> None:
+    """A cancel taken before the step is obeyed there: the step never begins, and the cancel cannot be taken back.
+
+    **Test steps:**
+
+    * cancel, then take the step
+    * check it raised before its body, and a resume says it came too late
+    """
+    job.cancel()
+    begun: list[bool] = []
+
+    with raises(JobCanceled), job.point_of_no_return(NoControl().changed):
+        begun.append(True)
+
+    assert not begun
+    assert job.resume() is False
+
+
+def test_a_cancel_taken_before_the_job_knew_it_was_past_the_point_is_passed_over() -> None:
+    """A job past the point has nothing a cancel could undo, so its checkpoints go on over one it took earlier.
+
+    **Test steps:**
+
+    * cancel a job, then have it say it is past the point
+    * check a checkpoint returns, and a pause is still obeyed
+    """
+    job = DetachedJob()
+    assert job.cancel() is True
+    job.detached = True
+
+    job.checkpoint()
+
+    job.pause()
+    with raises(JobPaused):
+        job.checkpoint()
+
+
+# endregion
+
 # region What a subclass owes
 
 
@@ -277,6 +384,17 @@ class NoControl:
         """Discard a progress report."""
         del done, total
 
+    def begin(self, step: str | None) -> None:
+        """Ignore a step: these tests are not about one."""
+        del step
+
+    def pace(self, rate: float | None, remaining: float | None) -> None:
+        """Ignore a speed: these tests are not about one."""
+        del rate, remaining
+
     def capture(self) -> bool:
         """Ignore a state handed over: these tests are not about writing the queue down."""
         return True
+
+    def changed(self) -> None:
+        """Ignore a job's say changing: these tests are not about a row."""

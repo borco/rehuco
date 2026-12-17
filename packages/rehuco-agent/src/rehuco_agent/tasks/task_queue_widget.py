@@ -3,6 +3,8 @@ acting on the selection, and a Log sub-dock following the selected job
 (#202, #276, [[architecture-design#components]], [[appendices.task-queue#dock]]).
 """
 
+from collections.abc import Callable
+from functools import partial
 from typing import Any, Final, cast
 
 import cbor2
@@ -17,8 +19,8 @@ from borco_pyside.qtads import (
     QtAdsPinGuard,
 )
 from borco_pyside.theming import ActionIconThemeHandler
-from PySide6.QtCore import QItemSelectionModel, QPoint, Signal
-from PySide6.QtGui import QActionGroup, QColor
+from PySide6.QtCore import QItemSelectionModel, QPoint, Qt, Signal
+from PySide6.QtGui import QAction, QActionGroup, QColor
 from PySide6.QtWidgets import QHeaderView, QMainWindow, QMenu, QMessageBox, QWidget
 from rehuco_core import (
     FINISHED_JOB_STATES,
@@ -37,6 +39,7 @@ from ..dock_maximize import attach_maximize_handler
 from ..fields.colors import DONE_COLOR, ERROR_COLOR, INFO_COLOR, QUEUED_COLOR, WARNING_COLOR
 from ..glyphs import TAB_CLOSE_GLYPH
 from ..settings.logs_settings import shared_logs_settings
+from .job_verbs import PAUSABLE_STATES, TRY_NOW_TEXT, TRY_NOW_TOOLTIP, JobVerbs, cancelable_serials
 from .partial_copy_question import GiveUp, PartialCopyQuestion
 from .task_info_delegate import TaskInfoDelegate
 from .task_queue_model import INFO_COLUMN, LABEL_COLUMN, STARTS_OVER_HINT, STATE_COLUMN, TaskQueueModel
@@ -67,31 +70,18 @@ LOG_DOCK_TITLE: Final = "Log"
 """Tab titles of the two sub-docks. ``Log`` matches the window's own dock and every resource's, because
 all three are the same surface about a different subject ([[appendices.logging#surfaces]])."""
 
-RETRIABLE_KEYS: Final[frozenset[TaskRowKey]] = frozenset({JobState.FAILED, JobState.CANCELED, UNCLEAN_DONE})
-"""The rows Retry is offered on -- a finished job that can be run again.
+CLEAR_ONE_TEXT: Final = "Clear job"
+"""What Clear reads over one row."""
 
-A clean ``DONE`` is deliberately absent: retrying it is not *wrong*, but offering it as a control invites
-re-running work that succeeded ([[appendices.task-queue#kept]] frames retry as the recovery for a
-failure or a cancelation). A done job that is not clean is offered (#712): it left something to act on, and the job
-decides what running it again does -- a move removes only what its cleanup left."""
+SHOW_TASK_TEXT: Final = "Show in Tasks"
+"""What a job's menu shown outside this dock leads with (#741)."""
 
 SHOW_SOURCE_TEXT: Final = f"Show Move Source in {FILE_BROWSER_NAME}"
 SHOW_DESTINATION_TEXT: Final = f"Show Move Destination in {FILE_BROWSER_NAME}"
 """What a move's two reveal actions read, naming this platform's file browser (#712)."""
 
-PAUSABLE_STATES: Final = frozenset({JobState.QUEUED, JobState.RUNNING, JobState.WAITING})
-"""The states Pause acts on: anything not yet finished that is not already held.
-
-``WAITING`` is among them (#497): the engine's own bulk pause leaves a waiting job alone, but pointing at one
-and pausing it is how a reader stops a save from retrying by itself."""
-
 INSPECTABLE_SAVE_STATES: Final = frozenset({JobState.FAILED, JobState.WAITING})
 """The states a save can be inspected in (#497) -- the two with a reason it has not landed to look into."""
-
-TRY_NOW_TEXT: Final = "Try Now"
-TRY_NOW_TOOLTIP: Final = "Try the selected waiting jobs again now, rather than when their wait ends."
-"""What Resume says when everything it would act on is waiting (#497): a waiting job was never held, so
-*resuming* it reads as undoing a pause nobody asked for; what the engine does is try it at once."""
 
 PENDING_SAVES_STATE_KEY: Final = "pending_saves"
 """The key the queue sub-dock's saved state keeps the Pending Saves toggle under (#497)."""
@@ -297,6 +287,27 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         """
         self.__ui.needs_a_look_action.setChecked(True)
 
+    def reveal_job(self, serial: int) -> None:
+        """Select one job's row and scroll to it (#741), whatever the table is narrowed to: a toggle that hides the row
+        is unchecked, one that shows it stays. Nothing changes for a job that is no longer in the queue.
+
+        :param serial: the job's serial.
+        """
+        rows = range(self.__model.rowCount())
+        row = next((row for row in rows if self.__model.status_at(row).serial == serial), None)
+        if row is None:
+            return
+        source = self.__model.index(row, LABEL_COLUMN)
+        if not self.__filter.mapFromSource(source).isValid():
+            self.__ui.pending_saves_action.setChecked(False)
+            self.__ui.needs_a_look_action.setChecked(False)
+        if self.__maximize_handler.maximized_dock is self.__log_dock:
+            self.__maximize_handler.restore()
+        index = self.__filter.mapFromSource(source)
+        flags = QItemSelectionModel.SelectionFlag
+        self.__selection_model.setCurrentIndex(index, flags.ClearAndSelect | flags.Rows)
+        self.__ui.task_view.scrollTo(index)
+
     # region toolbar and context menu
 
     def __setup_toolbar(self) -> None:
@@ -387,7 +398,7 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
     def __show_context_menu(self, position: QPoint) -> None:
         ui = self.__ui
         count = len(self.__selected_serials())
-        ui.clear_action.setText(f"Clear {count} jobs" if count > 1 else "Clear job")
+        ui.clear_action.setText(f"Clear {count} jobs" if count > 1 else CLEAR_ONE_TEXT)
 
         menu = QMenu(self)
         move = self.__selected_move()
@@ -414,6 +425,78 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         menu.addAction(ui.pending_saves_action)
         menu.addAction(ui.needs_a_look_action)
         menu.exec(ui.task_view.viewport().mapToGlobal(position))
+
+    def show_job_menu(self, serial: int, position: QPoint, over: QWidget, show_task: Callable[[int], None]) -> None:
+        """Show one job's menu outside this dock (#741): what this dock's own does to a selected row, done to that job,
+        the selection here left as it is. An entry acts only if it still applies once chosen: the job goes on while
+        the menu is open. Nothing is shown for a job that is no longer in the queue.
+
+        :param serial: the job's serial.
+        :param position: where, in global coordinates.
+        :param over: the widget the menu, and a question it asks, is shown over: this dock may be closed.
+        :param show_task: shows the job in this dock.
+        """
+        status = self.__status_of(serial)
+        if status is None:
+            return
+        menu = QMenu(over)
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.setDefaultAction(menu.addAction(SHOW_TASK_TEXT, lambda: show_task(serial)))
+        menu.addSeparator()
+        self.__add_verbs(menu, status, over)
+        job = self.__queue.job(serial)
+        if isinstance(job, MoveRecordJob):
+            menu.addSeparator()
+            menu.addAction(SHOW_SOURCE_TEXT, partial(self.__reveal_source, job)).setEnabled(job.origin is not None)
+            shown = menu.addAction(SHOW_DESTINATION_TEXT, partial(self.__reveal_destination, job))
+            shown.setEnabled(job.landing is not None)
+        menu.popup(position)
+
+    def __add_verbs(self, menu: QMenu, status: JobStatus, over: QWidget) -> None:
+        """Put the dock's verbs in one job's menu.
+
+        :param menu: the menu.
+        :param status: the job as it is now.
+        :param over: the widget a question is shown over.
+        """
+        ui, serial, verbs = self.__ui, status.serial, JobVerbs.over([status])
+        entries: tuple[tuple[QAction, str, Callable[[JobVerbs], bool], Callable[[], None]], ...] = (
+            (ui.pause_action, ui.pause_action.text(), lambda now: now.pause, lambda: self.__pause([serial])),
+            (
+                ui.resume_action,
+                TRY_NOW_TEXT if verbs.try_now else self.__resume_text,
+                lambda now: now.resume,
+                lambda: self.__resume([serial]),
+            ),
+            (ui.cancel_action, ui.cancel_action.text(), lambda now: now.cancel, lambda: self.__cancel([serial], over)),
+            (ui.retry_action, ui.retry_action.text(), lambda now: now.retry, lambda: self.__retry([serial])),
+            (ui.clear_action, CLEAR_ONE_TEXT, lambda now: now.clear, lambda: self.__clear([serial], over)),
+        )
+        for action, text, applies, act in entries:
+            entry = menu.addAction(action.icon(), text)
+            entry.setEnabled(applies(verbs))
+            entry.triggered.connect(partial(self.__act_on, serial, applies, act))
+
+    def __status_of(self, serial: int) -> JobStatus | None:
+        """One job as the queue has it now.
+
+        :param serial: its serial.
+        :returns: its status, or ``None`` when it is gone.
+        """
+        return next((status for status in self.__queue.jobs() if status.serial == serial), None)
+
+    def __act_on(
+        self, serial: int, applies: Callable[[JobVerbs], bool], act: Callable[[], None], _checked: bool = False
+    ) -> None:
+        """Do what an entry of a job's menu says, if it still applies.
+
+        :param serial: the job's serial.
+        :param applies: whether the entry applies, asked of the job as it is now.
+        :param act: what it does.
+        """
+        status = self.__status_of(serial)
+        if status is not None and applies(JobVerbs.over([status])):
+            act()
 
     # endregion
 
@@ -635,17 +718,16 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         """
         statuses = [self.__model.status_at(row) for row in self.__selected_row_indices()]
         states = {status.state for status in statuses}
-        ui = self.__ui
-        ui.pause_action.setEnabled(bool(states & PAUSABLE_STATES))
+        ui, verbs = self.__ui, JobVerbs.over(statuses)
+        ui.pause_action.setEnabled(verbs.pause)
         ui.pause_action.setToolTip(TaskQueueWidget.__pause_tooltip(statuses))
-        self.__update_resume(statuses)
-        ui.cancel_action.setEnabled(bool(states - FINISHED_JOB_STATES))
-        ui.retry_action.setEnabled(bool(statuses) and all(status_key(status) in RETRIABLE_KEYS for status in statuses))
-        # an unfinished job leaves by Cancel, which asks what it asks (#634); a save not landed goes to its owner
-        ui.clear_action.setEnabled(
-            bool(statuses)
-            and all(status.state in FINISHED_JOB_STATES or is_pending_save(status) for status in statuses)
-        )
+        # worded *Try Now* when all it would act on is waiting (#497)
+        ui.resume_action.setEnabled(verbs.resume)
+        ui.resume_action.setText(TRY_NOW_TEXT if verbs.try_now else self.__resume_text)
+        ui.resume_action.setToolTip(TRY_NOW_TOOLTIP if verbs.try_now else self.__resume_tooltip)
+        ui.cancel_action.setEnabled(verbs.cancel)
+        ui.retry_action.setEnabled(verbs.retry)
+        ui.clear_action.setEnabled(verbs.clear)
         movable = bool(states) and states <= MOVABLE_JOB_STATES
         for action in (ui.move_to_top_action, ui.move_up_action, ui.move_down_action, ui.move_to_bottom_action):
             action.setEnabled(movable)
@@ -653,23 +735,6 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
             len(statuses) == 1 and statuses[0].kind == SAVE_RECORD_KIND and statuses[0].state in INSPECTABLE_SAVE_STATES
         )
         ui.discard_save_action.setEnabled(any(is_pending_save(status) for status in statuses))
-
-    def __update_resume(self, statuses: list[JobStatus]) -> None:
-        """Enable Resume for what it can act on, and word it *Try Now* when all of that is waiting (#497).
-
-        :param statuses: the currently selected jobs.
-        """
-        resumable = [
-            status
-            for status in statuses
-            if status.state in {JobState.PAUSED, JobState.WAITING}
-            or (status.state is JobState.RUNNING and status.stop_requested is not None)
-        ]
-        try_now = bool(resumable) and all(status.state is JobState.WAITING for status in resumable)
-        action = self.__ui.resume_action
-        action.setEnabled(bool(resumable))
-        action.setText(TRY_NOW_TEXT if try_now else self.__resume_text)
-        action.setToolTip(TRY_NOW_TOOLTIP if try_now else self.__resume_tooltip)
 
     @staticmethod
     def __pause_tooltip(statuses: list[JobStatus]) -> str:
@@ -733,38 +798,59 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
     # region actions
 
     def __pause_selection(self) -> None:
-        for serial in self.__selected_serials():
+        self.__pause(self.__selected_serials())
+
+    def __pause(self, serials: list[int]) -> None:
+        for serial in serials:
             self.__queue.pause_job(serial)
 
     def __resume_selection(self) -> None:
-        for serial in self.__selected_serials():
+        self.__resume(self.__selected_serials())
+
+    def __resume(self, serials: list[int]) -> None:
+        for serial in serials:
             self.__queue.resume_job(serial)
 
     def __cancel_selection(self) -> None:
-        serials = self.__without_pending_saves(self.__selected_serials())
-        if not serials or self.__partial_copies.ask(GiveUp.CANCEL, serials):
+        self.__cancel(self.__selected_serials(), self)
+
+    def __cancel(self, serials: list[int], over: QWidget) -> None:
+        """Cancel jobs, asking first, those a cancel does nothing to left out (#742).
+
+        :param serials: the rows.
+        :param over: the widget the question is shown over.
+        """
+        serials = cancelable_serials(self.__queue, self.__without_pending_saves(serials))
+        if not serials or self.__partial_copies.ask(GiveUp.CANCEL, serials, over):
             return
         count = len(serials)
         question = f"Cancel {count} jobs?" if count > 1 else "Cancel this job?"
         buttons = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
-        if QMessageBox.question(self, "Cancel", question, buttons) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(over, "Cancel", question, buttons) != QMessageBox.StandardButton.Yes:
             return
         for serial in serials:
             self.__queue.cancel(serial)
 
     def __retry_selection(self) -> None:
-        for serial in self.__selected_serials():
+        self.__retry(self.__selected_serials())
+
+    def __retry(self, serials: list[int]) -> None:
+        for serial in serials:
             self.__queue.retry(serial)
 
     def __clear_selection(self) -> None:
-        self.__remove(self.__without_pending_saves(self.__selected_serials()))
+        self.__clear(self.__selected_serials(), self)
 
-    def __remove(self, serials: list[int]) -> None:
+    def __clear(self, serials: list[int], over: QWidget) -> None:
+        self.__remove(self.__without_pending_saves(serials), over)
+
+    def __remove(self, serials: list[int], over: QWidget) -> None:
         """Remove finished rows -- asking first, when a job among them left a partial copy, whether it goes too (#634).
 
         :param serials: the rows.
+        :param over: the widget the question is shown over.
         """
-        if serials and not self.__partial_copies.ask(GiveUp.CLEAR, serials):
+        if serials and not self.__partial_copies.ask(GiveUp.CLEAR, serials, over):
             self.__queue.remove(*serials)
 
     def __without_pending_saves(self, serials: list[int]) -> list[int]:
@@ -787,15 +873,16 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         write ([[sync#unlanded-save]], #497). A done job that is not clean is swept with the failed ones, not the done
         ones (#712): it is the row a reader has still to look at.
 
-        :param keys: which finished states to drop, :data:`~.task_row_delegate.UNCLEAN_DONE` for the done jobs that
-            are not clean.
+        :param keys: which finished states to drop, :data:`~.task_row_delegate.UNCLEAN_DONE` for the done and
+            canceled jobs that are not clean.
         """
         self.__remove(
             [
                 status.serial
                 for status in self.__queue.jobs()
                 if status_key(status) in keys and not is_pending_save(status)
-            ]
+            ],
+            self,
         )
 
     def __clear_all(self) -> None:
@@ -818,16 +905,34 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
             self.open_record_requested.emit(path)
 
     def __show_source(self) -> None:
-        """Show where the selected move takes its record from (#712); once the record left, what is still there of the
-        folder it was in."""
-        if (move := self.__selected_move()) is not None and (path := move.origin) is not None:
+        """Show where the selected move takes its record from (#712)."""
+        if (move := self.__selected_move()) is not None:
+            self.__reveal_source(move)
+
+    @staticmethod
+    def __reveal_source(move: MoveRecordJob) -> None:
+        """Show where a move takes its record from (#712); once the record left, what is still there of the folder it
+        was in.
+
+        :param move: the move.
+        """
+        if (path := move.origin) is not None:
             # the record's .rehu, else its folder; else, the original removed, the folder that held it
             if not reveal_in_file_browser(path):
                 reveal_in_file_browser(path.parent.parent)
 
     def __show_destination(self) -> None:
-        """Show where the selected move takes its record to (#712): there, or the folder it goes in until it is."""
-        if (move := self.__selected_move()) is not None and (path := move.landing) is not None:
+        """Show where the selected move takes its record to (#712)."""
+        if (move := self.__selected_move()) is not None:
+            self.__reveal_destination(move)
+
+    @staticmethod
+    def __reveal_destination(move: MoveRecordJob) -> None:
+        """Show where a move takes its record to (#712): there, or the folder it goes in until it is.
+
+        :param move: the move.
+        """
+        if (path := move.landing) is not None:
             reveal_in_file_browser(path)
 
     def __inspect_selection(self) -> None:

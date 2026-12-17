@@ -25,6 +25,7 @@ from rehuco_core import (
     MovePhase,
     MoveRecordJob,
     RebalanceBucketsJob,
+    RehurootFile,
     ReplacementRule,
     ResourceKey,
     RootMappings,
@@ -32,6 +33,7 @@ from rehuco_core import (
     TaskQueue,
 )
 
+from ..pool_relay import PoolRelay
 from ..settings.location_replacements_settings import shared_location_replacements_settings
 from ..settings.move_settings import shared_move_settings
 from ..settings.persistent_settings import config_folder
@@ -41,7 +43,7 @@ from .catalog_roots import CatalogRoots
 LOG: Final = logging.getLogger(__name__)
 
 
-class AppMoveHost(QObject):
+class AppMoveHost(QObject):  # pylint: disable=too-many-instance-attributes
     """The app's :class:`~rehuco_core.RecordMoveHost`, installed process-wide before the task queue restores its jobs.
 
     Roots are read from this machine's mappings file each time a move asks, so a root mapped after the move was queued
@@ -65,6 +67,10 @@ class AppMoveHost(QObject):
         self.__temporary_folders: Mapping[UUID, str] = {}
         """Each root's temporary folder name, as the open catalog has it (#735): replaced whole on the GUI thread as
         its roots change, so a worker asking :meth:`temporary_folder` reads one snapshot or the next."""
+        self.__root_files: Mapping[UUID, Path] = {}
+        """Each root's ``.rehuroot``, as the open catalog has it (#739): replaced as the names are."""
+        self.__relay: PoolRelay | None = None
+        """What carries :meth:`root_file_written` to the GUI thread, once a catalog is followed."""
 
     def follow_queue(self, queue: TaskQueue) -> None:
         """Ask the app's queue which saves have not landed and which moves are under way.
@@ -74,11 +80,13 @@ class AppMoveHost(QObject):
         self.__queue = queue
 
     def follow_catalog(self, catalog: CatalogRoots) -> None:
-        """Answer :meth:`temporary_folder` from the open catalog's roots, read again each time they change.
+        """Answer :meth:`temporary_folder` and :meth:`root_file` from the open catalog's roots, read again each time
+        they change, and hand it each root's file a copy writes (:meth:`root_file_written`).
 
         :param catalog: the open catalog.
         """
         self.__catalog = catalog
+        self.__relay = PoolRelay.instance()
         catalog.roots_changed.connect(self.__on_roots_changed)
         self.__on_roots_changed()
 
@@ -96,10 +104,37 @@ class AppMoveHost(QObject):
         name = self.__temporary_folders.get(root_id)
         return DEFAULT_TEMPORARY_FOLDER_NAMING.default() if name is None else name
 
+    def root_file(self, root_id: UUID) -> Path | None:
+        """A root's ``.rehuroot``, as the open catalog has it (#739): a dictionary read, safe from a worker.
+
+        :param root_id: the root.
+        :returns: the file; ``None`` for a root the open catalog does not list, or this machine does not map.
+        """
+        return self.__root_files.get(root_id)
+
+    def root_file_written(self, root: RehurootFile) -> None:
+        """Hand the open catalog a root's file a copy wrote, on the GUI thread, so the catalog's next edit of that root
+        is made over it (#739). Called on the copy's own thread.
+
+        :param root: the file, as written.
+        """
+        catalog, relay = self.__catalog, self.__relay
+        if catalog is not None and relay is not None:
+            relay.post(self, self.__on_root_file_written, catalog, root)
+
+    def __on_root_file_written(self, catalog: CatalogRoots, root: RehurootFile) -> None:
+        """Have the catalog followed take a root's file as written (GUI thread).
+
+        :param catalog: the catalog.
+        :param root: the file.
+        """
+        catalog.adopt_root_file(root)
+
     def __on_roots_changed(self) -> None:
-        """Take a new snapshot of the roots' temporary folder names."""
+        """Take a new snapshot of the roots' temporary folder names and files."""
         roots = () if self.__catalog is None else self.__catalog.mapped_roots()
         self.__temporary_folders = MappingProxyType({root.root_id: root.temporary_folder for root in roots})
+        self.__root_files = MappingProxyType({root.root_id: root.file for root in roots if root.file is not None})
 
     def root_folder(self, root_id: UUID) -> Path | None:
         """Where this machine finds a root, read from its mappings file now.
@@ -147,7 +182,8 @@ class AppMoveHost(QObject):
 
     def blocking_move(self, root_id: UUID) -> str | None:
         """The move whose files a rebalance of a root would take from under it (#681): one into its buckets not ended,
-        or stopped with part of its copy there, and one out of it about to remove what is left of the original. Safe
+        or stopped with part of its copy there, and one out of it about to remove what is left of the original. A copy
+        that only reserved its place does not count until it runs (#744). Safe
         from a worker: the queue is, and a move's own state is read, not kept.
 
         :param root_id: the root.
@@ -176,8 +212,11 @@ class AppMoveHost(QObject):
             if status.kind not in (RECORD_MOVE_KIND, BUCKET_REBALANCE_KIND) or status.state is JobState.DONE:
                 continue
             job = self.__queue.job(status.serial)
-            if isinstance(job, MoveRecordJob) and root_id in (job.source_root, job.destination_root):
-                return status.label
+            if isinstance(job, MoveRecordJob):
+                # a copy sent to another root stays staged in the one it was started in (#743)
+                staged = None if job.staged is None else job.staged.root
+                if root_id in (job.source_root, job.destination_root, staged):
+                    return status.label
             if isinstance(job, RebalanceBucketsJob) and job.root_id == root_id:
                 return status.label
         return None
@@ -193,6 +232,11 @@ class AppMoveHost(QObject):
         """
         ended = state in FINISHED_JOB_STATES
         into = job.destination_root == root_id and bool(job.chains) and job.phase is not MovePhase.DONE
+        held_only = job.staged is not None or (job.reservation is not None and job.partial is None)
+        if held_only and state is not JobState.RUNNING:
+            # a copy only holding its place (#744), or keeping its copy in the root's temporary folder, which a
+            # rebalance never touches (#737): found again by its name wherever a rebalance carries it
+            into = False
         out = job.source_root == root_id and job.phase in (MovePhase.FINISH, MovePhase.CLEANUP)
         # a move that failed, or was canceled with its copy kept, has a half record there until its row is cleared
         return (out and not ended) or (into and (not ended or job.partial is not None))

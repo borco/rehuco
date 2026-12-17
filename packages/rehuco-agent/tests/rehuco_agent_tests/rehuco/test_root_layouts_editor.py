@@ -1,14 +1,23 @@
 """Tests for RootLayoutsEditor and its tables: a root's layouts and fallbacks, edited (#578, #637)."""
 
-from PySide6.QtCore import QPersistentModelIndex, Qt
+from PySide6.QtCore import QModelIndex, QPersistentModelIndex, Qt
 from PySide6.QtWidgets import QComboBox, QLineEdit, QStyleOptionViewItem, QTableView
 from pytest import fixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.fields.widgets.string_map_editor import MapChoicesDelegate, StringMapEditor
 from rehuco_agent.fields.widgets.string_map_model import KEY_COLUMN, VALUE_COLUMN, StringMapModel
 from rehuco_agent.rehuco.root_layouts_editor import RootLayoutsEditor
+from rehuco_agent.settings.location_replacements_settings import shared_location_replacements_settings
 from rehuco_agent.settings.root_layout_templates_settings import shared_root_layout_templates_settings
-from rehuco_core import BUCKETS_LAST_PROBLEM, DEFAULT_PLUGIN_REGISTRY, PLACEHOLDERS
+from rehuco_core import (
+    BUCKETS_LAST_PROBLEM,
+    DEFAULT_PLUGIN_REGISTRY,
+    KEEP_NOT_LAST_PROBLEM,
+    OVERLAP_PROBLEM,
+    PLACEHOLDERS,
+    UNNAMED_LEVEL_PROBLEM,
+    ReplacementRule,
+)
 
 LIBRARY = ("{authors}/{title}", "{publisher}/{title}{{ ({count})}}", "{author}/{title}")
 """A library of templates: one every type accepts, one only a type with a count does, one naming no placeholder."""
@@ -195,12 +204,17 @@ def test_a_template_invalid_for_its_type_is_flagged_and_still_saved_as_typed(edi
     **Test steps:**
 
     * set layouts of a typo for ``tutorial``, of ``{count}`` for ``*``, of ``{count}`` for ``reference_images``, and
-      of ``*`` for another type
+      of ``*`` for another type, each naming the title
     * verify the first two have a warning color and a reason, the last two have neither
     * verify all four are read back as typed
     """
     layouts, _ = tables(editor)
-    typed = {"tutorial": ("{author}",), "*": ("{count}",), "reference_images": ("{count}",), "other": ("*",)}
+    typed = {
+        "tutorial": ("{author}",),
+        "*": ("{count} {title}",),
+        "reference_images": ("{count} {title}",),
+        "other": ("*",),
+    }
     editor.set_values(typed, {})
 
     def flagged(row: int) -> tuple[bool, bool]:
@@ -362,3 +376,93 @@ def test_an_exact_repeat_in_the_layouts_is_read_back_once(editor: RootLayoutsEdi
 
     assert string_map(layouts).count == 2
     assert editor.layouts == before
+
+
+def test_a_star_or_an_unnamed_last_level_is_flagged_with_its_reason(editor: RootLayoutsEditor) -> None:
+    """A template breaking the ``*`` or the last-level rule is colored, its tooltip the reason, and kept (#746).
+
+    **Test steps:**
+
+    * set a ``*`` that is not last, a last level naming no record, and ``{publisher}/*``
+    * verify the first two flagged with their reasons, the third not, all read back as typed
+    """
+    layouts, _ = tables(editor)
+    typed = {"tutorial": ("*/{title}", "{publisher}/{authors}", "{publisher}/*")}
+    editor.set_values(typed, {})
+
+    def reason(row: int) -> object:
+        return layouts.model.index(row, VALUE_COLUMN).data(Qt.ItemDataRole.ToolTipRole)
+
+    assert [reason(row) for row in range(3)] == [KEEP_NOT_LAST_PROBLEM, UNNAMED_LEVEL_PROBLEM, None]
+    assert editor.layouts == typed
+
+
+def test_a_template_leading_into_another_types_bucketed_folder_is_flagged_naming_it(editor: RootLayoutsEditor) -> None:
+    """A template that could lead into a folder another row's template buckets is colored, its tooltip naming that
+    template, and kept; the bucketing one is not flagged (#747).
+
+    **Test steps:**
+
+    * set ``{publisher}/{title}`` for any type and ``{buckets}/{site_id}`` for tutorials
+    * verify the first flagged in color with the reason naming the second, the second not, both read back as typed
+    """
+    layouts, _ = tables(editor)
+    typed = {"*": ("{publisher}/{title}",), "tutorial": ("{buckets}/{site_id}",)}
+    editor.set_values(typed, {})
+    plain, bucketing = (layouts.model.index(row, VALUE_COLUMN) for row in range(2))
+
+    assert plain.data(Qt.ItemDataRole.ForegroundRole) is not None
+    assert plain.data(Qt.ItemDataRole.ToolTipRole) == OVERLAP_PROBLEM.format(other="{buckets}/{site_id}")
+    assert bucketing.data(Qt.ItemDataRole.ToolTipRole) is None
+    assert editor.layouts == typed
+
+
+def test_new_location_replacements_flag_the_rows_again_without_an_edit(qtbot: QtBot, editor: RootLayoutsEditor) -> None:
+    """A fixed folder name is compared as the Location Replacements render it, so a rule that makes two names one
+    flags the row when it is set, and no edit is announced (#747).
+
+    **Test steps:**
+
+    * with no replacement rules, set ``A - B/{title}`` above ``A: B/{buckets}/{title}``, which are apart as written
+    * add a rule turning the colon into a dash
+    * verify the rows repainted, the first now flagged naming the second, and nothing announced
+    """
+    layouts, _ = tables(editor)
+    shared_location_replacements_settings().rules = ()
+    editor.set_values({"*": ("A - B/{title}", "A: B/{buckets}/{title}")}, {})
+    plain = layouts.model.index(0, VALUE_COLUMN)
+    assert plain.data(Qt.ItemDataRole.ToolTipRole) is None
+
+    with qtbot.assertNotEmitted(editor.edited), qtbot.waitSignal(layouts.model.dataChanged):
+        shared_location_replacements_settings().rules = (ReplacementRule(": ", " - "),)
+
+    assert plain.data(Qt.ItemDataRole.ToolTipRole) == OVERLAP_PROBLEM.format(other="A: B/{buckets}/{title}")
+
+
+def test_an_edit_of_one_row_flags_the_rows_above_it_again(qtbot: QtBot, editor: RootLayoutsEditor) -> None:
+    """A row's problem reads the other rows, so an edit below a flagged row repaints it too, and is announced once
+    (#747).
+
+    **Test steps:**
+
+    * set ``BAR/{title}`` above ``{buckets}/{site_id}``, then retype the second as ``FOO/{buckets}/{site_id}`` and back
+      again
+    * verify the first row repainted each time, its flag cleared then back, and one announcement per edit
+    """
+    layouts, _ = tables(editor)
+    editor.set_values({"*": ("BAR/{title}", "{buckets}/{site_id}")}, {})
+    plain = layouts.model.index(0, VALUE_COLUMN)
+    announced: list[None] = []
+    editor.edited.connect(lambda: announced.append(None))
+
+    def from_the_top(top_left: QModelIndex, *_rest: object) -> bool:
+        return top_left.row() == 0
+
+    with qtbot.waitSignal(layouts.model.dataChanged, check_params_cb=from_the_top):
+        layouts.model.setData(layouts.model.index(1, VALUE_COLUMN), "FOO/{buckets}/{site_id}")
+    assert plain.data(Qt.ItemDataRole.ToolTipRole) is None
+
+    with qtbot.waitSignal(layouts.model.dataChanged, check_params_cb=from_the_top):
+        layouts.model.setData(layouts.model.index(1, VALUE_COLUMN), "{buckets}/{site_id}")
+    assert plain.data(Qt.ItemDataRole.ToolTipRole) == OVERLAP_PROBLEM.format(other="{buckets}/{site_id}")
+    assert len(announced) == 2

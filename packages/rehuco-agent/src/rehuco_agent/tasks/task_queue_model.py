@@ -9,6 +9,7 @@ from typing import Any, Final, override
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QObject, QPersistentModelIndex, Qt, Signal
 from rehuco_core import JobState, JobStatus, StopRequest, TaskQueue
 
+from .task_progress_renderers import step_text
 from .task_row_delegate import UNCLEAN_DONE, status_key
 
 type ModelIndex = QModelIndex | QPersistentModelIndex
@@ -35,7 +36,9 @@ STATE_LABELS: Final = {
 """What a bare state reads as, before :func:`state_text` folds in a pending stop."""
 
 UNCLEAN_DONE_LABEL: Final = "Done, needs a look"
-"""What a done row whose outcome is not clean reads as (#712), the sentence its glyph stands for."""
+UNCLEAN_CANCELED_LABEL: Final = "Canceled, needs a look"
+"""What a done row whose outcome is not clean reads as (#712), and a canceled one that left something behind (#743): the
+sentence its glyph stands for."""
 
 
 def state_text(status: JobStatus) -> str:
@@ -54,7 +57,7 @@ def state_text(status: JobStatus) -> str:
     if status.stop_requested is StopRequest.PAUSE:
         return "Pausing…"
     if status_key(status) == UNCLEAN_DONE:
-        return UNCLEAN_DONE_LABEL
+        return UNCLEAN_DONE_LABEL if status.state is JobState.DONE else UNCLEAN_CANCELED_LABEL
     return STATE_LABELS.get(status.state, status.state)
 
 
@@ -329,7 +332,8 @@ class TaskQueueModel(QAbstractTableModel):
     @staticmethod
     def __tooltip(status: JobStatus) -> str:
         """The full story the row's cells do not spell out: what state it is in, the failure reason in
-        full, the resume cost, and whether this row is about to be lost at quit.
+        full, the step a move is in with its figures (#742), the resume cost, and whether this row is about to be lost
+        at quit.
 
         **The state leads, because the column showing it is icons now** (#248): a glyph is faster to
         scan and slower to learn, so the sentence it stands for has to be one hover away rather than
@@ -344,6 +348,8 @@ class TaskQueueModel(QAbstractTableModel):
             lines = [state_text(status)]
             if status.message:
                 lines.append(status.message)
+        if step := step_text(status):
+            lines.append(step)
         if status.summary:
             lines.append(status.summary)
         lines.append(resume_hint(status))

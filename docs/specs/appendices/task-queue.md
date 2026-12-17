@@ -133,6 +133,21 @@ out. It says so on its status, `JobStatus.cancelable`, and `cancel()` refuses fr
 reads the bit and offers no Cancel (§8). A pause stays allowed, and a quit's teardown still asks the
 job to stop at its next checkpoint, from which it resumes (§7).
 
+**The refusal is the job's answer, as a late `resume()` is**: `cancel()` returns whether it was taken, decided
+under the job's own lock, so a cancel pressed as the step begins is either obeyed before anything changed or
+refused -- never taken and then lost. `TaskJobBase.point_of_no_return()` wraps such a step: a cancel already asked
+for stops it before it begins, none is taken inside it, and one is taken again when the step failed. It tells the
+engine as the step begins and as it ends, through `JobControl.changed` (#769), so the row offers Cancel exactly
+while the job takes one. A job that stays past the point overrides `cancelable`. A refused cancel changes nothing on
+the row, a pause already asked for included, and a cancel the job had taken before it learned it was past the
+point -- a move finding after a crash that its copy was promoted -- is passed over. Removing the row stays allowed
+(§4.1).
+
+**A cancel the run never saw is still the job's to obey** (#769). One landing after the run ended paused or
+waiting, before the engine wrote that down, turns the row canceled, and the job is given up on as an idle one is
+(`abandon()`). A `resume()` coming after the job obeyed a cancel takes back the request, not the cancel: the run
+undoes what it must on its way out, as for any cancel.
+
 > [!NOTE]
 > Three methods are therefore called **on a different thread from `run()`**, and only ever on the one
 > job that is running. A job that keeps mutable stop state owns its own locking — which is why
@@ -175,10 +190,14 @@ and has no opinion about one, and it does not hold the stop request either — b
 middle of something it cannot be right about. Stated as a rule because it is what keeps the protocol
 from growing: **a new kind of resumable work is a new class, not a new engine feature.**
 
-This is why `JobControl` has only two methods. Progress is the only thing the engine genuinely needs
-from a running job, because it cannot observe it and a view cannot draw without it; the other, `capture`
-(#736), is a written-down job saying *my state is worth writing now*, which only the job can know (§6.1).
-Everything else a job might want to say, it says by returning or raising.
+This is why `JobControl` has only five methods. Progress is the only thing the engine genuinely needs
+from a running job, because it cannot observe it and a view cannot draw without it. Three of them say it:
+`report` the figures, `begin` (#738) a new step, which starts them over, and `pace` (#738) the speed and the time
+left. The engine carries what they say and works none of it out; `TransferPace` is there for a job to measure
+with. The fourth, `capture` (#736), is a written-down job saying *my state is worth writing now*, which only the
+job can know (§6.1). The fifth, `changed` (#769), says that what the job says of itself on its status changed --
+whether a cancel can still take it back -- so the engine reads it again. Everything else a job might want to say,
+it says by returning or raising.
 
 Exactly one bit crosses that boundary, and it is named for a *consequence* rather than a mechanism:
 `resumes_where_it_stopped`. Nothing outside the class may assume there is a cursor at all, and the only
@@ -218,6 +237,10 @@ describing the work, and a rename moves that while the job runs. A row still nam
 send a reader somewhere that no longer exists — so `resync_sources()` re-reads every job's source and
 announces the ones that moved. Whoever performed the rename calls it; the queue does not go looking, and
 never learns what a rename coordinator is.
+
+**`label` is re-read in one case** ([#743](https://github.com/borco/rehuco/issues/743)): a move sent to another place
+with its copy kept is the same job in the same row, named after where it goes. Whoever sent it calls
+`resync_label()` for that row, which is announced and saved.
 
 That re-read **overlaps `run`**, unlike everything else here, so a job whose source can move must answer
 from something safe to read on another thread. That is what a `ResourceLocation` is for, and why such a
@@ -299,7 +322,8 @@ its turn — and a resumed job is `QUEUED` like any other. There is likewise **n
 queue runs exactly one job at a time per chain (§2), so its order already *is* the answer to "what runs next"
 in that chain: resuming a multi-selection schedules them all and the topmost of each chain starts, and to run a
 specific job now you move it to the top. Forcing would have to mean running two jobs of one chain at once, which is
-the one thing this component is specified not to do.
+the one thing this component is specified not to do. A priority (§3.6, designed) does not force either: for a 0 the
+running job stops first.
 
 ### 3.4 Reordering applies to what has not started
 
@@ -310,7 +334,8 @@ to move one of them would be an arbitrary difference between jobs that are equal
 running job cannot be made to have started later than it did, and a finished one has no position left
 to matter. A move aimed above the running job is **clamped rather than refused**: the request is
 honest, only its index reaches too far, and placing a job ahead of the one already running would
-promise an order the queue cannot deliver.
+promise an order the queue cannot deliver. With priorities (§3.6, designed) a move counts among the jobs of one
+number only, and a child is never moved above its parent (§3.7, designed).
 
 ### 3.5 A wait is the job's own *not now*
 
@@ -341,6 +366,214 @@ failure either — a library scan meeting a challenge page, a disk that filled
 pause until the user resumes it, which clears the reason and runs the job again; canceling it, or a cancel or a late
 resume landing as it unwinds, clears it too. A pause asked from outside carries none, so a row's message never says
 something the user already knows.
+
+### 3.6 Each job has a priority, and 0 stops the job that runs
+
+[[[appendices.task-queue#priority]]]
+
+- [#748: docs: spec task priority and preemption: an urgent job pauses a running one and resumes it after](https://github.com/borco/rehuco/issues/748)
+
+*Designed, not built*: the issues that build it are at the end of this section.
+
+**A job is given its priority when it is made: a number, and the lower one runs first.** The same kind of job can so be
+asked for by the user or queued by a wizard, and wait differently.
+
+| Priority | Jobs |
+| --- | --- |
+| 0 | a checksum verify or generate asked for from a document or the Roots view; a record's move within one volume, a rename run as a task ([[mounts-and-storage#safe-move-rename]]) |
+| 5 | every job not given another: a copying move, a sweep over a folder, a library scan, a rebalance, a save, a root scan the user asks for with *Scan* |
+| 10 | what the import wizard queues: the conversions and the checks that follow them |
+| 15 | a root scan the app queues by itself: a catalog opened, a root added or mapped elsewhere, a notifier that lost events |
+
+The numbers in between, and above, are for jobs to come. A move within one volume is 0 because it is usually over at
+once, and would otherwise wait behind another record's copy; one that turns out to cross devices becomes a copy in its
+own row and keeps its 0.
+
+**A dropped URL needs none of this.** Its fetch is not on the queue ([[acquisition-tooling#scrape-job]]), so it never
+waits behind a job.
+
+#### Which job runs next
+
+**Of a chain's queued jobs, the one with the lowest number, and of those the topmost.** A job of priority 0 at the end
+of the list runs before every 5 above it. It is still one job at a time per chain (§2).
+
+- **Rows stay where they were put.** Moving one up or down (§3.4) changes its turn among the jobs of its own number
+  only, so moving a job to the top no longer runs it next while a lower number is queued.
+- **A job that has a parent is passed over until that one has succeeded** (§3.7): an import's check follows its
+  conversion whatever the rows or the numbers say.
+- **A job that cannot start is as if it were not in line.** Paused, failed, canceled, waiting, or held by its parent, it
+  stops no running job and holds back no job of any number: under a failed 0, every 5 runs as if the 0 were not there.
+  It and its children wait until what holds it is put right.
+- **Asking again for what is already queued adds no row**: the one there takes the lower of the two numbers
+  ([[data-model#checksums]]), though never one below its parent's (§3.7). So a Verify pressed on a converted document
+  whose import check is still queued makes that check a 0. A row the user paused stays held; one held only because the
+  app restarted (§6.3) goes back in line.
+
+#### One scan per root
+
+**A root has one unfinished scan, whoever asks for it.** A request for a root whose scan is queued, waiting or running
+is merged into that one by the rule just above, so a *Scan* the user presses brings a 15 to 5. Two requests are for the
+same scan when they name the same cache, root and folder, never by the row's label. Today only the scans an open
+catalog queued itself are compared, so one restored after a restart, or queued before its catalog was closed and opened
+again, is run beside the new one.
+
+- **The scan after a clear is its own** (#717): it is queued even when one is there, since that one may run before the
+  clear and have its rows wiped. The clear is its parent (§3.7). Later requests are merged into it.
+- **A request merged into a running scan adds no second one**, as today: what changed in a folder the scan had already
+  passed is found by the next scan.
+
+#### Priority 0 stops the running job
+
+> A running job of any other number is asked to give way while a job of priority 0 is queued in its chain, and no
+> longer.
+
+Only 0 does this, and only one that can start: a 0 still held by its parent (§3.7) stops nobody. A 5 runs before a
+queued 10 and waits for a running one. Nobody touches the Tasks dock, since the
+stopped job goes on by itself afterward, and **nothing already done is done again** but the file, or a sweep's record,
+in hand.
+
+- **One 0 never stops another**: they run from the top down.
+- **A 0 canceled, removed or paused** before the running job stopped takes the asking back, and that job goes on.
+- **Retry, Resume and *Try Now* on a 0** queue it, so the running job is asked again.
+- **A 0 that waits (§3.5) holds nobody up.** The stopped job goes on meanwhile, and is not stopped again when the wait
+  ends, which the chain's worker sees only between two jobs. *Try Now* stops it.
+
+#### Which jobs give way, and when
+
+**Only a job that resumes where it stopped** (`resumes_where_it_stopped`, §3.2). One that would start over, as a root
+scan, an import's check or a sweep with no window does, finishes first, and the 0 runs right after it. So does one that
+has no checkpoint to stop at. The user can still pause either by hand.
+
+**A copying move gives way only while it copies files.**
+
+| The move is | What it does |
+| --- | --- |
+| checking the original | finishes the check, then gives way before the first file |
+| copying | gives way at the next chunk; the file in hand is copied again |
+| checking the copy, or putting it in its place | runs to its end: a check stopped would start over |
+| past its point of no return (#738) | runs to its end |
+
+**Going on costs no second read of what was copied.** A resumed copy today reads back every file already at the target,
+to compare it with the record, which late in a large copy is most of the work again. Within one session it passes over
+each file it has already written, or read back, whole, while the original and the copy still have the size and date
+they had then. Nothing is taken on trust: the check of the copy reads every file before the original is touched. After
+a restart the copy is read back as today.
+
+**A verify or generate of the very record being copied** stops the move as any other does. It works on the original,
+which is whole until the promote, as it does today when the user pauses the move by hand. The `.checksum` it wrote is
+copied again as the move goes on, and the copy is checked against that one.
+
+**Giving way is not a pause.** The job is asked apart from the one request slot of §3.3, and whatever the user asks
+wins over it: a pause holds the job, a cancel cancels it. Asked to give way and nothing else, it unwinds through
+`JobPaused` as it would for a pause, and the engine records `QUEUED`, not `PAUSED`. From there:
+
+- it goes on when its turn comes, by its number and place, as any queued job does;
+- pausing or canceling it is pausing or canceling a queued job;
+- **a job the user paused is never resumed by this**, since nothing here resumes a paused job;
+- `queue.paused` is untouched, and so are the bulk calls;
+- a job that meanwhile waits, fails, or pauses itself with a reason ends as it says.
+
+In code: `TaskJob.priority`, an `int` given to the job as it is made and read once, as it is queued;
+`TaskQueue.ask_again(serial, priority)` for a row already there; `TaskJob.give_way()` and its taking back, which only
+record, as `pause()` does. The four numbers are named constants of `rehuco_core.tasks`, and nothing but 0 is compared
+with a constant. `TaskJobBase` keeps the request and looks at it in `checkpoint()`, after the user's, while its
+`can_give_way` is true: `resumes_where_it_stopped`, unless a job narrows it, as the move does.
+
+#### What the Tasks dock shows
+
+```text
+ State   Task                           Info
+ queued  Move - Blender Course          Stopped for: Verify checksums - Sculpting
+ queued  Scan - TUTORIALS_KRITA
+ paused  Sweep checksums - D:
+ >       Verify checksums - Sculpting   [####------]  1.2G / 3.0G
+```
+
+- **The stopped job is queued, not paused**: the queued glyph and color, and *Stopped for:* with the label of the job it
+  stopped for as its message, over the whole Info cell as a wait's reason is. The reason goes when the job runs again,
+  or is paused or canceled.
+- **Until it stops, its row reads as running**, with nothing pending on it that Resume could take back.
+- **A row's tooltip names its priority**, since the order of the rows no longer says by itself what runs next.
+- A move's task button in the path row ([[plugins#tutorial-plugin]]) follows its row, the reason in its tooltip.
+
+#### Quit, crash and restart
+
+**The number is in the queue file**, beside the row's label; a file without one, from an older build, reads as 5. The
+stopped job needs nothing more: it is there as a queued one, with the state it stopped in. After a quit or a crash both
+jobs come back as unfinished work does (§6.3), held, or queued with *resume tasks on restart*, the 0 running first;
+resumed by hand, a 0 still stops the job that runs. A crash before the running job stopped is a crash of a running job.
+
+#### What stays as it is
+
+**Saves** are in chains of their own, and never waited behind a disk job.
+
+**A library scan still gives the persona browser up by its own lease** ([[acquisition-tooling#library-scan-job]]). What
+it shares with a drop is a browser profile, not a chain: the queue never sees the drop, and the scan lets go between two
+items without ending its run. Its chain has no job of priority 0, so a rebalance of buckets still waits for a scan to
+end ([[mounts-and-storage#bucket-rebalance]]).
+
+#### The issues that build it
+
+These build §3.7 too. Each is read again against the code of the day. All six are for 0.5.1 and branch from `rehumove`
+until it is merged.
+
+| Issue | Model | Size | Needs | Work |
+| --- | --- | --- | --- | --- |
+| [#763](https://github.com/borco/rehuco/issues/763) | `opus` | M | — | core: `priority` on the job, its status and the queue file; the next job chosen by number, then place; `ask_again`; `give_way`, the move's `can_give_way`, the reason on the stopped row; a job that cannot start stops and holds nobody |
+| [#764](https://github.com/borco/rehuco/issues/764) | `opus` | S | — | core: a copy resumed in the same session passes over the files it already wrote or read back whole |
+| [#765](https://github.com/borco/rehuco/issues/765) | `opus` | M | [#763](https://github.com/borco/rehuco/issues/763) | core: the uid and the parent in the queue and its file; a child held until its parent succeeds; its number and row kept under the parent's; the tree moved and removed together |
+| [#766](https://github.com/borco/rehuco/issues/766) | `sonnet` | M | [#763](https://github.com/borco/rehuco/issues/763) | agent: the number each surface gives its jobs; an asked-again row taking the lower one; one unfinished scan per root, 5 when the user asks and 15 when the app does; the priority and *Stopped for:* in the dock and the path row's tooltip |
+| [#767](https://github.com/borco/rehuco/issues/767) | `sonnet` | M | [#765](https://github.com/borco/rehuco/issues/765) | agent: an import's check as the child of its conversion, a root's scan as the child of its clear; importing again adds no pair; *Retry Failed* retries the row; *Waiting for:* in the dock, and the dialog listing what a Clear of a parent deletes |
+| [#768](https://github.com/borco/rehuco/issues/768) | `sonnet` | XS | — | core, a bug: the import's scan lists a folder twice, to convert and to retire its manifest, when a record with a `.rehu`, a `.checksum` and a manifest still has its `.tc`; by [[acquisition-tooling#tc-to-rehu]] the conversion retires the manifest, so no retirement is planned beside one |
+
+### 3.7 A job can wait for its parent
+
+[[[appendices.task-queue#parent]]]
+
+- [#748: docs: spec task priority and preemption: an urgent job pauses a running one and resumes it after](https://github.com/borco/rehuco/issues/748)
+
+*Designed, not built*: the issues that build it are at the end of §3.6.
+
+> A job queued with a parent never starts before that parent has finished successfully.
+
+Some jobs are right only after another one: an import's check needs the record its conversion writes, and the scan of a
+root pointed at another folder would have its rows wiped by the clear meant to run before it. Today only the order of
+the rows says so, and a move in the dock, or a pause of the first job alone, undoes it.
+
+| Parent | Child |
+| --- | --- |
+| the conversion of a `.tc` | the check of its content ([[acquisition-tooling#tc-to-rehu]]) |
+| the clear of a root's cached rows | the scan that fills them again ([[mounts-and-storage#rehuroot]]) |
+
+A job has one parent at most, in any chain, and may be a parent itself. **The engine holds the child back**, wherever
+its row is: a queued child whose parent has not finished is passed over when the next job is chosen. The places and
+numbers below keep the dock telling the same story; they are not what the rule rests on.
+
+- **A child never has a lower number than its parent**, so it never has the higher priority: it is queued with its
+  parent's number or a greater one. Asking again for a child brings it down to its parent's number and no further, and
+  never changes the parent: a Verify pressed on a record still being imported waits with the import.
+- **A child's row is never above its parent's.** Moved up, it stops right below it. A parent that is moved, up or down,
+  takes its children and theirs along, right below it and in the order they had.
+- **A parent paused, waiting, failed or canceled holds its children**, which stay `queued` and show *Waiting for:* with
+  the parent's label, and hold nobody up meanwhile (§3.6). They are not paused: once the parent is resumed or retried
+  and succeeds they run by themselves, and one the user paused is still paused.
+- **Resume on a paused child** puts it back in line, where it still waits for its parent.
+- **Removing a parent that has not succeeded removes its children, and theirs, too**, since they could never run. In the
+  dock that is a Clear of a failed or canceled parent, and **a dialog lists every task about to be deleted first**: the
+  selected ones, and below each the children that go with it. Cancel, its default button, deletes nothing. One Clear
+  asks once, whatever it takes, *Clear failed jobs* and *Clear all finished jobs* included. A Clear that takes no such
+  children asks nothing new.
+- **The *clear failed tasks* restart setting keeps a failed parent that still has children**, since nobody is there to
+  answer the dialog.
+- **A parent that succeeds lets its children go**: the link is dropped, so clearing finished rows touches no child, and
+  a child asked for again from then on takes the lower number as any job does.
+
+**The link is saved.** A row's serial starts again at each launch, so a job also has a uid, written to the queue file
+with its parent's. A child whose parent does not come back (§6.3) is dropped with it and counted in the same log line.
+A file from an older build has neither: its jobs get a uid and no parent.
+
+**The import wizard asks again like any other surface.** A record whose conversion is still unfinished in the queue gets
+no second pair, and *Retry Failed* retries the failed row, whose check is still waiting below it.
 
 ## 4. A failure costs its job and nothing else
 
@@ -374,6 +607,17 @@ is the only way out, and `retry` puts a finished job back to `queued`, clears it
 and calls the job's `reset`, which decides what the second run starts from: most jobs start from the top, while a
 move keeps the copy it wrote, and one done with leftovers removes only those (#634, #712).
 
+**Whoever queued a job may fail it before it runs** (#739): `fail(serial, reason)` marks one still queued as failed,
+its row kept with the reason and retryable, as a refusing `validate()` does. A copying move uses it when its root's file
+cannot be given the temporary folder's name, so the reason shows at once and not when its turn comes. One that started
+meanwhile is left alone: its run meets the same cause and fails itself.
+
+**A job that must not run again says so** (#743). `TaskJob.retryable`, true unless a job says otherwise, is on the
+row as `JobStatus.retryable`, and the dock's Retry -- toolbar and menu -- is offered only where it is true; `retry`
+does nothing for the others. A move is not retryable once another place was chosen for its record, since running it
+would take the record to the place given up, nor once it is done with only something left elsewhere, which a second
+run would not remove. It is the job's answer, so it holds after a restart.
+
 Re-entering a job blindly is safe because a job that changes anything guards its own re-entry — a
 conversion refuses to start over a leftover backup ([[acquisition-tooling#convert-mechanics]]) rather
 than trust the caller not to ask twice.
@@ -385,7 +629,15 @@ with the queue's lock held, and does its taking back elsewhere: a queued, waitin
 removes its staged copy and gives its reservation back, unless the dock was told to keep the copy, which
 keeps both, and one past its point of no return finishes removing the original ([[mounts-and-storage#safe-move-rename]],
 [[mounts-and-storage#staged-move]]). Every other job is untroubled, as before; the
-running job still hears through `cancel`.
+running job still hears through `cancel`, and is given up on too when its run had already ended paused or waiting as
+the cancel came (#769). One that refuses it (#738) goes on without its row, and is given up on the same way if its
+run then pauses, waits or fails: nobody is left to resume or retry it.
+
+**A finished job that holds something gives it back when its row is cleared** (#744). Being finished, it is never
+abandoned, yet a failed or canceled move still holds the place it reserved. A job satisfying `ReleasableTaskJob` --
+a protocol of its own, like `AbandonableTaskJob` -- gets one call, `release()`, as `remove` drops its finished row,
+with the queue's lock held; it does its giving back elsewhere, and what it raises is logged. A move with no copy kept
+gives its reservation back; one whose copy was kept keeps it ([[mounts-and-storage#staged-move]]).
 
 **What a job left part-way is asked about before it is given up** (#634). A job satisfying `PartialOutputJob` — a
 third protocol, the engine never calls it — names where its partial output is (`partial`, read without touching a
@@ -461,7 +713,10 @@ progress of the same moment, and tells the listener that writes the queue (§1.1
 may call it too, and a job removed while it ran is neither asked nor announced. **`capture()` answers whether
 the queue was written**, `True` also when nobody keeps the job on disk: a job about to make something a crash
 must find named reads the answer and waits on a `False`, rather than go on unrecorded; one only marking a
-phase change may ignore it.
+phase change may ignore it. **Its enqueuer can ask the same for a job not yet running** -- `keep(serial)`, with
+the same answer, and `False` also for a job no longer queued -- for a step it takes on the job's behalf before the job
+runs: a move reserving its place as it is queued ([[mounts-and-storage#staged-move]], #744), which is made only once
+the queue holding it is written.
 
 **`kind` is a stable string, not a class path.** A class path bakes today's module layout into the
 user's saved queue, and this repo has already moved its packages once (#157). `TaskJobRegistry` is the
@@ -514,12 +769,14 @@ a crash adopts it and goes on. That is a handful of writes per job, O(phases) an
 never O(work units).
 
 **A step that changes the disk before the file can say so is written down as pending first.** A move has
-two: its original stopping being a record, and a rename. Saved only afterward, a crash between the step and
+two: its original stopping being a record -- for a staged copy, in the one step that promotes the copy to its
+place ([[mounts-and-storage#staged-move]], #737) -- and a rename. Saved only afterward, a crash between the step and
 the save leaves a file that reads as *before* over a disk that is *after* -- a move that fails as *no longer
 exists*, or worse, a cancel that takes back a copy that is by then the only record. So the move says which
 step it is about to take, has that saved, and takes it; restored with a step still pending, it reads off the
 disk which side the crash fell on -- the record gone from where it was and present where it was going is
-*taken* -- and goes on from there. An end that does not answer leaves it pending, and the move waits.
+*taken* -- and goes on from there, finishing what a promote left half made. An end that does not answer leaves it
+pending, and the move waits.
 
 **A move does none of this unrecorded.** When the queue could not be written (§6.1), the move waits and tries
 again, having made, written, detached or renamed nothing.
@@ -598,6 +855,12 @@ under the job's own scope -- so the log holds it with no document open and no do
 a warning, not a success: its own glyph, the warning color and *Done, needs a look*, the summary in the info cell. Where
 the dock tells a failed row from a done one, it counts this row with the failed: *Clear failed jobs* and the *clear
 failed tasks* restart setting take it, *Clear done jobs* and *clear done tasks* leave it.
+
+**A job that failed or was canceled can say what it left behind** (#743). Such a job returns no outcome, so one
+satisfying `LeavingTaskJob` -- a protocol of its own -- is asked instead: `left_behind` is one line, empty when nothing
+stayed, and `watch_left` is told when that line changes, since a move takes its copy back on a thread of its own after
+its row ended. The line becomes the row's summary and makes it not clean. A canceled row that is not clean is drawn as
+the done one is, as *Canceled, needs a look*, and is counted and cleared with the failed rows.
 
 `SweepChecksumsJob` (#242) is the third, and it is what §3.1 was written for — **a job whose cursor is its
 own output**. It keeps nothing at all: re-entering `run` walks the folder again and skips every resource the
@@ -698,12 +961,24 @@ four, which is why the column is not called that; *Notes* was the alternative an
 user wrote, where this is machine-reported. A unit no renderer is registered for falls back to the bare
 `done/total`, because a job declaring one this build never heard of still has honest figures.
 
-**A move's Info cell names its step, its speed and the time left** (#738, #742): *Copying, 12.4 MB/s,
-3 min left* beside the bar, from three fields its status carries -- the step (checking the original,
+**A move's Info cell names its step, its speed and the time left** (#738, #742): *Copying, 3.0G / 8.2G,
+12.4 MB/s, 3m* beside the bar, from three fields its status carries -- the step (checking the original,
 copying, checking the copy, removing the original), a smoothed rate and an estimate, each restarted
-per step, so the two checks get them as well as the copy. The rate counts bytes actually read or
-written: a file skipped on resume advances the bar and not the speed. The path row's task-state icon
-shows the same line as its tooltip ([[plugins#tutorial-plugin]]).
+per step, so the two checks get them as well as the copy. The time left is rounded up and reads `42s`, `3m`,
+`1h 20m` or `2h`; whatever there is nothing to say of is left out. The row's tooltip has the line whole. The
+rate counts bytes actually read or written: a file skipped on resume advances the bar and not the speed. The path row's
+task-state button shows the same line in its tooltip ([[plugins#tutorial-plugin]]). A rename that is
+checked after it names that check *checking the moved record*, having no copy, and the rename itself names no step. The
+rate and the time left are given only while the job runs; the step stays on a row that paused, waits or failed, and
+goes once it is done or canceled. None of the three is written to the queue file, so a restored row names its step
+when it runs again.
+
+**A move's bar never comes and goes** (#742, the owner's word). Each step starts over with no total yet, and removing
+the original counts nothing at all, so a bar that followed the fraction would blink at every step. Once a move runs, or
+names the step it stopped in, its groove is drawn, empty while there is no fraction, and only the cell's width decides
+whether it shows; a failure's reason or a wait's still takes the whole cell (below). The line has a fixed 370px slot,
+whatever the step, and starts at its left edge, so a speed that appears or goes moves neither the bar nor the step's
+name.
 
 **Two things draw an empty cell, and a zero is neither of them.** A job that declares no unit never had
 a figure to show; and a job that *counted nothing and had nothing to count* — a verify whose files were
@@ -714,14 +989,15 @@ a run established is the log's to say (`"nothing to check"`), not a table cell's
 of it, which is worth a reader's attention.
 
 **The bar and its figure sit side by side, never on top of each other.** The figure keeps a fixed
-100px slot at the cell's right edge, right-aligned so two rows' numbers line up, and the bar takes what
-is left. Text centered *on* a bar was tried first and is worse than either half suggests: the color that
-reads over the filled part is the wrong one over the empty part, so one end always loses its text — and
+100px slot (a move's line its own, above) at the cell's right edge, right-aligned so two rows' numbers line up,
+and the bar takes what is left. Text centered *on* a bar was tried first and is worse than either half suggests: the
+color that reads over the filled part is the wrong one over the empty part, so one end always loses its text — and
 no single pen fixes it, because the surface under the text moves as the job runs. Two areas, each with
 one background, is the whole fix. It is also where DownThemAll ends up from the other direction: its bar
 has a column and its figures have columns of their own, and nothing is ever written over the bar. The
 slot is fixed rather than fitted to the text so a running row's digits do not walk left and right as
-they change; the largest catalogs' resource counts are the one figure that elides.
+they change; the largest catalogs' resource counts are the one figure that elides. Every text in the column is
+elided to its cell, and none of it counts in the column's width.
 
 **The bar is drawn by this delegate, not by the style.** `CE_ProgressBar` draws a groove that is opaque
 under some styles — Fusion fills the whole cell with one — so it covered the selection fill and state
@@ -754,12 +1030,14 @@ clamps nothing.
 `QStyleOptionProgressBar` with `maximum = 0`, on the reasoning that an honest *indeterminate* beats a bar
 stalled at either extreme. That was right about the alternatives and wrong about the medium: Qt's busy
 indicator is an **animation**, and a delegate repaints only when its row's data changes, so it never runs
-and the cell paints as garbage. A bar is drawn only where there is a fraction to draw; every other case
-is text, or nothing. This is recorded rather than merely deleted so the next reader does not restore it.
+and the cell paints as garbage. A bar is drawn only where there is a fraction to draw, but for a move's, drawn empty
+(above); every other case is text, or nothing. This is recorded rather than merely deleted so the next reader does not
+restore it.
 
 **No force-start**, matching §3.3: the queue runs exactly one job at a time per chain, so its order already is
 the answer to *what runs next*. Resuming a multi-selection schedules them all and the topmost starts; to run
-a specific job now, move it to the top and resume it.
+a specific job now, move it to the top and resume it. With priorities (§3.6, designed) that holds among the jobs of one
+number.
 
 **Pausing informs, it never blocks.** The dock reads one bit — `JobStatus.resumes_where_it_stopped` —
 and knows nothing about *how* any job resumes; that is the job class's own business (§3.2). A row that
@@ -775,7 +1053,9 @@ to its real outcome, no prompt and no optimistic redraw. It is offered for a wai
 when everything it would act on is waiting: a waiting job was never held, so *resuming* it would read as undoing a
 pause nobody asked for. Pause and Cancel are offered for a waiting job as for a queued one; pausing it is how a reader
 stops a save retrying by itself. **Cancel is disabled on a row whose job is not cancelable** (`JobStatus.cancelable`,
-§3, #742), a move past its point of no return, and a multi-selection's Cancel skips such a row.
+§3, #742), a move past its point of no return, and a multi-selection's Cancel skips such a row, as it does a finished
+one, one that passed the point while its partial copy's place was asked for included: the question counts only the rows
+it will cancel. A save that has not landed still goes to its owner, to be dropped ([[sync#unlanded-save]]).
 
 **Saves have a filter and two actions of their own** (#497, [[sync#pending-saves]]). The **Pending Saves** toggle
 narrows the table to the save rows — picked out by `JobStatus.kind` (§6.1) — that are neither done nor canceled, and a
@@ -785,13 +1065,13 @@ show or drop, so the window acts on them. The status bar's *N pending saves*, hi
 toggle on.
 
 **A failure is told whether or not its document is open** (#633). The status bar's *N tasks need a look*, beside the
-pending saves and hidden at zero, counts the rows that failed or are *Done, needs a look* (#712), a save left out since
-the pending-saves count already holds a failed one. It is counted off the rows, so it goes when they do (Retry, Clear)
-and returns after a restart with them; it never pops up, and it stands beside a document's banner, which says the same
-where the document is open. A click opens the dock with the **Needs a Look** toggle on, which narrows the table to those
-rows as Pending Saves does to its own; the two toggles are exclusive, and a saved layout keeps either. A record's move
-ending is heard app-wide as well: the record is read again where its job says it now is (`MoveLandings`), however the
-move ended, so a stray record that landed joins the catalog with no document open.
+pending saves and hidden at zero, counts the rows that failed, or ended done or canceled and need a look (#712, #743), a
+save left out since the pending-saves count already holds a failed one. It is counted off the rows, so it goes when they
+do (Retry, Clear) and returns after a restart with them; it never pops up, and it stands beside a document's banner,
+which says the same where the document is open. A click opens the dock with the **Needs a Look** toggle on, which
+narrows the table to those rows as Pending Saves does to its own; the two toggles are exclusive, and a saved layout
+keeps either. A record's move ending is heard app-wide as well: the record is read again where its job says it now is
+(`MoveLandings`), however the move ended, so a stray record that landed joins the catalog with no document open.
 
 **A move's menu leads with its places** (#712), behind their own separator. Over one move row, **Show Rehu** opens the
 record where it is now — the original until the move detaches it, then the copy — and **Show Move Source in Explorer**
@@ -799,14 +1079,24 @@ and **Show Move Destination in Explorer** (*Finder* on macOS, *file manager* els
 where it goes. Once the record moved, the destination is where the record is now, a finished move's included: a
 bucket split or a rename may have taken it on from the place the move named. Once the original is removed, Show Move
 Source reveals the folder that held it. A place the job cannot name, its root unmapped, leaves its entry disabled.
-**Retry is offered on a done row that is not clean** as on a failed one: the job decides what running it again does,
-and a move removes only what its cleanup left ([[mounts-and-storage#safe-move-rename]]).
+**Retry is offered on a done row that is not clean** as on a failed one, unless its job is not retryable (#743,
+[[appendices.task-queue#kept]]): the job decides what running it again does, and a move removes only what its cleanup
+left ([[mounts-and-storage#safe-move-rename]]).
+
+**A job is reached from outside the dock by its serial** (#741), as a record's path row does for its move
+([[plugins#tutorial-plugin]]). Revealing it opens the dock in front, selects its row and scrolls to it: a toggle that
+hides the row is unchecked, one that shows it stays, and a maximized Log gives the table back. **Its menu can be shown
+elsewhere too**: **Show in Tasks**, the default entry, which reveals it, then Pause, Resume or *Try Now*, Cancel, Retry
+and Clear job, and a move's two *Show Move* entries. One rule enables them here and there, Cancel and Clear ask what
+they ask in the dock, and neither the dock's selection nor whether it is open changes. The job goes on while the menu
+is open, so an entry that no longer applies once chosen does nothing.
 
 **The bulk clears are the dock's own sweeps, not an engine feature.** #237 deleted `clear_finished()`
 because deciding *which* jobs a sweep drops is a view's business: *Clear done jobs*, *Clear failed
 jobs* and *Clear all finished jobs* filter `queue.jobs()` and call `queue.remove(*serials)`. **Clear removes
-finished rows only** (#634): an unfinished job leaves by Cancel, which asks what it asks, so *Clear* is off over a
-selection holding one and *Clear all finished jobs* leaves it. There is no *clear canceled jobs on restart* — a
+finished rows only** (#634), but for the children of a parent (§3.7, designed): an unfinished job leaves by Cancel,
+which asks what it asks, so *Clear* is off over a selection holding one and *Clear all finished jobs*
+leaves it. There is no *clear canceled jobs on restart* — a
 canceled job was stopped on purpose and is the one most likely to be retried, and *Clear all finished jobs* already
 covers a clean slate.
 

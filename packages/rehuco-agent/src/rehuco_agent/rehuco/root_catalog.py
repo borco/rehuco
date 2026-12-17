@@ -23,6 +23,7 @@ from rehuco_core import (
     RehucoFileError,
     RehucoRoot,
     RehurootChangedError,
+    RehurootFile,
     RemoveCatalogRootJob,
     RenameCoordinator,
     RootCandidate,
@@ -32,7 +33,6 @@ from rehuco_core import (
     ScanCatalogRootJob,
     TaskQueue,
     rehudb_path,
-    resolve_location,
 )
 from rehuco_core.access import (
     Catalog,
@@ -47,8 +47,10 @@ from ..resource_events import ResourceEvents
 from ..settings.catalog_state_store import CatalogStateStore
 from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.persistent_settings import cache_folder, config_folder
+from ..settings.root_catalog_settings import shared_root_catalog_settings
 from .catalog_copies import CatalogCopies
 from .catalog_jobs import CatalogJobs
+from .known_roots import map_known_roots
 from .record_verify import RecordVerify
 from .root_overlaps import RootOverlaps
 from .root_relocation import RootRelocation
@@ -159,6 +161,7 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         """The roots pointed at another location whose old rows the queued clear has not yet removed: kept out of view
         until it ends (#717)."""
 
+        shared_root_catalog_settings().temporary_folder_changed.connect(self.__announce_roots)
         self.__overlaps: Final = RootOverlaps(self)
         self.__verify: Final = RecordVerify(
             self.__catalog, rename_coordinator, resource_events, self.rows_changed, self
@@ -253,7 +256,7 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         mappings = self.__load_mappings()
         if mappings is None:
             return False
-        self.__map_known(file, mappings)
+        map_known_roots(file, mappings)
         session = self.__open_cache(file, mappings)
         return session is not None and self.__adopt(file, session, mappings)
 
@@ -321,26 +324,6 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         except (OSError, RootMappingsError) as error:
             self.__fail(f"Could not read the root mappings {path}: {error}")
             return None
-
-    @staticmethod
-    def __map_known(file: RehucoFile, mappings: RootMappings) -> None:
-        """Map the roots of ``file`` this machine can find without being asked -- a share it has mounted, a folder
-        on its own disks -- except those the user chose to skip.
-
-        :param file: the catalog.
-        :param mappings: this machine's mappings, saved when this added to them.
-        """
-        found = False
-        for root in mappings.unmapped(file):
-            folder = None if mappings.skipped(root.root_id) else resolve_location(root.location)
-            if folder is not None:
-                mappings.map(root.root_id, folder)
-                found = True
-        if found:
-            try:
-                mappings.save()
-            except OSError as error:
-                LOG.error("Could not save the root mappings: %s", error)
 
     def __open_cache(self, file: RehucoFile, mappings: RootMappings) -> CatalogSession | None:
         """Open ``file``'s cache, named by its rehuco id, and bring its roots in line with the roots this machine
@@ -558,7 +541,12 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
                     row = file.add_root_file(line.root)
                 else:
                     row = file.add_root(
-                        line.location, line.label, layouts=line.layouts, fallbacks=line.fallbacks, file=line.root_file
+                        line.location,
+                        line.label,
+                        layouts=line.layouts,
+                        fallbacks=line.fallbacks,
+                        file=line.root_file,
+                        temporary_folder=shared_root_catalog_settings().temporary_folder,
                     )
                 added.append(file.roots[row].root_id)
                 if line.folder is not None:
@@ -651,12 +639,21 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         read back of a failed one -- and say :attr:`roots_changed`. A root the edit made usable is mapped as at an
         open (#735)."""
         if self.__file is not None:
-            self.__map_known(self.__file, cast(RootMappings, self.__mappings))
+            map_known_roots(self.__file, cast(RootMappings, self.__mappings))
         self.__reconcile_cache()
         if self.__file is not None:
             self.__follow_roots()
             self.__follow_overlaps(keep_scans=True)
             self.roots_changed.emit()
+
+    def adopt_root_file(self, root: RehurootFile) -> None:
+        """Take a root's ``.rehuroot`` as the app just wrote it elsewhere -- a copy naming the root's temporary folder,
+        or a rename of that -- and say :attr:`roots_changed`; ignored when the open file does not list it (#739).
+
+        :param root: the file, as written.
+        """
+        if self.__file is not None and self.__file.adopt_root(root):
+            self.__announce_roots()
 
     def relocate_root(self, row: int, folder: Path) -> bool:
         """Point the root at ``row`` at another folder (#717): its location is rewritten in its ``.rehuroot``, this
@@ -810,7 +807,7 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
             self.close_rehuco()
             return
         # an open file always has its mappings
-        self.__map_known(self.__file, cast(RootMappings, self.__mappings))
+        map_known_roots(self.__file, cast(RootMappings, self.__mappings))
 
     def __reconcile_cache(self) -> None:
         """Bring the cache's roots in line with the file's after an edit, and show those roots; a failure is

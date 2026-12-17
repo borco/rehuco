@@ -131,7 +131,7 @@
      <item row="3" column="1">
       <widget class="QLineEdit" name="temporary_folder_edit">
        <property name="toolTip">
-        <string>The folder at the root's top where a move stages its copy: never scanned, never a place a record is put. It is named here when the name the root file stores cannot be used; until then the root is not scanned or moved into.</string>
+        <string>The folder at the root's top where a move stages its copy: never scanned, never a place a record is put. Its name is kept in the root file, for every machine, and the folder is renamed with it, only while it is empty. A root whose file stores a name that cannot be used is not scanned or moved into until it is named here.</string>
        </property>
       </widget>
      </item>

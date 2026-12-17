@@ -202,6 +202,30 @@ def test_a_copy_resumed_after_a_crash_adopts_what_its_journal_never_named(tmp_pa
     assert sorted(journal.written) == sorted(written.written)
 
 
+def test_a_copy_s_folders_there_and_not_in_its_journal_are_named(tmp_path: Path) -> None:
+    """The folders a crashed run made after its journal was last written down are named in it from what is at the
+    target, by the names the record carries, so taking the copy back removes them too (#736).
+
+    **Test steps:**
+
+    * copy a folder record, keeping a journal naming its files alone
+    * name what is there in it
+    * check it names the record's folders the copy made, and taking the copy back leaves none of them
+    """
+    record = make_folder_record(tmp_path / "a")
+    into = tmp_path / "b"
+    copy = copier(record, into)
+    written = CopyJournal()
+    copy.copy(written)
+    journal = CopyJournal(written=list(written.written))
+
+    copy.name_there(journal)
+
+    assert sorted(journal.made) == sorted(made for made in written.made if made != ".")
+    assert not copy.remove_copy(journal)
+    assert not (into / NEW_NAME).exists()
+
+
 def test_an_undo_leaves_what_its_journal_never_named_and_says_so(tmp_path: Path) -> None:
     """Taking a copy back removes only what its journal names: a file a crashed run wrote unnamed stays, with the
     folders holding it, reported -- nothing proves it is the copy's (#736, the owner's choice until #744).
@@ -220,7 +244,7 @@ def test_an_undo_leaves_what_its_journal_never_named_and_says_so(tmp_path: Path)
     left = copy.remove_copy(CopyJournal(made=list(written.made)))
 
     assert (into / NEW_NAME / "content.zip").read_bytes() == CONTENT
-    assert str(into / NEW_NAME) in [line.split(" (")[0] for line in left]
+    assert str(into / NEW_NAME) in [item.path for item in left]
 
 
 def test_an_undo_says_which_folders_it_named_were_never_made(tmp_path: Path) -> None:
