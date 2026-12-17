@@ -308,6 +308,11 @@ class TaskQueue:
             with self.__condition:
                 return self.__keep(self.__entry)
 
+        def changed(self) -> None:
+            """Tell the listeners this job's own say changed, from a fresh snapshot of it (#769)."""
+            with self.__condition:
+                self.__notify(self.__entry)
+
     def __init__(self, chains: ChainRegistry = DEFAULT_CHAIN_REGISTRY) -> None:
         self.__chains: Final = chains
         self.__condition: Final = Condition(RLock())
@@ -1444,7 +1449,9 @@ class TaskQueue:
         unwind re-queues the job, because that costs one re-entry and nothing else. A **waiting** outcome yields
         to a stop asked for meanwhile in the same way: a cancel cancels it and a pause holds it, since either is
         the user's word and the wait was only the job's (#497). **A cancel the job took and then went past the point
-        of obeying** (#738) wins over neither: the job has work left that only finishing settles.
+        of obeying** (#738) wins over neither: the job has work left that only finishing settles. A job whose pause or
+        wait a cancel turned into a cancel is given up on, as an idle one is: its run ended before the cancel came, so
+        it took nothing back (#769).
 
         :param entry: the job to run.
         :param control: what it is handed.
@@ -1458,16 +1465,14 @@ class TaskQueue:
             if self.__entry(entry.serial) is entry:
                 canceled = entry.stop_requested is StopRequest.CANCEL and entry.job.cancelable
                 with self.__watching_paused():
-                    if state is JobState.PAUSED:
-                        if canceled:
-                            state, message = JobState.CANCELED, None
-                        elif entry.resume_requested:
-                            state, message = JobState.QUEUED, None
-                            entry.stop_requested = None
+                    if canceled and state in (JobState.PAUSED, JobState.WAITING):
+                        state, message = JobState.CANCELED, None
+                        self.__abandon(entry)  # its run ended before the cancel came, so it took nothing back (#769)
+                    elif state is JobState.PAUSED and entry.resume_requested:
+                        state, message = JobState.QUEUED, None
+                        entry.stop_requested = None
                     elif state is JobState.WAITING:
-                        if canceled:
-                            state, message = JobState.CANCELED, None
-                        elif entry.stop_requested is StopRequest.PAUSE:
+                        if entry.stop_requested is StopRequest.PAUSE:
                             state, message = JobState.PAUSED, None
                         else:
                             entry.due = monotonic() + retry_after

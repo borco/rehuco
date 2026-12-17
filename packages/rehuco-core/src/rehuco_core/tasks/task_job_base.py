@@ -7,7 +7,7 @@ poor trade if every client had to reason about a lock to get a checkpoint. This 
 done once.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
@@ -93,15 +93,17 @@ class TaskJobBase:
         return True
 
     @contextmanager
-    def point_of_no_return(self) -> Iterator[None]:
+    def point_of_no_return(self, changed: Callable[[], None]) -> Iterator[None]:
         """Take a step no cancel can undo: obey a cancel already asked for, else refuse any until it ends (#738).
 
         Both under the one lock :meth:`cancel` takes, so a cancel either stops the step before it begins or is told
         it came too late -- never recorded against a step already under way. Leaving makes the job cancelable again,
         for a step that failed and changed nothing; a job the step took past the point says so itself, by overriding
         :attr:`cancelable`, before it leaves. A pending pause is not looked at: it waits for the next
-        :meth:`checkpoint`.
+        :meth:`checkpoint`. The engine is told as the step begins and as it ends, with the lock let go, so a row
+        offers Cancel exactly while the job takes one (#769).
 
+        :param changed: tells the engine, as :meth:`~rehuco_core.tasks.JobControl.changed` does.
         :returns: the step, as a context.
         :raises JobCanceled: a cancel was pending; the step is not to be taken.
         """
@@ -111,10 +113,12 @@ class TaskJobBase:
                 raise JobCanceled(self.label)
             self.__past_return = True
         try:
+            changed()
             yield
         finally:
             with self.__lock:
                 self.__past_return = False
+            changed()
 
     @property
     def stop_requested(self) -> StopRequest | None:

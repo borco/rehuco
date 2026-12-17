@@ -250,6 +250,13 @@ class JobControl(Protocol):
             nobody keeps this job on disk.
         """
 
+    def changed(self) -> None:
+        """Say that what this job says of itself changed -- whether a cancel can still take it back (#769).
+
+        The engine reads it again and tells whoever watches, so a view offering Cancel follows the job at once
+        rather than at its next report. Called with none of the job's own locks held.
+        """
+
 
 @runtime_checkable
 class TaskJob(Protocol):

@@ -294,6 +294,9 @@ class FakeControl:
         """Ignore a state handed over: these tests are not about writing the queue down."""
         return True
 
+    def changed(self) -> None:
+        """Ignore a job's say changing: these tests are not about a row."""
+
 
 def digest_of(payload: bytes, algorithm: str = DEFAULT_CHECKSUM_ALGORITHM) -> str:
     """Hash bytes the way the record records them.

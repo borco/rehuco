@@ -72,3 +72,8 @@ class MoveProgress:
         :returns: ``False`` when the queue could not be written.
         """
         return self.__control.capture()
+
+    def changed(self) -> None:
+        """Say the move's say changed: whether a cancel can still take it back
+        (:meth:`~rehuco_core.tasks.JobControl.changed`, #769)."""
+        self.__control.changed()
