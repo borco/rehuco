@@ -124,6 +124,20 @@ LIBRARY_CHAIN: Final = LIBRARY_FAMILY.chain()
 """The one chain every library scan and every rebalance of a root's buckets takes turns in (#681): a rebalance asked
 for while a scan runs waits for it to end or be paused, and two never move one tree at once."""
 
+PRIORITY_URGENT: Final = 0
+"""What a job the user asked for and waits on is given (#763, [[appendices.task-queue#priority]]): a checksum verify
+or generate of one record, a move within one volume. The one number the engine compares with: a queued job of it asks
+the running job of its chain to give way."""
+
+PRIORITY_DEFAULT: Final = 5
+"""What every job not given another number is (#763): a copying move, a sweep, a library scan, a save."""
+
+PRIORITY_LOW: Final = 10
+"""For a job queued in bulk, that may wait behind what is asked one at a time (#763): an import's conversions."""
+
+PRIORITY_BACKGROUND: Final = 15
+"""For a job the app queues by itself, that nobody waits on (#763): a root scan after a catalog opened."""
+
 
 class JobCanceled(Exception):
     """Raised out of a job to report that it obeyed a cancel.
@@ -376,6 +390,16 @@ class TaskJob(Protocol):
         """
 
     @property
+    def priority(self) -> int:  # pyright: ignore[reportReturnType]
+        """How soon this job runs among the queued jobs of its chain: the lower number first, and of equal numbers the
+        topmost row (#763, [[appendices.task-queue#priority]]). :data:`PRIORITY_DEFAULT` unless whoever made it said
+        otherwise; a job of :data:`PRIORITY_URGENT` asks the running job of its chain to :meth:`give_way`.
+
+        Read once at enqueue, then kept by the queue, which may lower it
+        (:meth:`~rehuco_core.tasks.TaskQueue.ask_again`) and writes it down.
+        """
+
+    @property
     def cancelable(self) -> bool:  # pyright: ignore[reportReturnType]
         """Whether a cancel can still take anything back (#738, [[appendices.task-queue#jobs]]).
 
@@ -450,6 +474,22 @@ class TaskJob(Protocol):
             and the engine must treat the outcome as real. A ``False`` after a *pause* still costs
             nothing but a re-entry, and the engine re-queues the job for one; a ``False`` after a
             *cancel* is final, and the recovery is :meth:`~rehuco_core.tasks.TaskQueue.retry`.
+        """
+
+    def give_way(self) -> None:
+        """Be asked to stop for a job of :data:`PRIORITY_URGENT` queued in this job's chain (#763), and go back in line.
+
+        Called on the caller's thread, with the queue's lock held, while ``run`` executes, and only on the running job.
+        Records the request apart from the one :meth:`pause` and :meth:`cancel` share: whatever the user asks wins
+        over it. A job that acts on it raises :class:`JobPaused` with no reason, and the engine records
+        :attr:`JobState.QUEUED`; one that cannot stop without starting over need not act on it at all.
+        """
+
+    def go_on(self) -> None:
+        """Be told the job it was asked to :meth:`give_way` for is no longer queued (#763): the request is taken back.
+
+        Called like :meth:`give_way`, and by the engine at the end of every run, so a request left over never reaches
+        the next one.
         """
 
     def reset(self) -> None:
@@ -583,9 +623,9 @@ class PartialOutputJob(TaskJob, Protocol):
 
 # Each is a distinct fact a reader of one row wants: who it is, what it is doing, how far it has got and in what, in
 # which step and how fast, what went wrong or what it waits for, what has been asked of it, what stopping it would
-# cost and whether it still can be, whether it will still be here tomorrow, whom it takes turns with, and what kind of
-# job it is. The job's own declarations are copied here so that a status answers without reaching back for the job
-# object -- which a reader on another thread has no business holding.
+# cost and whether it still can be, whether it will still be here tomorrow, whom it takes turns with and how soon, and
+# what kind of job it is. The job's own declarations are copied here so that a status answers without reaching back
+# for the job object -- which a reader on another thread has no business holding.
 @dataclass(frozen=True)
 # pylint: disable-next=too-many-instance-attributes
 class JobStatus:
@@ -651,6 +691,10 @@ class JobStatus:
         about the state: a finished job can say ``True``, and is not canceled all the same.
     :param retryable: whether running the job again does anything worth doing, as its :attr:`TaskJob.retryable` says it
         (#743). Nothing about the state either: a job not over is not retried, whatever it says.
+    :param priority: the job's :attr:`TaskJob.priority`, read at enqueue and lowered only by
+        :meth:`~rehuco_core.tasks.TaskQueue.ask_again` (#763): which queued job of its chain runs next.
+    :param held: whether a :attr:`JobState.PAUSED` job is held by someone's word rather than by the app (#763):
+        what the queue file writes, and what :meth:`~rehuco_core.tasks.TaskQueue.ask_again` leaves paused.
     """
 
     serial: int
@@ -674,6 +718,8 @@ class JobStatus:
     remaining: float | None = None
     cancelable: bool = True
     retryable: bool = True
+    priority: int = PRIORITY_DEFAULT
+    held: bool = False
 
     @property
     def scope(self) -> JobScope:
