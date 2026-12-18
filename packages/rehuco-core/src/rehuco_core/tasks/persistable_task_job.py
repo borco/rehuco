@@ -120,6 +120,11 @@ class TaskQueueItem(TypedDict):
     :param held: ``True`` on a paused row someone held, by a pause asked of it or of the whole queue, or by the job
         itself (#763); absent on a row the app held -- by quitting, or by restoring it held -- and in a file written
         before it. :meth:`~rehuco_core.tasks.TaskQueue.ask_again` puts only an app's hold back in line.
+    :param uid: the job's identity across launches (#765), where its serial starts again at each; absent in a file
+        written before it, whose jobs are given one as they come back.
+    :param parent: the ``uid`` of the job this one waits for until it has succeeded (#765,
+        [[appendices.task-queue#parent]]), written above it; absent on a job that waits for none. A job whose parent
+        does not come back is dropped with it.
     """
 
     kind: str
@@ -134,3 +139,5 @@ class TaskQueueItem(TypedDict):
     total: NotRequired[int | None]
     priority: NotRequired[int]
     held: NotRequired[bool]
+    uid: NotRequired[str]
+    parent: NotRequired[str]
