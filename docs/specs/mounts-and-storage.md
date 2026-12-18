@@ -512,8 +512,9 @@ The system chooses *how* to perform a move/rename rather than assuming:
   copied whole. The `.rehu` is written last, so the staged copy is a record only once complete, and it is at its
   destination only once promoted: until then the place holds a reservation and nothing a scan reads as a record.
   Resuming *inside* one file from the bytes already on the target, which is what rsync would have bought and the one
-  thing it would have ([[appendices.post-mortem#architecture]]), is #632's. *Designed, not built*: a copy stops by
-  itself for a job of priority 0 and goes on after it, without reading back what it copied in the same session
+  thing it would have ([[appendices.post-mortem#architecture]]), is #632's. A copy stops by itself for a job of
+  priority 0 and goes on after it (#763), without reading back what it copied in the same session (#764): a file it
+  wrote, or read back, whole is passed over while both ends keep their size and date
   ([[appendices.task-queue#priority]]).
 - **The source stops being a record inside the rename barrier**, on the job's own thread like every other step (#635),
   so a share that dies there no longer freezes the window by itself: only a rename asked in the window at that moment,
