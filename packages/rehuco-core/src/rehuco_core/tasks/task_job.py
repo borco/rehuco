@@ -623,9 +623,9 @@ class PartialOutputJob(TaskJob, Protocol):
 
 # Each is a distinct fact a reader of one row wants: who it is, what it is doing, how far it has got and in what, in
 # which step and how fast, what went wrong or what it waits for, what has been asked of it, what stopping it would
-# cost and whether it still can be, whether it will still be here tomorrow, whom it takes turns with and how soon, and
-# what kind of job it is. The job's own declarations are copied here so that a status answers without reaching back
-# for the job object -- which a reader on another thread has no business holding.
+# cost and whether it still can be, whether it will still be here tomorrow, whom it takes turns with and how soon,
+# what kind of job it is and which job it waits for. The job's own declarations are copied here so that a status
+# answers without reaching back for the job object -- which a reader on another thread has no business holding.
 @dataclass(frozen=True)
 # pylint: disable-next=too-many-instance-attributes
 class JobStatus:
@@ -695,6 +695,9 @@ class JobStatus:
         :meth:`~rehuco_core.tasks.TaskQueue.ask_again` (#763): which queued job of its chain runs next.
     :param held: whether a :attr:`JobState.PAUSED` job is held by someone's word rather than by the app (#763):
         what the queue file writes, and what :meth:`~rehuco_core.tasks.TaskQueue.ask_again` leaves paused.
+    :param parent: the serial of the job this one waits for until it has succeeded (#765,
+        [[appendices.task-queue#parent]]), or ``None`` -- for a job queued with none, and from the moment its parent
+        succeeded. A queued job with one is held: :attr:`message` says whom it waits for.
     """
 
     serial: int
@@ -720,6 +723,7 @@ class JobStatus:
     retryable: bool = True
     priority: int = PRIORITY_DEFAULT
     held: bool = False
+    parent: int | None = None
 
     @property
     def scope(self) -> JobScope:
