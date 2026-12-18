@@ -9,7 +9,7 @@ own: :class:`~rehuco_core.MoveRecordJob` runs them in order, and checks between 
   it means something;
 - :meth:`VerifiedCopy.copy` -- every file the record carries, written to the target, **resumable per file**: a content
   file already there whose hash matches the record is not copied again, a partial one is copied whole (byte-level
-  resume is #632's);
+  resume is #632's), and one this session already had whole is passed over unread (#764);
 - :meth:`VerifiedCopy.verify_target` -- the copy checked against the record, **always**: the hard rule;
 - :meth:`VerifiedCopy.reconcile` -- every file no checksum covers compared with its copy, byte for byte, and copied
   again where it changed: slow work, done off the GUI thread;
@@ -22,7 +22,8 @@ own: :class:`~rehuco_core.MoveRecordJob` runs them in order, and checks between 
 
 What one copy wrote is kept in a :class:`CopyJournal` its job saves, so a copy stopped by a quit picks up where it was,
 and a cancel removes exactly what it wrote and nothing that was there before. The journal names each entry relative to
-the folder the record lands in, so it still holds after the destination root is mapped somewhere else.
+the folder the record lands in, so it still holds after the destination root is mapped somewhere else. What the copy
+had whole in this session rides on it unsaved (:class:`~rehuco_core.copied_whole.CopiedWhole`).
 
 **The source is followed through a rename.** The record and every file it carries are held as tracked locations
 (:class:`~rehuco_core.ResourceLocation`), so a rename of the record while its copy runs moves the copy's reads with it.
@@ -50,6 +51,7 @@ from .checksum_trust import ChecksumTrust
 from .constants import CHECKSUM_RECORD_SUFFIX, EXCLUDED_FILE_PATTERNS, REHU_SUFFIX
 from .content_digest import digest_content
 from .content_reading import read_content_chunks
+from .copied_whole import CopiedWhole, Signature, signature_of
 from .move_left_behind import NO_TRASH, LeftBehind, Trash, holding, remove_if_empty, strangers
 from .record_file_lock import is_lock_name
 from .rehu_checksums import ChecksumCheckpoint, ChecksumProgress, ChecksumReport, verify_checksums
@@ -65,9 +67,6 @@ LOG: Final = logging.getLogger(__name__)
 LAST_COPIED: Final = {CHECKSUM_RECORD_SUFFIX: 2, REHU_SUFFIX: 3}
 """The files a copy writes last, by suffix, after the content (0) and every other file (1): the ``.rehu`` is the very
 last, so the copy is a record only once whole."""
-
-Signature = tuple[int, int]
-"""What a file's listing says of it: its size and its modification time, in nanoseconds."""
 
 JOURNAL_WRITTEN_KEY: Final = "written"
 JOURNAL_MADE_KEY: Final = "made"
@@ -182,10 +181,12 @@ class CopyJournal:
 
     :param written: every target file the copy wrote, whole or in part.
     :param made: every target folder the copy made, the topmost first.
+    :param whole: what the copy had whole in this session (#764): never saved, so a restart reads the copy back.
     """
 
     written: list[str] = field(default_factory=list)
     made: list[str] = field(default_factory=list)
+    whole: CopiedWhole = field(default_factory=CopiedWhole, compare=False, repr=False)
 
     def wrote(self, entry: str) -> None:
         """Note a file the copy is about to write.
@@ -493,13 +494,17 @@ class VerifiedCopy:
         the journal down first. A copy resumed from a journal written before a crash goes on in its own folder over
         the files it wrote since, naming each as it reaches it; :meth:`remove_copy` takes back only what is named.
 
+        **A file this session already had whole is passed over unread** (#764): one it wrote, or read back and found
+        whole, while the original and the copy still have the size and date they had then. The record's own
+        ``.checksum`` is written again all the same. :meth:`verify_target` still reads every file.
+
         :param journal: what this copy has written so far, added to as it writes -- read back by a resumed copy and by
             :meth:`remove_copy`.
         :param progress: told how far the copy has got, in bytes.
         :param checkpoint: the caller's place to stop, called between chunks and never caught.
         :param claim: told each time the journal names something about to be made where nothing was the copy's yet.
-        :param passed_over: told each time a file found at the target was read there, before ``progress`` hears of it:
-            its size when it is whole and not copied, else zero (#738).
+        :param passed_over: told each time a file found at the target was read there, or passed over unread, before
+            ``progress`` hears of it: its size when it is whole and not copied, else zero (#738).
         :returns: how many files this run wrote, their size, and how many an earlier run had written.
         :raises FileExistsError: the target's place holds something this copy did not write.
         :raises OSError: a file could not be read or written.
@@ -524,13 +529,17 @@ class VerifiedCopy:
             if self.__is_own_record(carried_file):
                 self.__copy_record(carried, carried_file, journal, claim)
                 count(carried_file.source.stat().st_size)
-            elif self.__already_there(carried_file, recorded, checkpoint, passed_over):
+            elif self.__passed_over(carried_file, journal, passed_over) or self.__already_there(
+                carried_file, journal, recorded, checkpoint, passed_over
+            ):
                 # named, so a cancel takes it back too: a crashed run may have written it unnamed (#736)
                 journal.wrote(self.__entry(carried_file.target))
                 already.append(carried_file.source.stat().st_size)
                 count(already[-1])
             else:
+                source = signature_of(carried_file.source)  # before its bytes are read, as copy_file's stat (#743)
                 self.copy_file(carried_file, journal, on_chunk=count, checkpoint=checkpoint, claim=claim)
+                journal.whole.saw(self.__entry(carried_file.target), source, signature_of(carried_file.target))
         return CopyTally(len(carried.files) - len(already), done[0] - sum(already), len(already))
 
     def verify_target(
@@ -836,16 +845,35 @@ class VerifiedCopy:
         except FileNotFoundError:
             return {}
 
+    def __passed_over(self, item: CarriedFile, journal: CopyJournal, passed_over: Callable[[int], None] | None) -> bool:
+        """Whether a file this session already had whole still is, so its copy is passed over unread (#764).
+
+        :param item: the file.
+        :param journal: what the copy had whole.
+        :param passed_over: told its size when it is, as :meth:`copy` says.
+        :returns: whether the original and the copy still have the size and date they had then.
+        """
+        if not journal.whole.holds(self.__entry(item.target), item.source, item.target):
+            return False
+        if passed_over is not None:
+            passed_over(item.source.stat().st_size)
+        return True
+
     def __already_there(
         self,
         item: CarriedFile,
+        journal: CopyJournal,
         recorded: dict[str, tuple[str, str]],
         checkpoint: ChecksumCheckpoint | None,
         passed_over: Callable[[int], None] | None,
     ) -> bool:
-        """Whether a content file's copy is already at the target, whole: its hash is the one the record holds.
+        """Whether a content file's copy is already at the target, whole: its hash is the one the record holds. One
+        found whole is noted in the journal as this session's (#764), with both ends as they were before the read, and
+        **is given the original's date when it has another**: a copy stopped after a file's last chunk, before its date
+        was set, left it whole and dated as written.
 
         :param item: the file.
+        :param journal: what the copy had whole.
         :param recorded: the record's hashes.
         :param checkpoint: called between chunks of the hash.
         :param passed_over: told once the file was read, as :meth:`copy` says.
@@ -855,10 +883,17 @@ class VerifiedCopy:
         if entry is None or not item.target.is_file():
             return False
         algorithm, digest = entry
+        stat = item.source.stat()
+        source, target = (stat.st_size, stat.st_mtime_ns), signature_of(item.target)
         location = self.__coordinator.track(item.target)
         whole = digest_content(location, (algorithm,), self.__coordinator, checkpoint=checkpoint)[0] == digest
         if passed_over is not None:
-            passed_over(item.source.stat().st_size if whole else 0)
+            passed_over(source[0] if whole else 0)
+        if whole:  # a copy changed during the read no longer has the size and date noted, so is read again
+            if target[1] != stat.st_mtime_ns and signature_of(item.target) == target:
+                os.utime(item.target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                target = signature_of(item.target)
+            journal.whole.saw(self.__entry(item.target), source, target)
         return whole
 
     def __check_place_is_ours(self, carried: CarriedSet, journal: CopyJournal) -> None:
