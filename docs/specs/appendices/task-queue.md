@@ -335,7 +335,7 @@ running job cannot be made to have started later than it did, and a finished one
 to matter. A move aimed above the running job is **clamped rather than refused**: the request is
 honest, only its index reaches too far, and placing a job ahead of the one already running would
 promise an order the queue cannot deliver. With priorities (§3.6, designed) a move counts among the jobs of one
-number only, and a child is never moved above its parent (§3.7, designed).
+number only, and a child is never moved above its parent (§3.7).
 
 ### 3.5 A wait is the job's own *not now*
 
@@ -537,7 +537,8 @@ until it is merged.
 
 - [#748: docs: spec task priority and preemption: an urgent job pauses a running one and resumes it after](https://github.com/borco/rehuco/issues/748)
 
-*Designed, not built*: the issues that build it are at the end of §3.6.
+*Built in the engine* (#765); what the dock makes of it — the import's and the clear's children, *Waiting for:* and
+the dialog before a Clear — is #767's, in the table at the end of §3.6.
 
 > A job queued with a parent never starts before that parent has finished successfully.
 
@@ -579,6 +580,12 @@ A file from an older build has neither: its jobs get a uid and no parent.
 
 **The import wizard asks again like any other surface.** A record whose conversion is still unfinished in the queue gets
 no second pair, and *Retry Failed* retries the failed row, whose check is still waiting below it.
+
+In code: `TaskQueue.enqueue(job, parent=serial)`, refused for a serial no row has, and linking nothing to a parent
+already `done`; `JobStatus.parent`, the serial of the job a row waits for, and its `message`, *Waiting for:* with that
+job's label while the row is queued. `TaskQueue.removed_with(*serials)` names what `remove` would take along, for the
+dock's dialog. The queue file writes each row's `uid` and a child's `parent` as its parent's uid; a child comes back
+only under a parent restored above it, so no file can close a loop.
 
 ## 4. A failure costs its job and nothing else
 
@@ -749,6 +756,7 @@ exists to prevent — and it would take the retryable failures with it. Each ite
 captured state, the label, the state it was in, and under `message` the reason it failed, what it waits for, or why it
 paused itself (§3.5) — `JobStatus.message`, which was `error` until #497, and a file the build before wrote is still
 read by that key. A pause's reason comes back only with the pause: work revived queued looks again at what stopped it.
+Each item also carries its number and whose hold it is in (§3.6), its `uid`, and for a child its parent's (§3.7).
 
 **Progress is written for a job that declares `resumes_where_it_stopped`, and only for that job.** Such
 a job genuinely is as far along as its bar says, because whatever it needs to carry on is in the state
@@ -1100,7 +1108,7 @@ is open, so an entry that no longer applies once chosen does nothing.
 **The bulk clears are the dock's own sweeps, not an engine feature.** #237 deleted `clear_finished()`
 because deciding *which* jobs a sweep drops is a view's business: *Clear done jobs*, *Clear failed
 jobs* and *Clear all finished jobs* filter `queue.jobs()` and call `queue.remove(*serials)`. **Clear removes
-finished rows only** (#634), but for the children of a parent (§3.7, designed): an unfinished job leaves by Cancel,
+finished rows only** (#634), but for the children of a parent (§3.7): an unfinished job leaves by Cancel,
 which asks what it asks, so *Clear* is off over a selection holding one and *Clear all finished jobs*
 leaves it. There is no *clear canceled jobs on restart* — a
 canceled job was stopped on purpose and is the one most likely to be retried, and *Clear all finished jobs* already
