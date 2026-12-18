@@ -453,11 +453,11 @@ has no checkpoint to stop at. The user can still pause either by hand.
 | checking the copy, or putting it in its place | runs to its end: a check stopped would start over |
 | past its point of no return (#738) | runs to its end |
 
-**Going on costs no second read of what was copied.** A resumed copy today reads back every file already at the target,
-to compare it with the record, which late in a large copy is most of the work again. Within one session it passes over
-each file it has already written, or read back, whole, while the original and the copy still have the size and date
-they had then. Nothing is taken on trust: the check of the copy reads every file before the original is touched. After
-a restart the copy is read back as today.
+**Going on costs no second read of what was copied** (#764). Within one session a copy passes over each file it has
+already written, or read back, whole, while the original and the copy still have the size and date they had then; the
+record's own `.checksum` is written again all the same. Nothing is taken on trust: the check of the copy reads every
+file before the original is touched. After a restart, which keeps none of this, a copy reads back every file already
+at the target, to compare it with the record. In code: `CopiedWhole`, on the `CopyJournal` and never saved.
 
 **A verify or generate of the very record being copied** stops the move as any other does. It works on the original,
 which is whole until the promote, as it does today when the user pauses the move by hand. The `.checksum` it wrote is
