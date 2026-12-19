@@ -12,6 +12,10 @@ how that reads ([[appendices.task-queue#dock]], #248).
 from .already_queued import AlreadyQueued
 from .needs_a_look_indicator import NeedsALookIndicator
 from .pending_saves_indicator import PendingSavesIndicator
+from .quit_countdown import QuitCountdown
+from .quit_job import QuitJob
+from .quit_question import QuitChoice, QuitQuestion
+from .quit_scheduler import QuitScheduler
 from .task_info_delegate import TaskInfoDelegate
 from .task_progress_renderers import PROGRESS_RENDERERS, progress_text, step_text
 from .task_queue_model import TaskQueueModel, state_text
@@ -33,6 +37,11 @@ __all__ = [
     "TASK_STATE_COLORS",
     "NeedsALookIndicator",
     "PendingSavesIndicator",
+    "QuitChoice",
+    "QuitCountdown",
+    "QuitJob",
+    "QuitQuestion",
+    "QuitScheduler",
     "TaskInfoDelegate",
     "TaskStateDelegate",
     "TaskQueueModel",

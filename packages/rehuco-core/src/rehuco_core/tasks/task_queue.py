@@ -206,6 +206,10 @@ class TaskQueue:
         parent: TaskQueue.Entry | None = field(default=None, compare=False, repr=False)
         """The job this one waits for until it has succeeded (#765, [[appendices.task-queue#parent]]), or ``None`` --
         never one that has: the link is dropped as it succeeds."""
+        always_starts: bool = False
+        """Whether this job starts even while :attr:`TaskQueue.autostart` is off (#770): the app's own quit, which must
+        watch the jobs it waits for while no other starts, and a save, which that quit waits for. Never written
+        down."""
 
         @property
         def lane(self) -> str | int:
@@ -245,6 +249,7 @@ class TaskQueue:
                 priority=self.priority,
                 held=self.state is JobState.PAUSED and not self.app_held,
                 parent=None if self.parent is None else self.parent.serial,
+                always_starts=self.always_starts,
             )
 
         def shown_message(self) -> str | None:
@@ -368,6 +373,8 @@ class TaskQueue:
         self.__running: dict[str | int, TaskQueue.Entry] = {}
         """The job each lane is inside right now, by lane -- at most one per lane, which is the whole of serial."""
         self.__stopping = False
+        self.__autostart = True
+        """Whether a job may start (#770); see :attr:`autostart`."""
         self.__workers: dict[str | int, Thread] = {}
         """The thread serving each lane that has had work lately; a worker takes itself out when it goes idle."""
 
@@ -431,11 +438,53 @@ class TaskQueue:
         with self.__condition:
             return self.__paused_now()
 
+    @property
+    def autostart(self) -> bool:
+        """Whether the queue starts its jobs (#770, [[appendices.task-queue#teardown]]).
+
+        **The app's, never a user's control, and not a pause**: turned off, no job starts -- a queued one stays queued,
+        and a waiting one stays waiting past the end of its wait, so the queue reads, and is written down, as it stood
+        -- while every running job runs on. Turned on, each waiting job whose wait has ended goes back in line and the
+        workers carry on. A job enqueued with ``always_starts`` starts all the same. ``True`` for a new queue, and
+        never written down: it is about this session's quit, not the work.
+        """
+        with self.__condition:
+            return self.__autostart
+
+    @autostart.setter
+    def autostart(self, value: bool) -> None:
+        with self.__condition:
+            if value is self.__autostart:
+                return
+            self.__autostart = value
+            if value:
+                # a worker that found nothing it could start has taken itself out since
+                for entry in self.__entries:
+                    if entry.state in (JobState.QUEUED, JobState.WAITING):
+                        self.__ensure_worker(entry.lane)
+            self.__line_changed()
+
+    def hold_starts_if(self, ready: Callable[[tuple[JobStatus, ...]], bool]) -> bool:
+        """Turn :attr:`autostart` off if ``ready`` says so of the rows, in one step (#770).
+
+        One step, so no job starts, and no other caller turns starts on or off, between the look and the hold: a
+        reader that looked, then held, could hold starts over a job started in between, or over a quit called off.
+
+        :param ready: called under the queue's lock with the rows, as :meth:`jobs` answers them; it may read the
+            queue again, but must not wait on another thread.
+        :returns: whether starts are now held by this call.
+        """
+        with self.__condition:
+            if not ready(self.jobs()):
+                return False
+            self.autostart = False
+            return True
+
     # endregion
 
     # region the queue
 
-    def enqueue(self, job: TaskJob, *, parent: int | None = None) -> int:
+    def enqueue(self, job: TaskJob, *, parent: int | None = None, always_starts: bool = False) -> int:
         """Accept ``job``, starting a worker thread for its chain if none serves it.
 
         The job's declarations -- :attr:`~rehuco_core.tasks.TaskJob.label`,
@@ -465,6 +514,7 @@ class TaskQueue:
 
         :param job: the work to run.
         :param parent: the serial of the job it waits for, or ``None``.
+        :param always_starts: whether it starts even while :attr:`autostart` is off (#770); never written down.
         :returns: the job's serial, for :meth:`cancel`, :meth:`move`, :meth:`remove` and the rest.
         :raises ValueError: if the job's chain belongs to no registered family (#563): two kinds of job would
             otherwise share a chain by spelling it alike, or a typo run one beside the work it should wait for. Also
@@ -477,6 +527,7 @@ class TaskQueue:
             if parent is not None and held_by is None:
                 raise ValueError(f"Task {job.label!r} names the parent {parent}, which is not in the queue.")
             entry = self.__accept(job, parent=None if held_by is None or held_by.state is JobState.DONE else held_by)
+            entry.always_starts = always_starts  # before the lock goes, so no worker has read it yet
             self.__line_changed()
             return entry.serial
 
@@ -1674,8 +1725,19 @@ class TaskQueue:
         :param lane: the chain, or an unchained job's serial.
         :returns: that queued entry of the lane, or ``None`` when there is none.
         """
-        queued = (entry for entry in self.__entries if entry.can_start() and entry.lane == lane)
+        queued = (entry for entry in self.__entries if self.__startable(entry) and entry.lane == lane)
         return min(queued, key=lambda entry: entry.priority, default=None)
+
+    def __startable(self, entry: TaskQueue.Entry) -> bool:
+        """Whether ``entry`` may be started now: in line, nothing holding it, and :attr:`autostart` on unless it always
+        starts (#770). A job that may not start asks no running job to give way either.
+
+        Called with the condition held.
+
+        :param entry: the job.
+        :returns: ``True`` when a worker may choose it.
+        """
+        return entry.can_start() and (self.__autostart or entry.always_starts)
 
     def __line_changed(self) -> None:
         """Settle what a change to the line asks of the running jobs, then wake the workers (#763).
@@ -1706,7 +1768,7 @@ class TaskQueue:
                     (
                         entry
                         for entry in self.__entries
-                        if entry.lane == lane and entry.can_start() and entry.priority == PRIORITY_URGENT
+                        if entry.lane == lane and self.__startable(entry) and entry.priority == PRIORITY_URGENT
                     ),
                     None,
                 )
@@ -1730,6 +1792,8 @@ class TaskQueue:
         for entry in self.__entries:
             if entry.state is not JobState.WAITING or entry.lane != lane or entry.due is None:
                 continue
+            if not (self.__autostart or entry.always_starts):
+                continue  # left waiting, its wait kept; turning autostart on brings a worker back for it (#770)
             if entry.due <= now:
                 entry.state = JobState.QUEUED
                 entry.due = None

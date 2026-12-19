@@ -48,7 +48,6 @@ from rehuco_core import (
     DEFAULT_RECORD_MOVE_HOST,
     DEFAULT_RENAME_COORDINATOR,
     DEFAULT_TEMPORARY_FOLDER_NAMING,
-    FINISHED_JOB_STATES,
     REHUCO_SUFFIX,
     SAVE_RECORD_KIND,
     CatalogField,
@@ -179,6 +178,9 @@ from .tasks import (
     AlreadyQueued,
     NeedsALookIndicator,
     PendingSavesIndicator,
+    QuitChoice,
+    QuitQuestion,
+    QuitScheduler,
     TaskQueueStatusIndicator,
     TaskQueueStore,
     TaskQueueWidget,
@@ -274,14 +276,6 @@ TRAY_ICON_RESOURCE: Final = ":/icons/rehuco-agent.svg"
 as the window icon; a tray icon distinguishing itself from every other running app is `QSystemTrayIcon`'s
 whole point, and no dedicated asset says anything a second icon design would."""
 
-TASK_QUEUE_LOSS_TITLE: Final = "Unfinished tasks"
-TASK_QUEUE_LOSS_MESSAGE: Final = "{count} unfinished task(s) will not survive quitting:"
-"""Opens the only prompt quitting can raise about the queue (#202).
-
-Counts rather than names the jobs: the reason a prompt is owed is the *kind* of loss, which the lines
-below it spell out, and a label list would grow unbounded on the bulk enqueue this is most likely to
-follow."""
-
 PLAYBACK_WRITE_TIMEOUT: Final = 2.0
 """How long quitting waits, in seconds, for the progress a stopped video recorded to be written (#317): as long as a
 write inside the rename barrier may wait for holders, so a share gone silent cannot hold the quit up."""
@@ -357,6 +351,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # not Final: request_quit sets this before close(), and closeEvent clears it right back --
         # the one thing that overrides tray mode's close-to-tray routing (#205)
         self.__quit_requested = False
+        # not Final: set as a scheduled quit's countdown ends, and read and cleared by closeEvent like the flag above,
+        # so the close it asks for asks nothing more about the tasks (#770)
+        self.__scheduled_quit_due = False
         # not Final: __on_tray_enabled_changed creates/tears it down live as the setting changes
         self.__tray_icon: TrayIcon | None = None
         # the floating dock windows hidden alongside this one by hide_to_tray, waiting for
@@ -447,6 +444,11 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__restore_task_queue()
         self.__task_queue_widget: Final = TaskQueueWidget(self.__task_queue, stylesheet_host=self.__dock_manager)
         self.__task_queue_widget.attach()
+        # Finish and Quit, Finish All and Quit: the quit waits in Tasks as a row of its own (#770)
+        self.__quit_scheduler: Final = QuitScheduler(
+            self.__task_queue, self.__task_queue_widget.model, self, bring_forward=self.raise_and_activate
+        )
+        self.__quit_scheduler.quit_now.connect(self.__on_scheduled_quit)
 
         # the app's one rename coordinator: every document renames through it and every job that reads
         # files tracks its locations in it, so a rename asks the running work to stand aside for one
@@ -2108,51 +2110,60 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         dock.toggleView(False)
         return dock
 
-    def __confirm_task_queue_loss(self) -> bool:
-        """Ask before quitting only when quitting would actually cost something (#202).
+    def __confirm_quit(self) -> bool:
+        """Ask how to quit while a task runs, or when quitting would lose work (#770, #202,
+        [[appendices.task-queue#teardown]]).
 
-        **Silent in the common case**, which is the whole point of persistence: if every unfinished job
-        can be stopped part-way leaving nothing behind *and* will be written to the queue file, the app
-        quits with no prompt at all -- being asked every time is exactly the friction
-        [[appendices.task-queue#lifetime]] exists to remove.
+        **Silent in the common case**: nothing running, and every unfinished job one that can be stopped part-way
+        leaving nothing behind and is written to the queue file, so the app quits with no prompt at all
+        ([[appendices.task-queue#lifetime]]). Otherwise :class:`~.tasks.QuitQuestion` asks, and asks again while a
+        quit is scheduled: *Finish and Quit* and *Finish All and Quit* schedule it, or change what the one scheduled
+        waits for, and the window stays open; *Quit* takes the scheduled quit's row away and goes on; *Cancel* changes
+        nothing.
 
-        A prompt appears for the two cases where something is genuinely lost, each read off the
-        job's own declaration on its status: a job that is **not**
-        :attr:`~rehuco_core.JobStatus.safely_interruptible` leaves something behind when stopped
-        part-way, and one that is not :attr:`~rehuco_core.JobStatus.persistable` is dropped rather
-        than restored -- the opt-out §6.1 puts on every row precisely so a surface can say so instead
-        of letting it vanish.
-
-        **"Wait for them to finish" is deliberately not offered.** A modal blocking on an unbounded
-        disk walk is a window that will not close, so the only choices are to quit anyway or to go
-        back -- which is what leaves someone able to pause or finish the work on their own terms.
-
-        :returns: whether the close may proceed.
+        :returns: whether the close may proceed now.
         """
-        at_risk = [
-            status
-            for status in self.__task_queue.jobs()
-            if status.state not in FINISHED_JOB_STATES and not (status.safely_interruptible and status.persistable)
-        ]
-        if not at_risk:
+        scheduler = self.__quit_scheduler
+        choice = QuitQuestion.ask(self.__task_queue, self, ask_always=scheduler.active, ignore=scheduler.serial)
+        if choice is QuitChoice.QUIT:
+            scheduler.stop()
             return True
+        if choice is not QuitChoice.CANCEL:
+            scheduler.schedule(choice)
+            self.__reveal_dock(self.__task_queue_dock)  # the Quit row is the scheduled quit's handle
+        return False
 
-        unsafe = sum(1 for status in at_risk if not status.safely_interruptible)
-        unsaved = sum(1 for status in at_risk if not status.persistable)
-        reasons = []
-        if unsafe:
-            reasons.append(f"{unsafe} cannot be stopped part-way without leaving something behind.")
-        if unsaved:
-            reasons.append(f"{unsaved} will not be saved, and will be lost.")
-        question = "\n".join([TASK_QUEUE_LOSS_MESSAGE.format(count=len(at_risk)), *reasons, "", "Quit anyway?"])
-        answer = QMessageBox.warning(
-            self,
-            TASK_QUEUE_LOSS_TITLE,
-            question,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        return answer == QMessageBox.StandardButton.Yes
+    def __close_guards_pass(self, session_restore: SessionRestoreSettings, *, scheduled: bool) -> bool:
+        """Ask what a close must ask before it goes: the dirty documents, then the tasks (#176, #770).
+
+        A close while a scheduled quit counts down is that quit, as is the one its countdown asks for: the tasks are
+        not asked about again, and a refusal over the dirty documents calls the quit off, so the jobs start again.
+        **Through the questions the countdown is held back**, since their event loops would show it and run it out
+        into a close Qt ignores as re-entrant. A save asked for starts though the quit holds every other start, as
+        every save does.
+
+        :param session_restore: the session settings, read for this close.
+        :param scheduled: whether the close is the one a scheduled quit's countdown asked for.
+        :returns: whether the close may go on.
+        """
+        scheduler = self.__quit_scheduler
+        if scheduler.counting_down:
+            scheduler.stop()  # a close while the countdown is shown is the quit it counts down to
+            scheduled = True
+        with scheduler.holding_due():
+            # with the edits kept across the quit (#497) there is nothing to ask about them
+            if not session_restore.keep_unsaved_changes:
+                dirty_models = [model for model in self.__documents_dock.open_document_models() if model.dirty]
+                if not confirm_and_save_dirty(self, dirty_models, self.__pending_saves):
+                    if scheduled:
+                        scheduler.call_off()  # the quit it scheduled is over, and the jobs start again
+                    return False
+            return scheduled or self.__confirm_quit()
+
+    def __on_scheduled_quit(self) -> None:
+        """Quit as a scheduled quit's countdown ends or is answered Quit (#770): the close asks nothing about tasks."""
+        self.__scheduled_quit_due = True
+        self.request_quit()
 
     def __shutdown_task_queue(self) -> None:
         """Pause, wait, save, then shut the task queue down ([[appendices.task-queue#teardown]]).
@@ -2216,7 +2227,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         Otherwise, the prompt itself, and the guarded save of each checked document, are the shared
         batch guard
         (:func:`~rehuco_agent.documents.confirm_and_save_dirty.confirm_and_save_dirty`, #176) --
-        the same one :meth:`~rehuco_agent.documents.documents_dock.DocumentsDock.close_all` uses. What
+        the same one :meth:`~rehuco_agent.documents.documents_dock.DocumentsDock.close_all` uses. Then the tasks
+        (:meth:`__confirm_quit`, #770): a quit scheduled to wait for them leaves the window open, and the close its
+        countdown asks for asks nothing more about them. What
         is specific here is the follow-on: a refusal (the prompt canceled, or a failed save's
         retry/cancel dialog canceled, #146) aborts the app close, so the window stays open with its
         edits and the session intact. Crucially, that keeps a failure from skipping the persistence
@@ -2231,6 +2244,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         """
         quit_requested = self.__quit_requested
         self.__quit_requested = False
+        scheduled, self.__scheduled_quit_due = self.__scheduled_quit_due, False
         if self.__tray_icon is not None and not quit_requested:
             event.ignore()
             self.hide_to_tray()
@@ -2238,14 +2252,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
 
         session_restore = SessionRestoreSettings()
         session_restore.load(persistent_settings())
-        # with the edits kept across the quit (#497) there is nothing to ask about them
-        if not session_restore.keep_unsaved_changes:
-            dirty_models = [model for model in self.__documents_dock.open_document_models() if model.dirty]
-            if not confirm_and_save_dirty(self, dirty_models, self.__pending_saves):
-                event.ignore()
-                return
-
-        if not self.__confirm_task_queue_loss():
+        if not self.__close_guards_pass(session_restore, scheduled=scheduled):
             event.ignore()
             return
 

@@ -698,6 +698,8 @@ class JobStatus:
     :param parent: the serial of the job this one waits for until it has succeeded (#765,
         [[appendices.task-queue#parent]]), or ``None`` -- for a job queued with none, and from the moment its parent
         succeeded. A queued job with one is held: :attr:`message` says whom it waits for.
+    :param always_starts: whether the job starts even while the queue holds its starts
+        (:attr:`~rehuco_core.tasks.TaskQueue.autostart`, #770), as its enqueuer asked. Never written down.
     """
 
     serial: int
@@ -724,6 +726,7 @@ class JobStatus:
     priority: int = PRIORITY_DEFAULT
     held: bool = False
     parent: int | None = None
+    always_starts: bool = False
 
     @property
     def scope(self) -> JobScope:

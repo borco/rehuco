@@ -317,6 +317,13 @@ only jobs whose pending request is a pause; retracting a cancel is something you
 Sweeping a multi-selection and resurrecting a job the user canceled ten minutes ago would be a
 surprise, and the per-job call is exactly as easy to reach. Neither bulk call touches a waiting job (§3.5).
 
+**`autostart` is not a pause** (#770): it is the app's switch for a scheduled quit (§7), never a user's control. Turned
+off, no job starts — a queued one stays queued, and a waiting one stays waiting past the end of its wait — while every
+running job runs on, so no row changes state and the queue is written down as it stands. A queued 0 that cannot start
+asks no running job to give way. Turned on, the workers carry on and each wait that has ended goes back in line. A job
+enqueued with `always_starts` — the scheduled quit's own row, and every save — starts all the same. It is `True` for a new queue and
+never written down.
+
 `SCHEDULED` is deliberately **not** a state: queued and scheduled are the same concept — a job waiting
 its turn — and a resumed job is `QUEUED` like any other. There is likewise **no force-start**. The
 queue runs exactly one job at a time per chain (§2), so its order already *is* the answer to "what runs next"
@@ -923,6 +930,45 @@ has and waiting longer.
 > The *save* in that sequence is §6: the engine hands over what to write, and the surface that owns the
 > file writes it.
 
+**A quit asks while a job runs** (#770), and when quitting would lose work (§8): *Finish and Quit*, the default and
+shown while a job runs; *Finish All and Quit*, shown while a queued job could still start; *Quit*, the exit sequence
+above at once; *Cancel*, which changes nothing. A queue of waiting rows only asks nothing, since they are written down
+waiting.
+
+**The two Finishes schedule the quit as a row of its own in Tasks**, *Quit rehuco*, which runs in a lane of its own and
+names what it waits for. *Finish and Quit* waits for the jobs running at the click and turns `autostart` off, so no
+other job starts (§3); *Finish All and Quit* waits for every job, those queued meanwhile and children included. A job
+ends however it ends — done, failed, canceled, paused or waiting — since a quit that waited for a retry might never
+come; a queued child counts while its parent is still to run. The app stays usable meanwhile. The row is the quit's
+handle: cleared or canceled, the quit is called off and jobs start again; paused, jobs start until it is resumed. It
+is never written down, since a quit restored at the next launch would quit that launch. A second close asks again: a
+Finish retargets the one row — *Finish and Quit* after *Finish All* waits for the running jobs only, and a paused row
+runs again — *Quit* takes the row away and quits, and *Cancel* keeps it. While starts are held every running job is
+waited for, named or not: one started while the row was paused cannot be held back any more. **A save starts all the
+same** (`always_starts`, which its status carries), and the quit waits for it, named or not, or a Save made while the
+quit waits would sit behind the hold for good, its *Saving…* never ending. The mark is given as a save is queued and
+is never written down, so a save left pending by an earlier session has none: saved again while a quit holds starts,
+its row goes back in line and stays there until the quit is over or called off. Nothing is lost by it, since the row
+is written down with the queue.
+
+**The row looks when the queue says a row changed**, never on a timer: it listens to the queue while it runs, and
+wakes for a job accepted, started, ended or removed, for its own retargeting, and for a pause or a cancel.
+
+**Once its wait is over, a countdown asks, and no job is started while it is shown**: the row's last look and its
+hold on starts are one step under the queue's lock (`hold_starts_if`), so no job starts between them, and a row
+already cleared holds nothing. One job may still run under it: a save that was waiting for its share counted as
+ended, and tries again by itself when its wait is over. **The row runs on under the countdown**, and ends as it is
+answered. A Finish answered after the row's wait was over — the last job ended while a second close's question was
+open — retargets it all the same: each retarget is a new round, the row waits again, and what it said of an earlier
+round is passed over. Starts are set before the row is retargeted, since the row looks at the queue as soon as it is
+woken. **The countdown is modal over the whole app**, a torn-out document or Tasks window included, so nothing is
+saved, started or cleared under it, and it is the quit's only handle while it is shown. *rehuco quits in 60 s*, with
+Quit (the default) and Cancel. Quit, the end of the count, or a close while it counts, closes the app through the same
+guards, asking about documents only if one was edited meanwhile and never about the tasks again; Cancel, Escape or
+closing the countdown's window calls the quit off. A countdown taken away by such a close stops counting at once, so
+it never answers from behind the close's own questions. A row due while a close's questions are open counts down once
+they are answered.
+
 The worker is also a **daemon** thread, and that is what actually guarantees the process exits: a job
 that ignores its checkpoints cannot be joined, so the wait is the chance a cooperative job gets to close
 what it opened, not the mechanism that lets the app quit. A job outliving the wait is logged as a
@@ -1140,9 +1186,10 @@ against a model whose widget is already being torn down.
 asked every time is exactly the friction persistence exists to remove. A prompt appears only for the two
 ways work is genuinely lost, each read off the job's own declaration: one that cannot be stopped
 part-way without leaving something behind, and one that is not saved and so is dropped rather than
-restored — which is what `JobStatus.persistable` is on every row for (§6.1). **"Wait for them to finish"
-is never offered**: a modal blocking on an unbounded disk walk is a window that will not close, so the
-only answers are to quit anyway or to go back and deal with the work.
+restored — which is what `JobStatus.persistable` is on every row for (§6.1). That question is folded into the one
+a quit asks while a job runs (§7, #770), so a close never asks twice. Waiting for the work is offered there, never as
+a modal blocking on an unbounded disk walk: the window stays usable, and the wait is a row in this dock that can be
+cleared.
 
 **Out of scope, filed separately:** a status-bar indicator for the queue running while the dock is
 hidden ([#239](https://github.com/borco/rehuco/issues/239)) — it needs an `addPermanentWidget` seam this
