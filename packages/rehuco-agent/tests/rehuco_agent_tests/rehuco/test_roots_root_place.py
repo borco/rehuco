@@ -183,6 +183,8 @@ def test_browse_points_a_mapped_root_at_the_folder_and_starts_its_cache_over(
     labels = [status.label for status in queue.jobs()]
     assert labels[1].startswith("Clear root")
     assert labels[2].startswith("Scan")
+    # the scan is the clear's child (#767)
+    assert queue.jobs()[2].parent == queue.jobs()[1].serial
     cache.clear_root.assert_not_called()
     gate.let_finish()
     wait_for_jobs(qtbot, queue)

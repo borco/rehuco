@@ -6186,6 +6186,38 @@ def test_each_clear_on_restart_setting_drops_only_its_own_kind(
     assert [item["label"] for item in restore.call_args.args[0]] == kept
 
 
+def test_the_clear_failed_setting_keeps_a_failed_task_others_wait_for(mocker: MockerFixture, qtbot: QtBot) -> None:
+    """A failed parent with a child still saved is not swept, since its child would be dropped with it and nobody is
+    there to answer (#767); one with none goes as before.
+
+    **Test steps:**
+
+    * stand in a saved queue holding a failed parent with a queued child, a failed job with none, and junk where a
+      hand-edited file has a parent and a uid that are no text
+    * turn the clear-failed setting on
+    * verify the parent and its child reached ``restore`` and the lone failed job did not
+    """
+    saved = [
+        {"kind": "x", "label": "parent", "job_state": "failed", "state": {}, "uid": "p"},
+        {"kind": "x", "label": "child", "job_state": "queued", "state": {}, "uid": "c", "parent": "p"},
+        {"kind": "x", "label": "lone", "job_state": "failed", "state": {}, "uid": "l"},
+        {"kind": "x", "label": "junk", "job_state": "failed", "state": {}, "uid": [], "parent": []},
+    ]
+    mocker.patch("rehuco_agent.tasks.task_queue_store.TaskQueueStore.read_items", return_value=saved)
+    restore = mocker.patch("rehuco_agent.tasks.task_queue_store.TaskQueueStore.restore")
+
+    def fake_load(self: TasksSettings, settings: object) -> None:
+        del settings
+        self.clear_failed_on_restart = True
+
+    mocker.patch.object(TasksSettings, "load", fake_load)
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert [item["label"] for item in restore.call_args.args[0]] == ["parent", "child"]
+
+
 def test_the_library_scan_kind_is_registered_before_the_saved_queue_is_read(
     mocker: MockerFixture, qtbot: QtBot
 ) -> None:

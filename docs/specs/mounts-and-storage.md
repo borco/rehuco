@@ -245,8 +245,8 @@ references** to such files and nothing more about a root: its role is to aggrega
 - **Editing where a root is, and where its file is** (#717) are two edits of the Roots view's edit mode, each refused
   with a message that changes nothing. *Browse…* points a root this machine maps at another folder, after asking: the
   location is rewritten in its `.rehuroot`, this machine's mapping follows, the root's cached entries are cleared (its
-  row stays, as never scanned) and the new folder is scanned, the clear queued before the scan on the one disk chain
-  (*designed, not built*: as its parent, [[appendices.task-queue#parent]]). It is refused for a folder that
+  row stays, as never scanned) and the new folder is scanned, the clear queued before the scan, as its parent
+  ([[appendices.task-queue#parent]]). It is refused for a folder that
   overlaps another root or would hold a root file of the catalog, a location another root of the file has,
   a catalog read-only, a bucket rebalance or a move (not done) naming the root, and a record open under
   the root's folder; a failed save puts the old mapping back. *Save As…* moves the `.rehuroot` itself, for any readable
