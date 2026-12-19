@@ -1964,12 +1964,15 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             # a done task that was not clean is swept with the failed ones, not the done ones (#712)
             dropped_states.update((JobState.FAILED, UNCLEAN_DONE))
         if dropped_states:
-            # a failed save still holds the edits it could not land (#497): never swept, whatever the setting says
+            # a failed save still holds the edits it could not land (#497): never swept, whatever the setting says.
+            # Nor is a task others wait for (#767): they would go with it, and nobody is there to be asked
+            waited_for = {parent for item in items if isinstance(parent := item.get("parent"), str)}
             items = [
                 item
                 for item in items
                 if saved_row_key(item) not in dropped_states
                 or (item.get("job_state") == JobState.FAILED and item.get("kind") == SAVE_RECORD_KIND)
+                or (isinstance(uid := item.get("uid"), str) and uid in waited_for)
             ]
         unfinished_state = JobState.QUEUED if settings.resume_on_restart else JobState.PAUSED
         self.__task_queue_store.restore(items, unfinished_state=unfinished_state)

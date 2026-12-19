@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, Self
 
-from rehuco_core import FINISHED_JOB_STATES, JobState, JobStatus, TaskQueue
+from rehuco_core import FINISHED_JOB_STATES, MOVABLE_JOB_STATES, JobState, JobStatus, TaskQueue
 
 from .task_row_delegate import UNCLEAN_DONE, TaskRowKey, status_key
 from .task_rows_filter import is_pending_save
@@ -51,6 +51,27 @@ def cancelable_serials(queue: TaskQueue, serials: Sequence[int]) -> list[int]:
     """
     cancelable = {status.serial for status in queue.jobs() if can_cancel(status)}
     return [serial for serial in serials if serial in cancelable]
+
+
+def movable_serials(queue: TaskQueue, statuses: Sequence[JobStatus]) -> list[int]:
+    """The rows among ``statuses`` to move: those whose state permits it, but for the ones that travel with a parent
+    among them (#767) -- moved again on their own, they would change places among their siblings.
+
+    :param queue: the queue, asked whose child each row is.
+    :param statuses: the selected rows.
+    :returns: their serials, in the order given.
+    """
+    movable = [status.serial for status in statuses if status.state in MOVABLE_JOB_STATES]
+    parents = {status.serial: status.parent for status in queue.jobs()}
+    chosen = set(movable)
+    kept: list[int] = []
+    for serial in movable:
+        above = parents.get(serial)
+        while above is not None and above not in chosen:
+            above = parents.get(above)
+        if above is None:
+            kept.append(serial)
+    return kept
 
 
 @dataclass(frozen=True, slots=True)

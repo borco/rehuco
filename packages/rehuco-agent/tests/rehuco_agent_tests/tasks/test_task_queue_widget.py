@@ -86,6 +86,8 @@ class Rig:
         self.queue.jobs.side_effect = lambda: tuple(self.statuses.values())
         # rows only, no job objects: a job with a partial copy to ask about is test_task_queue_widget_partials'
         self.queue.job.return_value = None
+        # and no row takes another with it: a Clear that does is test_task_queue_widget_parents'
+        self.queue.removed_with.return_value = ()
 
     def add(self, label: str, state: JobState, **fields: Any) -> int:
         """Put a row at the end of the queue; the widget hears of it at the next :meth:`settle`.
