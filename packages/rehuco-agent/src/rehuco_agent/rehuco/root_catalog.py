@@ -660,8 +660,8 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
     def relocate_root(self, row: int, folder: Path) -> bool:
         """Point the root at ``row`` at another folder (#717): its location is rewritten in its ``.rehuroot``, this
         machine's mapping follows, and the cache starts over from the new folder -- what was found under the old one is
-        cleared, and a scan of the new one recreates the records still there. The clear is queued before the scan, on
-        the one chain, so the scan never runs first; the root is kept out of view until the clear ends.
+        cleared, and a scan of the new one recreates the records still there. The scan is queued as the clear's child
+        (#767), so it never runs before the clear has succeeded; the root is kept out of view until the clear ends.
 
         The location is the root's identity, so every machine and every catalog listing the file hear of it: other
         machines keep their own mapping, keyed by the root's id, and go on using it until they map the root again.
@@ -700,8 +700,8 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
             return False
         self.__clearing[root.root_id] = self.__clearing.get(root.root_id, 0) + 1  # pylint: disable=unsupported-assignment-operation
         self.__announce_roots()
-        self.__jobs.enqueue(ClearCatalogRootJob(cache_path, root.root_id, root_label=root.label or str(folder)), folder)
-        self.scan_root(root.root_id, anew=True)
+        clear = ClearCatalogRootJob(cache_path, root.root_id, root_label=root.label or str(folder))
+        self.scan_root(root.root_id, parent=self.__jobs.enqueue(clear, folder))
         return True
 
     def move_root_file(self, row: int, path: Path) -> bool:
@@ -859,12 +859,12 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         for root_id in unscanned:
             self.scan_root(root_id)
 
-    def scan_root(self, root_id: UUID, *, anew: bool = False, priority: int = PRIORITY_BACKGROUND) -> None:
+    def scan_root(self, root_id: UUID, *, parent: int | None = None, priority: int = PRIORITY_BACKGROUND) -> None:
         """Enqueue a scan of one root of the open file -- what a root whose notifier lost events gets (#511) --
         unless its scan is already waiting, which then takes the lower of the two priorities.
 
         :param root_id: the root; one the open file does not list, or this machine does not reach, is ignored.
-        :param anew: whether to scan even so: a clear queued since wipes what the waiting scan finds (#717).
+        :param parent: the clear the scan waits for, queued even so: it wipes what a waiting scan finds (#717, #767).
         :param priority: how soon it runs: the app's own scans keep the default, one the user asks for passes
             :data:`~rehuco_core.PRIORITY_DEFAULT` ([[appendices.task-queue#priority]]).
         """
@@ -880,7 +880,7 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
             coordinator=self.__rename_coordinator,
         )
         job.priority = priority
-        self.__jobs.enqueue(job, root.path, anew=anew)
+        self.__jobs.enqueue(job, root.path, parent=parent)
 
     def rebalance(self, root_ids: Collection[UUID], split_limit: int, join_limit: int) -> None:
         """Enqueue a balance of each root's buckets (#681), unless one with the same limits asked for in this session is

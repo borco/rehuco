@@ -24,6 +24,7 @@ from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtWidgets import QMessageBox, QWidget
 from rehuco_core import PartialOutputJob, TaskQueue
 
+from .clear_tasks_dialog import ClearTasksDialog
 from .job_verbs import cancelable_serials
 
 
@@ -191,14 +192,7 @@ class PartialCopyQuestion(QObject):
         :returns: what was chosen, or ``None`` for giving nothing up.
         """
         verb = VERBS[asking.action]
-        count = len(asking.serials)
-        box = QMessageBox(
-            QMessageBox.Icon.Question,
-            verb,
-            f"{verb} this job?" if count == 1 else f"{verb} {count} jobs?",
-            QMessageBox.StandardButton.NoButton,
-            asking.over,
-        )
+        question = f"{verb} this job?" if len(asking.serials) == 1 else f"{verb} {len(asking.serials)} jobs?"
         here = [serial for serial in asking.partials if serial not in away]
         lines = [
             f"The partial copy of {job.label} is in {path}."
@@ -207,24 +201,51 @@ class PartialCopyQuestion(QObject):
             "remove by hand."
             for serial, (job, path) in asking.partials.items()
         ]
-        box.setInformativeText("\n\n".join(lines))
-        buttons: dict[object, Choice] = {}
         if here:
             copies = "Partial Copy" if len(here) == 1 else "Partial Copies"
-            remove = box.addButton(f"Remove {copies}", QMessageBox.ButtonRole.AcceptRole)
-            buttons[remove] = Choice.REMOVE
-            buttons[box.addButton(f"Keep {copies}", QMessageBox.ButtonRole.AcceptRole)] = Choice.KEEP
-            default = remove
+            choices = [(f"Remove {copies}", Choice.REMOVE), (f"Keep {copies}", Choice.KEEP)]
         else:
-            buttons[box.addButton(verb, QMessageBox.ButtonRole.AcceptRole)] = Choice.PROCEED
-            default = None
+            choices = [(verb, Choice.PROCEED)]
+        # a Clear that also takes tasks waiting for these lists them in the one question it asks (#767)
+        tasks = ClearTasksDialog.listing(self.__queue, asking.serials) if asking.action is GiveUp.CLEAR else None
+        if tasks is not None:
+            return PartialCopyQuestion.__choose_listed([question, *lines], tasks, choices, asking)
+        box = QMessageBox(QMessageBox.Icon.Question, verb, question, QMessageBox.StandardButton.NoButton, asking.over)
+        box.setInformativeText("\n\n".join(lines))
+        added = [box.addButton(text, QMessageBox.ButtonRole.AcceptRole) for text, _ in choices]
+        buttons: dict[object, Choice] = dict(zip(added, (choice for _, choice in choices), strict=True))
         refuse = box.addButton(f"Don't {verb}", QMessageBox.ButtonRole.RejectRole)
-        box.setDefaultButton(refuse if default is None else default)
+        box.setDefaultButton(added[0] if here else refuse)
         box.setEscapeButton(refuse)
         box.exec()
-        choice = buttons.get(box.clickedButton())
+        picked = buttons.get(box.clickedButton())
         box.deleteLater()
-        return choice
+        return picked
+
+    @staticmethod
+    def __choose_listed(
+        message: list[str], tasks: str, choices: list[tuple[str, Choice]], asking: Asking
+    ) -> Choice | None:
+        """Ask over a Clear that also takes tasks waiting for its rows (#767): the same choices, with every task
+        about to go listed.
+
+        :param message: the question and what it says of each copy.
+        :param tasks: the tasks, listed.
+        :param choices: the buttons that go ahead, and what each answers.
+        :param asking: the question.
+        :returns: what was chosen, or ``None`` for giving nothing up.
+        """
+        below = "A task set in under another waits for it, and is deleted with it."
+        dialog = ClearTasksDialog(
+            "\n\n".join([*message, below]),
+            tasks,
+            [text for text, _ in choices],
+            asking.over,
+            refuse=f"Don't {VERBS[asking.action]}",
+        )
+        picked = dialog.choose()
+        dialog.deleteLater()
+        return None if picked is None else choices[picked][1]
 
     def __give_up(self, asking: Asking, away: set[int], choice: Choice) -> None:
         """Give the rows up as answered.

@@ -39,7 +39,8 @@ from ..dock_maximize import attach_maximize_handler
 from ..fields.colors import DONE_COLOR, ERROR_COLOR, INFO_COLOR, QUEUED_COLOR, WARNING_COLOR
 from ..glyphs import TAB_CLOSE_GLYPH
 from ..settings.logs_settings import shared_logs_settings
-from .job_verbs import PAUSABLE_STATES, TRY_NOW_TEXT, TRY_NOW_TOOLTIP, JobVerbs, cancelable_serials
+from .clear_tasks_dialog import ClearTasksDialog
+from .job_verbs import PAUSABLE_STATES, TRY_NOW_TEXT, TRY_NOW_TOOLTIP, JobVerbs, cancelable_serials, movable_serials
 from .partial_copy_question import GiveUp, PartialCopyQuestion
 from .task_info_delegate import TaskInfoDelegate
 from .task_queue_model import INFO_COLUMN, LABEL_COLUMN, STARTS_OVER_HINT, STATE_COLUMN, TaskQueueModel
@@ -845,12 +846,15 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         self.__remove(self.__without_pending_saves(serials), over)
 
     def __remove(self, serials: list[int], over: QWidget) -> None:
-        """Remove finished rows -- asking first, when a job among them left a partial copy, whether it goes too (#634).
+        """Remove finished rows -- asking first, when a job among them left a partial copy, whether it goes too (#634),
+        and when a row among them takes tasks waiting for it along, whether all of them go (#767). One Clear asks once.
 
         :param serials: the rows.
         :param over: the widget the question is shown over.
         """
-        if serials and not self.__partial_copies.ask(GiveUp.CLEAR, serials, over):
+        if not serials or self.__partial_copies.ask(GiveUp.CLEAR, serials, over):
+            return
+        if ClearTasksDialog.confirm(self.__queue, serials, over):
             self.__queue.remove(*serials)
 
     def __without_pending_saves(self, serials: list[int]) -> list[int]:
@@ -988,11 +992,7 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
             self.__queue.move(serial, target)
 
     def __movable_selected_serials(self) -> list[int]:
-        """The selected serials whose state permits a move, in view order."""
-        return [
-            self.__model.status_at(row).serial
-            for row in self.__selected_row_indices()
-            if self.__model.status_at(row).state in MOVABLE_JOB_STATES
-        ]
+        """The selected serials to move, in view order."""
+        return movable_serials(self.__queue, [self.__model.status_at(row) for row in self.__selected_row_indices()])
 
     # endregion

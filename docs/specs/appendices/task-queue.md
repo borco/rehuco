@@ -537,8 +537,8 @@ until it is merged.
 
 - [#748: docs: spec task priority and preemption: an urgent job pauses a running one and resumes it after](https://github.com/borco/rehuco/issues/748)
 
-*Built in the engine* (#765); what the dock makes of it — the import's and the clear's children, *Waiting for:* and
-the dialog before a Clear — is #767's, in the table at the end of §3.6.
+*Built*: the engine's rules (#765); the import's and the clear's children, *Waiting for:* and the dialog before a
+Clear (#767).
 
 > A job queued with a parent never starts before that parent has finished successfully.
 
