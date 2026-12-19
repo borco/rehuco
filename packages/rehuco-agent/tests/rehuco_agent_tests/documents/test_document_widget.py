@@ -22,6 +22,7 @@ import json
 import logging
 from collections.abc import Iterator
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from typing import Any, Final, cast
 
@@ -4304,6 +4305,50 @@ def test_a_checksum_finding_lands_in_the_inline_strip(
 
     assert "Checksums verified: 1 mismatched." in texts
     assert "warning" in severities
+
+
+def test_a_checksum_run_not_yet_over_is_told_in_the_inline_strip(
+    qtbot: QtBot, mocker: MockerFixture, model: RehuDocumentModel
+) -> None:
+    """A press of Verify is answered in the banner while the run has not ended (#766).
+
+    **Test steps:**
+
+    * trigger a verify, through a real queue, and hold it inside its call
+    * verify the banner says the run is running
+    * let it end and verify the banner no longer does
+    """
+    reached, release = Event(), Event()
+
+    def verify(*_args: object, **_kwargs: object) -> ChecksumReport:
+        reached.set()
+        release.wait(WAIT_TIMEOUT_MS / 1000)
+        return ChecksumReport()
+
+    mocker.patch.object(Path, "exists", autospec=True, return_value=True)
+    mocker.patch("rehuco_core.checksum_jobs.verify_checksums", side_effect=verify)
+    model.path = TARGET_PATH
+    queue = TaskQueue()
+    widget = DocumentWidget(model, task_queue=queue)
+    qtbot.addWidget(widget)
+    actions = widget.checksum_actions
+    assert actions is not None
+    try:
+        actions.verify_action.trigger()
+        assert reached.wait(WAIT_TIMEOUT_MS / 1000)
+        qtbot.waitUntil(
+            lambda: "Verify checksums is running." in {row.text for row in banner(widget).rows},
+            timeout=WAIT_TIMEOUT_MS,
+        )
+        release.set()
+        qtbot.waitUntil(lambda: not actions.scheduled, timeout=WAIT_TIMEOUT_MS)
+        texts = {row.text for row in banner(widget).rows}
+    finally:
+        release.set()
+        widget.detach()
+        queue.shutdown()
+
+    assert "Verify checksums is running." not in texts
 
 
 def test_the_checksum_dock_toggle_carries_its_own_icon(qtbot: QtBot, model: RehuDocumentModel) -> None:

@@ -322,7 +322,7 @@ its turn — and a resumed job is `QUEUED` like any other. There is likewise **n
 queue runs exactly one job at a time per chain (§2), so its order already *is* the answer to "what runs next"
 in that chain: resuming a multi-selection schedules them all and the topmost of each chain starts, and to run a
 specific job now you move it to the top. Forcing would have to mean running two jobs of one chain at once, which is
-the one thing this component is specified not to do. A priority (§3.6, designed) does not force either: for a 0 the
+the one thing this component is specified not to do. A priority (§3.6) does not force either: for a 0 the
 running job stops first.
 
 ### 3.4 Reordering applies to what has not started
@@ -334,7 +334,7 @@ to move one of them would be an arbitrary difference between jobs that are equal
 running job cannot be made to have started later than it did, and a finished one has no position left
 to matter. A move aimed above the running job is **clamped rather than refused**: the request is
 honest, only its index reaches too far, and placing a job ahead of the one already running would
-promise an order the queue cannot deliver. With priorities (§3.6, designed) a move counts among the jobs of one
+promise an order the queue cannot deliver. With priorities (§3.6) a move counts among the jobs of one
 number only, and a child is never moved above its parent (§3.7).
 
 ### 3.5 A wait is the job's own *not now*
@@ -373,7 +373,8 @@ something the user already knows.
 
 - [#748: docs: spec task priority and preemption: an urgent job pauses a running one and resumes it after](https://github.com/borco/rehuco/issues/748)
 
-*Designed, not built*: the issues that build it are at the end of this section.
+*Built* in the engine (#763, #764, #765) and in the agent's numbers, merging and dock (#766); what is left is #767's,
+in the table at the end of this section.
 
 **A job is given its priority when it is made: a number, and the lower one runs first.** The same kind of job can so be
 asked for by the user or queued by a wizard, and wait differently.
@@ -413,9 +414,8 @@ of the list runs before every 5 above it. It is still one job at a time per chai
 
 **A root has one unfinished scan, whoever asks for it.** A request for a root whose scan is queued, waiting or running
 is merged into that one by the rule just above, so a *Scan* the user presses brings a 15 to 5. Two requests are for the
-same scan when they name the same cache, root and folder, never by the row's label. Today only the scans an open
-catalog queued itself are compared, so one restored after a restart, or queued before its catalog was closed and opened
-again, is run beside the new one.
+same scan when they name the same cache, root and folder, never by the row's label, so one restored after a restart, or
+queued before its catalog was closed and opened again, is found too.
 
 - **The scan after a clear is its own** (#717): it is queued even when one is there, since that one may run before the
   clear and have its rows wiped. The clear is its parent (§3.7). Later requests are merged into it.
@@ -1050,7 +1050,7 @@ restore it.
 
 **No force-start**, matching §3.3: the queue runs exactly one job at a time per chain, so its order already is
 the answer to *what runs next*. Resuming a multi-selection schedules them all and the topmost starts; to run
-a specific job now, move it to the top and resume it. With priorities (§3.6, designed) that holds among the jobs of one
+a specific job now, move it to the top and resume it. With priorities (§3.6) that holds among the jobs of one
 number.
 
 **Pausing informs, it never blocks.** The dock reads one bit — `JobStatus.resumes_where_it_stopped` —

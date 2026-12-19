@@ -895,6 +895,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         self.__checksums: Final = ChecksumActions(model, task_queue, self) if task_queue is not None else None
         if self.__checksums is not None:
             self.__checksums.finding_changed.connect(self.__on_checksum_finding_changed)
+            self.__checksums.scheduled_changed.connect(self.__on_checksum_finding_changed)
             # the per-file dock exists only where the actions do, for the same reason they do: it is a
             # surface for enqueuing runs, and a document built with no queue has nothing to enqueue onto
             self.__checksum_dock = self.__add_checksum_dock(model, self.__checksums)
@@ -2205,6 +2206,23 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             dock.setWidget(new)
             old.deleteLater()
 
+    def __checksum_notices(self) -> list[Notice]:
+        """The banners of this document's checksum runs: the one not yet over (#766), then what the last one found
+        (#204).
+
+        :returns: the rows, none for a document with no checksum actions.
+        """
+        checksums = self.__checksums
+        if checksums is None:
+            return []
+        notices: list[Notice] = []
+        if checksums.scheduled:
+            notices.append(Notice(MessageBannerSeverity.INFO, checksums.scheduled))
+        if checksums.finding:
+            severity = MessageBannerSeverity.INFO if checksums.finding_clean else MessageBannerSeverity.WARNING
+            notices.append(Notice(severity, checksums.finding, dismiss=checksums.dismiss_finding))
+        return notices
+
     def __banner_notices(self) -> list[Notice]:
         """Build the inline notice strip's current banners: one per active lock reason (#94), the upgrade
         offer (#89) when the document has one, and the last rename failure (#162) while one stands.
@@ -2276,9 +2294,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
                     MessageBannerSeverity.ERROR, model.rename_error, find_holders, dismiss=model.dismiss_rename_error
                 )
             )
-        if self.__checksums is not None and self.__checksums.finding:
-            severity = MessageBannerSeverity.INFO if self.__checksums.finding_clean else MessageBannerSeverity.WARNING
-            notices.append(Notice(severity, self.__checksums.finding, dismiss=self.__checksums.dismiss_finding))
+        notices.extend(self.__checksum_notices())
         if self.__conversion_backups.notice:
             # information, not a warning: retained backups are the resource's own original .tc and
             # screenshots, worth knowing about but nothing here is at risk (#193, #290)

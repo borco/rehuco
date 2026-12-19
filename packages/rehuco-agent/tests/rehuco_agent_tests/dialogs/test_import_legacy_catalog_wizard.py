@@ -30,6 +30,7 @@ from rehuco_agent.dialogs.import_legacy_catalog_wizard import ImportLegacyCatalo
 from rehuco_agent.dialogs.tc_conversion_plan_table_model import CHECKED_COLUMN
 from rehuco_agent.settings.import_legacy_catalog_wizard_settings import ImportLegacyCatalogWizardSettings
 from rehuco_core import (
+    PRIORITY_LOW,
     ChecksumJob,
     ChecksumReport,
     GenerateChecksumsJob,
@@ -832,6 +833,7 @@ def test_a_ticked_import_verifies_where_a_manifest_made_a_claim(
     assert job.source == WITH_MANIFEST.rehu_path
     assert job.seed_legacy is False
     assert job.create_if_missing is False
+    assert [status.priority for status in queue.jobs()] == [PRIORITY_LOW, PRIORITY_LOW]
 
 
 def test_a_ticked_import_baselines_where_no_manifest_made_one(

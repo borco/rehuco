@@ -9,7 +9,7 @@ It is also where a job's progress is *rendered*: core declares what a run counts
 how that reads ([[appendices.task-queue#dock]], #248).
 """
 
-from .already_queued import job_already_queued
+from .already_queued import AlreadyQueued
 from .needs_a_look_indicator import NeedsALookIndicator
 from .pending_saves_indicator import PendingSavesIndicator
 from .task_info_delegate import TaskInfoDelegate
@@ -24,6 +24,7 @@ from .task_state_delegate import TaskStateDelegate
 from .task_status_icons import PENDING_STOP_ICONS, STATE_ICONS, status_icon
 
 __all__ = [
+    "AlreadyQueued",
     "PENDING_STOP_ICONS",
     "PROGRESS_RENDERERS",
     "STATE_ICONS",
@@ -41,7 +42,6 @@ __all__ = [
     "TaskQueueWidget",
     "TaskRowsFilter",
     "is_pending_save",
-    "job_already_queued",
     "needs_a_look",
     "progress_text",
     "state_text",
