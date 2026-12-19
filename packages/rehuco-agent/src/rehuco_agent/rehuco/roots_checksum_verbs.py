@@ -14,6 +14,7 @@ from borco_core.logging import LogScope
 from PySide6.QtCore import QModelIndex
 from PySide6.QtGui import QAction
 from rehuco_core import (
+    PRIORITY_URGENT,
     ChecksumJob,
     GenerateChecksumsJob,
     RenameCoordinator,
@@ -25,7 +26,7 @@ from rehuco_core import (
 from ..documents.file_row import FileChecksumState
 from ..settings.checksum_settings import shared_checksum_settings
 from ..settings.excluded_files_settings import shared_excluded_files_settings
-from ..tasks.already_queued import job_already_queued
+from ..tasks.already_queued import AlreadyQueued
 from .rehuco_roots_panel_ui import Ui_RehucoRootsPanel
 from .roots_folder_model import RootsFolderModel
 from .roots_management import ManagingRecord, managing_record, row_in_transit
@@ -166,8 +167,8 @@ class RootsChecksumVerbs:
         """Queue a verification of the resource the current checksum file belongs to.
 
         The Checksums dock's two verbs: *Verify Old* (``old``) skips what was checked within the settings' window and
-        records what is new, and *Verify All* checks every file. They derive the same label, so a verify already
-        waiting for this resource, asked from either place, is not asked again.
+        records what is new, and *Verify All* checks every file. A *Verify Old* joins a verify already waiting for
+        this resource, asked from either place; a *Verify All* joins only one that checks every file too (#766).
 
         :param old: whether to leave a check that is still valid alone.
         """
@@ -178,8 +179,8 @@ class RootsChecksumVerbs:
     def __on_record(self, job_class: type[ChecksumJob]) -> None:
         """Queue a verify or a generate over everything the current row's record manages.
 
-        A verify leaves a check that is still valid alone, as the checksum file's *Verify old checksums* does -- and
-        derives the same label, so one already waiting is not asked again.
+        A verify leaves a check that is still valid alone, as the checksum file's *Verify old checksums* does -- so
+        one already waiting for the record is not asked again.
 
         :param job_class: :class:`~rehuco_core.VerifyChecksumsJob` or :class:`~rehuco_core.GenerateChecksumsJob`.
         """
@@ -226,8 +227,8 @@ class RootsChecksumVerbs:
             stale_after=checksums.stale_after if stale else None,
             label=None if only is None else f"{job_class.verb} checksums (1 file) - {resource_name(resource)}",
         )
-        if only is None and job_already_queued(self.__queue, label=job.label, source=job.source):
-            LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+        job.priority = PRIORITY_URGENT
+        if AlreadyQueued.ask_again(self.__queue, job):
             return
         with LogScope.open(resource):
             self.__queue.enqueue(job)

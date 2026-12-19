@@ -718,10 +718,14 @@ shows an image its checksum does not cover:
   would read as authority for half the resource.
 - **Asking twice is not asking again** (#204). A resource that already has an unfinished job of the same kind waiting
   is left alone rather than given a second one: the queue is serial, so a duplicate would only make the first take
-  longer to matter, and two identical runs over the same terabyte is never what was meant. Matched on the row a reader
-  can see — the job's label and its source — rather than on an identity the surface would have to keep, which is what
-  keeps it true for a job restored from the last session. *Designed, not built*: the row already there takes
-  the lower of the two priorities ([[appendices.task-queue#priority]]).
+  longer to matter, and two identical runs over the same terabyte is never what was meant. Matched on the queue's own
+  rows rather than on an identity the surface would have to keep, which is what keeps it true for a job restored from
+  the last session: a run over a whole record by its kind, verify or generate, and its record, never by its label,
+  which two surfaces may spell differently; a run over a selection is never matched, and a verify of every file is
+  never matched to one that skips the recently checked, so it is always a full verify. The row already there takes the
+  lower of the two priorities (#766, [[appendices.task-queue#priority]]). A document follows the row that took its
+  request as it does one it queued: its banner says the run is scheduled, with what holds it, then running, then
+  what it found.
 - **A verify never creates the record it is checking against, unless it was told it may** (#204, #242). By default a
   resource with no manifest is offered *Generate*, and a verify enqueued against one refuses at validation with a
   sentence naming the record rather than quietly adopting every file it finds. *Create missing checksum on verify*

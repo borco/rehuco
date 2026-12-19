@@ -39,6 +39,7 @@ from PySide6.QtWidgets import QDialog, QFileDialog, QWidget
 from rehuco_core import (
     DEFAULT_UNKNOWN_USERNAME,
     FINISHED_JOB_STATES,
+    PRIORITY_LOW,
     ChecksumJob,
     GenerateChecksumsJob,
     JobState,
@@ -571,6 +572,7 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
                     excluded_patterns=excluded,
                     screenshot_name_patterns=screenshot_rules,
                 )
+            job.priority = PRIORITY_LOW
             with LogScope.open(row.path):
                 serial = self.__queue.enqueue(job)
             self.__jobs[serial] = job  # pylint: disable=unsupported-assignment-operation
@@ -620,6 +622,7 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
                 algorithm=checksums.algorithm,
                 excluded_patterns=excluded,
             )
+        job.priority = PRIORITY_LOW
         with LogScope.open(plan.rehu_path):
             self.__checks.append(self.__queue.enqueue(job))
 

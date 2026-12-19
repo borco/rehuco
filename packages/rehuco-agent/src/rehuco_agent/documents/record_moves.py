@@ -39,6 +39,7 @@ from borco_core.logging import LogScope
 from PySide6.QtCore import QObject, Qt, Signal
 from rehuco_core import (
     FINISHED_JOB_STATES,
+    PRIORITY_URGENT,
     RECORD_MOVE_KIND,
     JobState,
     JobStatus,
@@ -346,6 +347,8 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
             label=f"Move to {target} - {self.__model.label}",
             record_id=self.__model.document.id,
         )
+        if mode is MoveMode.RENAME:
+            job.priority = PRIORITY_URGENT  # within one volume, usually over at once (#766)
         # a copy reads a disk that may be a share that does not answer, and a rename must not overtake one being queued
         generation = self.__generation
         answer = RecordMoves.Answer(
@@ -445,8 +448,7 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
                 RecordMoves.__clear(queue, job, place)
                 with job.reserving():
                     moves = moves_of(queue, job.source)
-                    if already_going(moves, place) is not None:
-                        LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+                    if RecordMoves.__asked_again(queue, moves, place, job):
                         return
                     old = replaced(moves)
                     refused = RecordMoves.__taken(job, place) if old and job.mode is MoveMode.RENAME else None
@@ -534,6 +536,21 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
             if state is not JobState.RUNNING or time.monotonic() >= until:
                 return state
             time.sleep(GIVE_BACK_POLL)
+
+    @staticmethod
+    def __asked_again(
+        queue: TaskQueue, moves: tuple[PendingMove, ...], place: RootDestination, job: MoveRecordJob
+    ) -> bool:
+        """Ask again for the move already taking the record to ``place``, which adds no row (#766).
+
+        :returns: whether there was one.
+        """
+        going = already_going(moves, place)
+        if going is None:
+            return False
+        queue.ask_again(going.status.serial, job.priority)
+        LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+        return True
 
     @staticmethod
     def __clear(queue: TaskQueue, job: MoveRecordJob, place: RootDestination, kept: PendingMove | None = None) -> None:
