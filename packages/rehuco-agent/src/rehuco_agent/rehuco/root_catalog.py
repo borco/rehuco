@@ -11,6 +11,8 @@ from uuid import UUID
 from PySide6.QtCore import QObject, Signal
 from rehuco_core import (
     DEFAULT_RENAME_COORDINATOR,
+    PRIORITY_BACKGROUND,
+    PRIORITY_DEFAULT,
     ROOT_MAPPINGS_FILE_NAME,
     CatalogQuery,
     CatalogRow,
@@ -836,9 +838,10 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
     # region scanning
 
     def scan(self) -> None:
-        """Enqueue one scan job per root, skipping a root whose scan is already waiting."""
+        """Enqueue one scan job per root, as the user asks with *Scan*; a root whose scan is already waiting takes its
+        priority instead."""
         for root in self.mapped_roots():
-            self.scan_root(root.root_id)
+            self.scan_root(root.root_id, priority=PRIORITY_DEFAULT)
 
     def scan_unscanned_roots(self) -> None:
         """Enqueue a scan of every root of the open file whose cache row was never scanned (#541) -- what opening a
@@ -856,28 +859,28 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         for root_id in unscanned:
             self.scan_root(root_id)
 
-    def scan_root(self, root_id: UUID, *, anew: bool = False) -> None:
+    def scan_root(self, root_id: UUID, *, anew: bool = False, priority: int = PRIORITY_BACKGROUND) -> None:
         """Enqueue a scan of one root of the open file -- what a root whose notifier lost events gets (#511) --
-        unless its scan is already waiting.
+        unless its scan is already waiting, which then takes the lower of the two priorities.
 
         :param root_id: the root; one the open file does not list, or this machine does not reach, is ignored.
         :param anew: whether to scan even so: a clear queued since wipes what the waiting scan finds (#717).
+        :param priority: how soon it runs: the app's own scans keep the default, one the user asks for passes
+            :data:`~rehuco_core.PRIORITY_DEFAULT` ([[appendices.task-queue#priority]]).
         """
         cache_path = self.__catalog.cache_path
         root = next((root for root in self.mapped_roots() if root.root_id == root_id), None)
         if root is None or cache_path is None:
             return
-        self.__jobs.enqueue(
-            ScanCatalogRootJob(
-                cache_path,
-                root.root_id,
-                root.path,
-                root_label=root.label or str(root.path),
-                coordinator=self.__rename_coordinator,
-            ),
+        job = ScanCatalogRootJob(
+            cache_path,
+            root.root_id,
             root.path,
-            anew=anew,
+            root_label=root.label or str(root.path),
+            coordinator=self.__rename_coordinator,
         )
+        job.priority = priority
+        self.__jobs.enqueue(job, root.path, anew=anew)
 
     def rebalance(self, root_ids: Collection[UUID], split_limit: int, join_limit: int) -> None:
         """Enqueue a balance of each root's buckets (#681), unless one with the same limits asked for in this session is

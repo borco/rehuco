@@ -104,11 +104,11 @@ class TaskInfoDelegate(TaskRowDelegate):
         try:
             self.paint_background(painter, option, status_key(status))
             if status.state in (JobState.FAILED, JobState.WAITING) or (
-                status.state is JobState.PAUSED and status.message is not None
+                status.state in (JobState.PAUSED, JobState.QUEUED) and status.message is not None
             ):
                 # a reason is a sentence, so it takes the whole cell rather than the figure's slot -- what
-                # broke, what the job waits for (#497), or why it paused itself (#682); a pause the user asked
-                # for has none, and keeps its figure
+                # broke, what the job waits for (#497), why it paused itself (#682), or what a queued one stopped or
+                # waits for (#763); a pause the user asked for has none, and keeps its figure
                 self.paint_text(painter, option.rect, status.message or "")
                 return
             if status.state == JobState.DONE and status.summary:

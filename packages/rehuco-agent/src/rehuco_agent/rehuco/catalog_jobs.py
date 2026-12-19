@@ -10,6 +10,8 @@ from borco_core.logging import LogScope
 from PySide6.QtCore import QObject, Qt, Signal
 from rehuco_core import FINISHED_JOB_STATES, ClearCatalogRootJob, JobStatus, ScanCatalogRootJob, TaskJob, TaskQueue
 
+from ..tasks.already_queued import AlreadyQueued
+
 LOG: Final = logging.getLogger(__name__)
 
 
@@ -62,32 +64,55 @@ class CatalogJobs(QObject):
     def enqueue(self, job: TaskJob, scope: Path, *, anew: bool = False) -> None:
         """Put ``job`` on the queue inside ``scope``'s log scope, and remember its serial so its end can be read back.
 
-        **Asked twice is not asked again** ([[data-model#checksums]]'s rule for the checksum jobs), but only among the
-        jobs this catalog itself enqueued and still tracks: a queue-wide match on label and folder would also refuse
-        another catalog's scan of a root with the same label and folder. A job naming no folder -- a removal, a clear --
-        is never refused: its label is all a row shows, and two of them for roots that happened to share a label would
-        read alike, while running one twice is a cascade over nothing. Nor is a job asked for ``anew``: the scan
-        that follows a clear, which a scan of the same folder queued before that clear does not stand for (#717).
+        **Asked twice is not asked again** ([[data-model#checksums]]'s rule for the checksum jobs): the row already
+        there takes the lower of the two priorities (:meth:`~rehuco_core.TaskQueue.ask_again`, #766). A root has one
+        unfinished scan whoever asked for it, so a scan is looked for across the whole queue
+        (:meth:`~..tasks.already_queued.AlreadyQueued.find`), and the one found is tracked, so its end is heard here.
+        Anything else is compared only among the jobs this catalog itself enqueued and still tracks: a queue-wide match
+        on label and folder would also refuse another catalog's job over a root with the same label and folder. A job
+        naming no folder -- a removal, a clear -- is never refused: its label is all a row shows, and two of them for
+        roots that happened to share a label would read alike, while running one twice is a cascade over nothing. Nor
+        is a job asked for ``anew``: the scan that follows a clear, which a scan of the same folder queued before that
+        clear does not stand for (#717).
 
         :param job: the job.
         :param scope: the folder the job is about, which its log records are attributed to.
         :param anew: whether to queue it even when one like it is waiting.
         """
-        with self.__lock:
-            tracked = set(self.__serials)
-        waiting = (status for status in self.__queue.jobs() if status.serial in tracked)
-        if (
-            not anew
-            and job.source is not None
-            and any(
-                status.state not in FINISHED_JOB_STATES and status.label == job.label and status.source == job.source
-                for status in waiting
-            )
-        ):
+        waiting = None if anew else self.__waiting_like(job)
+        if waiting is not None and self.__queue.ask_again(waiting, job.priority):
             LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+            if isinstance(job, ScanCatalogRootJob) and isinstance(
+                found := self.__queue.job(waiting), ScanCatalogRootJob
+            ):
+                self.__track(waiting, found)
             return
         with LogScope.open(scope):
             serial = self.__queue.enqueue(job)
+        self.__track(serial, job)
+
+    def __waiting_like(self, job: TaskJob) -> int | None:
+        """The unfinished row that stands for ``job``, or ``None``."""
+        if isinstance(job, ScanCatalogRootJob):
+            return AlreadyQueued.find(self.__queue, job)
+        if job.source is None:
+            return None
+        with self.__lock:
+            tracked = set(self.__serials)
+        return next(
+            (
+                status.serial
+                for status in self.__queue.jobs()
+                if status.serial in tracked
+                and status.state not in FINISHED_JOB_STATES
+                and status.label == job.label
+                and status.source == job.source
+            ),
+            None,
+        )
+
+    def __track(self, serial: int, job: TaskJob) -> None:
+        """Remember a row, so its end is read back."""
         with self.__lock:
             self.__serials.add(serial)
         if isinstance(job, ScanCatalogRootJob | ClearCatalogRootJob):

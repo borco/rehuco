@@ -17,6 +17,8 @@ from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.fields.widgets.place_marker import NO_MARKERS, PlaceMarker
 from rehuco_agent.settings.move_settings import MoveSettings, shared_move_settings
 from rehuco_core import (
+    PRIORITY_DEFAULT,
+    PRIORITY_URGENT,
     RECORD_MOVE_KIND,
     JobOutcome,
     JobState,
@@ -76,6 +78,7 @@ def fixture_job_class(mocker: MockerFixture) -> MagicMock:
     job_class.return_value.label = "Move to Archive: Jane/Foo - Foo"
     job_class.return_value.source = RECORD
     job_class.return_value.mode = MoveMode.COPY
+    job_class.return_value.priority = PRIORITY_DEFAULT
     job_class.return_value.outcome = None
     job_class.return_value.reserve_queued.return_value = None
     job_class.return_value.name_queued.return_value = None
@@ -218,6 +221,7 @@ def test_a_rename_on_a_share_is_verified_as_a_task(
     model.prepare_move.assert_called_once_with(f"Archive: {Path('Jane', 'Foo')}")
     kwargs = job_class.call_args.kwargs
     assert (kwargs["mode"], kwargs["check_renamed"]) == (MoveMode.RENAME, True)
+    assert job_class.return_value.priority == PRIORITY_URGENT
     queue.enqueue.assert_called_once_with(job_class.return_value)
     scope.assert_called_once_with(RECORD)
 
@@ -274,6 +278,7 @@ def test_a_place_on_another_volume_is_a_copy_naming_both_roots(
     assert (kwargs["source_root"], kwargs["destination_root"]) == (ROOT_ID, ARCHIVE_ID)
     assert (kwargs["into"], kwargs["new_name"], kwargs["mode"]) == (PurePosixPath("Jane"), "Foo", MoveMode.COPY)
     assert kwargs["check_source"] is False
+    assert job_class.return_value.priority == PRIORITY_DEFAULT
     assert kwargs["label"] == f"Move to Archive: {Path('Jane', 'Foo')} - Foo"
 
 

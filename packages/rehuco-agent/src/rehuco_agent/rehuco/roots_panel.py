@@ -17,6 +17,7 @@ from rehuco_core import (
     CHECKSUM_RECORD_SUFFIX,
     DEFAULT_CHECKSUM_TRUST,
     DEFAULT_RENAME_COORDINATOR,
+    PRIORITY_DEFAULT,
     CatalogField,
     FileType,
     MappedRoot,
@@ -623,7 +624,7 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         """Scan the current root alone (#644); a root this machine does not map has nothing to scan."""
         root = self.__roots_model.root_at(self.__acting_index())
         if isinstance(root, MappedRoot):
-            self.__catalog.scan_root(root.root_id)
+            self.__catalog.scan_root(root.root_id, priority=PRIORITY_DEFAULT)
 
     def __on_rebalance_root(self) -> None:
         """Ask for a balance of the current root's buckets (#681); only a root this machine maps has the action

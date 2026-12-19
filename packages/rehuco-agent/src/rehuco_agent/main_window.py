@@ -176,12 +176,12 @@ from .settings.ui.videos_extensions_page import VideosExtensionsPage
 from .settings.ui.videos_player_page import VideosPlayerPage
 from .settings.ui.videos_probe_page import VideosProbePage
 from .tasks import (
+    AlreadyQueued,
     NeedsALookIndicator,
     PendingSavesIndicator,
     TaskQueueStatusIndicator,
     TaskQueueStore,
     TaskQueueWidget,
-    job_already_queued,
 )
 from .tasks.task_row_delegate import UNCLEAN_DONE, TaskRowKey, saved_row_key
 from .tray_icon import TrayIcon
@@ -1340,8 +1340,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             # the open catalog's temporary folders, whichever the folder picked lies in or holds (#735)
             passed_over=self.__temporary_folders().folders,
         )
-        if job_already_queued(self.__task_queue, label=job.label, source=job.source):
-            LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+        if AlreadyQueued.ask_again(self.__task_queue, job):
             return
         with LogScope.open(root):
             self.__task_queue.enqueue(job)
@@ -1387,8 +1386,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             return
         wizard, target = answer
         job = wizard.create_job(target)
-        if job_already_queued(self.__task_queue, label=job.label, source=job.source):
-            LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+        if AlreadyQueued.ask_again(self.__task_queue, job):
             return
         with LogScope.open(self.__root_catalog.root_paths()[target.root_id]):
             self.__task_queue.enqueue(job)

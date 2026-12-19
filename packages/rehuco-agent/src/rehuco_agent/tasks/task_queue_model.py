@@ -64,6 +64,10 @@ def state_text(status: JobStatus) -> str:
 RESUMES_HINT: Final = "Resumes where it left off."
 """What pausing a job that keeps a cursor costs: nothing."""
 
+PRIORITY_HINT: Final = "Priority: {priority}"
+"""The job's number on its row's tooltip, the lower one first (#766, [[appendices.task-queue#priority]]): the order of
+the rows no longer says by itself what runs next."""
+
 NOT_SAVED_HINT: Final = "Not saved -- lost if the app quits before this finishes."
 """Shown on a row whose job is not persistable ([[appendices.task-queue#lifetime]]).
 
@@ -332,8 +336,8 @@ class TaskQueueModel(QAbstractTableModel):
     @staticmethod
     def __tooltip(status: JobStatus) -> str:
         """The full story the row's cells do not spell out: what state it is in, the failure reason in
-        full, the step a move is in with its figures (#742), the resume cost, and whether this row is about to be lost
-        at quit.
+        full, the step a move is in with its figures (#742), the job's priority, the resume cost, and whether this row
+        is about to be lost at quit.
 
         **The state leads, because the column showing it is icons now** (#248): a glyph is faster to
         scan and slower to learn, so the sentence it stands for has to be one hover away rather than
@@ -352,6 +356,7 @@ class TaskQueueModel(QAbstractTableModel):
             lines.append(step)
         if status.summary:
             lines.append(status.summary)
+        lines.append(PRIORITY_HINT.format(priority=status.priority))
         lines.append(resume_hint(status))
         if not status.persistable:
             lines.append(NOT_SAVED_HINT)
