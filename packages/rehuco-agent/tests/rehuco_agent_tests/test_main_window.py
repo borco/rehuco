@@ -5426,7 +5426,7 @@ def test_the_task_queue_status_indicator_follows_the_queue_while_its_dock_stays_
 
     The job is run to completion before the test returns -- an unfinished, non-persistable job still
     in the queue when the window closes at teardown pops the real quit-time
-    :meth:`~MainWindow._MainWindow__confirm_task_queue_loss` warning dialog, which nothing here would
+    :meth:`~MainWindow._MainWindow__confirm_quit` question (#770), which nothing here would
     ever answer.
     """
     window = MainWindow()
@@ -5971,7 +5971,8 @@ def test_closing_the_window_pauses_waits_saves_and_shuts_down_the_task_queue(
 
 
 def at_risk_status(*, safely_interruptible: bool = True, persistable: bool = True) -> JobStatus:
-    """An unfinished job status with the two declarations a quit prompt reads.
+    """An unfinished job status with the two declarations a quit prompt reads -- paused, so nothing runs and the
+    question is the loss one alone (#770).
 
     :param safely_interruptible: whether stopping it part-way leaves nothing behind.
     :param persistable: whether it survives a restart.
@@ -5980,7 +5981,7 @@ def at_risk_status(*, safely_interruptible: bool = True, persistable: bool = Tru
     return JobStatus(
         serial=1,
         label="job",
-        state=JobState.RUNNING,
+        state=JobState.PAUSED,
         safely_interruptible=safely_interruptible,
         persistable=persistable,
     )
@@ -6000,6 +6001,29 @@ def stub_queue_jobs(window: MainWindow, mocker: MockerFixture, *statuses: JobSta
     mocker.patch.object(queue, "jobs", return_value=statuses)
 
 
+def answer_quit_question(mocker: MockerFixture, answer: str) -> list[str]:
+    """Answer the quit question (:class:`~rehuco_agent.tasks.QuitQuestion`, #770) with the button reading ``answer``.
+
+    A plain function patched over ``QMessageBox.exec``, which binds as a method: autospec on a Shiboken method is
+    handed no box.
+
+    :param mocker: the patcher.
+    :param answer: the text of the button to press.
+    :returns: the text of every question asked, as it is asked.
+    """
+    asked: list[str] = []
+
+    def exec_box(box: QMessageBox) -> int:
+        asked.append(box.text())
+        for button in box.buttons():
+            if button.text() == answer:
+                button.click()
+        return 0
+
+    mocker.patch.object(QMessageBox, "exec", exec_box)
+    return asked
+
+
 def test_quitting_is_silent_when_every_unfinished_job_is_safe_and_saved(mocker: MockerFixture, qtbot: QtBot) -> None:
     """The common case raises no prompt at all -- being asked every time is the friction persistence
     exists to remove ([[appendices.task-queue#lifetime]]).
@@ -6013,11 +6037,11 @@ def test_quitting_is_silent_when_every_unfinished_job_is_safe_and_saved(mocker: 
     window = MainWindow()
     qtbot.addWidget(window)
     stub_queue_jobs(window, mocker, at_risk_status())
-    warning = mocker.patch("rehuco_agent.main_window.QMessageBox.warning")
+    asked = answer_quit_question(mocker, "Cancel")
 
     assert window.close()
 
-    warning.assert_not_called()
+    assert not asked
 
 
 def test_quitting_is_silent_when_the_only_at_risk_jobs_have_already_finished(
@@ -6035,11 +6059,11 @@ def test_quitting_is_silent_when_the_only_at_risk_jobs_have_already_finished(
     qtbot.addWidget(window)
     finished = JobStatus(serial=1, label="job", state=JobState.DONE, safely_interruptible=False, persistable=False)
     stub_queue_jobs(window, mocker, finished)
-    warning = mocker.patch("rehuco_agent.main_window.QMessageBox.warning")
+    asked = answer_quit_question(mocker, "Cancel")
 
     assert window.close()
 
-    warning.assert_not_called()
+    assert not asked
 
 
 @mark.parametrize(
@@ -6063,30 +6087,30 @@ def test_quitting_names_why_work_would_be_lost(
     window = MainWindow()
     qtbot.addWidget(window)
     stub_queue_jobs(window, mocker, at_risk_status(**kwargs))
-    warning = mocker.patch("rehuco_agent.main_window.QMessageBox.warning", return_value=QMessageBox.StandardButton.Yes)
+    asked = answer_quit_question(mocker, "Quit")
 
     window.close()
 
-    warning.assert_called_once()
-    assert expected in warning.call_args.args[2]
+    assert len(asked) == 1
+    assert expected in asked[0]
 
 
 def test_refusing_the_quit_prompt_keeps_the_window_open_and_the_queue_running(
     mocker: MockerFixture, qtbot: QtBot
 ) -> None:
-    """Answering No aborts the close, leaving the queue untouched -- "wait for them to finish" is never
-    offered, so going back is how someone deals with the work on their own terms.
+    """Answering Cancel aborts the close, leaving the queue untouched -- going back is how someone deals with the
+    work on their own terms.
 
     **Test steps:**
 
-    * stub the queue with an unsaveable unfinished job and answer No
+    * stub the queue with an unsaveable unfinished job and answer Cancel
     * close the window
     * verify the close was refused and the queue was never shut down
     """
     window = MainWindow()
     qtbot.addWidget(window)
     stub_queue_jobs(window, mocker, at_risk_status(persistable=False))
-    mocker.patch("rehuco_agent.main_window.QMessageBox.warning", return_value=QMessageBox.StandardButton.No)
+    answer_quit_question(mocker, "Cancel")
     queue = window._MainWindow__task_queue  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     shutdown = mocker.patch.object(queue, "shutdown")
 
@@ -6096,18 +6120,18 @@ def test_refusing_the_quit_prompt_keeps_the_window_open_and_the_queue_running(
 
 
 def test_accepting_the_quit_prompt_shuts_the_queue_down_anyway(mocker: MockerFixture, qtbot: QtBot) -> None:
-    """Answering Yes goes ahead, losing what was named -- the choice was made knowingly.
+    """Answering Quit goes ahead, losing what was named -- the choice was made knowingly.
 
     **Test steps:**
 
-    * stub the queue with an uninterruptible unfinished job and answer Yes
+    * stub the queue with an uninterruptible unfinished job and answer Quit
     * close the window
     * verify the queue was shut down
     """
     window = MainWindow()
     qtbot.addWidget(window)
     stub_queue_jobs(window, mocker, at_risk_status(safely_interruptible=False))
-    mocker.patch("rehuco_agent.main_window.QMessageBox.warning", return_value=QMessageBox.StandardButton.Yes)
+    answer_quit_question(mocker, "Quit")
     queue = window._MainWindow__task_queue  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     shutdown = mocker.patch.object(queue, "shutdown")
 
