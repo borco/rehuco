@@ -61,7 +61,7 @@ class CatalogJobs(QObject):
             self.__serials.clear()
         self.__watched.clear()
 
-    def enqueue(self, job: TaskJob, scope: Path, *, anew: bool = False) -> None:
+    def enqueue(self, job: TaskJob, scope: Path, *, parent: int | None = None) -> int:
         """Put ``job`` on the queue inside ``scope``'s log scope, and remember its serial so its end can be read back.
 
         **Asked twice is not asked again** ([[data-model#checksums]]'s rule for the checksum jobs): the row already
@@ -72,24 +72,26 @@ class CatalogJobs(QObject):
         on label and folder would also refuse another catalog's job over a root with the same label and folder. A job
         naming no folder -- a removal, a clear -- is never refused: its label is all a row shows, and two of them for
         roots that happened to share a label would read alike, while running one twice is a cascade over nothing. Nor
-        is a job asked for ``anew``: the scan that follows a clear, which a scan of the same folder queued before that
-        clear does not stand for (#717).
+        is a job queued with a parent: the scan that follows a clear, which a scan of the same folder queued before that
+        clear does not stand for (#717), and which never starts before the clear has succeeded (#767).
 
         :param job: the job.
         :param scope: the folder the job is about, which its log records are attributed to.
-        :param anew: whether to queue it even when one like it is waiting.
+        :param parent: the row it waits for, or ``None``.
+        :returns: the serial of the row that stands for the job.
         """
-        waiting = None if anew else self.__waiting_like(job)
+        waiting = None if parent is not None else self.__waiting_like(job)
         if waiting is not None and self.__queue.ask_again(waiting, job.priority):
             LOG.info("%s is already in the task queue; it was not queued again.", job.label)
             if isinstance(job, ScanCatalogRootJob) and isinstance(
                 found := self.__queue.job(waiting), ScanCatalogRootJob
             ):
                 self.__track(waiting, found)
-            return
+            return waiting
         with LogScope.open(scope):
-            serial = self.__queue.enqueue(job)
+            serial = self.__queue.enqueue(job, parent=parent)
         self.__track(serial, job)
+        return serial
 
     def __waiting_like(self, job: TaskJob) -> int | None:
         """The unfinished row that stands for ``job``, or ``None``."""

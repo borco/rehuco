@@ -792,9 +792,10 @@ harmless — the resource is converted with a dateless record, which any later s
 cancels these too, or stopping it would leave the library being read for hours afterward. They are otherwise **not
 the wizard's to report**: their outcome is not a conversion's and belongs on no row of its table, they outlive the
 dialog, and the task queue is where a run measured in hours is watched. The result step says how many were queued, so
-*the import is finished* is not read off a page with hours of hashing still to run. *Designed, not built*: the check is
-queued as a child of its conversion, so it never starts before that has succeeded, and importing again while the pair is
-unfinished adds no second one ([[appendices.task-queue#parent]]).
+*the import is finished* is not read off a page with hours of hashing still to run. The check is queued as a child of
+its conversion, so it never starts before that has succeeded, and importing again while the conversion is unfinished
+adds no second pair ([[appendices.task-queue#parent]]); *Retry Failed* runs the failed row again, its check still
+waiting for it.
 
 A completed conversion keeps exactly one retained pair to act on afterward — `info.tc.orig` and, where #259 applied,
 `info.sfv.orig` — and the only remedy over them is **Discard**, permanent by design: nothing about the conversion
