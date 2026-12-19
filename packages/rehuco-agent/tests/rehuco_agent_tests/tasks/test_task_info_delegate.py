@@ -491,6 +491,36 @@ def test_a_waiting_job_draws_what_it_waits_for_across_the_whole_cell(image: QIma
     assert bar_is_bare(image)
 
 
+def test_a_queued_job_that_stopped_for_another_draws_it_across_the_whole_cell(
+    image: QImage, mocker: MockerFixture
+) -> None:
+    """A job that gave way is queued, and *Stopped for:* takes the cell as a wait's reason does (#766).
+
+    **Test steps:**
+
+    * paint a queued job with progress and that message
+    * verify the message was drawn into the whole cell, and no bar was painted
+    """
+    drawn_text = mocker.patch.object(QPainter, "drawText")
+    status = JobStatus(
+        serial=1,
+        label="job",
+        state=JobState.QUEUED,
+        done=3,
+        total=4,
+        progress_unit=PROGRESS_UNIT_BYTES,
+        message="Stopped for: Verify",
+    )
+
+    paint(status, image)
+
+    drawn_text.assert_called_once()
+    rect, _alignment, text = drawn_text.call_args.args
+    assert text == "Stopped for: Verify"
+    assert rect.width() > FIGURE_WIDTH
+    assert bar_is_bare(image)
+
+
 def test_a_job_that_paused_itself_draws_why_across_the_whole_cell(image: QImage, mocker: MockerFixture) -> None:
     """Why a job paused itself is a sentence too, so it takes the cell as a wait's reason does (#682).
 

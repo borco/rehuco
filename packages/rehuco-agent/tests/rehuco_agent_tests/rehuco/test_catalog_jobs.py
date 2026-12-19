@@ -9,7 +9,14 @@ from uuid import UUID, uuid4
 
 from pytestqt.qtbot import QtBot
 from rehuco_agent.rehuco.catalog_jobs import CatalogJobs
-from rehuco_core import ClearCatalogRootJob, RemoveCatalogRootJob, ScanCatalogRootJob, TaskQueue
+from rehuco_core import (
+    PRIORITY_BACKGROUND,
+    PRIORITY_DEFAULT,
+    ClearCatalogRootJob,
+    RemoveCatalogRootJob,
+    ScanCatalogRootJob,
+    TaskQueue,
+)
 
 from .test_catalog_docks import (  # noqa: F401  # pylint: disable=unused-import
     TUTORIALS,
@@ -85,4 +92,34 @@ def test_a_forgotten_job_is_not_announced(qtbot: QtBot, queue: TaskQueue, cache:
     with qtbot.assertNotEmitted(jobs.ended, wait=300):
         gate.let_finish()
         qtbot.waitUntil(lambda: cache.clear_root.called, timeout=10_000)
+    jobs.detach()
+
+
+def test_the_end_of_a_scan_found_in_the_queue_is_heard(qtbot: QtBot, queue: TaskQueue) -> None:
+    """A scan restored after a restart, asked for again, is tracked, so the catalog reads its rows when it ends (#766).
+
+    **Test steps:**
+
+    * hold the queue and queue a scan the catalog did not ask for
+    * ask the catalog for the same scan at a more urgent priority
+    * verify one row took that priority, then cancel it and verify the catalog said it ended
+    """
+    gate = GateJob()
+    queue.enqueue(gate)
+    assert gate.entered.wait(10)
+    restored = ScanCatalogRootJob(CACHE, ROOT_ID, TUTORIALS, root_label="tutorials")
+    restored.priority = PRIORITY_BACKGROUND
+    serial = queue.enqueue(restored)
+    jobs = CatalogJobs(queue)
+    asked = ScanCatalogRootJob(CACHE, ROOT_ID, TUTORIALS, root_label="tutorials")
+    asked.priority = PRIORITY_DEFAULT
+
+    jobs.enqueue(asked, TUTORIALS)
+
+    assert [(status.serial, status.priority) for status in queue.jobs()[1:]] == [(serial, PRIORITY_DEFAULT)]
+    with qtbot.waitSignal(jobs.ended, timeout=10_000) as announced:
+        queue.cancel(serial)
+    assert announced.args is not None
+    assert announced.args[0] == [restored]
+    gate.let_finish()
     jobs.detach()
