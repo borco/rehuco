@@ -18,20 +18,20 @@ class PendingDocks(QObject):
 
     **A held dock is not read by either** (#698): its file is on storage that has not answered, and reading it would
     hold a thread for as long as a switched-off server takes to time out. Each time it would have been read -- its tab
-    shown, a focus route -- ``ask`` is called instead, to have the storage asked again, and :meth:`release` lets it be
-    read once the storage has answered.
+    shown, a focus route -- ``recheck`` is called instead, to have the storage checked again, and :meth:`release` lets
+    it be read once the storage has answered.
 
     :param read: reads a dock's document.
-    :param ask: asks the storage of a held dock's document again.
+    :param recheck: has the storage of a held dock's document checked again.
     :param parent: the Qt parent.
     """
 
     def __init__(
-        self, read: Callable[[QtAds.CDockWidget], None], ask: Callable[[QtAds.CDockWidget], None], parent: QObject
+        self, read: Callable[[QtAds.CDockWidget], None], recheck: Callable[[QtAds.CDockWidget], None], parent: QObject
     ) -> None:
         super().__init__(parent)
         self.__read: Final = read
-        self.__ask: Final = ask
+        self.__recheck: Final = recheck
         self.__docks: Final[set[QtAds.CDockWidget]] = set()
         self.__held: Final[set[QtAds.CDockWidget]] = set()
         """The pending docks whose storage has not answered."""
@@ -93,12 +93,12 @@ class PendingDocks(QObject):
 
     def load(self, dock: QtAds.CDockWidget) -> None:
         """Read ``dock``'s document now, if it is still waiting. Settled first, so nothing re-triggered by the read's
-        own signal storm can re-enter it. A held dock is not read: its storage is asked again.
+        own signal storm can re-enter it. A held dock is not read: its storage is checked again.
 
         :param dock: the dock whose document to load, if it is pending.
         """
         if dock in self.__held:
-            self.__ask(dock)
+            self.__recheck(dock)
         elif self.settle(dock):
             self.__read(dock)
 

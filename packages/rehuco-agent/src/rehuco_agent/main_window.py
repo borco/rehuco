@@ -632,7 +632,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # is asked on daemon threads and reaches the handlers below once it answers -- the start waits for nothing
         self.__remembered: Final = RememberedPaths(self.__recent_files, self.__rehuco_settings, self.__session, self)
         self.__remembered.storage_answered.connect(self.__documents_dock.storage_answered)
-        self.__documents_dock.storage_asked.connect(self.__remembered.ask_again)
+        self.__documents_dock.storage_wanted.connect(self.__remembered.recheck)
         self.__remembered.rehuco_arrived.connect(self.__on_rehuco_arrived)
         self.__root_catalog.rehuco_path_changed.connect(self.__remembered.clear_deferred_rehuco)
         self.__root_catalog.rehuco_path_changed.connect(self.__on_rehuco_path_changed)

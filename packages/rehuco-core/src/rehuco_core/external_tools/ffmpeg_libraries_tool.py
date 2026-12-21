@@ -142,7 +142,7 @@ class FfmpegLibrariesTool(ToolDescriptor):
                 return candidate
             return ToolCandidate(candidate.folder, candidate.source, error.status, None, error.reason)
         if candidate.status in (ToolStatus.NO_LIBRARIES, ToolStatus.WRONG_MAJOR, ToolStatus.INCOMPLETE):
-            status, version, reason = self.__ask_child(folder)
+            status, version, reason = self.__probe_in_child(folder)
             return ToolCandidate(candidate.folder, candidate.source, status, version, reason)
         return candidate
 
@@ -159,7 +159,7 @@ class FfmpegLibrariesTool(ToolDescriptor):
             library_files(folder, bundled_library_names(self.__qt_folder))
         except LibrariesUnusableError as error:
             return error.status, None, error.reason
-        return self.__ask_child(folder)
+        return self.__probe_in_child(folder)
 
     @override
     def read_version(self, folder: Path) -> Version | None:
@@ -174,7 +174,7 @@ class FfmpegLibrariesTool(ToolDescriptor):
             raise ToolNotRunnableError(reason)
         return version
 
-    def __ask_child(self, folder: Path) -> tuple[ToolStatus, Version | None, str]:
+    def __probe_in_child(self, folder: Path) -> tuple[ToolStatus, Version | None, str]:
         """Have a child process load the build and report.
 
         :param folder: the folder holding the build.

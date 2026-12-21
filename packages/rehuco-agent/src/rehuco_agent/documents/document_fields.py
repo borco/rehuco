@@ -410,10 +410,10 @@ class PlacesOnDisk:
             drawn = replace(place, relative=target_of.target, bucketed=target_of.job.bucketed)
             return PlaceOnDisk(drawn, False, "")
         if place not in self.__read:
-            self.__read[place] = self.__ask(place)  # pylint: disable=unsupported-assignment-operation
+            self.__read[place] = self.__read_place(place)  # pylint: disable=unsupported-assignment-operation
         return self.__read[place]
 
-    def __ask(self, place: RootDestination) -> PlaceOnDisk:
+    def __read_place(self, place: RootDestination) -> PlaceOnDisk:
         """Read a place off the disk.
 
         :param place: the place.
