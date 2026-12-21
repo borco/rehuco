@@ -21,6 +21,7 @@ COUNTING_DOWN_STEP: Final = "asking before it quits"
 """The row's step once its wait is over, while the countdown asks."""
 
 
+# pylint: disable-next=too-many-instance-attributes  # the queue, the callback, what it waits for and its round, guarded
 class QuitJob(TaskJobBase):
     """Waits for the jobs it names to end, then calls ``due`` and runs on until it is let go.
 
