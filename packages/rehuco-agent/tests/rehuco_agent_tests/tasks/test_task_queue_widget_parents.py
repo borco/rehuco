@@ -335,6 +335,169 @@ def test_a_selected_child_of_an_unselected_parent_still_moves(live: TaskQueue, q
     gate.proceed.set()
 
 
+def test_up_on_two_rows_below_the_running_one_keeps_their_order(live: TaskQueue, qtbot: QtBot) -> None:
+    """The first row cannot move above the running one, and the second does not take its place (#773).
+
+    **Test steps:**
+
+    * hold the worker, queue two jobs, select both and press Up
+    * check the order is unchanged
+    """
+    gate = GatedJob("Gate")
+    live.enqueue(gate)
+    assert gate.entered.wait(10)
+    live.enqueue(FailingJob("First"))
+    live.enqueue(FailingJob("Second"))
+    widget = shown_widget(live, qtbot)
+    select_rows(widget, 1, 2)
+
+    ui_of(widget).move_up_action.trigger()  # type: ignore[attr-defined]
+
+    assert labels(live) == ["Gate", "First", "Second"]
+    gate.proceed.set()
+
+
+def test_down_on_two_rows_at_the_bottom_keeps_their_order(live: TaskQueue, qtbot: QtBot) -> None:
+    """The last row cannot move down, and the one above it does not take its place (#773).
+
+    **Test steps:**
+
+    * hold the worker, queue two jobs, select both and press Down
+    * check the order is unchanged
+    """
+    gate = GatedJob("Gate")
+    live.enqueue(gate)
+    assert gate.entered.wait(10)
+    live.enqueue(FailingJob("First"))
+    live.enqueue(FailingJob("Second"))
+    widget = shown_widget(live, qtbot)
+    select_rows(widget, 1, 2)
+
+    ui_of(widget).move_down_action.trigger()  # type: ignore[attr-defined]
+
+    assert labels(live) == ["Gate", "First", "Second"]
+    gate.proceed.set()
+
+
+def test_up_on_two_children_right_below_their_parent_keeps_their_order(live: TaskQueue, qtbot: QtBot) -> None:
+    """The first child stops below its unselected parent, and the second stays behind it (#773).
+
+    **Test steps:**
+
+    * hold the worker, queue a parent with two children, select both children and press Up
+    * check the order is unchanged
+    """
+    gate = GatedJob("Gate")
+    live.enqueue(gate)
+    assert gate.entered.wait(10)
+    parent = live.enqueue(FailingJob("Parent"))
+    live.enqueue(FailingJob("First"), parent=parent)
+    live.enqueue(FailingJob("Second"), parent=parent)
+    widget = shown_widget(live, qtbot)
+    select_rows(widget, 2, 3)
+
+    ui_of(widget).move_up_action.trigger()  # type: ignore[attr-defined]
+
+    assert labels(live) == ["Gate", "Parent", "First", "Second"]
+    gate.proceed.set()
+
+
+def test_up_moves_the_rows_that_can_and_keeps_those_pressed_against_the_one_that_cannot(
+    live: TaskQueue, qtbot: QtBot
+) -> None:
+    """A selection split by an unselected row moves where it can, in order (#773).
+
+    **Test steps:**
+
+    * hold the worker, queue four jobs, select the first, second and fourth and press Up
+    * check the first two stayed, and the fourth moved above the third
+    """
+    gate = GatedJob("Gate")
+    live.enqueue(gate)
+    assert gate.entered.wait(10)
+    for name in ("A", "B", "C", "D"):
+        live.enqueue(FailingJob(name))
+    widget = shown_widget(live, qtbot)
+    select_rows(widget, 1, 2, 4)
+
+    ui_of(widget).move_up_action.trigger()  # type: ignore[attr-defined]
+
+    assert labels(live) == ["Gate", "A", "B", "D", "C"]
+    gate.proceed.set()
+
+
+def test_down_on_a_family_above_a_row_at_the_bottom_keeps_their_order(live: TaskQueue, qtbot: QtBot) -> None:
+    """The last row cannot move down, and the family above it does not go past it (#773).
+
+    **Test steps:**
+
+    * hold the worker, queue a parent with two children and then another job, select the parent and that job, press Down
+    * check the order is unchanged
+    """
+    gate = GatedJob("Gate")
+    live.enqueue(gate)
+    assert gate.entered.wait(10)
+    parent = live.enqueue(FailingJob("Parent"))
+    live.enqueue(FailingJob("First"), parent=parent)
+    live.enqueue(FailingJob("Second"), parent=parent)
+    live.enqueue(FailingJob("Other"))
+    widget = shown_widget(live, qtbot)
+    select_rows(widget, 1, 4)
+
+    ui_of(widget).move_down_action.trigger()  # type: ignore[attr-defined]
+
+    assert labels(live) == ["Gate", "Parent", "First", "Second", "Other"]
+    gate.proceed.set()
+
+
+def test_up_on_a_row_below_a_family_that_cannot_move_keeps_their_order(live: TaskQueue, qtbot: QtBot) -> None:
+    """A family stopped below the running row keeps the selected row below it out of its children (#773).
+
+    **Test steps:**
+
+    * hold the worker, queue a parent with two children and then another job, select the parent and that job, press Up
+    * check the order is unchanged
+    """
+    gate = GatedJob("Gate")
+    live.enqueue(gate)
+    assert gate.entered.wait(10)
+    parent = live.enqueue(FailingJob("Parent"))
+    live.enqueue(FailingJob("First"), parent=parent)
+    live.enqueue(FailingJob("Second"), parent=parent)
+    live.enqueue(FailingJob("Other"))
+    widget = shown_widget(live, qtbot)
+    select_rows(widget, 1, 4)
+
+    ui_of(widget).move_up_action.trigger()  # type: ignore[attr-defined]
+
+    assert labels(live) == ["Gate", "Parent", "First", "Second", "Other"]
+    gate.proceed.set()
+
+
+def test_down_on_a_family_moves_it_below_the_next_row(live: TaskQueue, qtbot: QtBot) -> None:
+    """A family free to move down still does, whole.
+
+    **Test steps:**
+
+    * hold the worker, queue a parent with two children and then another job, select the parent and press Down
+    * check the family is below the other job, its children in the order they had
+    """
+    gate = GatedJob("Gate")
+    live.enqueue(gate)
+    assert gate.entered.wait(10)
+    parent = live.enqueue(FailingJob("Parent"))
+    live.enqueue(FailingJob("First"), parent=parent)
+    live.enqueue(FailingJob("Second"), parent=parent)
+    live.enqueue(FailingJob("Other"))
+    widget = shown_widget(live, qtbot)
+    select_rows(widget, 1)
+
+    ui_of(widget).move_down_action.trigger()  # type: ignore[attr-defined]
+
+    assert labels(live) == ["Gate", "Other", "Parent", "First", "Second"]
+    gate.proceed.set()
+
+
 @mark.parametrize("key", [Qt.Key.Key_Return, Qt.Key.Key_Escape])
 def test_enter_and_escape_delete_nothing(qtbot: QtBot, key: Qt.Key) -> None:
     """The dialog opens with Cancel holding the focus, so a key pressed without reading it keeps every task.

@@ -40,7 +40,15 @@ from ..fields.colors import DONE_COLOR, ERROR_COLOR, INFO_COLOR, QUEUED_COLOR, W
 from ..glyphs import TAB_CLOSE_GLYPH
 from ..settings.logs_settings import shared_logs_settings
 from .clear_tasks_dialog import ClearTasksDialog
-from .job_verbs import PAUSABLE_STATES, TRY_NOW_TEXT, TRY_NOW_TOOLTIP, JobVerbs, cancelable_serials, movable_serials
+from .job_verbs import (
+    PAUSABLE_STATES,
+    TRY_NOW_TEXT,
+    TRY_NOW_TOOLTIP,
+    JobVerbs,
+    cancelable_serials,
+    movable_serials,
+    move_by,
+)
 from .partial_copy_question import GiveUp, PartialCopyQuestion
 from .task_info_delegate import TaskInfoDelegate
 from .task_queue_model import INFO_COLUMN, LABEL_COLUMN, STARTS_OVER_HINT, STATE_COLUMN, TaskQueueModel
@@ -958,20 +966,11 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
             self.discard_saves_requested.emit(serials)
 
     def __move_by(self, delta: int) -> None:
-        """Move every selected, movable row by ``delta`` positions.
-
-        Re-reads the queue's own order before each move: a prior move in the same batch has already
-        shifted everyone else's index, and moving off a snapshot taken before the batch started would
-        send a row somewhere the queue never agreed to.
+        """Move every selected, movable row by ``delta`` positions, the selection keeping its order (#773).
 
         :param delta: ``-1`` for Up, ``1`` for Down.
         """
-        serials = self.__movable_selected_serials()
-        ordered = serials if delta < 0 else list(reversed(serials))
-        for serial in ordered:
-            order = [status.serial for status in self.__queue.jobs()]
-            current = order.index(serial)
-            self.__queue.move(serial, max(0, current + delta))
+        move_by(self.__queue, self.__movable_selected_serials(), delta)
 
     def __move_to_end(self, *, top: bool) -> None:
         """Move every selected, movable row to the top or the bottom of the movable run, preserving
