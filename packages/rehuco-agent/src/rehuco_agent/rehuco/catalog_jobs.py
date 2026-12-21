@@ -1,18 +1,91 @@
-"""The jobs one open catalog put on the task queue, and the moment each of them ended (#377, #511, #717)."""
+"""The jobs one open catalog put on the task queue, and the moment each of them ended (#377, #511, #717); and the tasks
+a change of one of its roots takes off the queue (#772)."""
 
 import logging
 import threading
-from collections.abc import Sequence
+from collections.abc import Collection, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 from borco_core.logging import LogScope
 from PySide6.QtCore import QObject, Qt, Signal
-from rehuco_core import FINISHED_JOB_STATES, ClearCatalogRootJob, JobStatus, ScanCatalogRootJob, TaskJob, TaskQueue
+from rehuco_core import (
+    FINISHED_JOB_STATES,
+    ClearCatalogRootJob,
+    JobStatus,
+    RootChange,
+    RootTask,
+    ScanCatalogRootJob,
+    TaskJob,
+    TaskQueue,
+    tasks_of_root,
+)
 
 from ..tasks.already_queued import AlreadyQueued
 
 LOG: Final = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RootTaskAnswer:
+    """What was chosen for the tasks a change of a root offers a choice about (#772). A task in neither -- one queued
+    since -- gets what its job says (:class:`~rehuco_core.RootChange`).
+
+    :param kept: the serials of the tasks chosen to stay.
+    :param dropped: the serials of the tasks chosen to go.
+    """
+
+    kept: Collection[int] = ()
+    dropped: Collection[int] = ()
+
+    def drops(self, task: RootTask) -> bool:
+        """Whether a task goes.
+
+        :param task: the task, as the queue has it now.
+        :returns: whether it was chosen to go, or, not chosen about, says so itself.
+        """
+        serial = task.status.serial
+        return serial in self.dropped or (serial not in self.kept and task.change is RootChange.CANCEL)
+
+
+NO_ROOT_TASK_CHOSEN: Final = RootTaskAnswer()
+"""Every task gets what its job says."""
+
+
+class RootClears:
+    """How many clears of each root are on the queue: the root is kept out of view until none is left (#717), so a
+    second change of location made while the first clear waited never shows the first folder's rows. Iterates over the
+    roots being cleared."""
+
+    def __init__(self) -> None:
+        self.__counts: Final[dict[UUID, int]] = {}
+
+    def __iter__(self) -> Iterator[UUID]:
+        return iter(tuple(self.__counts))
+
+    def began(self, root_id: UUID) -> None:
+        """Count a clear about to be queued.
+
+        :param root_id: the root.
+        """
+        self.__counts[root_id] = self.__counts.get(root_id, 0) + 1  # pylint: disable=unsupported-assignment-operation
+
+    def ended(self, root_id: UUID) -> None:
+        """Count one as over.
+
+        :param root_id: the root.
+        """
+        left = self.__counts.get(root_id, 0) - 1
+        if left > 0:
+            self.__counts[root_id] = left  # pylint: disable=unsupported-assignment-operation
+        else:
+            self.__counts.pop(root_id, None)
+
+    def forget(self) -> None:
+        """Let go of them all: their catalog is closed."""
+        self.__counts.clear()
 
 
 class CatalogJobs(QObject):
@@ -92,6 +165,34 @@ class CatalogJobs(QObject):
             serial = self.__queue.enqueue(job, parent=parent)
         self.__track(serial, job)
         return serial
+
+    def tasks_of_root(self, root_id: UUID, catalog: Path | None = None) -> tuple[RootTask, ...]:
+        """The tasks a change of a root offers a choice about (:func:`~rehuco_core.tasks_of_root`), whoever queued them.
+
+        :param root_id: the root.
+        :param catalog: the cache of the catalog the root is removed from; ``None`` for a change of the root itself.
+        :returns: them, in the queue's order.
+        """
+        return tasks_of_root(self.__queue, root_id, catalog)
+
+    def drop_root_tasks(self, root_id: UUID, answer: RootTaskAnswer, catalog: Path | None = None) -> None:
+        """Take the tasks of a root that is changing off the queue, a running one stopped first (#772).
+
+        The queue is read again here, so a task that finished since it was asked about stays, and one queued since gets
+        what its job says. A move chosen to go that started since goes on, as any started move does, and so does a job
+        past the point a cancel can take anything back.
+
+        :param root_id: the root.
+        :param answer: what was chosen.
+        :param catalog: the cache of the catalog the root is removed from; ``None`` for a change of the root itself.
+        """
+        going = {task.status.serial for task in self.tasks_of_root(root_id, catalog) if answer.drops(task)}
+        for status in self.__queue.jobs():
+            if status.state in FINISHED_JOB_STATES or not status.cancelable:
+                continue
+            if status.serial in going:
+                LOG.info("%s was canceled: its root was changed or removed.", status.label)
+                self.__queue.remove(status.serial)
 
     def __waiting_like(self, job: TaskJob) -> int | None:
         """The unfinished row that stands for ``job``, or ``None``."""

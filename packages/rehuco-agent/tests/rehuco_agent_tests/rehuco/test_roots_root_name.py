@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QToolButton
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.rehuco.catalog_jobs import RootTaskAnswer
 from rehuco_agent.rehuco.roots_node import RootsNode, RootsNodeKind
 from rehuco_core import RehucoRoot, TaskQueue
 
@@ -366,7 +367,7 @@ def test_a_root_with_an_empty_name_is_named_by_where_it_is_in_its_jobs(
     **Test steps:**
 
     * serve the second root with an empty label and a third, not mapped here, also with one, and open the catalog
-    * hold the queue; scan the second root, remove the third, then the second
+    * hold the queue; scan the second root, remove the third, then the second, its scan chosen to stay
     * verify the jobs are named by the folder and by the location
     """
     away = "//nas/data/Away"
@@ -377,7 +378,7 @@ def test_a_root_with_an_empty_name_is_named_by_where_it_is_in_its_jobs(
 
     dock.catalog.scan_root(packs.root_id)
     dock.catalog.remove_root(2)
-    dock.catalog.remove_root(1)
+    dock.catalog.remove_root(1, RootTaskAnswer(kept=[queue.jobs()[1].serial]))
 
     assert [status.label for status in queue.jobs()[1:]] == [
         f"Scan - {packs.path}",

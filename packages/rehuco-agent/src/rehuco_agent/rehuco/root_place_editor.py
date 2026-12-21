@@ -6,16 +6,18 @@ finds a root it does not map yet: this machine's mapping alone, no file written.
 ``.rehuroot``. All three refuse with a message and change nothing.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
-from rehuco_core import REHUROOT_SUFFIX, MappedRoot, RehucoRoot, path_key
+from rehuco_core import REHUROOT_SUFFIX, MappedRoot, RehucoRoot, RootTask, path_key
 
+from .catalog_jobs import NO_ROOT_TASK_CHOSEN, RootTaskAnswer
 from .root_catalog import RootCatalog
 from .root_holds import RootHolds
+from .root_tasks_dialog import RootTasksDialog
 from .roots_node import ShownRoot, root_title
 from .roots_preview import RootsPreview
 
@@ -73,25 +75,53 @@ class RootPlaceEditor(QObject):
 
     def confirm_location(self, root: MappedRoot, folder: Path, cached: int) -> bool:
         """Ask whether to point a root at another folder, saying what changes. The one modal behind Browse, so a test
-        replaces it per instance.
+        replaces it per instance; :meth:`choose_tasks` when tasks name the root.
 
         :param root: the root.
         :param folder: the folder chosen.
         :param cached: how many cached resources go.
         :returns: whether to go ahead.
         """
-        entries = "1 cached entry is" if cached == 1 else f"{cached} cached entries are"
         answer = QMessageBox.question(
             self.__owner,
             "Change Location",
-            f'Point the root "{root_title(root)}" at {folder}?\n\n'
-            "Its location changes for every machine and catalog that lists it; the other machines go on using "
-            f"their own folder until they map it again. {entries} dropped from the cache, and the new folder is "
-            "scanned.",
+            self.__question(root, folder, cached),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         return answer == QMessageBox.StandardButton.Yes
+
+    def choose_tasks(
+        self, root: MappedRoot, folder: Path, cached: int, tasks: Sequence[RootTask]
+    ) -> RootTaskAnswer | None:
+        """Ask what :meth:`confirm_location` does, and which of the tasks naming the root stay (#772). A modal, so a
+        test replaces it per instance.
+
+        :param root: the root.
+        :param folder: the folder chosen.
+        :param cached: how many cached resources go.
+        :param tasks: the tasks.
+        :returns: what becomes of them; ``None`` when the root is to stay where it is.
+        """
+        question = self.__question(root, folder, cached)
+        return RootTasksDialog.choose("Change Location", question, "Change", tasks, self.__owner)
+
+    @staticmethod
+    def __question(root: MappedRoot, folder: Path, cached: int) -> str:
+        """What a change of location asks, saying what changes.
+
+        :param root: the root.
+        :param folder: the folder chosen.
+        :param cached: how many cached resources go.
+        :returns: the question.
+        """
+        entries = "1 cached entry is" if cached == 1 else f"{cached} cached entries are"
+        return (
+            f'Point the root "{root_title(root)}" at {folder}?\n\n'
+            "Its location changes for every machine and catalog that lists it; the other machines go on using "
+            f"their own folder until they map it again. {entries} dropped from the cache, and the new folder is "
+            "scanned."
+        )
 
     def __root(self) -> tuple[int, RehucoRoot] | None:
         """The root the buttons act on.
@@ -135,12 +165,17 @@ class RootPlaceEditor(QObject):
         folder = self.ask_folder(f'Point "{root_title(root)}" at', root.path)
         if folder is None or path_key(folder) == path_key(root.path):
             return
-        if not self.confirm_location(root, folder, self.__catalog.resource_count(root)):
+        cached = self.__catalog.resource_count(root)
+        tasks = self.__catalog.tasks_of_root(root, removal=False)
+        if not tasks and not self.confirm_location(root, folder, cached):
+            return
+        answer = self.choose_tasks(root, folder, cached, tasks) if tasks else NO_ROOT_TASK_CHOSEN
+        if answer is None:
             return
         # the dialogs let the app run on: asked again, since a record may have been opened meanwhile
         if self.__refuse_if_held("Change Location", root, root.path):
             return
-        if not self.__catalog.relocate_root(row, folder):
+        if not self.__catalog.relocate_root(row, folder, answer):
             QMessageBox.warning(self.__owner, "Change Location", self.__catalog.save_error)
 
     def __on_root_file(self) -> None:

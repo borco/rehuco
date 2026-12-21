@@ -14,6 +14,7 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Final
+from uuid import UUID
 
 from freezegun.api import FrozenDateTimeFactory
 from pytest import fixture, mark, param, raises
@@ -25,6 +26,8 @@ from rehuco_core import (
     ChecksumTrust,
     ContentUnreachableError,
     JobPaused,
+    JobRoot,
+    RootChange,
     SweepChecksumsJob,
     SweepTally,
     generate_checksums,
@@ -776,6 +779,7 @@ def test_a_sweep_writes_down_what_it_needs_to_be_itself_again(catalog: FakeCatal
         "migrate_to": "crc32",
         "excluded_patterns": ["*.tmp"],
         "passed_over": [str(ROOT / "__TMP")],
+        "root_id": None,
     }
 
 
@@ -972,3 +976,23 @@ def test_a_summary_says_what_a_sweep_established(tally: SweepTally, expected: st
 
 
 # endregion
+
+
+def test_a_sweep_of_a_roots_own_folder_names_the_root_across_a_restart() -> None:
+    """Its root changed or removed, there is nothing left to sweep it for; a sweep saved before #772, or of a folder
+    that is no root's, names none.
+
+    **Test steps:**
+
+    * restore a sweep of a root's folder and verify it says to cancel for that root
+    * restore one from a state without the key, and verify it names no root
+    """
+    root_id = UUID(int=1)
+    state = sweep(root_id=root_id).capture_state()
+    restored, older = SweepChecksumsJob(), SweepChecksumsJob()
+
+    restored.restore_state(state)
+    older.restore_state({key: value for key, value in state.items() if key != "root_id"})
+
+    assert restored.roots == (JobRoot(root_id, RootChange.CANCEL),)
+    assert older.roots == sweep().roots == ()

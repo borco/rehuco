@@ -40,6 +40,7 @@ from rehuco_core import (
     JobControl,
     JobOutcome,
     JobPaused,
+    JobRoot,
     JobWaiting,
     LibraryCursor,
     PersistableTaskJob,
@@ -47,6 +48,7 @@ from rehuco_core import (
     RecordKind,
     RecordLockedError,
     ReportingTaskJob,
+    RootChange,
 )
 from rehuco_core.scraping.library_site import (
     LibraryEntry,
@@ -245,6 +247,17 @@ def test_a_scan_is_a_persistable_reporting_job_of_its_own_kind(store: Store, tmp
     assert job.kind == LIBRARY_SCAN_KIND
     assert job.label == "Scan the Fab library into Assets"
     assert job.resumes_where_it_stopped is True
+
+
+def test_a_scan_stays_when_its_root_changes_unless_it_is_chosen_to_go(store: Store, tmp_path: Path) -> None:
+    """A scan of a removed root pauses, saying to add the root again, so nothing is lost by leaving it (#772).
+
+    **Test steps:**
+
+    * verify what a scan says of its root, and that one with nothing to scan names none
+    """
+    assert job_of(store, target(tmp_path)).roots == (JobRoot(ROOT_ID, RootChange.KEEP, tmp_path / "c.rehudb"),)
+    assert not LibraryScanJob(lambda _key: None).roots
 
 
 def test_a_run_files_what_the_root_lacks_from_where_its_records_reach(

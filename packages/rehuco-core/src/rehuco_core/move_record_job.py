@@ -78,7 +78,7 @@ from .checksum_reporting import checksum_report_is_clean, checksum_report_summar
 from .checksum_trust import DEFAULT_CHECKSUM_TRUST, ChecksumTrust
 from .constants import EXCLUDED_FILE_PATTERNS
 from .move_cleanup import MoveCleanup
-from .move_ends import DESTINATION_SIDE, SOURCE_SIDE, MoveEnds
+from .move_ends import DESTINATION_SIDE, SAVE_PENDING_RETRY, SOURCE_SIDE, UNSAVED_RETRY, MoveEnds
 from .move_left_behind import LeftBehind, Trash, left_behind_text
 from .move_owed import OwedPlace
 from .move_pending import MoveStep, PendingStep
@@ -91,6 +91,7 @@ from .move_record_reservation import found_again, reclaim_place, release_landed,
 from .move_record_state import SavedMove, captured_move, restored_source, saved_source
 from .move_redirect import MoveRedirects, NewPlace, RedirectRequest, checked_mark, give_back_owed
 from .move_reservation import MoveReservation
+from .move_roots import roots_of_move
 from .move_settle import renamed_and_refused, step_taken
 from .move_step_log import MoveStepLog, move_label, moved_outcome
 from .move_take_back import fail_if_gone, refused_place, remove_left, settle_left, undo_copy
@@ -124,6 +125,7 @@ from .tasks import (
     JobControl,
     JobFailed,
     JobOutcome,
+    JobRoot,
     JobWaiting,
     TaskJobBase,
 )
@@ -142,12 +144,6 @@ LOG: Final = logging.getLogger(__name__)
 
 RECORD_MOVE_KIND: Final = "record-move"
 """What a saved queue spells this job as ([[appendices.task-queue#lifetime]]): a promise once written."""
-
-SAVE_PENDING_RETRY: Final = 1.0
-"""How long a move waits before looking again for a save of its record to land, in seconds."""
-
-UNSAVED_RETRY: Final = 5.0
-"""How long a move waits before trying again to have the task queue written down, in seconds (#736)."""
 
 
 # a move's members are what it was asked and where it has got; grouping them would put a second shape between the
@@ -282,6 +278,11 @@ class MoveRecordJob(TaskJobBase):
     def outcome(self) -> JobOutcome | None:
         """Where the record went, and what of the original could not be removed; ``None`` before a run finished."""
         return self.__outcome
+
+    @property
+    def roots(self) -> tuple[JobRoot, ...]:
+        """The roots at its ends (:class:`~rehuco_core.tasks.RootedTaskJob`, #772)."""
+        return roots_of_move(self)
 
     @property
     def destination(self) -> Path | None:

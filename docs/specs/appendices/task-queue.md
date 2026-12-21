@@ -598,6 +598,48 @@ job's label while the row is queued. `TaskQueue.removed_with(*serials)` names wh
 dock's dialog. The queue file writes each row's `uid` and a child's `parent` as its parent's uid; a child comes back
 only under a parent restored above it, so no file can close a loop.
 
+### 3.8 A changed or removed root, and its jobs
+
+[[[appendices.task-queue#root-change]]]
+
+- [#772: feat: each kind of job says what a changed or removed root means for it](https://github.com/borco/rehuco/issues/772)
+
+> Each kind of job says what a change of a root it names means for it; the user may say otherwise, task by task.
+
+A job queued for a root can outlive it: a scan of the old folder, left waiting, would run after the clear and fill the
+root with the old folder's rows. So a job that is about a root **names it by the root's identity**, saved with the job,
+and says one of three things: it is *canceled* unless kept, it *stays* unless canceled, or it *goes on* and is not
+offered.
+
+| Job | Offered | Ticked to stay |
+| --- | --- | --- |
+| a move or copy into the root that did nothing yet | yes | yes |
+| a scan, a clear, or a sweep of the root's own folder; waiting or running | yes | no |
+| a bucket rebalance or a library scan; waiting or running | yes | yes |
+| a move that started, a move out of the root, the removal of a root's cached rows | no: it goes on | |
+| any other job, a conversion, its check, a verify or a generate of one record and a save among them | no: it names no root | |
+
+- **Remove Root and a change of location ask first** ([[mounts-and-storage#rehuroot]]). When unfinished tasks name the
+  root, the question lists them in one table, in the Tasks dock's order, with that dock's state icons and a *Kind* that
+  tells moves, scans and library work apart. A ticked task stays; the others leave the queue, their rows with them, a
+  running one stopped first. Cancel, the default button, changes nothing. With no such task the plain question is asked.
+- **A child shares its parent's tick** (§3.7), since it could never run without it.
+- **The queue is read again once answered.** A task that finished meanwhile is left alone; one queued meanwhile gets
+  what its kind says; a move that started meanwhile goes on, as does any job that can no longer be canceled.
+- **The tasks go after the change is saved and before its own jobs are queued**, so a change that failed drops nothing,
+  and the clear and the scan it queues are never among the tasks it drops.
+- **A removal is one catalog's**: another catalog's jobs for the same root are neither offered nor dropped. A change of
+  location is the root's, so every catalog's are.
+- **A sweep names a root only when the folder picked is that of a root of the open catalog**, not one inside it or
+  above it. A sweep saved before #772 names none.
+
+A move or a rebalance that names a root still refuses its change of location ([[mounts-and-storage#rehuroot]]), so only
+scans, clears, sweeps and library scans are ever offered there. A rebalance or a library scan kept for a removed root
+pauses, saying to add the root again.
+
+In code: `RootedTaskJob.roots`, each a `JobRoot` with its `RootChange`; `tasks_of_root(queue, root_id, catalog)` lists
+the tasks offered.
+
 ## 4. A failure costs its job and nothing else
 
 [[[appendices.task-queue#failure]]]
