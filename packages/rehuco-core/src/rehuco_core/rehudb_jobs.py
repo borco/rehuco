@@ -17,7 +17,14 @@ from uuid import UUID
 from .rehudb import CatalogCache, HardlinkedRecord, RootScanEffects
 from .rehudb_scan import CatalogRootScan, RootScanResult
 from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator
-from .tasks import DEFAULT_TASK_JOB_REGISTRY, PROGRESS_UNIT_RESOURCES, JobControl, TaskJobBase
+from .tasks import (
+    DEFAULT_TASK_JOB_REGISTRY,
+    PROGRESS_UNIT_RESOURCES,
+    JobControl,
+    JobRoot,
+    RootChange,
+    TaskJobBase,
+)
 from .temporary_folders import DEFAULT_TEMPORARY_FOLDER_NAMING
 
 LOG: Final = logging.getLogger(__name__)
@@ -60,6 +67,9 @@ class CatalogRootJob(TaskJobBase):  # pylint: disable=abstract-method  # a base;
     verb: str = ""
     """What the job does, for its label -- set by each subclass."""
 
+    root_change: RootChange = RootChange.CONTINUE
+    """What a change of its root means for it (#772) -- set by each subclass that does not go on."""
+
     def __init__(
         self,
         cache_path: Path | None = None,
@@ -82,6 +92,11 @@ class CatalogRootJob(TaskJobBase):  # pylint: disable=abstract-method  # a base;
         if self.cache_path is None or self.root_id is None:
             return "This task names no catalog root."
         return None
+
+    @property
+    def roots(self) -> tuple[JobRoot, ...]:
+        """The root it is about, for its catalog alone (:class:`~rehuco_core.tasks.RootedTaskJob`, #772)."""
+        return () if self.root_id is None else (JobRoot(self.root_id, self.root_change, self.cache_path),)
 
     def cache(self) -> CatalogCache:
         """Open this job's cache, on the calling thread.
@@ -165,6 +180,7 @@ class ScanCatalogRootJob(CatalogRootJob):
 
     kind = REHUDB_SCAN_KIND
     verb = "Scan"
+    root_change = RootChange.CANCEL
     progress_unit = PROGRESS_UNIT_RESOURCES
 
     def __init__(  # pylint: disable=too-many-arguments
@@ -326,6 +342,7 @@ class ClearCatalogRootJob(CatalogRootJob):
 
     kind = REHUDB_CLEAR_ROOT_KIND
     verb = "Clear root"
+    root_change = RootChange.CANCEL
     safely_interruptible = False
 
     def run(self, control: JobControl) -> None:

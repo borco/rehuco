@@ -115,6 +115,16 @@ class TaskQueueItem(TypedDict):
         is as far along as its bar says; for a job that starts over, restoring a bar that is about to
         reset would be a lie the first progress report corrects.
     :param total: units expected, written under the same condition as ``done``.
+    :param priority: the row's :attr:`~rehuco_core.tasks.JobStatus.priority` (#763); absent in a file written before
+        it, which reads as :data:`~rehuco_core.tasks.PRIORITY_DEFAULT`.
+    :param held: ``True`` on a paused row someone held, by a pause asked of it or of the whole queue, or by the job
+        itself (#763); absent on a row the app held -- by quitting, or by restoring it held -- and in a file written
+        before it. :meth:`~rehuco_core.tasks.TaskQueue.lower_priority` puts only an app's hold back in line.
+    :param uid: the job's identity across launches (#765), where its serial starts again at each; absent in a file
+        written before it, whose jobs are given one as they come back.
+    :param parent: the ``uid`` of the job this one waits for until it has succeeded (#765,
+        [[appendices.task-queue#parent]]), written above it; absent on a job that waits for none. A job whose parent
+        does not come back is dropped with it.
     """
 
     kind: str
@@ -127,3 +137,7 @@ class TaskQueueItem(TypedDict):
     clean: NotRequired[bool]
     done: NotRequired[int]
     total: NotRequired[int | None]
+    priority: NotRequired[int]
+    held: NotRequired[bool]
+    uid: NotRequired[str]
+    parent: NotRequired[str]

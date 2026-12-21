@@ -24,6 +24,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QMenu
 from rehuco_core import (
     FINISHED_JOB_STATES,
+    PRIORITY_URGENT,
     ChecksumJob,
     ChecksumRecordError,
     GenerateChecksumsJob,
@@ -38,7 +39,7 @@ from rehuco_core import (
 
 from ..settings.checksum_settings import shared_checksum_settings
 from ..settings.excluded_files_settings import shared_excluded_files_settings
-from ..tasks.already_queued import job_already_queued
+from ..tasks.already_queued import AlreadyQueued
 from .rehu_document_model import RehuDocumentModel
 
 LOG: Final = logging.getLogger(__name__)
@@ -63,6 +64,12 @@ VERIFY_ALL_LABEL: Final = "Verify &All"
 **The main one names the window it would use** (#244), the way #242's migrate checkbox names the
 algorithm it would migrate to -- rebuilt whenever the setting is read, so it can never name a window
 that is no longer set."""
+
+SCHEDULED_MESSAGE: Final = "{verb} checksums is scheduled."
+SCHEDULED_HELD_MESSAGE: Final = "{verb} checksums is scheduled. {message}."
+RUNNING_MESSAGE: Final = "{verb} checksums is running."
+"""What the document says of a run it asked for that has not ended (#766): in line, in line with what holds it -- the
+row's own message, as *Waiting for:* its parent -- and running."""
 
 PROGRESS_COALESCING_BYTES: Final = 100 * 1024 * 1024
 """How much hashing may go by unreported before this surface wakes the GUI thread again.
@@ -111,6 +118,9 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
     finding_changed = Signal()
     """Fires on the GUI thread when :attr:`finding` changes -- what the document's banner rebuilds on."""
 
+    scheduled_changed = Signal()
+    """Fires on the GUI thread when :attr:`scheduled` changes -- the banner rebuilds on it too (#766)."""
+
     record_changed = Signal()
     """Fires on the GUI thread when this resource's ``.checksum`` may have changed -- one of these
     jobs finished, or entries were forgotten (#244).
@@ -138,8 +148,10 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
         self.__queue: Final = queue
         self.__finding = ""
         self.__finding_clean = True
+        self.__scheduled = ""
         self.__pending: Final[list[ChecksumJob]] = []
-        """The jobs this document enqueued that have not been read back yet -- how the findings of a
+        """The jobs this document asked for -- enqueued, or joined in the queue (#766) -- that have not been read
+        back yet: how the findings of a
         run reach a surface at all. The engine carries progress and an outcome, deliberately not a
         payload ([[appendices.task-queue#job-responsibility]]), so the report is read off the job
         object by whoever built it, once it has finished."""
@@ -234,6 +246,16 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
         """
         return self.__finding_clean
 
+    @property
+    def scheduled(self) -> str:
+        """What a run this document asked for is doing while it has not ended, or an empty string (#766).
+
+        A press of Verify is answered at once, whenever the run gets its turn: *scheduled*, with what holds it when
+        something does, then *running*, then :attr:`finding`. So also for a run that was in the queue already and
+        took the request.
+        """
+        return self.__scheduled
+
     def dismiss_finding(self) -> None:
         """Forget the last run's finding at the reader's word: its banner's ``[x]`` (#709). Its record stays in the
         log, unpinned, and the next run's finding is shown as usual."""
@@ -254,6 +276,7 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
         self.__queue.remove_listener(self)
         self.__pending.clear()
         self.__seen.clear()
+        self.__scheduled = ""
 
     def __on_path_changed(self, _path: Path | None) -> None:
         """Follow the model to another path. A rename is the same resource, so its finding and its runs still
@@ -269,6 +292,9 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
                 self.__finding = ""
                 self.__finding_clean = True
                 self.finding_changed.emit()
+            if self.__scheduled:
+                self.__scheduled = ""
+                self.scheduled_changed.emit()
         self.__update_enabled()
 
     # endregion
@@ -349,7 +375,8 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
         only: tuple[str, ...] | None = None,
         stale_after: timedelta | None = None,
     ) -> None:
-        """Build one job and hand it to the queue, unless the same work is already waiting.
+        """Build one job and hand it to the queue at :data:`~rehuco_core.PRIORITY_URGENT`, unless the same work is
+        already waiting, which then takes that priority and is followed like a run of this document's own (#766).
 
         The enqueue happens **inside this document's log scope**, so the records the run makes on the
         worker thread land on this resource's own log surface: the queue copies the caller's context at
@@ -377,13 +404,12 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
             excluded_patterns=shared_excluded_files_settings().excluded_file_patterns,
             label=self.__label_for(job_class, only),
         )
-        # *asking twice is not asking again* holds for the whole-resource runs, where a second ask is
-        # always the same work (#204) -- and deliberately not for a selection: its label carries a
-        # count, not an identity, so label-matching cannot tell *Verify a.mp4* from *Verify b.mp4*, and
-        # silently refusing the second would break the very accept-one-change loop the dock is for
-        # (#244). A duplicated selection run re-reads a few files; a swallowed one loses real work.
-        if only is None and job_already_queued(self.__queue, label=job.label, source=job.source):
-            LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+        job.priority = PRIORITY_URGENT
+        joined = AlreadyQueued.join(self.__queue, job)
+        if joined is not None:
+            if isinstance(joined, ChecksumJob) and joined not in self.__pending:
+                self.__pending.append(joined)
+                self.__wake()
             return
         self.__pending.append(job)
         with LogScope.open(path):
@@ -475,14 +501,17 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
         was stopped part-way has established nothing to say ([[data-model#checksums]]).
 
         **A job whose row has not ended is not read yet, whatever it holds**: a run has its report a moment before its
-        row ends, and a finding told then would invite a verify that :func:`job_already_queued` refuses.
+        row ends, and a finding told then would invite a verify that :meth:`~.AlreadyQueued.join` refuses.
         """
         reported = ""
         clean = True
         finished = False
-        unfinished = [
-            self.__queue.job(status.serial) for status in self.__queue.jobs() if status.state not in FINISHED_JOB_STATES
+        rows = [
+            (self.__queue.job(status.serial), status)
+            for status in self.__queue.jobs()
+            if status.state not in FINISHED_JOB_STATES
         ]
+        unfinished = [job for job, _status in rows]
         for job in list(self.__pending):
             outcome = job.outcome
             if outcome is None or job in unfinished:
@@ -494,10 +523,35 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
             self.__finding = reported
             self.__finding_clean = clean
             self.finding_changed.emit()
+        scheduled = next(
+            (
+                ChecksumActions.__scheduled_as(job, status)
+                for job, status in rows
+                if isinstance(job, ChecksumJob) and job in self.__pending
+            ),
+            "",
+        )
+        if scheduled != self.__scheduled:
+            self.__scheduled = scheduled
+            self.scheduled_changed.emit()
         self.__update_enabled()
         if finished:
             # after __update_enabled, so a view refreshing on this already sees the settled actions
             self.__record_changed()
+
+    @staticmethod
+    def __scheduled_as(job: ChecksumJob, status: JobStatus) -> str:
+        """What :attr:`scheduled` says of one unfinished run.
+
+        :param job: the run.
+        :param status: its row.
+        :returns: the sentence.
+        """
+        if status.state is JobState.RUNNING:
+            return RUNNING_MESSAGE.format(verb=job.verb)
+        if status.message:
+            return SCHEDULED_HELD_MESSAGE.format(verb=job.verb, message=status.message)
+        return SCHEDULED_MESSAGE.format(verb=job.verb)
 
     def __update_enabled(self) -> None:
         """Offer each action exactly while it means something.

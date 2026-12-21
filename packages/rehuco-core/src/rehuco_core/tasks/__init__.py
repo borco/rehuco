@@ -12,6 +12,7 @@ The package is split by what a reader is here for:
   inherit rather than implement.
 - :mod:`~rehuco_core.tasks.persistable_task_job` -- what a job adds to survive a restart, and the
   record it survives as.
+- :mod:`~rehuco_core.tasks.job_roots` -- what a changed or removed root means for the jobs that name it.
 - :mod:`~rehuco_core.tasks.task_job_registry` -- what turns a saved kind back into a job.
 - :mod:`~rehuco_core.tasks.chain_registry` -- who owns which chain names, so two kinds of job never
   share a chain by accident.
@@ -29,11 +30,16 @@ Nothing here imports Qt, and nothing here knows what any job does
 # rehuco_core re-exports every name below, so its __all__ repeats this one.
 
 from .chain_registry import DEFAULT_CHAIN_REGISTRY, ChainFamily, ChainRegistry
+from .job_roots import JobRoot, RootChange, RootedTaskJob, RootTask, tasks_of_root
 from .persistable_task_job import PersistableTaskJob, TaskQueueItem
 from .task_job import (
     DISK_CHAIN,
     FINISHED_JOB_STATES,
     LIBRARY_CHAIN,
+    PRIORITY_BACKGROUND,
+    PRIORITY_DEFAULT,
+    PRIORITY_LOW,
+    PRIORITY_URGENT,
     PROGRESS_UNIT_BYTES,
     PROGRESS_UNIT_RESOURCES,
     AbandonableTaskJob,
@@ -79,6 +85,7 @@ __all__ = [
     "JobFailed",
     "JobOutcome",
     "JobPaused",
+    "JobRoot",
     "JobScope",
     "JobState",
     "JobStatus",
@@ -87,6 +94,10 @@ __all__ = [
     "MOVABLE_JOB_STATES",
     "PACE_SAMPLE_SECONDS",
     "PACE_SMOOTHING_SECONDS",
+    "PRIORITY_BACKGROUND",
+    "PRIORITY_DEFAULT",
+    "PRIORITY_LOW",
+    "PRIORITY_URGENT",
     "PROGRESS_UNIT_BYTES",
     "PROGRESS_UNIT_RESOURCES",
     "PartialOutputJob",
@@ -95,6 +106,9 @@ __all__ = [
     "RESTORED_UNFINISHED_STATES",
     "ReleasableTaskJob",
     "ReportingTaskJob",
+    "RootChange",
+    "RootTask",
+    "RootedTaskJob",
     "StopRequest",
     "TaskJob",
     "TaskJobBase",
@@ -103,4 +117,5 @@ __all__ = [
     "TaskQueueItem",
     "TaskQueueListener",
     "TransferPace",
+    "tasks_of_root",
 ]

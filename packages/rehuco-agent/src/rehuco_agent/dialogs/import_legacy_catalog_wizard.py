@@ -39,6 +39,7 @@ from PySide6.QtWidgets import QDialog, QFileDialog, QWidget
 from rehuco_core import (
     DEFAULT_UNKNOWN_USERNAME,
     FINISHED_JOB_STATES,
+    PRIORITY_LOW,
     ChecksumJob,
     GenerateChecksumsJob,
     JobState,
@@ -61,6 +62,7 @@ from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.import_legacy_catalog_wizard_settings import ImportLegacyCatalogWizardSettings
 from ..settings.persistent_settings import persistent_settings
 from ..settings.screenshot_patterns_settings import shared_screenshot_patterns_settings
+from ..tasks.already_queued import AlreadyQueued
 from .import_legacy_catalog_wizard_ui import Ui_ImportLegacyCatalogWizard
 from .import_wizard_import_page import ImportWizardImportPage
 from .import_wizard_plan_page import ImportWizardPlanPage
@@ -524,8 +526,11 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
 
     # region Step 4 -- import
 
-    def __begin_import(self, paths: Sequence[Path]) -> None:
+    def __begin_import(self, paths: Sequence[Path], *, again: bool = False) -> None:
         """Enqueue one job per path in ``paths``, and mark every never-run row outside it skipped.
+
+        **A resource whose job is still unfinished in the queue gets no second one** (#767,
+        [[appendices.task-queue#parent]]): that row is asked again and followed here as this wizard's own.
 
         A row outside ``paths`` that already carries an outcome **keeps it**: Retry Failed re-enters
         here with only the failed rows, and stamping the rest *skipped* would overwrite ``converted``
@@ -542,7 +547,10 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
 
         :param paths: the resources to act on, spelled as :attr:`~.TcConversionRow.path` spells them --
             the checked rows' own, or Retry Failed's.
+        :param again: Retry Failed's: a path whose job from the last run is still in the queue has that row retried,
+            its check still waiting below it, rather than a second pair queued.
         """
+        earlier = {job.source: serial for serial, job in self.__jobs.items()} if again else {}
         self.__jobs.clear()
         self.__seen.clear()
         self.__reported.clear()
@@ -559,6 +567,9 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
                     self.__model.set_row_outcome(row.path, "skipped")
                 continue
             self.__model.set_row_outcome(row.path, "pending")
+            check = row.plan if check_content and isinstance(row.plan, TcConversionPlan) else None
+            if (last := earlier.get(row.path)) is not None and self.__retry_row(last, check):
+                continue
             job: TaskJob
             if isinstance(row.plan, StrandedManifestPlan):
                 job = RetireLegacyManifestJob(row.plan.rehu_path, excluded_patterns=excluded)
@@ -571,18 +582,64 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
                     excluded_patterns=excluded,
                     screenshot_name_patterns=screenshot_rules,
                 )
+            job.priority = PRIORITY_LOW
             with LogScope.open(row.path):
-                serial = self.__queue.enqueue(job)
-            self.__jobs[serial] = job  # pylint: disable=unsupported-assignment-operation
-            if check_content and isinstance(row.plan, TcConversionPlan):
-                self.__enqueue_check(row.plan)
+                serial = AlreadyQueued.find(self.__queue, job)
+                joined = serial is not None and self.__queue.lower_priority(serial, job.priority)
+                if serial is None or not joined:
+                    serial = self.__queue.enqueue(job)
+                else:
+                    LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+            self.__follow(serial, job)
+            if check is not None:
+                self.__enqueue_check(check, serial, joined=joined)
         self.__import_page.ui.import_progress_bar.setRange(0, max(self.__selected_total, 1))
         self.__import_page.ui.import_progress_bar.setValue(0)
         self.__import_page.ui.status_label.setText(f"0 / {self.__selected_total}")
         self.__ui.page_stack.setCurrentWidget(self.__import_page)
 
-    def __enqueue_check(self, plan: TcConversionPlan) -> None:
-        """Queue the content check that follows one conversion (#256).
+    def __retry_row(self, serial: int, check: TcConversionPlan | None) -> bool:
+        """Run a failed row of the last run again, where it is in the queue (#767).
+
+        Its check is seen to first, while the row it waits for has not moved: one the wizard's Cancel stopped is run
+        again with it, and one cleared from the queue is queued anew.
+
+        :param serial: the row.
+        :param check: the resource's scan plan when its content is to be checked, else ``None``.
+        :returns: ``False`` when the row is no longer in the queue, so a new one is to be queued.
+        """
+        status = self.__status_of(serial)
+        job = self.__queue.job(serial)
+        if status is None or job is None:
+            return False
+        # one the Tasks dock retried already is followed as it is: a retry of a done job would run it twice
+        if check is not None and status.state not in (JobState.DONE, JobState.CANCELED):
+            self.__enqueue_check(check, serial, joined=True)
+        if status.state is JobState.FAILED:
+            self.__queue.retry(serial)
+        self.__follow(serial, job)
+        return True
+
+    def __follow(self, serial: int, job: TaskJob) -> None:
+        """Take one row as this wizard's own, and read what it has come to by now: a row joined or retried may have
+        nothing left to say through the listener.
+
+        :param serial: the row.
+        :param job: the job, or one that stands for it.
+        """
+        self.__jobs[serial] = job  # pylint: disable=unsupported-assignment-operation
+        if (status := self.__status_of(serial)) is not None:  # pragma: no branch  (a row just queued or found)
+            # never over what the listener has heard since, which is newer than this
+            self.__seen.setdefault(serial, status)
+            self.__marshaler.queue_changed.emit()
+
+    def __status_of(self, serial: int) -> JobStatus | None:
+        """One row as the queue has it now, or ``None`` when it is gone."""
+        return next((status for status in self.__queue.jobs() if status.serial == serial), None)
+
+    def __enqueue_check(self, plan: TcConversionPlan, conversion: int, *, joined: bool) -> None:
+        """Queue the content check that follows one conversion (#256), as its child (#767): it never starts before the
+        conversion has succeeded, whatever order the rows are in.
 
         Which of the two runs it is was decided by the scan, from a listing it read anyway
         (:attr:`~rehuco_core.TcConversionPlan.legacy_manifest`): with a manifest the conversion seeded a
@@ -595,12 +652,14 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
         conversion's row would say the wrong thing about the catalog; they run long after this dialog is
         closed; and the Tasks dock is where a run measured in hours is watched, paused and retried.
 
-        Ordering needs no arranging: the queue runs what it was handed in the order it was handed, so a
-        check follows its own conversion. One that somehow does not -- a conversion that failed -- costs
-        a ``stat`` and fails its validation with a sentence, which Retry answers.
+        A conversion that was already queued may have its check there too, which is asked again instead, or run again
+        when it was stopped. **Only its own child is that check**: one waiting for an earlier, failed conversion of the
+        record, or queued by another surface with no parent, would not wait for this one.
 
         :param plan: the resource's scan plan, for the `.rehu` the conversion writes and the manifest
             beside it.
+        :param conversion: the conversion's row.
+        :param joined: whether the conversion was in the queue already.
         """
         checksums = shared_checksum_settings()
         excluded = shared_excluded_files_settings().excluded_file_patterns
@@ -620,8 +679,32 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
                 algorithm=checksums.algorithm,
                 excluded_patterns=excluded,
             )
+        job.priority = PRIORITY_LOW
         with LogScope.open(plan.rehu_path):
-            self.__checks.append(self.__queue.enqueue(job))
+            mine = self.__check_of(conversion) if joined else None
+            if mine is None:
+                serial = self.__queue.enqueue(job, parent=conversion)
+            else:
+                serial = mine.serial
+                if mine.state in (JobState.FAILED, JobState.CANCELED):
+                    self.__queue.retry(serial)
+                else:
+                    self.__queue.lower_priority(serial, job.priority)
+            self.__checks.append(serial)
+
+    def __check_of(self, conversion: int) -> JobStatus | None:
+        """The check waiting for a conversion, or ``None``.
+
+        :param conversion: the conversion's row.
+        """
+        return next(
+            (
+                status
+                for status in self.__queue.jobs()
+                if status.parent == conversion and isinstance(self.__queue.job(status.serial), ChecksumJob)
+            ),
+            None,
+        )
 
     def __on_queue_changed(self) -> None:
         """Read back whichever of this wizard's jobs have finished, on the GUI thread.
@@ -694,7 +777,7 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
         failed_paths = [row.path for row in self.__model.rows() if row.outcome == "failed"]
         if not failed_paths:
             return
-        self.__begin_import(failed_paths)
+        self.__begin_import(failed_paths, again=True)
         self.__update_nav()
 
     def __on_copy(self) -> None:

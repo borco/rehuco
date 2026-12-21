@@ -39,7 +39,16 @@ from ..dock_maximize import attach_maximize_handler
 from ..fields.colors import DONE_COLOR, ERROR_COLOR, INFO_COLOR, QUEUED_COLOR, WARNING_COLOR
 from ..glyphs import TAB_CLOSE_GLYPH
 from ..settings.logs_settings import shared_logs_settings
-from .job_verbs import PAUSABLE_STATES, TRY_NOW_TEXT, TRY_NOW_TOOLTIP, JobVerbs, cancelable_serials
+from .clear_tasks_dialog import ClearTasksDialog
+from .job_verbs import (
+    PAUSABLE_STATES,
+    TRY_NOW_TEXT,
+    TRY_NOW_TOOLTIP,
+    JobVerbs,
+    cancelable_serials,
+    movable_serials,
+    move_by,
+)
 from .partial_copy_question import GiveUp, PartialCopyQuestion
 from .task_info_delegate import TaskInfoDelegate
 from .task_queue_model import INFO_COLUMN, LABEL_COLUMN, STARTS_OVER_HINT, STATE_COLUMN, TaskQueueModel
@@ -845,12 +854,15 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
         self.__remove(self.__without_pending_saves(serials), over)
 
     def __remove(self, serials: list[int], over: QWidget) -> None:
-        """Remove finished rows -- asking first, when a job among them left a partial copy, whether it goes too (#634).
+        """Remove finished rows -- asking first, when a job among them left a partial copy, whether it goes too (#634),
+        and when a row among them takes tasks waiting for it along, whether all of them go (#767). One Clear asks once.
 
         :param serials: the rows.
         :param over: the widget the question is shown over.
         """
-        if serials and not self.__partial_copies.ask(GiveUp.CLEAR, serials, over):
+        if not serials or self.__partial_copies.ask(GiveUp.CLEAR, serials, over):
+            return
+        if ClearTasksDialog.confirm(self.__queue, serials, over):
             self.__queue.remove(*serials)
 
     def __without_pending_saves(self, serials: list[int]) -> list[int]:
@@ -954,20 +966,11 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
             self.discard_saves_requested.emit(serials)
 
     def __move_by(self, delta: int) -> None:
-        """Move every selected, movable row by ``delta`` positions.
-
-        Re-reads the queue's own order before each move: a prior move in the same batch has already
-        shifted everyone else's index, and moving off a snapshot taken before the batch started would
-        send a row somewhere the queue never agreed to.
+        """Move every selected, movable row by ``delta`` positions, the selection keeping its order (#773).
 
         :param delta: ``-1`` for Up, ``1`` for Down.
         """
-        serials = self.__movable_selected_serials()
-        ordered = serials if delta < 0 else list(reversed(serials))
-        for serial in ordered:
-            order = [status.serial for status in self.__queue.jobs()]
-            current = order.index(serial)
-            self.__queue.move(serial, max(0, current + delta))
+        move_by(self.__queue, self.__movable_selected_serials(), delta)
 
     def __move_to_end(self, *, top: bool) -> None:
         """Move every selected, movable row to the top or the bottom of the movable run, preserving
@@ -988,11 +991,7 @@ class TaskQueueWidget(QMainWindow):  # pylint: disable=too-many-instance-attribu
             self.__queue.move(serial, target)
 
     def __movable_selected_serials(self) -> list[int]:
-        """The selected serials whose state permits a move, in view order."""
-        return [
-            self.__model.status_at(row).serial
-            for row in self.__selected_row_indices()
-            if self.__model.status_at(row).state in MOVABLE_JOB_STATES
-        ]
+        """The selected serials to move, in view order."""
+        return movable_serials(self.__queue, [self.__model.status_at(row) for row in self.__selected_row_indices()])
 
     # endregion

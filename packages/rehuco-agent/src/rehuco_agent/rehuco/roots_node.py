@@ -43,6 +43,21 @@ def root_title(root: ShownRoot) -> str:
     return root.label or root_where(root)
 
 
+def removal_question(root: ShownRoot, cached: int) -> str:
+    """What a removal of a root asks, saying what goes and what stays.
+
+    :param root: the root to remove.
+    :param cached: how many cached resources go with it.
+    :returns: the question.
+    """
+    entries = "1 cached entry is" if cached == 1 else f"{cached} cached entries are"
+    return (
+        f'Remove the root "{root_title(root)}" from this catalog?\n\n'
+        f"Its files stay where they are, in {root_where(root)}. {entries} removed from the cache; a scan would "
+        "bring them back if the folder were added again."
+    )
+
+
 def same_root(first: ShownRoot, second: ShownRoot) -> bool:
     """Whether a root is shown alike either way. Its maps, its file and its temporary folder are no part of its own
     equality, which a frozen dataclass hashes by, and the details pane shows them all.

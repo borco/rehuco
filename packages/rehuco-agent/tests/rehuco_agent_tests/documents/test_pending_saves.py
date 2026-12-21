@@ -247,13 +247,15 @@ class Rig:
         """
         return [serial for serial, status in self.statuses.items() if status.source == SOURCE][-1]
 
-    def __enqueue(self, job: TaskJob) -> int:
+    def __enqueue(self, job: TaskJob, *, always_starts: bool = False) -> int:
         """Answer :meth:`TaskQueue.enqueue`: a new queued row, answered by a stand-in holding the job's payload, and
         handed it.
 
         :param job: the job.
+        :param always_starts: whether it starts while starts are held (#770); read off the mock's calls.
         :returns: its serial.
         """
+        del always_starts
         self.enqueued.append(job)
         self.order.append("enqueue")
         stand_in = save_job(self.__mocker, job.payload if isinstance(job, SaveRecordJob) else None)
@@ -350,6 +352,19 @@ def test_a_save_with_no_row_queues_a_new_job(rig: Rig, parent: QWidget) -> None:
     assert job.payload == payload_of()
     rig.model.begin_save.assert_called_once_with()
     assert rig.owner.key_of(rig.serial_of_save()) == KEY
+
+
+def test_a_save_is_queued_to_start_while_starts_are_held(rig: Rig, parent: QWidget) -> None:
+    """A save is queued to start even while a scheduled quit holds every other start (#770).
+
+    **Test steps:**
+
+    * save the document, and verify the job was queued to always start
+    """
+    assert rig.owner.save(parent, rig.model) is True
+
+    _, how = rig.queue.enqueue.call_args
+    assert how == {"always_starts": True}
 
 
 def test_a_save_of_a_queued_row_hands_it_the_newer_data(rig: Rig, parent: QWidget) -> None:

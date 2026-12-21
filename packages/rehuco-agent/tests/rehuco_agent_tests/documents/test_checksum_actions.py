@@ -28,6 +28,8 @@ from rehuco_agent.documents.checksum_actions import PROGRESS_COALESCING_BYTES, C
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.settings.checksum_settings import shared_checksum_settings
 from rehuco_core import (
+    PRIORITY_LOW,
+    PRIORITY_URGENT,
     ChecksumReport,
     JobControl,
     JobScope,
@@ -382,6 +384,7 @@ def test_verifying_enqueues_rather_than_hashing_on_the_gui_thread(
     (status,) = queue.jobs()
     assert status.label == "Verify checksums - sculpting/"
     assert status.source == INFO_PATH
+    assert status.priority == PRIORITY_URGENT
     qtbot.waitUntil(lambda: queue.jobs()[0].state is JobState.DONE, timeout=TIMEOUT)
     assert verify.call_args.args == (INFO_PATH,)
 
@@ -679,6 +682,122 @@ def load_another_record(mocker: MockerFixture, model: RehuDocumentModel) -> None
         return_value=LoadedRecord(other, None, tuple(other.lock_reasons), None),
     )
     model.load(OTHER_INFO_PATH)
+
+
+def test_a_run_asked_for_says_it_is_scheduled_then_running_then_nothing(
+    qtbot: QtBot, mocker: MockerFixture, actions: ChecksumActions, held: GateJob
+) -> None:
+    """A press of Verify is answered at once, whenever the run gets its turn (#766).
+
+    **Test steps:**
+
+    * hold the queue and trigger Verify: check the document says the run is scheduled
+    * let the queue go on and hold the run inside its call: check it says the run is running
+    * let the run end: check nothing is scheduled and the finding is told
+    """
+    reached, release = Event(), Event()
+
+    def verify(*_args: object, **_kwargs: object) -> ChecksumReport:
+        reached.set()
+        release.wait(GATE_TIMEOUT)
+        return ChecksumReport(statuses={VIDEO: "matched"})
+
+    mocker.patch("rehuco_core.checksum_jobs.verify_checksums", side_effect=verify)
+
+    with qtbot.waitSignal(actions.scheduled_changed, timeout=TIMEOUT):
+        actions.verify()
+    assert actions.scheduled == "Verify checksums is scheduled."
+
+    held.let_finish()
+    assert reached.wait(GATE_TIMEOUT)
+    qtbot.waitUntil(lambda: actions.scheduled == "Verify checksums is running.", timeout=TIMEOUT)
+
+    with qtbot.waitSignal(actions.finding_changed, timeout=TIMEOUT):
+        release.set()
+    qtbot.waitUntil(lambda: actions.scheduled == "", timeout=TIMEOUT)
+    assert actions.finding == "Checksums verified: 1 matched."
+
+
+def test_a_run_joined_in_the_queue_is_followed_like_the_documents_own(
+    qtbot: QtBot, mocker: MockerFixture, actions: ChecksumActions, queue: TaskQueue, held: GateJob
+) -> None:
+    """A Verify pressed while another surface's check of the record is queued adds no row, and is answered here all
+    the same (#766).
+
+    **Test steps:**
+
+    * hold the queue and queue a check of the record as an import does, waiting for the job that holds the queue
+    * trigger Verify: check no row was added, and the document says the run is scheduled and what it waits for
+    * let the queue go on: check the check's finding is told on the document
+    """
+    mocker.patch(
+        "rehuco_core.checksum_jobs.verify_checksums", return_value=ChecksumReport(statuses={VIDEO: "mismatched"})
+    )
+    gate = queue.jobs()[0].serial
+    queue.enqueue(VerifyChecksumsJob(INFO_PATH, label="Verify checksums - Sculpting Series"), parent=gate)
+
+    with qtbot.waitSignal(actions.scheduled_changed, timeout=TIMEOUT):
+        actions.verify()
+
+    assert [status.label for status in queued_rows(queue)] == ["Verify checksums - Sculpting Series"]
+    assert actions.scheduled == "Verify checksums is scheduled. Waiting for: gate."
+
+    with qtbot.waitSignal(actions.finding_changed, timeout=TIMEOUT):
+        held.let_finish()
+
+    assert actions.finding == "Checksums verified: 1 mismatched."
+    qtbot.waitUntil(lambda: actions.scheduled == "", timeout=TIMEOUT)
+
+
+def test_a_verify_on_a_record_still_being_imported_makes_the_import_urgent_too(
+    qtbot: QtBot, actions: ChecksumActions, queue: TaskQueue, held: GateJob
+) -> None:
+    """The check waits for its conversion, so the conversion takes the Verify's number with it (#771).
+
+    **Test steps:**
+
+    * hold the queue, and queue a job at 10 with the record's check at 10 as its child, as an import does
+    * trigger Verify: check no row was added, and both rows are 0s
+    """
+    conversion = GateJob()
+    conversion.label = "Convert - Sculpting Series"
+    conversion.priority = PRIORITY_LOW
+    parent = queue.enqueue(conversion)
+    check = VerifyChecksumsJob(INFO_PATH, label="Verify checksums - Sculpting Series")
+    check.priority = PRIORITY_LOW
+    queue.enqueue(check, parent=parent)
+
+    with qtbot.waitSignal(actions.scheduled_changed, timeout=TIMEOUT):
+        actions.verify()
+
+    assert [(status.label, status.priority) for status in queue.jobs() if status.label != GATE_LABEL] == [
+        ("Convert - Sculpting Series", PRIORITY_URGENT),
+        ("Verify checksums - Sculpting Series", PRIORITY_URGENT),
+    ]
+    queue.remove(parent)
+    held.let_finish()
+
+
+def test_a_scheduled_run_is_no_longer_told_once_another_record_is_loaded(
+    qtbot: QtBot, mocker: MockerFixture, actions: ChecksumActions, model: RehuDocumentModel, held: GateJob
+) -> None:
+    """A run still waiting is the first record's, not the one loaded in its place (#381, #766).
+
+    **Test steps:**
+
+    * hold the queue and trigger Verify: check the run is said to be scheduled
+    * load another record into the model: check nothing is scheduled on it
+    """
+    del held
+    mocker.patch("rehuco_core.checksum_jobs.verify_checksums", return_value=ChecksumReport())
+    with qtbot.waitSignal(actions.scheduled_changed, timeout=TIMEOUT):
+        actions.verify()
+    assert actions.scheduled
+
+    with qtbot.waitSignal(actions.scheduled_changed, timeout=TIMEOUT):
+        load_another_record(mocker, model)
+
+    assert actions.scheduled == ""
 
 
 def test_a_finding_stays_through_a_rename_and_goes_with_another_record(

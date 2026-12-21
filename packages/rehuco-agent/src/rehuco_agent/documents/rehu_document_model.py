@@ -973,10 +973,10 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
     def refresh_transit(self) -> None:
         """Ask again whether the record is a move's staged copy, after the open catalog's roots changed: a document
         restored before its catalog opened is locked once that is open."""
-        if self.__asked_in_transit() != self.__document.in_transit:
+        if self.__in_transit_now() != self.__document.in_transit:
             self.__mirror_locks()
 
-    def __asked_in_transit(self) -> bool:
+    def __in_transit_now(self) -> bool:
         """Whether the record is a move's staged copy, as the open catalog's roots say now."""
         return self.__in_transit_of is not None and self.path is not None and self.__in_transit_of(self.path)
 
@@ -2592,7 +2592,7 @@ class RehuDocumentModel(QObject):  # pylint: disable=too-many-instance-attribute
         """Mirror what keeps the document from being edited, whole or in part, from :attr:`document`: its lock reasons
         and, as notices of a part (#568, #688), the sidecars that could not be read. Whether it is a move's staged copy
         is asked afresh first (#739): every document adopted passes here."""
-        self.__document.in_transit = self.__asked_in_transit()
+        self.__document.in_transit = self.__in_transit_now()
         self.unreadable_sidecars = [sidecar.reason for sidecar in self.__document.unreadable_sidecars]
         self.license_unreadable = self.__document.license_unreadable
         self.user_state_locked = self.__document.own_sidecar_unreadable

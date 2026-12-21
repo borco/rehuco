@@ -630,7 +630,7 @@ def test_a_waiting_rows_tooltip_leads_with_what_it_waits_for(
 
     tooltip = model.data(model.index(0, 0), Qt.ItemDataRole.ToolTipRole)
 
-    assert tooltip.splitlines()[:2] == [f"Waiting: {WAITING_REASON}", STARTS_OVER_HINT]
+    assert tooltip.splitlines()[:3] == [f"Waiting: {WAITING_REASON}", "Priority: 5", STARTS_OVER_HINT]
 
 
 def test_a_finished_rows_tooltip_carries_what_the_run_found(
@@ -656,7 +656,10 @@ def test_a_finished_rows_tooltip_carries_what_the_run_found(
 
 @mark.parametrize(
     ("step", "lines"),
-    [("copying", ["Running", "Copying, 3B / 4B, 2 Bytes/s, 1s", RESUMES_HINT]), (None, ["Running", RESUMES_HINT])],
+    [
+        ("copying", ["Running", "Copying, 3B / 4B, 2 Bytes/s, 1s", "Priority: 0", RESUMES_HINT]),
+        (None, ["Running", "Priority: 0", RESUMES_HINT]),
+    ],
 )
 def test_a_moves_tooltip_carries_its_step_whole(
     delete_at_teardown: DeleteAtTeardown, step: str | None, lines: list[str]
@@ -677,6 +680,7 @@ def test_a_moves_tooltip_carries_its_step_whole(
         progress_unit=PROGRESS_UNIT_BYTES,
         resumes_where_it_stopped=True,
         persistable=True,
+        priority=0,
         step=step,
         rate=2.0,
         remaining=0.5,

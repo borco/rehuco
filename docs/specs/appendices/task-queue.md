@@ -317,12 +317,19 @@ only jobs whose pending request is a pause; retracting a cancel is something you
 Sweeping a multi-selection and resurrecting a job the user canceled ten minutes ago would be a
 surprise, and the per-job call is exactly as easy to reach. Neither bulk call touches a waiting job (§3.5).
 
+**`autostart` is not a pause** (#770): it is the app's switch for a scheduled quit (§7), never a user's control. Turned
+off, no job starts — a queued one stays queued, and a waiting one stays waiting past the end of its wait — while every
+running job runs on, so no row changes state and the queue is written down as it stands. A queued 0 that cannot start
+asks no running job to give way. Turned on, the workers carry on and each wait that has ended goes back in line. A job
+enqueued with `always_starts` — the scheduled quit's own row, and every save — starts all the same. It is `True` for a new queue and
+never written down.
+
 `SCHEDULED` is deliberately **not** a state: queued and scheduled are the same concept — a job waiting
 its turn — and a resumed job is `QUEUED` like any other. There is likewise **no force-start**. The
 queue runs exactly one job at a time per chain (§2), so its order already *is* the answer to "what runs next"
 in that chain: resuming a multi-selection schedules them all and the topmost of each chain starts, and to run a
 specific job now you move it to the top. Forcing would have to mean running two jobs of one chain at once, which is
-the one thing this component is specified not to do. A priority (§3.6, designed) does not force either: for a 0 the
+the one thing this component is specified not to do. A priority (§3.6) does not force either: for a 0 the
 running job stops first.
 
 ### 3.4 Reordering applies to what has not started
@@ -334,8 +341,8 @@ to move one of them would be an arbitrary difference between jobs that are equal
 running job cannot be made to have started later than it did, and a finished one has no position left
 to matter. A move aimed above the running job is **clamped rather than refused**: the request is
 honest, only its index reaches too far, and placing a job ahead of the one already running would
-promise an order the queue cannot deliver. With priorities (§3.6, designed) a move counts among the jobs of one
-number only, and a child is never moved above its parent (§3.7, designed).
+promise an order the queue cannot deliver. With priorities (§3.6) a move counts among the jobs of one
+number only, and a child is never moved above its parent (§3.7).
 
 ### 3.5 A wait is the job's own *not now*
 
@@ -373,7 +380,8 @@ something the user already knows.
 
 - [#748: docs: spec task priority and preemption: an urgent job pauses a running one and resumes it after](https://github.com/borco/rehuco/issues/748)
 
-*Designed, not built*: the issues that build it are at the end of this section.
+*Built* in the engine (#763, #764, #765) and in the agent's numbers, merging and dock (#766); what is left is #767's,
+in the table at the end of this section.
 
 **A job is given its priority when it is made: a number, and the lower one runs first.** The same kind of job can so be
 asked for by the user or queued by a wizard, and wait differently.
@@ -405,7 +413,7 @@ of the list runs before every 5 above it. It is still one job at a time per chai
   stops no running job and holds back no job of any number: under a failed 0, every 5 runs as if the 0 were not there.
   It and its children wait until what holds it is put right.
 - **Asking again for what is already queued adds no row**: the one there takes the lower of the two numbers
-  ([[data-model#checksums]]), though never one below its parent's (§3.7). So a Verify pressed on a converted document
+  ([[data-model#checksums]]), and the jobs it waits for take it too (§3.7). So a Verify pressed on a converted document
   whose import check is still queued makes that check a 0. A row the user paused stays held; one held only because the
   app restarted (§6.3) goes back in line.
 
@@ -413,9 +421,8 @@ of the list runs before every 5 above it. It is still one job at a time per chai
 
 **A root has one unfinished scan, whoever asks for it.** A request for a root whose scan is queued, waiting or running
 is merged into that one by the rule just above, so a *Scan* the user presses brings a 15 to 5. Two requests are for the
-same scan when they name the same cache, root and folder, never by the row's label. Today only the scans an open
-catalog queued itself are compared, so one restored after a restart, or queued before its catalog was closed and opened
-again, is run beside the new one.
+same scan when they name the same cache, root and folder, never by the row's label, so one restored after a restart, or
+queued before its catalog was closed and opened again, is found too.
 
 - **The scan after a clear is its own** (#717): it is queued even when one is there, since that one may run before the
   clear and have its rows wiped. The clear is its parent (§3.7). Later requests are merged into it.
@@ -453,11 +460,11 @@ has no checkpoint to stop at. The user can still pause either by hand.
 | checking the copy, or putting it in its place | runs to its end: a check stopped would start over |
 | past its point of no return (#738) | runs to its end |
 
-**Going on costs no second read of what was copied.** A resumed copy today reads back every file already at the target,
-to compare it with the record, which late in a large copy is most of the work again. Within one session it passes over
-each file it has already written, or read back, whole, while the original and the copy still have the size and date
-they had then. Nothing is taken on trust: the check of the copy reads every file before the original is touched. After
-a restart the copy is read back as today.
+**Going on costs no second read of what was copied** (#764). Within one session a copy passes over each file it has
+already written, or read back, whole, while the original and the copy still have the size and date they had then; the
+record's own `.checksum` is written again all the same. Nothing is taken on trust: the check of the copy reads every
+file before the original is touched. After a restart, which keeps none of this, a copy reads back every file already
+at the target, to compare it with the record. In code: `CopiedWhole`, on the `CopyJournal` and never saved.
 
 **A verify or generate of the very record being copied** stops the move as any other does. It works on the original,
 which is whole until the promote, as it does today when the user pauses the move by hand. The `.checksum` it wrote is
@@ -474,9 +481,9 @@ wins over it: a pause holds the job, a cancel cancels it. Asked to give way and 
 - a job that meanwhile waits, fails, or pauses itself with a reason ends as it says.
 
 In code: `TaskJob.priority`, an `int` given to the job as it is made and read once, as it is queued;
-`TaskQueue.ask_again(serial, priority)` for a row already there; `TaskJob.give_way()` and its taking back, which only
-record, as `pause()` does. The four numbers are named constants of `rehuco_core.tasks`, and nothing but 0 is compared
-with a constant. `TaskJobBase` keeps the request and looks at it in `checkpoint()`, after the user's, while its
+`TaskQueue.lower_priority(serial, priority)` for a row already there; `TaskJob.give_way()` and its taking back, `go_on()`,
+which only record, as `pause()` does. The four numbers are named constants of `rehuco_core.tasks`, and nothing but 0 is
+compared with a constant. `TaskJobBase` keeps the request and looks at it in `checkpoint()`, after the user's, while its
 `can_give_way` is true: `resumes_where_it_stopped`, unless a job narrows it, as the move does.
 
 #### What the Tasks dock shows
@@ -503,6 +510,11 @@ stopped job needs nothing more: it is there as a queued one, with the state it s
 jobs come back as unfinished work does (§6.3), held, or queued with *resume tasks on restart*, the 0 running first;
 resumed by hand, a 0 still stops the job that runs. A crash before the running job stopped is a crash of a running job.
 
+**Whose hold a paused row is in is in the file too** (#763): a row someone paused, by itself or with the whole queue,
+or that paused itself saying why, is marked `held`; the pause a quit asks is the app's, and its rows are not. So a row
+asked for again after a restart goes back in line when only the restart held it, and stays held when someone did. A
+file from an older build marks nothing, and every hold in it reads as the restart's.
+
 #### What stays as it is
 
 **Saves** are in chains of their own, and never waited behind a disk job.
@@ -519,7 +531,7 @@ until it is merged.
 
 | Issue | Model | Size | Needs | Work |
 | --- | --- | --- | --- | --- |
-| [#763](https://github.com/borco/rehuco/issues/763) | `opus` | M | — | core: `priority` on the job, its status and the queue file; the next job chosen by number, then place; `ask_again`; `give_way`, the move's `can_give_way`, the reason on the stopped row; a job that cannot start stops and holds nobody |
+| [#763](https://github.com/borco/rehuco/issues/763) | `opus` | M | — | core: `priority` on the job, its status and the queue file; the next job chosen by number, then place; `ask_again` (`lower_priority` since #771); `give_way`, the move's `can_give_way`, the reason on the stopped row; a job that cannot start stops and holds nobody |
 | [#764](https://github.com/borco/rehuco/issues/764) | `opus` | S | — | core: a copy resumed in the same session passes over the files it already wrote or read back whole |
 | [#765](https://github.com/borco/rehuco/issues/765) | `opus` | M | [#763](https://github.com/borco/rehuco/issues/763) | core: the uid and the parent in the queue and its file; a child held until its parent succeeds; its number and row kept under the parent's; the tree moved and removed together |
 | [#766](https://github.com/borco/rehuco/issues/766) | `sonnet` | M | [#763](https://github.com/borco/rehuco/issues/763) | agent: the number each surface gives its jobs; an asked-again row taking the lower one; one unfinished scan per root, 5 when the user asks and 15 when the app does; the priority and *Stopped for:* in the dock and the path row's tooltip |
@@ -532,7 +544,8 @@ until it is merged.
 
 - [#748: docs: spec task priority and preemption: an urgent job pauses a running one and resumes it after](https://github.com/borco/rehuco/issues/748)
 
-*Designed, not built*: the issues that build it are at the end of §3.6.
+*Built*: the engine's rules (#765); the import's and the clear's children, *Waiting for:* and the dialog before a
+Clear (#767); a child's number taken by the jobs it waits for (#771).
 
 > A job queued with a parent never starts before that parent has finished successfully.
 
@@ -550,8 +563,12 @@ its row is: a queued child whose parent has not finished is passed over when the
 numbers below keep the dock telling the same story; they are not what the rule rests on.
 
 - **A child never has a lower number than its parent**, so it never has the higher priority: it is queued with its
-  parent's number or a greater one. Asking again for a child brings it down to its parent's number and no further, and
-  never changes the parent: a Verify pressed on a record still being imported waits with the import.
+  parent's number or a greater one. **Asking again for a child lowers the jobs it waits for** (#771): its parent,
+  that one's parent and so on up take the lower number too, so a Verify pressed on a record still being imported
+  makes the import a 0 as well, and the check runs right after it. Their other children keep their numbers. A
+  running parent takes the number too, so a pause, a quit or a restart loses nothing of what was asked. A parent
+  held follows the row's own rule (§3.6): one the app held goes back in line, one the user paused stays paused,
+  with the lower number.
 - **A child's row is never above its parent's.** Moved up, it stops right below it. A parent that is moved, up or down,
   takes its children and theirs along, right below it and in the order they had.
 - **A parent paused, waiting, failed or canceled holds its children**, which stay `queued` and show *Waiting for:* with
@@ -574,6 +591,54 @@ A file from an older build has neither: its jobs get a uid and no parent.
 
 **The import wizard asks again like any other surface.** A record whose conversion is still unfinished in the queue gets
 no second pair, and *Retry Failed* retries the failed row, whose check is still waiting below it.
+
+In code: `TaskQueue.enqueue(job, parent=serial)`, refused for a serial no row has, and linking nothing to a parent
+already `done`; `JobStatus.parent`, the serial of the job a row waits for, and its `message`, *Waiting for:* with that
+job's label while the row is queued. `TaskQueue.removed_with(*serials)` names what `remove` would take along, for the
+dock's dialog. The queue file writes each row's `uid` and a child's `parent` as its parent's uid; a child comes back
+only under a parent restored above it, so no file can close a loop.
+
+### 3.8 A changed or removed root, and its jobs
+
+[[[appendices.task-queue#root-change]]]
+
+- [#772: feat: each kind of job says what a changed or removed root means for it](https://github.com/borco/rehuco/issues/772)
+
+> Each kind of job says what a change of a root it names means for it; the user may say otherwise, task by task.
+
+A job queued for a root can outlive it: a scan of the old folder, left waiting, would run after the clear and fill the
+root with the old folder's rows. So a job that is about a root **names it by the root's identity**, saved with the job,
+and says one of three things: it is *canceled* unless kept, it *stays* unless canceled, or it *goes on* and is not
+offered.
+
+| Job | Offered | Ticked to stay |
+| --- | --- | --- |
+| a move or copy into the root that did nothing yet | yes | yes |
+| a scan, a clear, or a sweep of the root's own folder; waiting or running | yes | no |
+| a bucket rebalance or a library scan; waiting or running | yes | yes |
+| a move that started, a move out of the root, the removal of a root's cached rows | no: it goes on | |
+| any other job, a conversion, its check, a verify or a generate of one record and a save among them | no: it names no root | |
+
+- **Remove Root and a change of location ask first** ([[mounts-and-storage#rehuroot]]). When unfinished tasks name the
+  root, the question lists them in one table, in the Tasks dock's order, with that dock's state icons and a *Kind* that
+  tells moves, scans and library work apart. A ticked task stays; the others leave the queue, their rows with them, a
+  running one stopped first. Cancel, the default button, changes nothing. With no such task the plain question is asked.
+- **A child shares its parent's tick** (§3.7), since it could never run without it.
+- **The queue is read again once answered.** A task that finished meanwhile is left alone; one queued meanwhile gets
+  what its kind says; a move that started meanwhile goes on, as does any job that can no longer be canceled.
+- **The tasks go after the change is saved and before its own jobs are queued**, so a change that failed drops nothing,
+  and the clear and the scan it queues are never among the tasks it drops.
+- **A removal is one catalog's**: another catalog's jobs for the same root are neither offered nor dropped. A change of
+  location is the root's, so every catalog's are.
+- **A sweep names a root only when the folder picked is that of a root of the open catalog**, not one inside it or
+  above it. A sweep saved before #772 names none.
+
+A move or a rebalance that names a root still refuses its change of location ([[mounts-and-storage#rehuroot]]), so only
+scans, clears, sweeps and library scans are ever offered there. A rebalance or a library scan kept for a removed root
+pauses, saying to add the root again.
+
+In code: `RootedTaskJob.roots`, each a `JobRoot` with its `RootChange`; `tasks_of_root(queue, root_id, catalog)` lists
+the tasks offered.
 
 ## 4. A failure costs its job and nothing else
 
@@ -744,6 +809,7 @@ exists to prevent — and it would take the retryable failures with it. Each ite
 captured state, the label, the state it was in, and under `message` the reason it failed, what it waits for, or why it
 paused itself (§3.5) — `JobStatus.message`, which was `error` until #497, and a file the build before wrote is still
 read by that key. A pause's reason comes back only with the pause: work revived queued looks again at what stopped it.
+Each item also carries its number and whose hold it is in (§3.6), its `uid`, and for a child its parent's (§3.7).
 
 **Progress is written for a job that declares `resumes_where_it_stopped`, and only for that job.** Such
 a job genuinely is as far along as its bar says, because whatever it needs to carry on is in the state
@@ -751,8 +817,9 @@ it captured. A job that starts over comes back at zero, because restoring a bar 
 about to reset would be a lie with a witness. Note that nothing here asks *how* a job resumes, only
 whether it says it does.
 
-**Written on structural change, never on progress.** Enqueue, remove, reorder, retry, state transitions,
-a running job's checkpoint (below), shutdown — O(jobs), not O(work units), so a five thousand file
+**Written on structural change, never on progress.** Enqueue, remove, reorder, retry, state transitions, a
+lowered number and a change of whose hold a row is in (#763, [[appendices.task-queue#priority]]), a running job's
+checkpoint (below), shutdown — O(jobs), not O(work units), so a five thousand file
 checksum sweep writes about twice rather than five thousand times. What is being avoided is **`fsync`
 latency on the worker thread**, not SSD wear: the file is tens of KB and endurance is a non-issue, but an
 atomic write is a durability barrier by design (~0.1–1 ms on SSD, 5–15 ms on spinning disk, worse on an
@@ -909,6 +976,45 @@ has and waiting longer.
 > The *save* in that sequence is §6: the engine hands over what to write, and the surface that owns the
 > file writes it.
 
+**A quit asks while a job runs** (#770), and when quitting would lose work (§8): *Finish and Quit*, the default and
+shown while a job runs; *Finish All and Quit*, shown while a queued job could still start; *Quit*, the exit sequence
+above at once; *Cancel*, which changes nothing. A queue of waiting rows only asks nothing, since they are written down
+waiting.
+
+**The two Finishes schedule the quit as a row of its own in Tasks**, *Quit rehuco*, which runs in a lane of its own and
+names what it waits for. *Finish and Quit* waits for the jobs running at the click and turns `autostart` off, so no
+other job starts (§3); *Finish All and Quit* waits for every job, those queued meanwhile and children included. A job
+ends however it ends — done, failed, canceled, paused or waiting — since a quit that waited for a retry might never
+come; a queued child counts while its parent is still to run. The app stays usable meanwhile. The row is the quit's
+handle: cleared or canceled, the quit is called off and jobs start again; paused, jobs start until it is resumed. It
+is never written down, since a quit restored at the next launch would quit that launch. A second close asks again: a
+Finish retargets the one row — *Finish and Quit* after *Finish All* waits for the running jobs only, and a paused row
+runs again — *Quit* takes the row away and quits, and *Cancel* keeps it. While starts are held every running job is
+waited for, named or not: one started while the row was paused cannot be held back any more. **A save starts all the
+same** (`always_starts`, which its status carries), and the quit waits for it, named or not, or a Save made while the
+quit waits would sit behind the hold for good, its *Saving…* never ending. The mark is given as a save is queued and
+is never written down, so a save left pending by an earlier session has none: saved again while a quit holds starts,
+its row goes back in line and stays there until the quit is over or called off. Nothing is lost by it, since the row
+is written down with the queue.
+
+**The row looks when the queue says a row changed**, never on a timer: it listens to the queue while it runs, and
+wakes for a job accepted, started, ended or removed, for its own retargeting, and for a pause or a cancel.
+
+**Once its wait is over, a countdown asks, and no job is started while it is shown**: the row's last look and its
+hold on starts are one step under the queue's lock (`hold_starts_if`), so no job starts between them, and a row
+already cleared holds nothing. One job may still run under it: a save that was waiting for its share counted as
+ended, and tries again by itself when its wait is over. **The row runs on under the countdown**, and ends as it is
+answered. A Finish answered after the row's wait was over — the last job ended while a second close's question was
+open — retargets it all the same: each retarget is a new round, the row waits again, and what it said of an earlier
+round is passed over. Starts are set before the row is retargeted, since the row looks at the queue as soon as it is
+woken. **The countdown is modal over the whole app**, a torn-out document or Tasks window included, so nothing is
+saved, started or cleared under it, and it is the quit's only handle while it is shown. *rehuco quits in 60 s*, with
+Quit (the default) and Cancel. Quit, the end of the count, or a close while it counts, closes the app through the same
+guards, asking about documents only if one was edited meanwhile and never about the tasks again; Cancel, Escape or
+closing the countdown's window calls the quit off. A countdown taken away by such a close stops counting at once, so
+it never answers from behind the close's own questions. A row due while a close's questions are open counts down once
+they are answered.
+
 The worker is also a **daemon** thread, and that is what actually guarantees the process exits: a job
 that ignores its checkpoints cannot be joined, so the wait is the chance a cooperative job gets to close
 what it opened, not the mechanism that lets the app quit. A job outliving the wait is logged as a
@@ -1036,7 +1142,7 @@ restore it.
 
 **No force-start**, matching §3.3: the queue runs exactly one job at a time per chain, so its order already is
 the answer to *what runs next*. Resuming a multi-selection schedules them all and the topmost starts; to run
-a specific job now, move it to the top and resume it. With priorities (§3.6, designed) that holds among the jobs of one
+a specific job now, move it to the top and resume it. With priorities (§3.6) that holds among the jobs of one
 number.
 
 **Pausing informs, it never blocks.** The dock reads one bit — `JobStatus.resumes_where_it_stopped` —
@@ -1094,7 +1200,7 @@ is open, so an entry that no longer applies once chosen does nothing.
 **The bulk clears are the dock's own sweeps, not an engine feature.** #237 deleted `clear_finished()`
 because deciding *which* jobs a sweep drops is a view's business: *Clear done jobs*, *Clear failed
 jobs* and *Clear all finished jobs* filter `queue.jobs()` and call `queue.remove(*serials)`. **Clear removes
-finished rows only** (#634), but for the children of a parent (§3.7, designed): an unfinished job leaves by Cancel,
+finished rows only** (#634), but for the children of a parent (§3.7): an unfinished job leaves by Cancel,
 which asks what it asks, so *Clear* is off over a selection holding one and *Clear all finished jobs*
 leaves it. There is no *clear canceled jobs on restart* — a
 canceled job was stopped on purpose and is the one most likely to be retried, and *Clear all finished jobs* already
@@ -1126,9 +1232,10 @@ against a model whose widget is already being torn down.
 asked every time is exactly the friction persistence exists to remove. A prompt appears only for the two
 ways work is genuinely lost, each read off the job's own declaration: one that cannot be stopped
 part-way without leaving something behind, and one that is not saved and so is dropped rather than
-restored — which is what `JobStatus.persistable` is on every row for (§6.1). **"Wait for them to finish"
-is never offered**: a modal blocking on an unbounded disk walk is a window that will not close, so the
-only answers are to quit anyway or to go back and deal with the work.
+restored — which is what `JobStatus.persistable` is on every row for (§6.1). That question is folded into the one
+a quit asks while a job runs (§7, #770), so a close never asks twice. Waiting for the work is offered there, never as
+a modal blocking on an unbounded disk walk: the window stays usable, and the wait is a row in this dock that can be
+cleared.
 
 **Out of scope, filed separately:** a status-bar indicator for the queue running while the dock is
 hidden ([#239](https://github.com/borco/rehuco/issues/239)) — it needs an `addPermanentWidget` seam this

@@ -1627,6 +1627,39 @@ def test_a_sweep_passes_over_the_open_catalogs_temporary_folders(mocker: MockerF
     assert built.call_args.kwargs["passed_over"] == (SWEEP_ROOT / "__TMP", Path("/fake/archive/Staging"))
 
 
+@mark.parametrize(
+    ("picked", "named"),
+    [
+        param(SWEEP_ROOT, True, id="the root's own folder"),
+        param(SWEEP_ROOT / "inside", False, id="a folder inside it"),
+        param(SWEEP_ROOT.parent, False, id="the folder above it"),
+    ],
+)
+def test_a_sweep_names_the_root_whose_own_folder_it_is_over(
+    mocker: MockerFixture, qtbot: QtBot, picked: Path, named: bool
+) -> None:
+    """Changing or removing that root is then about the sweep too; a folder inside or above it is no root's (#772).
+
+    **Test steps:**
+
+    * mock the folder picker, and the open catalog to map a root
+    * trigger ``sweep_checksums_action``
+    * verify the queued sweep names the root only when its own folder was picked
+    """
+    mocker.patch("rehuco_agent.main_window.QFileDialog.getExistingDirectory", return_value=str(picked))
+    window = MainWindow()
+    qtbot.addWidget(window)
+    root_id = uuid4()
+    catalog = window._MainWindow__root_catalog  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    mocker.patch.object(catalog, "root_paths", return_value={root_id: SWEEP_ROOT})
+
+    window._MainWindow__ui.sweep_checksums_action.trigger()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+
+    queue = window._MainWindow__task_queue  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    (status,) = queue.jobs()
+    assert queue.job(status.serial).root_id == (root_id if named else None)
+
+
 def test_sweep_checksums_action_remembers_the_folder_it_was_pointed_at(mocker: MockerFixture, qtbot: QtBot) -> None:
     """A catalog is swept repeatedly, so re-navigating to it every time is the whole friction (#242).
 
@@ -5426,7 +5459,7 @@ def test_the_task_queue_status_indicator_follows_the_queue_while_its_dock_stays_
 
     The job is run to completion before the test returns -- an unfinished, non-persistable job still
     in the queue when the window closes at teardown pops the real quit-time
-    :meth:`~MainWindow._MainWindow__confirm_task_queue_loss` warning dialog, which nothing here would
+    :meth:`~MainWindow._MainWindow__confirm_quit` question (#770), which nothing here would
     ever answer.
     """
     window = MainWindow()
@@ -5952,7 +5985,7 @@ def test_closing_the_window_pauses_waits_saves_and_shuts_down_the_task_queue(
     * construct a real ``MainWindow`` with nothing dirty to prompt about
     * patch the queue's pause/wait_until_idle/shutdown and the store's save
     * close the window
-    * verify all four ran, in order
+    * verify all four ran, in order, the pause asked as the app's
     """
     window = MainWindow()
     qtbot.addWidget(window)
@@ -5960,18 +5993,19 @@ def test_closing_the_window_pauses_waits_saves_and_shuts_down_the_task_queue(
     store = window._MainWindow__task_queue_store  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
 
     calls: list[str] = []
-    mocker.patch.object(queue, "pause", side_effect=lambda: calls.append("pause"))
+    mocker.patch.object(queue, "pause", side_effect=lambda *, by_app=False: calls.append(f"pause by_app={by_app}"))
     mocker.patch.object(queue, "wait_until_idle", side_effect=lambda: calls.append("wait") or True)
     mocker.patch.object(store, "save", side_effect=lambda: calls.append("save"))
     mocker.patch.object(queue, "shutdown", side_effect=lambda: calls.append("shutdown"))
 
     window.close()
 
-    assert calls == ["pause", "wait", "save", "shutdown"]
+    assert calls == ["pause by_app=True", "wait", "save", "shutdown"]  # the app's hold, not the user's (#763)
 
 
 def at_risk_status(*, safely_interruptible: bool = True, persistable: bool = True) -> JobStatus:
-    """An unfinished job status with the two declarations a quit prompt reads.
+    """An unfinished job status with the two declarations a quit prompt reads -- paused, so nothing runs and the
+    question is the loss one alone (#770).
 
     :param safely_interruptible: whether stopping it part-way leaves nothing behind.
     :param persistable: whether it survives a restart.
@@ -5980,7 +6014,7 @@ def at_risk_status(*, safely_interruptible: bool = True, persistable: bool = Tru
     return JobStatus(
         serial=1,
         label="job",
-        state=JobState.RUNNING,
+        state=JobState.PAUSED,
         safely_interruptible=safely_interruptible,
         persistable=persistable,
     )
@@ -6000,6 +6034,29 @@ def stub_queue_jobs(window: MainWindow, mocker: MockerFixture, *statuses: JobSta
     mocker.patch.object(queue, "jobs", return_value=statuses)
 
 
+def answer_quit_question(mocker: MockerFixture, answer: str) -> list[str]:
+    """Answer the quit question (:class:`~rehuco_agent.tasks.QuitQuestion`, #770) with the button reading ``answer``.
+
+    A plain function patched over ``QMessageBox.exec``, which binds as a method: autospec on a Shiboken method is
+    handed no box.
+
+    :param mocker: the patcher.
+    :param answer: the text of the button to press.
+    :returns: the text of every question asked, as it is asked.
+    """
+    asked: list[str] = []
+
+    def exec_box(box: QMessageBox) -> int:
+        asked.append(box.text())
+        for button in box.buttons():
+            if button.text() == answer:
+                button.click()
+        return 0
+
+    mocker.patch.object(QMessageBox, "exec", exec_box)
+    return asked
+
+
 def test_quitting_is_silent_when_every_unfinished_job_is_safe_and_saved(mocker: MockerFixture, qtbot: QtBot) -> None:
     """The common case raises no prompt at all -- being asked every time is the friction persistence
     exists to remove ([[appendices.task-queue#lifetime]]).
@@ -6013,11 +6070,11 @@ def test_quitting_is_silent_when_every_unfinished_job_is_safe_and_saved(mocker: 
     window = MainWindow()
     qtbot.addWidget(window)
     stub_queue_jobs(window, mocker, at_risk_status())
-    warning = mocker.patch("rehuco_agent.main_window.QMessageBox.warning")
+    asked = answer_quit_question(mocker, "Cancel")
 
     assert window.close()
 
-    warning.assert_not_called()
+    assert not asked
 
 
 def test_quitting_is_silent_when_the_only_at_risk_jobs_have_already_finished(
@@ -6035,11 +6092,11 @@ def test_quitting_is_silent_when_the_only_at_risk_jobs_have_already_finished(
     qtbot.addWidget(window)
     finished = JobStatus(serial=1, label="job", state=JobState.DONE, safely_interruptible=False, persistable=False)
     stub_queue_jobs(window, mocker, finished)
-    warning = mocker.patch("rehuco_agent.main_window.QMessageBox.warning")
+    asked = answer_quit_question(mocker, "Cancel")
 
     assert window.close()
 
-    warning.assert_not_called()
+    assert not asked
 
 
 @mark.parametrize(
@@ -6063,30 +6120,30 @@ def test_quitting_names_why_work_would_be_lost(
     window = MainWindow()
     qtbot.addWidget(window)
     stub_queue_jobs(window, mocker, at_risk_status(**kwargs))
-    warning = mocker.patch("rehuco_agent.main_window.QMessageBox.warning", return_value=QMessageBox.StandardButton.Yes)
+    asked = answer_quit_question(mocker, "Quit")
 
     window.close()
 
-    warning.assert_called_once()
-    assert expected in warning.call_args.args[2]
+    assert len(asked) == 1
+    assert expected in asked[0]
 
 
 def test_refusing_the_quit_prompt_keeps_the_window_open_and_the_queue_running(
     mocker: MockerFixture, qtbot: QtBot
 ) -> None:
-    """Answering No aborts the close, leaving the queue untouched -- "wait for them to finish" is never
-    offered, so going back is how someone deals with the work on their own terms.
+    """Answering Cancel aborts the close, leaving the queue untouched -- going back is how someone deals with the
+    work on their own terms.
 
     **Test steps:**
 
-    * stub the queue with an unsaveable unfinished job and answer No
+    * stub the queue with an unsaveable unfinished job and answer Cancel
     * close the window
     * verify the close was refused and the queue was never shut down
     """
     window = MainWindow()
     qtbot.addWidget(window)
     stub_queue_jobs(window, mocker, at_risk_status(persistable=False))
-    mocker.patch("rehuco_agent.main_window.QMessageBox.warning", return_value=QMessageBox.StandardButton.No)
+    answer_quit_question(mocker, "Cancel")
     queue = window._MainWindow__task_queue  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     shutdown = mocker.patch.object(queue, "shutdown")
 
@@ -6096,18 +6153,18 @@ def test_refusing_the_quit_prompt_keeps_the_window_open_and_the_queue_running(
 
 
 def test_accepting_the_quit_prompt_shuts_the_queue_down_anyway(mocker: MockerFixture, qtbot: QtBot) -> None:
-    """Answering Yes goes ahead, losing what was named -- the choice was made knowingly.
+    """Answering Quit goes ahead, losing what was named -- the choice was made knowingly.
 
     **Test steps:**
 
-    * stub the queue with an uninterruptible unfinished job and answer Yes
+    * stub the queue with an uninterruptible unfinished job and answer Quit
     * close the window
     * verify the queue was shut down
     """
     window = MainWindow()
     qtbot.addWidget(window)
     stub_queue_jobs(window, mocker, at_risk_status(safely_interruptible=False))
-    mocker.patch("rehuco_agent.main_window.QMessageBox.warning", return_value=QMessageBox.StandardButton.Yes)
+    answer_quit_question(mocker, "Quit")
     queue = window._MainWindow__task_queue  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     shutdown = mocker.patch.object(queue, "shutdown")
 
@@ -6184,6 +6241,38 @@ def test_each_clear_on_restart_setting_drops_only_its_own_kind(
 
     restore.assert_called_once()
     assert [item["label"] for item in restore.call_args.args[0]] == kept
+
+
+def test_the_clear_failed_setting_keeps_a_failed_task_others_wait_for(mocker: MockerFixture, qtbot: QtBot) -> None:
+    """A failed parent with a child still saved is not swept, since its child would be dropped with it and nobody is
+    there to answer (#767); one with none goes as before.
+
+    **Test steps:**
+
+    * stand in a saved queue holding a failed parent with a queued child, a failed job with none, and junk where a
+      hand-edited file has a parent and a uid that are no text
+    * turn the clear-failed setting on
+    * verify the parent and its child reached ``restore`` and the lone failed job did not
+    """
+    saved = [
+        {"kind": "x", "label": "parent", "job_state": "failed", "state": {}, "uid": "p"},
+        {"kind": "x", "label": "child", "job_state": "queued", "state": {}, "uid": "c", "parent": "p"},
+        {"kind": "x", "label": "lone", "job_state": "failed", "state": {}, "uid": "l"},
+        {"kind": "x", "label": "junk", "job_state": "failed", "state": {}, "uid": [], "parent": []},
+    ]
+    mocker.patch("rehuco_agent.tasks.task_queue_store.TaskQueueStore.read_items", return_value=saved)
+    restore = mocker.patch("rehuco_agent.tasks.task_queue_store.TaskQueueStore.restore")
+
+    def fake_load(self: TasksSettings, settings: object) -> None:
+        del settings
+        self.clear_failed_on_restart = True
+
+    mocker.patch.object(TasksSettings, "load", fake_load)
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+
+    assert [item["label"] for item in restore.call_args.args[0]] == ["parent", "child"]
 
 
 def test_the_library_scan_kind_is_registered_before_the_saved_queue_is_read(
@@ -8461,18 +8550,18 @@ def test_a_held_document_reached_again_has_its_storage_asked_again(mocker: Mocke
 
     **Test steps:**
 
-    * mock ``RememberedPaths.ask_again`` and construct ``MainWindow``
+    * mock ``RememberedPaths.recheck`` and construct ``MainWindow``
     * have the documents dock ask for a path's storage
     * verify that path was asked about again
     """
     remote = Path("/remote-share/pack/info.rehu")
-    ask_again = mocker.patch("rehuco_agent.main_window.RememberedPaths.ask_again")
+    recheck = mocker.patch("rehuco_agent.main_window.RememberedPaths.recheck")
 
     window = MainWindow()
     qtbot.addWidget(window)
-    documents_dock_of(window).storage_asked.emit(remote)
+    documents_dock_of(window).storage_wanted.emit(remote)
 
-    ask_again.assert_called_once_with(remote)
+    recheck.assert_called_once_with(remote)
 
 
 @mark.usefixtures("real_path_stat")

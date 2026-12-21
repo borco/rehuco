@@ -78,11 +78,11 @@ from .checksum_reporting import checksum_report_is_clean, checksum_report_summar
 from .checksum_trust import DEFAULT_CHECKSUM_TRUST, ChecksumTrust
 from .constants import EXCLUDED_FILE_PATTERNS
 from .move_cleanup import MoveCleanup
-from .move_ends import DESTINATION_SIDE, SOURCE_SIDE, MoveEnds
+from .move_ends import DESTINATION_SIDE, SAVE_PENDING_RETRY, SOURCE_SIDE, UNSAVED_RETRY, MoveEnds
 from .move_left_behind import LeftBehind, Trash, left_behind_text
 from .move_owed import OwedPlace
 from .move_pending import MoveStep, PendingStep
-from .move_phases import COPYING_PHASES, DETACHED_PHASES, MoveMode, MovePhase
+from .move_phases import COPYING_PHASES, DETACHED_PHASES, MoveMode, MovePhase, landed_phase
 from .move_places import MovePlaces
 from .move_progress import MoveProgress
 from .move_promote import PromoteRefusedError, Promotion, lost_place
@@ -91,6 +91,7 @@ from .move_record_reservation import found_again, reclaim_place, release_landed,
 from .move_record_state import SavedMove, captured_move, restored_source, saved_source
 from .move_redirect import MoveRedirects, NewPlace, RedirectRequest, checked_mark, give_back_owed
 from .move_reservation import MoveReservation
+from .move_roots import roots_of_move
 from .move_settle import renamed_and_refused, step_taken
 from .move_step_log import MoveStepLog, move_label, moved_outcome
 from .move_take_back import fail_if_gone, refused_place, remove_left, settle_left, undo_copy
@@ -124,6 +125,7 @@ from .tasks import (
     JobControl,
     JobFailed,
     JobOutcome,
+    JobRoot,
     JobWaiting,
     TaskJobBase,
 )
@@ -142,12 +144,6 @@ LOG: Final = logging.getLogger(__name__)
 
 RECORD_MOVE_KIND: Final = "record-move"
 """What a saved queue spells this job as ([[appendices.task-queue#lifetime]]): a promise once written."""
-
-SAVE_PENDING_RETRY: Final = 1.0
-"""How long a move waits before looking again for a save of its record to land, in seconds."""
-
-UNSAVED_RETRY: Final = 5.0
-"""How long a move waits before trying again to have the task queue written down, in seconds (#736)."""
 
 
 # a move's members are what it was asked and where it has got; grouping them would put a second shape between the
@@ -282,6 +278,11 @@ class MoveRecordJob(TaskJobBase):
     def outcome(self) -> JobOutcome | None:
         """Where the record went, and what of the original could not be removed; ``None`` before a run finished."""
         return self.__outcome
+
+    @property
+    def roots(self) -> tuple[JobRoot, ...]:
+        """The roots at its ends (:class:`~rehuco_core.tasks.RootedTaskJob`, #772)."""
+        return roots_of_move(self)
 
     @property
     def destination(self) -> Path | None:
@@ -452,6 +453,12 @@ class MoveRecordJob(TaskJobBase):
         """Whether a cancel can still take anything back: not once a copy's original stopped being a record (#738)."""
         return super().cancelable and not (self.mode is MoveMode.COPY and self.phase in DETACHED_PHASES)
 
+    @property
+    def can_give_way(self) -> bool:
+        """Whether a job of priority 0 stops it now: only while a copy copies its files (#763,
+        [[appendices.task-queue#priority]]); every other step runs to its end, since a check stopped starts over."""
+        return self.mode is MoveMode.COPY and self.phase is MovePhase.MOVE
+
     def cancel(self) -> bool:
         """Record the cancel; the run it stops takes the copy back on its way out.
 
@@ -523,7 +530,7 @@ class MoveRecordJob(TaskJobBase):
         :param keep: has the queue written down with this job as it is now.
         :returns: what became of it.
         """
-        return self.__redirects.ask(place, keep)
+        return self.__redirects.redirect(place, keep)
 
     def checkpoint(self) -> None:
         """Yield, as :meth:`~rehuco_core.tasks.TaskJobBase.checkpoint` does; then go elsewhere, when asked to (#743)."""
@@ -611,7 +618,7 @@ class MoveRecordJob(TaskJobBase):
                 self.__finish(control)
             case MovePhase.CLEANUP:
                 self.__clean_up()
-                self.phase = self.__landed()
+                self.phase = landed_phase(self.chains)
             case MovePhase.SPLIT:
                 self.__split()
             case _:  # pragma: no cover  (run's loop never enters with DONE)
@@ -693,7 +700,7 @@ class MoveRecordJob(TaskJobBase):
         self.__steps.renamed(path, destination, self.new_name)
         remove_left(self, MoveEnds.entry_folder(path), self.__places.source_root_folder())
         self.__outcome = moved_outcome(destination)
-        self.phase = MovePhase.TARGET if self.check_renamed else self.__landed()
+        self.phase = MovePhase.TARGET if self.check_renamed else landed_phase(self.chains)
 
     def __keep(self, capture: Callable[[], bool]) -> None:
         """Have this move written down as it is, before it makes or removes what a crash must find named (#736).
@@ -756,13 +763,6 @@ class MoveRecordJob(TaskJobBase):
         reclaim_place(self, self.__path(), self.__places.root_folder(), self.__saved_source(), claim)
         self.__places.settle_name(presence_of)
 
-    def __landed(self) -> MovePhase:
-        """The phase after the record is at its place: its buckets settled, when it went into any.
-
-        :returns: :attr:`MovePhase.SPLIT` or :attr:`MovePhase.DONE`.
-        """
-        return MovePhase.SPLIT if self.chains else MovePhase.DONE
-
     def __split(self) -> None:
         """Settle each bucketed level the place went into, the innermost first, with the limit as it is now
         (:func:`~rehuco_core.move_record_buckets.settle_chain`); a level settled is not settled again by a retry.
@@ -803,7 +803,7 @@ class MoveRecordJob(TaskJobBase):
             raise VerifiedCopyError(
                 f"The record was moved, but did not verify there ({checksum_report_summary(report)})."
             )
-        self.phase = self.__landed()
+        self.phase = landed_phase(self.chains)
 
     def __verify(self, path: Path, control: MoveProgress, *, create_if_missing: bool) -> ChecksumReport:
         """Verify the record at ``path`` with this move's settings.

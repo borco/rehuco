@@ -60,6 +60,8 @@ from rehuco_agent.settings.checksum_settings import shared_checksum_settings
 from rehuco_agent.settings.root_catalog_settings import shared_root_catalog_settings
 from rehuco_core import (
     FINISHED_JOB_STATES,
+    PRIORITY_BACKGROUND,
+    PRIORITY_DEFAULT,
     CandidateKind,
     Catalog,
     CatalogCache,
@@ -904,16 +906,16 @@ def test_a_scan_that_is_already_queued_is_not_queued_again(
 
 
 @mark.usefixtures("served", "cache", "machine")
-def test_another_catalogs_waiting_scan_does_not_refuse_this_ones(
+def test_a_second_catalog_over_the_same_cache_queues_no_second_scan(
     mocker: MockerFixture, qtbot: QtBot, queue: TaskQueue, held: GateJob
 ) -> None:
-    """Two catalogs whose roots share a label and folder each get their own scan: the check is among this
-    dock's own jobs, not the whole queue's.
+    """A root has one unfinished scan whoever asks: two requests naming the same cache, root and folder are one, a
+    catalog closed and opened again among them (#766).
 
     **Test steps:**
 
     * hold the queue; scan from one dock, then from a second dock over the same file
-    * verify both scans of each root are queued
+    * verify one scan per root is queued
     """
     scan_finding(mocker, {})
     first = build_docks(qtbot, queue, catalog=mock_catalog(mocker))
@@ -924,11 +926,67 @@ def test_another_catalogs_waiting_scan_does_not_refuse_this_ones(
 
     second.roots.scan_action.trigger()
 
+    assert [status.source for status in queue.jobs()[1:]] == [TUTORIALS, PACKS]
+    held.let_finish()
+    wait_for_jobs(qtbot, queue)
+    first.detach()
+    second.detach()
+
+
+@mark.usefixtures("cache", "machine")
+def test_another_catalogs_waiting_scan_does_not_refuse_this_ones(
+    mocker: MockerFixture, qtbot: QtBot, queue: TaskQueue, held: GateJob, served: dict[str, Any]
+) -> None:
+    """Two catalogs whose roots share a label and folder, each with a cache of its own, each get their own scan.
+
+    **Test steps:**
+
+    * hold the queue; scan from one dock, then from a second dock over a catalog with another id
+    * verify both scans of each root are queued
+    """
+    scan_finding(mocker, {})
+    first = build_docks(qtbot, queue, catalog=mock_catalog(mocker))
+    first.catalog.open_rehuco(REHUCO_PATH)
+    first.roots.scan_action.trigger()
+    served["id"] = str(uuid4())
+    second = build_docks(qtbot, queue, catalog=mock_catalog(mocker))
+    second.catalog.open_rehuco(OTHER_PATH)
+
+    second.roots.scan_action.trigger()
+
     assert [status.source for status in queue.jobs()[1:]] == [TUTORIALS, PACKS, TUTORIALS, PACKS]
     held.let_finish()
     wait_for_jobs(qtbot, queue)
     first.detach()
     second.detach()
+
+
+@mark.usefixtures("served")
+def test_pressing_scan_brings_the_apps_waiting_scan_to_the_default_priority(
+    mocker: MockerFixture, qtbot: QtBot, dock: CatalogDocks, queue: TaskQueue, held: GateJob
+) -> None:
+    """A scan the app queued by itself runs after everything else; the user asking for it does not add a row, and
+    brings the one there up (#766).
+
+    **Test steps:**
+
+    * hold the queue, open a catalog and scan one root as the app does
+    * verify its number, then press Scan
+    * verify it took the default number, no row added for it
+    """
+    scan_finding(mocker, {})
+    dock.catalog.open_rehuco(REHUCO_PATH)
+    dock.catalog.scan_root(UUID(ROOT_IDS[0]))
+    assert [status.priority for status in queue.jobs()[1:]] == [PRIORITY_BACKGROUND]
+
+    dock.roots.scan_action.trigger()
+
+    assert [(status.source, status.priority) for status in queue.jobs()[1:]] == [
+        (TUTORIALS, PRIORITY_DEFAULT),
+        (PACKS, PRIORITY_DEFAULT),
+    ]
+    held.let_finish()
+    wait_for_jobs(qtbot, queue)
 
 
 @mark.usefixtures("served", "saves")
@@ -4233,7 +4291,7 @@ def test_verifying_twice_is_not_asking_twice(
     add_checksum_files(folders)
     dock.catalog.open_rehuco(REHUCO_PATH)
     enqueue = mocker.patch.object(queue, "enqueue")
-    mocker.patch("rehuco_agent.rehuco.roots_checksum_verbs.job_already_queued", return_value=True)
+    mocker.patch("rehuco_agent.rehuco.roots_checksum_verbs.AlreadyQueued.join", return_value=mocker.Mock())
     paired = open_root_folder(qtbot, dock, "alpha", "info.checksum")
     dock.roots.roots_context_actions(paired)
 

@@ -343,6 +343,98 @@ def test_a_cancel_taken_before_the_job_knew_it_was_past_the_point_is_passed_over
 
 # endregion
 
+# region Giving way (#763)
+
+
+@fixture(name="resuming")
+def resuming_fixture() -> CountingJob:
+    """A job that resumes where it stopped, so it can give way.
+
+    :returns: the job.
+    """
+    job = CountingJob()
+    job.resumes_where_it_stopped = True
+    return job
+
+
+def test_a_job_asked_to_give_way_unwinds_once_at_its_next_checkpoint(resuming: CountingJob) -> None:
+    """Acting on the request uses it up, and it is no acknowledgment of a stop the user asked.
+
+    **Test steps:**
+
+    * ask a job that resumes to give way
+    * verify its checkpoint raises a pause with no reason, then returns: the request is used up
+    * verify a resume still says nothing had been acted on
+    """
+    resuming.give_way()
+
+    with raises(JobPaused) as paused:
+        resuming.checkpoint()
+
+    assert paused.value.reason is None
+    resuming.checkpoint()
+    assert resuming.resume()
+
+
+def test_a_job_that_cannot_give_way_now_passes_the_request_over_and_keeps_it(job: CountingJob) -> None:
+    """A job that would start over is never stopped for another; one that resumes later acts on it then.
+
+    **Test steps:**
+
+    * ask a job that starts over to give way: verify its checkpoints return
+    * let it say it can give way now: verify the next checkpoint unwinds
+    """
+    job.give_way()
+    job.checkpoint()
+
+    job.resumes_where_it_stopped = True
+
+    with raises(JobPaused):
+        job.checkpoint()
+
+
+@mark.parametrize(("asked", "raised"), [(StopRequest.PAUSE, JobPaused), (StopRequest.CANCEL, JobCanceled)])
+def test_what_the_user_asks_is_looked_at_first(
+    resuming: CountingJob, asked: StopRequest, raised: type[Exception]
+) -> None:
+    """A pause or a cancel wins over giving way, and is acknowledged as the user's.
+
+    **Test steps:**
+
+    * ask a job to give way, then pause or cancel it
+    * verify the checkpoint obeys the user, and a resume says it was too late
+    """
+    resuming.give_way()
+    if asked is StopRequest.PAUSE:
+        resuming.pause()
+    else:
+        resuming.cancel()
+
+    with raises(raised):
+        resuming.checkpoint()
+
+    assert not resuming.resume()
+
+
+@mark.parametrize("clear", ["go_on", "reset"])
+def test_a_request_to_give_way_is_taken_back_by_go_on_and_by_reset(resuming: CountingJob, clear: str) -> None:
+    """The engine takes the request back when the job it was for leaves the line, and a retry starts clean.
+
+    **Test steps:**
+
+    * ask a job to give way, then take it back by ``go_on`` or ``reset``
+    * verify the job runs through
+    """
+    resuming.give_way()
+
+    getattr(resuming, clear)()
+
+    resuming.run(NoControl())
+    assert resuming.reached == 3
+
+
+# endregion
+
 # region What a subclass owes
 
 

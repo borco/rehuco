@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Final
+from uuid import UUID
 
 from .checksum_algorithms import CHECKSUM_ALGORITHMS, DEFAULT_CHECKSUM_ALGORITHM
 from .checksum_record import ChecksumRecordError, checksum_record_path
@@ -53,6 +54,8 @@ from .tasks import (
     JobControl,
     JobFailed,
     JobOutcome,
+    JobRoot,
+    RootChange,
     TaskJobBase,
 )
 from .temporary_folders import PassedOverFolders
@@ -72,6 +75,7 @@ STATE_ALGORITHM_KEY: Final = "algorithm"
 STATE_ONLY_KEY: Final = "only"
 STATE_EXCLUDED_PATTERNS_KEY: Final = "excluded_patterns"
 STATE_PASSED_OVER_KEY: Final = "passed_over"
+STATE_ROOT_ID_KEY: Final = "root_id"
 STATE_CREATE_IF_MISSING_KEY: Final = "create_if_missing"
 STATE_MIGRATE_TO_KEY: Final = "migrate_to"
 STATE_STALE_DAYS_KEY: Final = "stale_days"
@@ -677,6 +681,8 @@ class SweepChecksumsJob(TaskJobBase):
     :param label: how the job is named to a reader, or ``None`` for one derived from the folder.
     :param passed_over: the temporary folders of the roots the sweep may cross, never entered (#735): resolved by the
         caller at enqueue, since a folder picked by hand names no root.
+    :param root_id: the root whose own folder the sweep is over (#772), or ``None`` for a folder that is no root's, one
+        inside a root included.
     """
 
     kind = CHECKSUM_SWEEP_KIND
@@ -701,12 +707,14 @@ class SweepChecksumsJob(TaskJobBase):
         trust: ChecksumTrust | None = None,
         label: str | None = None,
         passed_over: tuple[Path, ...] = (),
+        root_id: UUID | None = None,
     ) -> None:
         super().__init__()
         self.__coordinator: Final = coordinator if coordinator is not None else DEFAULT_RENAME_COORDINATOR
         self.__trust: Final = trust if trust is not None else DEFAULT_CHECKSUM_TRUST
         self.__location = self.__coordinator.track(root) if root is not None else None
         self.passed_over = passed_over
+        self.root_id = root_id
         self.algorithm = algorithm
         self.stale_after = stale_after
         self.create_if_missing = create_if_missing
@@ -735,6 +743,12 @@ class SweepChecksumsJob(TaskJobBase):
         exactly the setting where pausing is expensive would be worse than none.
         """
         return self.stale_after is not None and self.stale_after > timedelta(0)
+
+    @property
+    def roots(self) -> tuple[JobRoot, ...]:
+        """The root whose folder it is over, if any (:class:`~rehuco_core.tasks.RootedTaskJob`, #772): changed or
+        removed, there is nothing left to sweep it for."""
+        return () if self.root_id is None else (JobRoot(self.root_id, RootChange.CANCEL),)
 
     @property
     def tally(self) -> SweepTally | None:
@@ -882,6 +896,7 @@ class SweepChecksumsJob(TaskJobBase):
             STATE_MIGRATE_TO_KEY: self.migrate_to,
             STATE_EXCLUDED_PATTERNS_KEY: list(self.excluded_patterns),
             STATE_PASSED_OVER_KEY: [str(folder) for folder in self.passed_over],
+            STATE_ROOT_ID_KEY: None if self.root_id is None else str(self.root_id),
         }
 
     def restore_state(self, state: dict[str, Any]) -> None:
@@ -918,6 +933,9 @@ class SweepChecksumsJob(TaskJobBase):
         passed_over = state.get(STATE_PASSED_OVER_KEY, [])
         if isinstance(passed_over, list) and all(isinstance(folder, str) for folder in passed_over):
             self.passed_over = tuple(Path(folder) for folder in passed_over)
+        # one saved before #772 names none
+        root_id = state.get(STATE_ROOT_ID_KEY)
+        self.root_id = UUID(root_id) if isinstance(root_id, str) else None
         self.label = self.__derived_label()
 
     # endregion

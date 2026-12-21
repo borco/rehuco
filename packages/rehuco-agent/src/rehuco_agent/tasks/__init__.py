@@ -9,9 +9,13 @@ It is also where a job's progress is *rendered*: core declares what a run counts
 how that reads ([[appendices.task-queue#dock]], #248).
 """
 
-from .already_queued import job_already_queued
+from .already_queued import AlreadyQueued
 from .needs_a_look_indicator import NeedsALookIndicator
 from .pending_saves_indicator import PendingSavesIndicator
+from .quit_countdown import QuitCountdown
+from .quit_job import QuitJob
+from .quit_question import QuitChoice, QuitQuestion
+from .quit_scheduler import QuitScheduler
 from .task_info_delegate import TaskInfoDelegate
 from .task_progress_renderers import PROGRESS_RENDERERS, progress_text, step_text
 from .task_queue_model import TaskQueueModel, state_text
@@ -24,6 +28,7 @@ from .task_state_delegate import TaskStateDelegate
 from .task_status_icons import PENDING_STOP_ICONS, STATE_ICONS, status_icon
 
 __all__ = [
+    "AlreadyQueued",
     "PENDING_STOP_ICONS",
     "PROGRESS_RENDERERS",
     "STATE_ICONS",
@@ -32,6 +37,11 @@ __all__ = [
     "TASK_STATE_COLORS",
     "NeedsALookIndicator",
     "PendingSavesIndicator",
+    "QuitChoice",
+    "QuitCountdown",
+    "QuitJob",
+    "QuitQuestion",
+    "QuitScheduler",
     "TaskInfoDelegate",
     "TaskStateDelegate",
     "TaskQueueModel",
@@ -41,7 +51,6 @@ __all__ = [
     "TaskQueueWidget",
     "TaskRowsFilter",
     "is_pending_save",
-    "job_already_queued",
     "needs_a_look",
     "progress_text",
     "state_text",

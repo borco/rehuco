@@ -112,7 +112,8 @@ renaming a `.rehuco` keeps it, and a machine that is renamed loses nothing, sinc
 together — and the agent opens one at a time ([[data-model#local-file-trio]], #371). Removing a root asks first, states
 that its files stay where they are, and drops only the reference and the root's cached entries
 ([[data-model#cache-schema]]): its `.rehuroot` and this machine's mapping of it stay, since another catalog may list
-it.
+it. Unfinished tasks naming the root are listed in the question, to stay or be canceled
+([[appendices.task-queue#root-change]], #772).
 
 **Roots do not overlap** within one file ([[multiplicity#instances]]), and no root has an owner.
 
@@ -245,8 +246,9 @@ references** to such files and nothing more about a root: its role is to aggrega
 - **Editing where a root is, and where its file is** (#717) are two edits of the Roots view's edit mode, each refused
   with a message that changes nothing. *Browse…* points a root this machine maps at another folder, after asking: the
   location is rewritten in its `.rehuroot`, this machine's mapping follows, the root's cached entries are cleared (its
-  row stays, as never scanned) and the new folder is scanned, the clear queued before the scan on the one disk chain
-  (*designed, not built*: as its parent, [[appendices.task-queue#parent]]). It is refused for a folder that
+  row stays, as never scanned) and the new folder is scanned, the clear queued before the scan, as its parent
+  ([[appendices.task-queue#parent]]). Unfinished tasks naming the root are listed in the question, to stay or be
+  canceled before the clear is queued ([[appendices.task-queue#root-change]], #772). It is refused for a folder that
   overlaps another root or would hold a root file of the catalog, a location another root of the file has,
   a catalog read-only, a bucket rebalance or a move (not done) naming the root, and a record open under
   the root's folder; a failed save puts the old mapping back. *Save As…* moves the `.rehuroot` itself, for any readable
@@ -512,8 +514,9 @@ The system chooses *how* to perform a move/rename rather than assuming:
   copied whole. The `.rehu` is written last, so the staged copy is a record only once complete, and it is at its
   destination only once promoted: until then the place holds a reservation and nothing a scan reads as a record.
   Resuming *inside* one file from the bytes already on the target, which is what rsync would have bought and the one
-  thing it would have ([[appendices.post-mortem#architecture]]), is #632's. *Designed, not built*: a copy stops by
-  itself for a job of priority 0 and goes on after it, without reading back what it copied in the same session
+  thing it would have ([[appendices.post-mortem#architecture]]), is #632's. A copy stops by itself for a job of
+  priority 0 and goes on after it (#763), without reading back what it copied in the same session (#764): a file it
+  wrote, or read back, whole is passed over while both ends keep their size and date
   ([[appendices.task-queue#priority]]).
 - **The source stops being a record inside the rename barrier**, on the job's own thread like every other step (#635),
   so a share that dies there no longer freezes the window by itself: only a rename asked in the window at that moment,

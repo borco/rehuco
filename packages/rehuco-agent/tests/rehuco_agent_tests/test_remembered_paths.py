@@ -311,19 +311,19 @@ def test_a_held_document_that_is_gone_is_forgotten_everywhere_and_said(qapp: Any
     assert lists.session.focused_path is None
 
 
-def test_asking_again_goes_to_the_presence_tracker(qapp: Any, mocker: MockerFixture, scan_class: Any) -> None:
+def test_a_recheck_goes_to_the_presence_tracker(qapp: Any, mocker: MockerFixture, scan_class: Any) -> None:
     """**Test steps:**
 
-    * replace the tracker's ``ask_again`` and ask again about a held document
+    * replace the tracker's ``recheck`` and recheck a held document
     * verify the tracker was asked about it, and its answer is handed back
     """
     del qapp, scan_class
-    ask_again = mocker.patch.object(startup_presence.StartupPresence, "ask_again", return_value=True)
+    recheck = mocker.patch.object(startup_presence.StartupPresence, "recheck", return_value=True)
     lists = Lists(session_open=(REMOTE,))
 
-    assert lists.remembered.ask_again(REMOTE)
+    assert lists.remembered.recheck(REMOTE)
 
-    ask_again.assert_called_once_with(REMOTE)
+    recheck.assert_called_once_with(REMOTE)
 
 
 def test_a_remote_file_that_is_gone_is_forgotten_everywhere(qapp: Any, scan_class: Any) -> None:

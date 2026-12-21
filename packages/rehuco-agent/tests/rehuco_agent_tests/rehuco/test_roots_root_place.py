@@ -6,7 +6,7 @@ root's cache is a mock, so what the clear and the scan did is read off it.
 """
 
 import json
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 from pathlib import Path
 from typing import Final
 from unittest.mock import MagicMock, Mock
@@ -16,12 +16,13 @@ from PySide6.QtWidgets import QMessageBox
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.rehuco.catalog_jobs import NO_ROOT_TASK_CHOSEN, RootTaskAnswer
 from rehuco_agent.rehuco.root_catalog import RootCatalog
 from rehuco_agent.rehuco.root_edit_pane import RootEditPane
 from rehuco_agent.rehuco.root_holds import RootHolds
 from rehuco_agent.rehuco.root_place_editor import RootPlaceEditor
 from rehuco_agent.rehuco.roots_preview import RootsPreview
-from rehuco_core import RehucoFile, TaskQueue
+from rehuco_core import MappedRoot, RehucoFile, RootTask, TaskQueue
 
 from rehuco_agent_tests.mapped_roots import location_at, mapped_root
 
@@ -131,17 +132,25 @@ def editing(dock: CatalogDocks, row: int) -> RootEditPane:
     return place_pane(dock)
 
 
-def point_at(mocker: MockerFixture, dock: CatalogDocks, folder: Path, *, sure: bool = True) -> tuple[Mock, Mock]:
-    """Answer the Browse dialog and its confirmation.
+def point_at(
+    mocker: MockerFixture, dock: CatalogDocks, folder: Path, *, sure: bool = True, keeping: bool = False
+) -> tuple[Mock, Mock]:
+    """Answer the Browse dialog and its confirmation, which names the root's tasks when there are any (#772).
 
     :param mocker: pytest-mock fixture.
     :param dock: the docks.
     :param folder: the folder the dialog answers.
     :param sure: what the confirmation answers.
-    :returns: the mocks of the dialog and of the confirmation.
+    :param keeping: whether every task naming the root is chosen to stay, rather than what each says itself.
+    :returns: the mocks of the dialog and of the confirmation without tasks.
     """
     ask = mocker.patch.object(place_editor(dock), "ask_folder", return_value=folder)
     confirm = mocker.patch.object(place_editor(dock), "confirm_location", return_value=sure)
+
+    def choose(_root: MappedRoot, _folder: Path, _cached: int, tasks: Sequence[RootTask]) -> RootTaskAnswer:
+        return RootTaskAnswer(kept=[task.status.serial for task in tasks]) if keeping else NO_ROOT_TASK_CHOSEN
+
+    mocker.patch.object(place_editor(dock), "choose_tasks", side_effect=choose)
     return ask, confirm
 
 
@@ -183,6 +192,8 @@ def test_browse_points_a_mapped_root_at_the_folder_and_starts_its_cache_over(
     labels = [status.label for status in queue.jobs()]
     assert labels[1].startswith("Clear root")
     assert labels[2].startswith("Scan")
+    # the scan is the clear's child (#767)
+    assert queue.jobs()[2].parent == queue.jobs()[1].serial
     cache.clear_root.assert_not_called()
     gate.let_finish()
     wait_for_jobs(qtbot, queue)
@@ -743,12 +754,12 @@ def test_the_end_of_a_job_after_the_file_closed_says_nothing(held_dock: CatalogD
 def test_a_root_pointed_elsewhere_twice_is_shown_again_only_when_both_clears_ended(
     qtbot: QtBot, held_dock: CatalogDocks, queue: TaskQueue, mocker: MockerFixture
 ) -> None:
-    """Each change of location queues a clear, and the root stays hidden until the last of them ends, so the first
-    folder's rows are never shown between the two.
+    """Each change of location queues a clear, and with the first one's chosen to stay, the root stays hidden until the
+    last of them ends, so the first folder's rows are never shown between the two.
 
     **Test steps:**
 
-    * open a catalog, hold the queue and point the first root at one folder and then at another
+    * open a catalog, hold the queue and point the first root at one folder and then at another, keeping its tasks
     * verify two clears are counted for the root
     * release the queue and verify none is left
     """
@@ -757,15 +768,15 @@ def test_a_root_pointed_elsewhere_twice_is_shown_again_only_when_both_clears_end
     queue.enqueue(gate)
     assert gate.entered.wait(10)
     for folder in (NEW_FOLDER, NEW_FOLDER.parent / "relocated-again"):
-        point_at(mocker, held_dock, folder)
+        point_at(mocker, held_dock, folder, keeping=True)
         editing(held_dock, 0).location_button.click()
 
     clearing = held_dock.catalog._RootCatalog__clearing  # type: ignore[attr-defined]  # pylint: disable=protected-access
-    assert clearing == {TUTORIALS_ID: 2}
+    assert clearing._RootClears__counts == {TUTORIALS_ID: 2}  # pylint: disable=protected-access
 
     gate.let_finish()
     wait_for_jobs(qtbot, queue)
-    qtbot.waitUntil(lambda: not clearing, timeout=10_000)
+    qtbot.waitUntil(lambda: not list(clearing), timeout=10_000)
 
 
 @mark.usefixtures("served", "saves")
@@ -777,7 +788,8 @@ def test_a_root_pointed_back_at_a_folder_whose_scan_still_waits_is_scanned_after
 
     **Test steps:**
 
-    * open a catalog, hold the queue and point the first root at one folder, at another, and back at the first
+    * open a catalog, hold the queue and point the first root at one folder, at another, and back at the first,
+      keeping its tasks each time
     * verify the queue holds a clear and then a scan three times over
     """
     held_dock.catalog.open_rehuco(REHUCO_PATH)
@@ -785,7 +797,7 @@ def test_a_root_pointed_back_at_a_folder_whose_scan_still_waits_is_scanned_after
     queue.enqueue(gate)
     assert gate.entered.wait(10)
     for folder in (NEW_FOLDER, NEW_FOLDER.parent / "relocated-again", NEW_FOLDER):
-        point_at(mocker, held_dock, folder)
+        point_at(mocker, held_dock, folder, keeping=True)
         editing(held_dock, 0).location_button.click()
 
     verbs = [status.label.split(" ")[0] for status in queue.jobs()[1:]]

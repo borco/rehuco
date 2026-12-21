@@ -137,7 +137,7 @@ class VlcTool(ToolDescriptor):
         status, reason = self.judge(version)
         if not status.is_usable or not self.__program:
             return status, version, reason
-        child_status, child_reason = self.__ask_child(files[0])
+        child_status, child_reason = self.__probe_in_child(files[0])
         return (status, version, reason) if child_status.is_usable else (child_status, version, child_reason)
 
     @override
@@ -155,7 +155,7 @@ class VlcTool(ToolDescriptor):
             self.executable_files(folder)[0], "--version", self.__TIMEOUT_SECONDS, self.__VERSION_PATTERN
         )
 
-    def __ask_child(self, library: Path) -> tuple[ToolStatus, str]:
+    def __probe_in_child(self, library: Path) -> tuple[ToolStatus, str]:
         """Have a child process load the library and report.
 
         :param library: the ``libvlc`` shared library.

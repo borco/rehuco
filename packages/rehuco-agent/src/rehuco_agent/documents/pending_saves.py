@@ -315,7 +315,9 @@ class PendingSaves(QObject):
         job = SaveRecordJob(payload, records=self.__records, coordinator=self.__coordinator)
         # captured with the job, so its records land in the document's log as well as the Tasks dock's
         with LogScope.open(model.path):
-            serial = self.__queue.enqueue(job)
+            # a save starts even while a scheduled quit holds every other start, and that quit waits for it (#770):
+            # one held there would never land, its *Saving…* never ending
+            serial = self.__queue.enqueue(job, always_starts=True)
         self.__serials[cast(ResourceKey, model.key)] = serial  # pylint: disable=unsupported-assignment-operation
         return serial
 

@@ -11,6 +11,8 @@ from uuid import UUID
 from PySide6.QtCore import QObject, Signal
 from rehuco_core import (
     DEFAULT_RENAME_COORDINATOR,
+    PRIORITY_BACKGROUND,
+    PRIORITY_DEFAULT,
     ROOT_MAPPINGS_FILE_NAME,
     CatalogQuery,
     CatalogRow,
@@ -30,6 +32,7 @@ from rehuco_core import (
     RootMappings,
     RootMappingsError,
     RootOverlap,
+    RootTask,
     ScanCatalogRootJob,
     TaskQueue,
     rehudb_path,
@@ -49,7 +52,7 @@ from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.persistent_settings import cache_folder, config_folder
 from ..settings.root_catalog_settings import shared_root_catalog_settings
 from .catalog_copies import CatalogCopies
-from .catalog_jobs import CatalogJobs
+from .catalog_jobs import NO_ROOT_TASK_CHOSEN, CatalogJobs, RootClears, RootTaskAnswer
 from .known_roots import map_known_roots
 from .record_verify import RecordVerify
 from .root_overlaps import RootOverlaps
@@ -157,9 +160,7 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
 
         self.__jobs: Final = CatalogJobs(queue, self)
         self.__jobs.ended.connect(self.__on_jobs_ended)
-        self.__clearing: Final[dict[UUID, int]] = {}
-        """The roots pointed at another location whose old rows the queued clear has not yet removed: kept out of view
-        until it ends (#717)."""
+        self.__clearing: Final = RootClears()
 
         shared_root_catalog_settings().temporary_folder_changed.connect(self.__announce_roots)
         self.__overlaps: Final = RootOverlaps(self)
@@ -382,7 +383,7 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         self.__mappings = None
         if not keep_jobs:
             self.__jobs.forget()
-            self.__clearing.clear()
+            self.__clearing.forget()
             self.__overlaps.follow(None, ())
 
     def __follow_roots(self) -> None:
@@ -655,17 +656,27 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         if self.__file is not None and self.__file.adopt_root(root):
             self.__announce_roots()
 
-    def relocate_root(self, row: int, folder: Path) -> bool:
+    def tasks_of_root(self, root: MappedRoot | RehucoRoot, *, removal: bool) -> tuple[RootTask, ...]:
+        """The tasks a change of a root offers a choice about, in the queue's order (#772).
+
+        :param removal: whether it is to be removed, which concerns this catalog's tasks alone; else its folder changes.
+        """
+        held = root if isinstance(root, MappedRoot) or root.readable else self.__held_root(root)
+        catalog = self.__catalog.cache_path if removal else None
+        return () if held is None else self.__jobs.tasks_of_root(held.root_id, catalog)
+
+    def relocate_root(self, row: int, folder: Path, tasks: RootTaskAnswer = NO_ROOT_TASK_CHOSEN) -> bool:
         """Point the root at ``row`` at another folder (#717): its location is rewritten in its ``.rehuroot``, this
         machine's mapping follows, and the cache starts over from the new folder -- what was found under the old one is
-        cleared, and a scan of the new one recreates the records still there. The clear is queued before the scan, on
-        the one chain, so the scan never runs first; the root is kept out of view until the clear ends.
+        cleared, and a scan of the new one recreates the records still there. The scan is queued as the clear's child
+        (#767), so it never runs before the clear has succeeded; the root is kept out of view until the clear ends.
 
         The location is the root's identity, so every machine and every catalog listing the file hear of it: other
         machines keep their own mapping, keyed by the root's id, and go on using it until they map the root again.
 
         :param row: the root's place in the file.
         :param folder: its new folder on this machine.
+        :param tasks: which of the tasks naming the root go (:meth:`tasks_of_root`), before the clear is queued.
         :returns: whether it was done; ``False`` with :attr:`save_error` saying why -- no editable file, a root that is
             unreadable or not mapped here, a folder that overlaps another root or holds one of the catalog's root files,
             or a file or mappings that could not be saved. The file and the mapping are then as they were.
@@ -696,10 +707,11 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
             self.__save_error = cause
             self.__announce_roots()
             return False
-        self.__clearing[root.root_id] = self.__clearing.get(root.root_id, 0) + 1  # pylint: disable=unsupported-assignment-operation
+        self.__jobs.drop_root_tasks(root.root_id, tasks)
+        self.__clearing.began(root.root_id)
         self.__announce_roots()
-        self.__jobs.enqueue(ClearCatalogRootJob(cache_path, root.root_id, root_label=root.label or str(folder)), folder)
-        self.scan_root(root.root_id, anew=True)
+        clear = ClearCatalogRootJob(cache_path, root.root_id, root_label=root.label or str(folder))
+        self.scan_root(root.root_id, parent=self.__jobs.enqueue(clear, folder))
         return True
 
     def move_root_file(self, row: int, path: Path) -> bool:
@@ -729,11 +741,12 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         self.__announce_roots()
         return saved
 
-    def remove_root(self, row: int) -> bool:
+    def remove_root(self, row: int, tasks: RootTaskAnswer = NO_ROOT_TASK_CHOSEN) -> bool:
         """Remove the root at ``row`` from the file, saving it at once, and its rows from the cache on the queue. Its
         ``.rehuroot`` and this machine's mapping of it stay: another catalog may list it (#577).
 
         :param row: the root's place in the file.
+        :param tasks: which of the tasks naming the root go (:meth:`tasks_of_root`), before its rows' removal is queued.
         :returns: whether it was saved; ``False`` with :attr:`save_error` saying why.
         """
         file, mappings, cache_path = self.__file, self.__mappings, self.__catalog.cache_path
@@ -745,6 +758,7 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         saved = self.__save_file()
         if saved and cached is not None:
             self.__catalog.hide(cached.root_id)
+            self.__jobs.drop_root_tasks(cached.root_id, tasks, cache_path)
             where = cached.location if mapping is None else str(mapping.path)
             self.__jobs.enqueue(
                 RemoveCatalogRootJob(cache_path, cached.root_id, root_label=cached.label or where), Path(where)
@@ -836,9 +850,10 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
     # region scanning
 
     def scan(self) -> None:
-        """Enqueue one scan job per root, skipping a root whose scan is already waiting."""
+        """Enqueue one scan job per root, as the user asks with *Scan*; a root whose scan is already waiting takes its
+        priority instead."""
         for root in self.mapped_roots():
-            self.scan_root(root.root_id)
+            self.scan_root(root.root_id, priority=PRIORITY_DEFAULT)
 
     def scan_unscanned_roots(self) -> None:
         """Enqueue a scan of every root of the open file whose cache row was never scanned (#541) -- what opening a
@@ -856,28 +871,28 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         for root_id in unscanned:
             self.scan_root(root_id)
 
-    def scan_root(self, root_id: UUID, *, anew: bool = False) -> None:
+    def scan_root(self, root_id: UUID, *, parent: int | None = None, priority: int = PRIORITY_BACKGROUND) -> None:
         """Enqueue a scan of one root of the open file -- what a root whose notifier lost events gets (#511) --
-        unless its scan is already waiting.
+        unless its scan is already waiting, which then takes the lower of the two priorities.
 
         :param root_id: the root; one the open file does not list, or this machine does not reach, is ignored.
-        :param anew: whether to scan even so: a clear queued since wipes what the waiting scan finds (#717).
+        :param parent: the clear the scan waits for, queued even so: it wipes what a waiting scan finds (#717, #767).
+        :param priority: how soon it runs: the app's own scans keep the default, one the user asks for passes
+            :data:`~rehuco_core.PRIORITY_DEFAULT` ([[appendices.task-queue#priority]]).
         """
         cache_path = self.__catalog.cache_path
         root = next((root for root in self.mapped_roots() if root.root_id == root_id), None)
         if root is None or cache_path is None:
             return
-        self.__jobs.enqueue(
-            ScanCatalogRootJob(
-                cache_path,
-                root.root_id,
-                root.path,
-                root_label=root.label or str(root.path),
-                coordinator=self.__rename_coordinator,
-            ),
+        job = ScanCatalogRootJob(
+            cache_path,
+            root.root_id,
             root.path,
-            anew=anew,
+            root_label=root.label or str(root.path),
+            coordinator=self.__rename_coordinator,
         )
+        job.priority = priority
+        self.__jobs.enqueue(job, root.path, parent=parent)
 
     def rebalance(self, root_ids: Collection[UUID], split_limit: int, join_limit: int) -> None:
         """Enqueue a balance of each root's buckets (#681), unless one with the same limits asked for in this session is
@@ -908,18 +923,6 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
                 root.path,
             )
 
-    def __clear_ended(self, root_id: UUID) -> None:
-        """Count one of a root's clears as over; the root is shown again when none is left, so a second change of
-        location made while the first clear waited never shows the first folder's rows.
-
-        :param root_id: the root.
-        """
-        left = self.__clearing.get(root_id, 0) - 1
-        if left > 0:
-            self.__clearing[root_id] = left  # pylint: disable=unsupported-assignment-operation
-        else:
-            self.__clearing.pop(root_id, None)
-
     def __on_jobs_ended(self, jobs: list[ScanCatalogRootJob | ClearCatalogRootJob]) -> None:
         """Say what the scans and clears among this catalog's jobs that ended changed (GUI thread): a scan changed only
         the records it found moved on, or gone, so only those rows are read again -- in place, the selection kept; a
@@ -936,7 +939,7 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
                 touched |= job.touched_rows
                 self.__overlaps.scan_finished(job.required_root_id(), job.met_roots, job.hardlinked)
             else:
-                self.__clear_ended(job.required_root_id())
+                self.__clearing.ended(job.required_root_id())
                 cleared = True
         if self.__file is None:
             return

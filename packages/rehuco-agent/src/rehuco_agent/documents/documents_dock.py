@@ -138,7 +138,7 @@ class DocumentsDock(QMainWindow):  # pylint: disable=too-many-instance-attribute
     double-click on its title, or by being asked to show another document while it had unsaved changes. A
     preview stays out of ``Open recents``, so the file joins it only now; ``MainWindow`` records it."""
 
-    storage_asked: Signal = Signal(object)
+    storage_wanted: Signal = Signal(object)
     """Emitted with the path of a document the session restored whose storage did not answer, when it would have been
     read -- its tab shown, a focus route (#698). ``MainWindow`` has the storage asked again, and says what it
     answered through :meth:`storage_answered`."""
@@ -162,7 +162,7 @@ class DocumentsDock(QMainWindow):  # pylint: disable=too-many-instance-attribute
         """The dock showing each held model -- what turns the registry's answer to "is this record open"
         into the dock to focus. Seeded in :meth:`__make_new_dock`, re-keyed by a preview's switch
         (:meth:`__switch_preview`), dropped in :meth:`__remove_dock`."""
-        self.__pending: Final = PendingDocks(self.__read_pending, self.__ask_storage, self)
+        self.__pending: Final = PendingDocks(self.__read_pending, self.__recheck_storage, self)
         self.__storage_retry: Final = QTimer(self)
         """Asks again, while any document waits for a storage that did not answer, about each one in front (#698)."""
         self.__storage_retry.setInterval(STORAGE_RETRY_MS)
@@ -815,18 +815,18 @@ class DocumentsDock(QMainWindow):  # pylint: disable=too-many-instance-attribute
             self.__pending.settle(dock)
             self.__document_docks[dock].model.storage_wait = None
 
-    def __ask_storage(self, dock: QtAds.CDockWidget) -> None:
-        """Have the storage of a held dock's document asked again: the dock would have been read just now (#698).
+    def __recheck_storage(self, dock: QtAds.CDockWidget) -> None:
+        """Have the storage of a held dock's document checked again: the dock would have been read just now (#698).
 
-        Only one that did not answer is asked: while an answer is still out there is nothing to ask, and one tab shown
-        reaches here more than once.
+        Only one that did not answer is checked: while an answer is still out there is nothing to check, and one tab
+        shown reaches here more than once.
 
         :param dock: the held dock.
         """
         model = self.__document_docks[dock].model
         if model.storage_wait is StorageWait.OFFLINE:
             model.storage_wait = StorageWait.ASKING
-            self.storage_asked.emit(model.path)
+            self.storage_wanted.emit(model.path)
 
     def __retry_storage(self) -> None:
         """Ask again about the storage of each document in front whose storage did not answer -- a maximized view of
@@ -840,7 +840,7 @@ class DocumentsDock(QMainWindow):  # pylint: disable=too-many-instance-attribute
             return
         for dock in offline:
             if dock.isVisible():
-                self.__ask_storage(dock)
+                self.__recheck_storage(dock)
 
     def __read_pending(self, dock: QtAds.CDockWidget) -> None:
         """Read the real content of an unread session-restore placeholder's dock (#66).

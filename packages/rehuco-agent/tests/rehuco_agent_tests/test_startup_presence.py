@@ -282,7 +282,7 @@ def test_a_path_whose_device_did_not_answer_can_be_asked_again(qtbot: QtBot, sca
     deliver(scan_class, REMOTE, Presence.OFFLINE)
     qtbot.waitUntil(lambda: len(heard) == 1)
 
-    assert presence.ask_again(REMOTE)
+    assert presence.recheck(REMOTE)
 
     assert scan_class.call_args.args[0] == [REMOTE]
     scan_class.return_value.start.assert_called_once_with()
@@ -311,15 +311,15 @@ def test_a_path_is_not_asked_again_while_it_cannot_or_need_not_be(
     heard: list[Path] = []
     presence.answered.connect(lambda path, _verdict: heard.append(path))
 
-    assert not presence.ask_again(REMOTE)
-    assert not presence.ask_again(local)
+    assert not presence.recheck(REMOTE)
+    assert not presence.recheck(local)
 
     deliver(scan_class, REMOTE, Presence.OFFLINE)
     qtbot.waitUntil(lambda: bool(heard))
     presence.stop()
     scan_class.return_value.stopped = True
 
-    assert not presence.ask_again(REMOTE)
+    assert not presence.recheck(REMOTE)
     scan_class.assert_called_once()
 
 
@@ -339,7 +339,7 @@ def test_stopping_stops_a_scan_that_asks_again_too(qtbot: QtBot, mocker: MockerF
     presence.answered.connect(lambda path, _verdict: heard.append(path))
     deliver(scan_class, REMOTE, Presence.OFFLINE)
     qtbot.waitUntil(lambda: bool(heard))
-    presence.ask_again(REMOTE)
+    presence.recheck(REMOTE)
 
     presence.stop()
 

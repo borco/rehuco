@@ -12,7 +12,7 @@ reopen), and the documents the session left open. This object judges every one o
   a root catalog is not opened and stays the one to reopen.
 - **A session document on a device that has to be asked is restored with the window all the same** (#698), in its
   place, locked and unread (:meth:`documents_to_restore`); what its device says, at start or when it is asked again
-  (:meth:`ask_again`), goes out through :attr:`storage_answered`. The start never waits for it.
+  (:meth:`recheck`), goes out through :attr:`storage_answered`. The start never waits for it.
 - **A remote catalog that is there arrives late**, through :attr:`rehuco_arrived`, the moment its device answers.
 
 Holds no thread and no Qt job of its own: the asking is :class:`~rehuco_agent.startup_presence.StartupPresence`'s, and
@@ -109,13 +109,13 @@ class RememberedPaths(QObject):
                 now.add(path)
         return now, set(self.__held)
 
-    def ask_again(self, path: Path) -> bool:
-        """Ask the device of a held session document once more (:meth:`StartupPresence.ask_again`).
+    def recheck(self, path: Path) -> bool:
+        """Check a held session document on its device once more (:meth:`StartupPresence.recheck`).
 
         :param path: the document's path.
-        :returns: whether it is being asked.
+        :returns: whether it is being checked.
         """
-        return self.__presence.ask_again(path)
+        return self.__presence.recheck(path)
 
     def defer_rehuco(self, path: Path) -> bool:
         """Leave the ``.rehuco`` at ``path`` to be opened when its device answers, if it is on one that must be asked.

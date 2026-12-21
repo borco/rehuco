@@ -270,7 +270,7 @@ def test_a_resumed_copy_skips_what_matches_and_recopies_a_partial_file(tmp_path:
     **Test steps:**
 
     * copy a folder record, then truncate the copy's ``content.zip``
-    * copy again with ``copy_file`` spied on
+    * copy again from the journal as a restart reads it back, with ``copy_file`` spied on
     * check ``content.zip`` was recopied whole and ``part.bin`` was not copied at all
     """
     record = make_folder_record(tmp_path / "a")
@@ -280,7 +280,7 @@ def test_a_resumed_copy_skips_what_matches_and_recopies_a_partial_file(tmp_path:
     (copy.target.parent / "content.zip").write_bytes(CONTENT[:3])
     spy = mocker.spy(VerifiedCopy, "copy_file")
 
-    copy.copy(journal)
+    copy.copy(CopyJournal.from_state(journal.to_state()))
 
     copied = {call.args[1].source.name for call in spy.call_args_list}
     assert copied == {"content.zip", "info00.jpg", "info.rehu"}
@@ -294,7 +294,7 @@ def test_a_resumed_copy_says_what_it_passed_over(tmp_path: Path) -> None:
     **Test steps:**
 
     * copy a folder record, then truncate the copy's ``content.zip``
-    * copy again, noting in order each report and each file passed over
+    * copy again from the journal as a restart reads it back, noting in order each report and each file passed over
     * check the truncated file was told with nothing and the whole one with its size, just before the report that
       counts it
     """
@@ -308,7 +308,7 @@ def test_a_resumed_copy_says_what_it_passed_over(tmp_path: Path) -> None:
     told: list[tuple[str, int]] = []
 
     copy.copy(
-        journal,
+        CopyJournal.from_state(journal.to_state()),
         progress=lambda done, total=None: told.append(("done", done)),
         passed_over=lambda passed: told.append(("passed over", passed)),
     )

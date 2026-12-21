@@ -3,7 +3,7 @@ details of the current one (#377, #378, #461, [[plugins#rehuco-dock]]).
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Final, cast
 from uuid import UUID
 
@@ -17,6 +17,7 @@ from rehuco_core import (
     CHECKSUM_RECORD_SUFFIX,
     DEFAULT_CHECKSUM_TRUST,
     DEFAULT_RENAME_COORDINATOR,
+    PRIORITY_DEFAULT,
     CatalogField,
     FileType,
     MappedRoot,
@@ -25,6 +26,7 @@ from rehuco_core import (
     RenameCoordinator,
     RootCandidate,
     RootFolderLister,
+    RootTask,
     TaskQueue,
 )
 from rehuco_core.access import KeyRelocation, Records, ResourceKey
@@ -34,11 +36,13 @@ from ..logged_banner import LoggedBanner, Notice
 from ..resource_events import ResourceEvents
 from ..settings.catalog_state_store import CatalogStateStore
 from .add_roots_dialog import AddRootsDialog
+from .catalog_jobs import NO_ROOT_TASK_CHOSEN, RootTaskAnswer
 from .rehuco_roots_panel_ui import Ui_RehucoRootsPanel
 from .root_catalog import RootCatalog
 from .root_holds import RootHolds
 from .root_place_editor import RootPlaceEditor
 from .root_properties_editor import RootPropertiesEditor
+from .root_tasks_dialog import RootTasksDialog
 from .root_temporary_folders import RootTemporaryFolders
 from .roots_adding import RootsAdding
 from .roots_checksum_verbs import RootsChecksumVerbs
@@ -46,7 +50,7 @@ from .roots_column_view import RootsColumnView
 from .roots_folder_model import RootsFolderModel
 from .roots_lightbox import RootsLightbox
 from .roots_management import selected_record
-from .roots_node import NodeListing, RootsNodeKind, ShownRoot, root_title, root_where
+from .roots_node import NodeListing, RootsNodeKind, ShownRoot, removal_question
 from .roots_opening import RootsOpening
 from .roots_path_restore import RootsPathRestore
 from .roots_preview import RootsPreview
@@ -623,7 +627,7 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         """Scan the current root alone (#644); a root this machine does not map has nothing to scan."""
         root = self.__roots_model.root_at(self.__acting_index())
         if isinstance(root, MappedRoot):
-            self.__catalog.scan_root(root.root_id)
+            self.__catalog.scan_root(root.root_id, priority=PRIORITY_DEFAULT)
 
     def __on_rebalance_root(self) -> None:
         """Ask for a balance of the current root's buckets (#681); only a root this machine maps has the action
@@ -945,23 +949,24 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
 
     def confirm_remove_root(self, root: ShownRoot, cached: int) -> bool:
         """Ask whether to remove a root, saying what goes and what stays. The one modal behind Remove Root, so a test
-        replaces it per instance.
+        replaces it per instance; :meth:`choose_root_tasks` when tasks name the root.
 
         :param root: the root to remove.
         :param cached: how many cached resources go with it.
         :returns: whether to go ahead.
         """
-        entries = "1 cached entry is" if cached == 1 else f"{cached} cached entries are"
         answer = QMessageBox.question(
             self,
             "Remove Root",
-            f'Remove the root "{root_title(root)}" from this catalog?\n\n'
-            f"Its files stay where they are, in {root_where(root)}. {entries} removed from the cache; a scan would "
-            "bring them back if the folder were added again.",
+            removal_question(root, cached),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
         return answer == QMessageBox.StandardButton.Yes
+
+    def choose_root_tasks(self, question: str, tasks: Sequence[RootTask]) -> RootTaskAnswer | None:
+        """Ask whether to remove a root, and which of the tasks naming it stay (#772); ``None`` when it is to stay."""
+        return RootTasksDialog.choose("Remove Root", question, "Remove", tasks, self)
 
     def __on_remove_root(self) -> None:
         """Remove the current root from the file, once confirmed, saving it at once, and its rows from the cache on
@@ -974,9 +979,11 @@ class RootsPanel(QWidget):  # pylint: disable=too-many-instance-attributes,too-m
         if root is None:
             return
         cached = self.__catalog.resource_count(root) if isinstance(root, MappedRoot) else 0
-        if not self.confirm_remove_root(root, cached):
+        tasks = self.__catalog.tasks_of_root(root, removal=True)
+        if not tasks and not self.confirm_remove_root(root, cached):
             return
-        if not self.__catalog.remove_root(current.row()):
+        answer = self.choose_root_tasks(removal_question(root, cached), tasks) if tasks else NO_ROOT_TASK_CHOSEN
+        if answer is not None and not self.__catalog.remove_root(current.row(), answer):
             self.__warn_unsaved()
 
     def __commit(self) -> None:

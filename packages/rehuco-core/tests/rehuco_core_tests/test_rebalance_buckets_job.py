@@ -31,6 +31,7 @@ from rehuco_core import (
     JobControl,
     JobOutcome,
     JobPaused,
+    JobRoot,
     JobWaiting,
     JoinResult,
     PassedOverFolders,
@@ -41,6 +42,7 @@ from rehuco_core import (
     RehurootFileError,
     RenameCoordinator,
     RenameYieldTimeout,
+    RootChange,
     is_split,
 )
 
@@ -955,3 +957,15 @@ def test_a_retry_starts_its_counts_over(job: RebalanceBucketsJob, control: Magic
 
 
 # endregion
+
+
+def test_a_balance_stays_when_its_root_changes_unless_it_is_chosen_to_go() -> None:
+    """A balance of a removed root pauses, saying to add the root again, so nothing is lost by leaving it (#772).
+
+    **Test steps:**
+
+    * verify what a balance says of its root
+    """
+    job = RebalanceBucketsJob(CACHE, ROOT_ID, FAKE_ROOT)
+
+    assert job.roots == (JobRoot(ROOT_ID, RootChange.KEEP, CACHE),)

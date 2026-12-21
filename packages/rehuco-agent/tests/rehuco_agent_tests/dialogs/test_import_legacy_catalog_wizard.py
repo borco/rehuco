@@ -22,7 +22,7 @@ from typing import Any, Final
 
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QGuiApplication
-from pytest import fixture
+from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.dialogs import import_legacy_catalog_wizard
@@ -30,6 +30,7 @@ from rehuco_agent.dialogs.import_legacy_catalog_wizard import ImportLegacyCatalo
 from rehuco_agent.dialogs.tc_conversion_plan_table_model import CHECKED_COLUMN
 from rehuco_agent.settings.import_legacy_catalog_wizard_settings import ImportLegacyCatalogWizardSettings
 from rehuco_core import (
+    PRIORITY_LOW,
     ChecksumJob,
     ChecksumReport,
     GenerateChecksumsJob,
@@ -832,6 +833,7 @@ def test_a_ticked_import_verifies_where_a_manifest_made_a_claim(
     assert job.source == WITH_MANIFEST.rehu_path
     assert job.seed_legacy is False
     assert job.create_if_missing is False
+    assert [status.priority for status in queue.jobs()] == [PRIORITY_LOW, PRIORITY_LOW]
 
 
 def test_a_ticked_import_baselines_where_no_manifest_made_one(
@@ -1050,6 +1052,252 @@ def test_the_result_summary_counts_match_the_table(
 
     assert "1 converted" in text
     assert "1 skipped" in text
+
+
+def blocked_convert(mocker: MockerFixture) -> tuple[Event, Event]:
+    """Make every conversion wait, so its row stays unfinished while a test acts.
+
+    :param mocker: pytest-mock fixture.
+    :returns: the event set as a conversion starts, and the one that lets them finish.
+    """
+    entered, release = Event(), Event()
+
+    def slow_convert(*_args: Any, **_kwargs: Any) -> Any:
+        entered.set()
+        assert release.wait(5.0)
+        return mocker.MagicMock()
+
+    mocker.patch.object(Path, "exists", autospec=True, return_value=True)
+    mocker.patch("rehuco_core.tc_import_job.convert_tc", side_effect=slow_convert)
+    mocker.patch("rehuco_core.checksum_jobs.verify_checksums", return_value=ChecksumReport())
+    mocker.patch("rehuco_core.checksum_jobs.generate_checksums", return_value=ChecksumReport())
+    return entered, release
+
+
+def import_in_a_new_wizard(
+    mocker: MockerFixture, qtbot: QtBot, queue: TaskQueue, *, check: bool
+) -> ImportLegacyCatalogWizard:
+    """Open a wizard over ``queue``, and import :data:`CLEAN_A`.
+
+    :param mocker: pytest-mock fixture.
+    :param qtbot: pytest-qt fixture.
+    :param queue: the queue.
+    :param check: whether to tick the content check.
+    :returns: the wizard, on its import page.
+    """
+    wizard = ImportLegacyCatalogWizard(queue)
+    qtbot.addWidget(wizard)
+    go_to_plan(qtbot, wizard, mocker, TcConversionTreePlan(ROOT, (CLEAN_A,)))
+    pages(wizard).plan_.ui.verify_content_check.setChecked(check)
+    pages(wizard).next_button.click()
+    return wizard
+
+
+def test_a_ticked_import_queues_each_check_as_its_conversions_child(
+    mocker: MockerFixture, qtbot: QtBot, queue: TaskQueue
+) -> None:
+    """The check waits for its conversion, whatever order the rows are in (#767).
+
+    **Test steps:**
+
+    * hold the conversion and import one resource with the check ticked
+    * verify the check's parent is the conversion's row
+    """
+    entered, release = blocked_convert(mocker)
+
+    import_in_a_new_wizard(mocker, qtbot, queue, check=True)
+
+    assert entered.wait(TIMEOUT / 1000)
+    conversion, check = queue.jobs()
+    assert check.parent == conversion.serial
+    release.set()
+
+
+@mark.parametrize(("first_check", "second_check"), [(True, True), (False, True), (True, False), (False, False)])
+def test_importing_again_while_the_first_is_unfinished_adds_no_pair(
+    mocker: MockerFixture, qtbot: QtBot, queue: TaskQueue, first_check: bool, second_check: bool
+) -> None:
+    """The rows already there are asked again and followed; only a check nobody queued yet is added, as the child of
+    the conversion already there (#767).
+
+    **Test steps:**
+
+    * hold the conversion, import one resource, then import it again in a second wizard, ticking the check or not
+    * verify one conversion, at most one check below it, and that the second wizard ends on its result page
+    """
+    entered, release = blocked_convert(mocker)
+    import_in_a_new_wizard(mocker, qtbot, queue, check=first_check)
+    assert entered.wait(TIMEOUT / 1000)
+
+    second = import_in_a_new_wizard(mocker, qtbot, queue, check=second_check)
+
+    statuses = queue.jobs()
+    assert len(statuses) == (2 if first_check or second_check else 1)
+    assert [status.parent for status in statuses[1:]] == [statuses[0].serial] * (len(statuses) - 1)
+    release.set()
+    qtbot.waitUntil(lambda: pages(second).stack.currentWidget() is pages(second).result, timeout=TIMEOUT)
+    assert second.model.rows()[0].outcome == "converted"
+
+
+def failing_import(mocker: MockerFixture, qtbot: QtBot, wizard: ImportLegacyCatalogWizard) -> Any:
+    """Import :data:`CLEAN_A` with the check ticked, its conversion failing.
+
+    :param mocker: pytest-mock fixture.
+    :param qtbot: pytest-qt fixture.
+    :param wizard: the wizard.
+    :returns: the conversion's mock, to be made to succeed.
+    """
+    mocker.patch.object(Path, "exists", autospec=True, return_value=True)
+    convert = mocker.patch("rehuco_core.tc_import_job.convert_tc", side_effect=FileExistsError("x"))
+    mocker.patch("rehuco_core.checksum_jobs.generate_checksums", return_value=ChecksumReport())
+    go_to_plan(qtbot, wizard, mocker, TcConversionTreePlan(ROOT, (CLEAN_A,)))
+    pages(wizard).plan_.ui.verify_content_check.setChecked(True)
+    pages(wizard).next_button.click()
+    qtbot.waitUntil(lambda: pages(wizard).stack.currentWidget() is pages(wizard).result, timeout=TIMEOUT)
+    convert.side_effect = None
+    convert.return_value = mocker.MagicMock()
+    return convert
+
+
+def test_retry_failed_runs_the_failed_row_again_and_its_check_follows(
+    mocker: MockerFixture, qtbot: QtBot, wizard: ImportLegacyCatalogWizard, queue: TaskQueue
+) -> None:
+    """Retry Failed adds no row: the failed conversion is retried, and the check waiting below it then runs (#767).
+
+    **Test steps:**
+
+    * fail a ticked import's conversion, then click Retry Failed with it succeeding
+    * verify the same two rows, both done, and the summary naming the check
+    """
+    failing_import(mocker, qtbot, wizard)
+    before = [status.serial for status in queue.jobs()]
+
+    pages(wizard).result.ui.retry_failed_button.click()
+
+    qtbot.waitUntil(lambda: all(status.state is JobState.DONE for status in queue.jobs()), timeout=TIMEOUT)
+    assert [status.serial for status in queue.jobs()] == before
+    qtbot.waitUntil(lambda: wizard.model.rows()[0].outcome == "converted", timeout=TIMEOUT)
+    assert "1 content check(s) were queued" in pages(wizard).result.ui.summary_label.text()
+
+
+@mark.parametrize("stopped", ["canceled", "cleared"])
+def test_retry_failed_checks_a_resource_whose_check_was_stopped_or_cleared(
+    mocker: MockerFixture, qtbot: QtBot, wizard: ImportLegacyCatalogWizard, queue: TaskQueue, stopped: str
+) -> None:
+    """A retried conversion is never left unchecked: its canceled check runs again, a cleared one is queued anew.
+
+    **Test steps:**
+
+    * fail a ticked import's conversion, then cancel its check or remove it from the queue
+    * click Retry Failed with the conversion succeeding
+    * verify the conversion's row and one check, both done
+    """
+    failing_import(mocker, qtbot, wizard)
+    check = queue.jobs()[1].serial
+    if stopped == "canceled":
+        queue.cancel(check)
+    else:
+        queue.remove(check)
+
+    pages(wizard).result.ui.retry_failed_button.click()
+
+    qtbot.waitUntil(lambda: [status.state for status in queue.jobs()] == [JobState.DONE] * 2, timeout=TIMEOUT)
+    qtbot.waitUntil(lambda: wizard.model.rows()[0].outcome == "converted", timeout=TIMEOUT)
+
+
+def test_a_re_import_does_not_take_another_conversions_check_for_its_own(
+    mocker: MockerFixture, qtbot: QtBot, wizard: ImportLegacyCatalogWizard, queue: TaskQueue
+) -> None:
+    """The check left waiting for a failed conversion says nothing about a later one of the same resource.
+
+    **Test steps:**
+
+    * fail a ticked import's conversion, then import again unticked and hold that conversion
+    * import a third time, ticked
+    * verify the third import queued a check as the child of the held conversion
+    """
+    convert = failing_import(mocker, qtbot, wizard)
+    entered, release = Event(), Event()
+
+    def slow_convert(*_args: Any, **_kwargs: Any) -> Any:
+        entered.set()
+        assert release.wait(5.0)
+        return mocker.MagicMock()
+
+    convert.side_effect = slow_convert
+    import_in_a_new_wizard(mocker, qtbot, queue, check=False)
+    assert entered.wait(TIMEOUT / 1000)
+
+    import_in_a_new_wizard(mocker, qtbot, queue, check=True)
+
+    failed, old_check, second, check = queue.jobs()
+    assert (old_check.parent, check.parent) == (failed.serial, second.serial)
+    release.set()
+
+
+def test_a_re_import_runs_the_waiting_conversions_canceled_check_again(
+    mocker: MockerFixture, qtbot: QtBot, queue: TaskQueue
+) -> None:
+    """A check canceled in the Tasks dock is asked for again by importing again, not left canceled.
+
+    **Test steps:**
+
+    * hold a ticked import's conversion and cancel its check, then import again ticked
+    * verify the same two rows, the check queued under the conversion once more
+    """
+    entered, release = blocked_convert(mocker)
+    import_in_a_new_wizard(mocker, qtbot, queue, check=True)
+    assert entered.wait(TIMEOUT / 1000)
+    queue.cancel(queue.jobs()[1].serial)
+
+    import_in_a_new_wizard(mocker, qtbot, queue, check=True)
+
+    conversion, check = queue.jobs()
+    assert (check.state, check.parent) == (JobState.QUEUED, conversion.serial)
+    release.set()
+
+
+def test_retry_failed_queues_a_new_pair_for_a_row_cleared_from_the_queue(
+    mocker: MockerFixture, qtbot: QtBot, wizard: ImportLegacyCatalogWizard, queue: TaskQueue
+) -> None:
+    """A failed row the Tasks dock cleared, its check with it, has nothing to retry: it is queued as new.
+
+    **Test steps:**
+
+    * fail a ticked import's conversion, remove it from the queue, then click Retry Failed
+    * verify a new pair ran
+    """
+    failing_import(mocker, qtbot, wizard)
+    old = [status.serial for status in queue.jobs()]
+    queue.remove(old[0])
+    assert not queue.jobs()
+
+    pages(wizard).result.ui.retry_failed_button.click()
+
+    qtbot.waitUntil(lambda: wizard.model.rows()[0].outcome == "converted", timeout=TIMEOUT)
+    qtbot.waitUntil(lambda: [s.state for s in queue.jobs()] == [JobState.DONE] * 2, timeout=TIMEOUT)
+    assert not set(old) & {status.serial for status in queue.jobs()}
+
+
+def test_retry_failed_does_not_run_again_what_the_tasks_dock_already_did(
+    mocker: MockerFixture, qtbot: QtBot, wizard: ImportLegacyCatalogWizard, queue: TaskQueue
+) -> None:
+    """A row the dock retried and finished is read as it is, not run a second time.
+
+    **Test steps:**
+
+    * fail a ticked import's conversion, retry it on the queue and wait for both rows to be done
+    * click Retry Failed
+    * verify the conversion ran twice in all and the row reads converted
+    """
+    convert = failing_import(mocker, qtbot, wizard)
+    queue.retry(queue.jobs()[0].serial)
+    qtbot.waitUntil(lambda: all(status.state is JobState.DONE for status in queue.jobs()), timeout=TIMEOUT)
+
+    pages(wizard).result.ui.retry_failed_button.click()
+
+    qtbot.waitUntil(lambda: wizard.model.rows()[0].outcome == "converted", timeout=TIMEOUT)
+    assert convert.call_count == 2
 
 
 def test_retry_failed_with_nothing_failed_does_nothing(

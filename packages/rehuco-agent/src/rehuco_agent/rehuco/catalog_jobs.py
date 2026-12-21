@@ -1,16 +1,91 @@
-"""The jobs one open catalog put on the task queue, and the moment each of them ended (#377, #511, #717)."""
+"""The jobs one open catalog put on the task queue, and the moment each of them ended (#377, #511, #717); and the tasks
+a change of one of its roots takes off the queue (#772)."""
 
 import logging
 import threading
-from collections.abc import Sequence
+from collections.abc import Collection, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 from borco_core.logging import LogScope
 from PySide6.QtCore import QObject, Qt, Signal
-from rehuco_core import FINISHED_JOB_STATES, ClearCatalogRootJob, JobStatus, ScanCatalogRootJob, TaskJob, TaskQueue
+from rehuco_core import (
+    FINISHED_JOB_STATES,
+    ClearCatalogRootJob,
+    JobStatus,
+    RootChange,
+    RootTask,
+    ScanCatalogRootJob,
+    TaskJob,
+    TaskQueue,
+    tasks_of_root,
+)
+
+from ..tasks.already_queued import AlreadyQueued
 
 LOG: Final = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RootTaskAnswer:
+    """What was chosen for the tasks a change of a root offers a choice about (#772). A task in neither -- one queued
+    since -- gets what its job says (:class:`~rehuco_core.RootChange`).
+
+    :param kept: the serials of the tasks chosen to stay.
+    :param dropped: the serials of the tasks chosen to go.
+    """
+
+    kept: Collection[int] = ()
+    dropped: Collection[int] = ()
+
+    def drops(self, task: RootTask) -> bool:
+        """Whether a task goes.
+
+        :param task: the task, as the queue has it now.
+        :returns: whether it was chosen to go, or, not chosen about, says so itself.
+        """
+        serial = task.status.serial
+        return serial in self.dropped or (serial not in self.kept and task.change is RootChange.CANCEL)
+
+
+NO_ROOT_TASK_CHOSEN: Final = RootTaskAnswer()
+"""Every task gets what its job says."""
+
+
+class RootClears:
+    """How many clears of each root are on the queue: the root is kept out of view until none is left (#717), so a
+    second change of location made while the first clear waited never shows the first folder's rows. Iterates over the
+    roots being cleared."""
+
+    def __init__(self) -> None:
+        self.__counts: Final[dict[UUID, int]] = {}
+
+    def __iter__(self) -> Iterator[UUID]:
+        return iter(tuple(self.__counts))
+
+    def began(self, root_id: UUID) -> None:
+        """Count a clear about to be queued.
+
+        :param root_id: the root.
+        """
+        self.__counts[root_id] = self.__counts.get(root_id, 0) + 1  # pylint: disable=unsupported-assignment-operation
+
+    def ended(self, root_id: UUID) -> None:
+        """Count one as over.
+
+        :param root_id: the root.
+        """
+        left = self.__counts.get(root_id, 0) - 1
+        if left > 0:
+            self.__counts[root_id] = left  # pylint: disable=unsupported-assignment-operation
+        else:
+            self.__counts.pop(root_id, None)
+
+    def forget(self) -> None:
+        """Let go of them all: their catalog is closed."""
+        self.__counts.clear()
 
 
 class CatalogJobs(QObject):
@@ -59,35 +134,88 @@ class CatalogJobs(QObject):
             self.__serials.clear()
         self.__watched.clear()
 
-    def enqueue(self, job: TaskJob, scope: Path, *, anew: bool = False) -> None:
+    def enqueue(self, job: TaskJob, scope: Path, *, parent: int | None = None) -> int:
         """Put ``job`` on the queue inside ``scope``'s log scope, and remember its serial so its end can be read back.
 
-        **Asked twice is not asked again** ([[data-model#checksums]]'s rule for the checksum jobs), but only among the
-        jobs this catalog itself enqueued and still tracks: a queue-wide match on label and folder would also refuse
-        another catalog's scan of a root with the same label and folder. A job naming no folder -- a removal, a clear --
-        is never refused: its label is all a row shows, and two of them for roots that happened to share a label would
-        read alike, while running one twice is a cascade over nothing. Nor is a job asked for ``anew``: the scan
-        that follows a clear, which a scan of the same folder queued before that clear does not stand for (#717).
+        **Asked twice is not asked again** ([[data-model#checksums]]'s rule for the checksum jobs): the row already
+        there takes the lower of the two priorities (:meth:`~rehuco_core.TaskQueue.lower_priority`, #766). A root has
+        one unfinished scan whoever asked for it, so a scan is looked for across the whole queue
+        (:meth:`~..tasks.already_queued.AlreadyQueued.find`), and the one found is tracked, so its end is heard here.
+        Anything else is compared only among the jobs this catalog itself enqueued and still tracks: a queue-wide match
+        on label and folder would also refuse another catalog's job over a root with the same label and folder. A job
+        naming no folder -- a removal, a clear -- is never refused: its label is all a row shows, and two of them for
+        roots that happened to share a label would read alike, while running one twice is a cascade over nothing. Nor
+        is a job queued with a parent: the scan that follows a clear, which a scan of the same folder queued before that
+        clear does not stand for (#717), and which never starts before the clear has succeeded (#767).
 
         :param job: the job.
         :param scope: the folder the job is about, which its log records are attributed to.
-        :param anew: whether to queue it even when one like it is waiting.
+        :param parent: the row it waits for, or ``None``.
+        :returns: the serial of the row that stands for the job.
         """
+        waiting = None if parent is not None else self.__waiting_like(job)
+        if waiting is not None and self.__queue.lower_priority(waiting, job.priority):
+            LOG.info("%s is already in the task queue; it was not queued again.", job.label)
+            if isinstance(job, ScanCatalogRootJob) and isinstance(
+                found := self.__queue.job(waiting), ScanCatalogRootJob
+            ):
+                self.__track(waiting, found)
+            return waiting
+        with LogScope.open(scope):
+            serial = self.__queue.enqueue(job, parent=parent)
+        self.__track(serial, job)
+        return serial
+
+    def tasks_of_root(self, root_id: UUID, catalog: Path | None = None) -> tuple[RootTask, ...]:
+        """The tasks a change of a root offers a choice about (:func:`~rehuco_core.tasks_of_root`), whoever queued them.
+
+        :param root_id: the root.
+        :param catalog: the cache of the catalog the root is removed from; ``None`` for a change of the root itself.
+        :returns: them, in the queue's order.
+        """
+        return tasks_of_root(self.__queue, root_id, catalog)
+
+    def drop_root_tasks(self, root_id: UUID, answer: RootTaskAnswer, catalog: Path | None = None) -> None:
+        """Take the tasks of a root that is changing off the queue, a running one stopped first (#772).
+
+        The queue is read again here, so a task that finished since it was asked about stays, and one queued since gets
+        what its job says. A move chosen to go that started since goes on, as any started move does, and so does a job
+        past the point a cancel can take anything back.
+
+        :param root_id: the root.
+        :param answer: what was chosen.
+        :param catalog: the cache of the catalog the root is removed from; ``None`` for a change of the root itself.
+        """
+        going = {task.status.serial for task in self.tasks_of_root(root_id, catalog) if answer.drops(task)}
+        for status in self.__queue.jobs():
+            if status.state in FINISHED_JOB_STATES or not status.cancelable:
+                continue
+            if status.serial in going:
+                LOG.info("%s was canceled: its root was changed or removed.", status.label)
+                self.__queue.remove(status.serial)
+
+    def __waiting_like(self, job: TaskJob) -> int | None:
+        """The unfinished row that stands for ``job``, or ``None``."""
+        if isinstance(job, ScanCatalogRootJob):
+            return AlreadyQueued.find(self.__queue, job)
+        if job.source is None:
+            return None
         with self.__lock:
             tracked = set(self.__serials)
-        waiting = (status for status in self.__queue.jobs() if status.serial in tracked)
-        if (
-            not anew
-            and job.source is not None
-            and any(
-                status.state not in FINISHED_JOB_STATES and status.label == job.label and status.source == job.source
-                for status in waiting
-            )
-        ):
-            LOG.info("%s is already in the task queue; it was not queued again.", job.label)
-            return
-        with LogScope.open(scope):
-            serial = self.__queue.enqueue(job)
+        return next(
+            (
+                status.serial
+                for status in self.__queue.jobs()
+                if status.serial in tracked
+                and status.state not in FINISHED_JOB_STATES
+                and status.label == job.label
+                and status.source == job.source
+            ),
+            None,
+        )
+
+    def __track(self, serial: int, job: TaskJob) -> None:
+        """Remember a row, so its end is read back."""
         with self.__lock:
             self.__serials.add(serial)
         if isinstance(job, ScanCatalogRootJob | ClearCatalogRootJob):
