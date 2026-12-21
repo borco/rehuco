@@ -45,9 +45,9 @@ the rules that keep it trustworthy, the app's panels, and what isn't built.
 - **Keeps each resource's details beside it.** Title, authors, publisher, release date, sources, sizes, rating, tags,
   flags and a Markdown description, plus each type's own fields: a tutorial's durations and level, a reference pack's
   image count, a 3D asset's kind, formats and licenses. Open a `.rehu` from the file manager or from the app.
-- **Fills them from a dropped page.** Drop a URL — ArtStation, Udemy, Coloso, Cubebrush, Domestika, Fab,
-  GameDev.tv, Gumroad, The Gnomon Workshop, Learn Squared, LinkedIn Learning, Pluralsight, Wingfox, or a user's own
-  scraper script — on the editor, and review the result as an ordinary edit before saving. `rehuco-scrape`
+- **Fills them from a dropped page.** Drop a URL — ArtStation, Udemy, CG Boost, Coloso, Cubebrush, Domestika,
+  Fab, GameDev.tv, Gumroad, The Gnomon Workshop, Learn Squared, LinkedIn Learning, Pluralsight, Wingfox, or a user's
+  own scraper script — on the editor, and review the result as an ordinary edit before saving. `rehuco-scrape`
   scrapes a list of URLs from a terminal into new resource folders.
 - **Catalogs your folders.** A `.rehuco` file names the folders to catalog; a scan records every `.rehu` under them in
   a rebuildable cache, and filterable tables list the result. A column view of the folders shows each record's
