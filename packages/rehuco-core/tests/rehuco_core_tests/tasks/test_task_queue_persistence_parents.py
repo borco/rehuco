@@ -11,7 +11,7 @@ from time import sleep
 
 import pytest
 from pytest import mark
-from rehuco_core import PRIORITY_LOW, JobState, TaskJobRegistry, TaskQueue, TaskQueueItem
+from rehuco_core import PRIORITY_LOW, PRIORITY_URGENT, JobState, TaskJobRegistry, TaskQueue, TaskQueueItem
 
 from .test_task_queue_persistence import (  # noqa: F401  # pylint: disable=unused-import
     CounterJob,
@@ -84,6 +84,26 @@ def test_a_parent_that_succeeded_is_written_without_its_children(
     settles(lambda: queue.jobs()[1].state is JobState.DONE)
 
     assert "parent" not in item_of(queue.serialize(), "check")
+
+
+def test_a_parent_lowered_for_its_child_is_written_with_the_lower_number(queue: TaskQueue) -> None:
+    """Lowering a child's priority lowers the job it waits for, and the file says so (#771).
+
+    **Test steps:**
+
+    * queue a 10 and a 10 child of it behind a running job
+    * lower the child's priority to 0
+    * verify both are written as 0s
+    """
+    gate, parent = held_counter(queue, PRIORITY_LOW)
+    child = CounterJob("check")
+    child.priority = PRIORITY_LOW
+    queue.lower_priority(queue.enqueue(child, parent=parent), PRIORITY_URGENT)
+
+    items = queue.serialize()
+
+    assert [item_of(items, label).get("priority") for label in ("behind", "check")] == [PRIORITY_URGENT] * 2
+    gate.release.set()
 
 
 # endregion

@@ -28,6 +28,7 @@ from rehuco_agent.documents.checksum_actions import PROGRESS_COALESCING_BYTES, C
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.settings.checksum_settings import shared_checksum_settings
 from rehuco_core import (
+    PRIORITY_LOW,
     PRIORITY_URGENT,
     ChecksumReport,
     JobControl,
@@ -746,6 +747,35 @@ def test_a_run_joined_in_the_queue_is_followed_like_the_documents_own(
 
     assert actions.finding == "Checksums verified: 1 mismatched."
     qtbot.waitUntil(lambda: actions.scheduled == "", timeout=TIMEOUT)
+
+
+def test_a_verify_on_a_record_still_being_imported_makes_the_import_urgent_too(
+    qtbot: QtBot, actions: ChecksumActions, queue: TaskQueue, held: GateJob
+) -> None:
+    """The check waits for its conversion, so the conversion takes the Verify's number with it (#771).
+
+    **Test steps:**
+
+    * hold the queue, and queue a job at 10 with the record's check at 10 as its child, as an import does
+    * trigger Verify: check no row was added, and both rows are 0s
+    """
+    conversion = GateJob()
+    conversion.label = "Convert - Sculpting Series"
+    conversion.priority = PRIORITY_LOW
+    parent = queue.enqueue(conversion)
+    check = VerifyChecksumsJob(INFO_PATH, label="Verify checksums - Sculpting Series")
+    check.priority = PRIORITY_LOW
+    queue.enqueue(check, parent=parent)
+
+    with qtbot.waitSignal(actions.scheduled_changed, timeout=TIMEOUT):
+        actions.verify()
+
+    assert [(status.label, status.priority) for status in queue.jobs() if status.label != GATE_LABEL] == [
+        ("Convert - Sculpting Series", PRIORITY_URGENT),
+        ("Verify checksums - Sculpting Series", PRIORITY_URGENT),
+    ]
+    queue.remove(parent)
+    held.let_finish()
 
 
 def test_a_scheduled_run_is_no_longer_told_once_another_record_is_loaded(

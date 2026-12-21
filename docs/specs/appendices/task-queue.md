@@ -413,7 +413,7 @@ of the list runs before every 5 above it. It is still one job at a time per chai
   stops no running job and holds back no job of any number: under a failed 0, every 5 runs as if the 0 were not there.
   It and its children wait until what holds it is put right.
 - **Asking again for what is already queued adds no row**: the one there takes the lower of the two numbers
-  ([[data-model#checksums]]), though never one below its parent's (§3.7). So a Verify pressed on a converted document
+  ([[data-model#checksums]]), and the jobs it waits for take it too (§3.7). So a Verify pressed on a converted document
   whose import check is still queued makes that check a 0. A row the user paused stays held; one held only because the
   app restarted (§6.3) goes back in line.
 
@@ -481,7 +481,7 @@ wins over it: a pause holds the job, a cancel cancels it. Asked to give way and 
 - a job that meanwhile waits, fails, or pauses itself with a reason ends as it says.
 
 In code: `TaskJob.priority`, an `int` given to the job as it is made and read once, as it is queued;
-`TaskQueue.ask_again(serial, priority)` for a row already there; `TaskJob.give_way()` and its taking back, `go_on()`,
+`TaskQueue.lower_priority(serial, priority)` for a row already there; `TaskJob.give_way()` and its taking back, `go_on()`,
 which only record, as `pause()` does. The four numbers are named constants of `rehuco_core.tasks`, and nothing but 0 is
 compared with a constant. `TaskJobBase` keeps the request and looks at it in `checkpoint()`, after the user's, while its
 `can_give_way` is true: `resumes_where_it_stopped`, unless a job narrows it, as the move does.
@@ -531,7 +531,7 @@ until it is merged.
 
 | Issue | Model | Size | Needs | Work |
 | --- | --- | --- | --- | --- |
-| [#763](https://github.com/borco/rehuco/issues/763) | `opus` | M | — | core: `priority` on the job, its status and the queue file; the next job chosen by number, then place; `ask_again`; `give_way`, the move's `can_give_way`, the reason on the stopped row; a job that cannot start stops and holds nobody |
+| [#763](https://github.com/borco/rehuco/issues/763) | `opus` | M | — | core: `priority` on the job, its status and the queue file; the next job chosen by number, then place; `ask_again` (`lower_priority` since #771); `give_way`, the move's `can_give_way`, the reason on the stopped row; a job that cannot start stops and holds nobody |
 | [#764](https://github.com/borco/rehuco/issues/764) | `opus` | S | — | core: a copy resumed in the same session passes over the files it already wrote or read back whole |
 | [#765](https://github.com/borco/rehuco/issues/765) | `opus` | M | [#763](https://github.com/borco/rehuco/issues/763) | core: the uid and the parent in the queue and its file; a child held until its parent succeeds; its number and row kept under the parent's; the tree moved and removed together |
 | [#766](https://github.com/borco/rehuco/issues/766) | `sonnet` | M | [#763](https://github.com/borco/rehuco/issues/763) | agent: the number each surface gives its jobs; an asked-again row taking the lower one; one unfinished scan per root, 5 when the user asks and 15 when the app does; the priority and *Stopped for:* in the dock and the path row's tooltip |
@@ -545,7 +545,7 @@ until it is merged.
 - [#748: docs: spec task priority and preemption: an urgent job pauses a running one and resumes it after](https://github.com/borco/rehuco/issues/748)
 
 *Built*: the engine's rules (#765); the import's and the clear's children, *Waiting for:* and the dialog before a
-Clear (#767).
+Clear (#767); a child's number taken by the jobs it waits for (#771).
 
 > A job queued with a parent never starts before that parent has finished successfully.
 
@@ -563,8 +563,12 @@ its row is: a queued child whose parent has not finished is passed over when the
 numbers below keep the dock telling the same story; they are not what the rule rests on.
 
 - **A child never has a lower number than its parent**, so it never has the higher priority: it is queued with its
-  parent's number or a greater one. Asking again for a child brings it down to its parent's number and no further, and
-  never changes the parent: a Verify pressed on a record still being imported waits with the import.
+  parent's number or a greater one. **Asking again for a child lowers the jobs it waits for** (#771): its parent,
+  that one's parent and so on up take the lower number too, so a Verify pressed on a record still being imported
+  makes the import a 0 as well, and the check runs right after it. Their other children keep their numbers. A
+  running parent takes the number too, so a pause, a quit or a restart loses nothing of what was asked. A parent
+  held follows the row's own rule (§3.6): one the app held goes back in line, one the user paused stays paused,
+  with the lower number.
 - **A child's row is never above its parent's.** Moved up, it stops right below it. A parent that is moved, up or down,
   takes its children and theirs along, right below it and in the order they had.
 - **A parent paused, waiting, failed or canceled holds its children**, which stay `queued` and show *Waiting for:* with

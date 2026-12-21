@@ -65,8 +65,8 @@ class CatalogJobs(QObject):
         """Put ``job`` on the queue inside ``scope``'s log scope, and remember its serial so its end can be read back.
 
         **Asked twice is not asked again** ([[data-model#checksums]]'s rule for the checksum jobs): the row already
-        there takes the lower of the two priorities (:meth:`~rehuco_core.TaskQueue.ask_again`, #766). A root has one
-        unfinished scan whoever asked for it, so a scan is looked for across the whole queue
+        there takes the lower of the two priorities (:meth:`~rehuco_core.TaskQueue.lower_priority`, #766). A root has
+        one unfinished scan whoever asked for it, so a scan is looked for across the whole queue
         (:meth:`~..tasks.already_queued.AlreadyQueued.find`), and the one found is tracked, so its end is heard here.
         Anything else is compared only among the jobs this catalog itself enqueued and still tracks: a queue-wide match
         on label and folder would also refuse another catalog's job over a root with the same label and folder. A job
@@ -81,7 +81,7 @@ class CatalogJobs(QObject):
         :returns: the serial of the row that stands for the job.
         """
         waiting = None if parent is not None else self.__waiting_like(job)
-        if waiting is not None and self.__queue.ask_again(waiting, job.priority):
+        if waiting is not None and self.__queue.lower_priority(waiting, job.priority):
             LOG.info("%s is already in the task queue; it was not queued again.", job.label)
             if isinstance(job, ScanCatalogRootJob) and isinstance(
                 found := self.__queue.job(waiting), ScanCatalogRootJob

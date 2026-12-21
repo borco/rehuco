@@ -115,15 +115,15 @@ def test_held_is_written_only_for_a_pause_someone_asked(queue: TaskQueue) -> Non
         ("paused", True, JobState.PAUSED),
     ],
 )
-def test_after_a_restart_asking_again_lifts_only_the_restarts_hold(
+def test_after_a_restart_lowering_a_priority_lifts_only_the_restarts_hold(
     queue: TaskQueue, registry: TaskJobRegistry, job_state: str, held: bool | None, after: JobState
 ) -> None:
-    """A row restored held by the restart goes back in line when asked for again; one someone held stays held.
+    """A row restored held by the restart goes back in line when its priority is lowered; one someone held stays held.
 
     **Test steps:**
 
     * restore an unfinished row, held, the way a quit or a crash left it, or as someone paused it
-    * ask again for it
+    * lower its priority
     * verify it is written as it was saved, then is back in line, or still paused
     """
     item: TaskQueueItem = {"kind": "counter", "label": "saved", "job_state": job_state, "state": {"cursor": 0}}
@@ -133,7 +133,7 @@ def test_after_a_restart_asking_again_lifts_only_the_restarts_hold(
     assert queue.jobs()[0].state is JobState.PAUSED
     assert queue.serialize()[0].get("held") is held
 
-    assert queue.ask_again(serial, PRIORITY_URGENT)
+    assert queue.lower_priority(serial, PRIORITY_URGENT)
 
     if after is JobState.PAUSED:
         assert queue.jobs()[0].state is JobState.PAUSED

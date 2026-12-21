@@ -585,7 +585,7 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
             job.priority = PRIORITY_LOW
             with LogScope.open(row.path):
                 serial = AlreadyQueued.find(self.__queue, job)
-                joined = serial is not None and self.__queue.ask_again(serial, job.priority)
+                joined = serial is not None and self.__queue.lower_priority(serial, job.priority)
                 if serial is None or not joined:
                     serial = self.__queue.enqueue(job)
                 else:
@@ -689,7 +689,7 @@ class ImportLegacyCatalogWizard(QDialog):  # pylint: disable=too-many-instance-a
                 if mine.state in (JobState.FAILED, JobState.CANCELED):
                     self.__queue.retry(serial)
                 else:
-                    self.__queue.ask_again(serial, job.priority)
+                    self.__queue.lower_priority(serial, job.priority)
             self.__checks.append(serial)
 
     def __check_of(self, conversion: int) -> JobStatus | None:

@@ -541,7 +541,7 @@ def test_whose_hold_a_row_is_in_and_a_lowered_number_are_written(
     **Test steps:**
 
     * hold the worker, queue a job behind it, and pause the queue as the app
-    * pause the job by hand, then ask again for it with a 0
+    * pause the job by hand, then lower its priority to 0
     * verify the file says it is held after the first, and holds the 0 after the second
     """
     gate = GateJob()
@@ -554,7 +554,7 @@ def test_whose_hold_a_row_is_in_and_a_lowered_number_are_written(
 
     queue.pause_job(serial)
     assert disk.items()[0]["held"] is True
-    queue.ask_again(serial, PRIORITY_URGENT)
+    queue.lower_priority(serial, PRIORITY_URGENT)
 
     assert disk.items()[0]["priority"] == PRIORITY_URGENT
     gate.let_finish()

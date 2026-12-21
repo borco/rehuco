@@ -179,13 +179,13 @@ def test_the_newest_matching_scan_takes_the_request(queue: TaskQueue) -> None:
     assert AlreadyQueued.find(queue, scan()) == newest
 
 
-def test_asking_again_lowers_the_number_of_the_row_there(queue: TaskQueue) -> None:
+def test_joining_lowers_the_number_of_the_row_there(queue: TaskQueue) -> None:
     """No row is added, and the one there takes the lower of the two numbers.
 
     **Test steps:**
 
     * hold a background scan
-    * ask again for it at the default priority, then at a higher number
+    * join it at the default priority, then at a higher number
     * verify one row, at the default priority
     """
     job = scan()
@@ -194,9 +194,9 @@ def test_asking_again_lowers_the_number_of_the_row_there(queue: TaskQueue) -> No
     urgent = scan()
     urgent.priority = PRIORITY_DEFAULT
 
-    assert AlreadyQueued.ask_again(queue, urgent)
+    assert AlreadyQueued.join(queue, urgent) is not None
     urgent.priority = PRIORITY_BACKGROUND
-    assert AlreadyQueued.ask_again(queue, urgent)
+    assert AlreadyQueued.join(queue, urgent) is not None
 
     assert [status.priority for status in queue.jobs() if status.label != GATE_LABEL] == [PRIORITY_DEFAULT]
 
@@ -207,7 +207,7 @@ def test_a_finished_row_is_asked_for_again_as_a_new_one(queue: TaskQueue) -> Non
     **Test steps:**
 
     * hold a verify and cancel it
-    * ask again at an urgent priority
+    * join it at an urgent priority
     * verify the answer is to queue a new one
     """
     serial = held(queue, VerifyChecksumsJob(RECORD))
@@ -215,7 +215,7 @@ def test_a_finished_row_is_asked_for_again_as_a_new_one(queue: TaskQueue) -> Non
     job = VerifyChecksumsJob(RECORD)
     job.priority = PRIORITY_URGENT
 
-    assert not AlreadyQueued.ask_again(queue, job)
+    assert AlreadyQueued.join(queue, job) is None
 
 
 def test_joining_a_row_names_the_job_that_took_the_request(queue: TaskQueue) -> None:

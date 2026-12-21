@@ -199,7 +199,7 @@ class TaskQueue:
         """The label of the job it was last asked to give way to in this run, for the row's message once it stops."""
         app_held: bool = False
         """Whether a paused job is held by the app rather than by anyone's word: by the pause a quit asks, or by a
-        restore that brought it back held (#763). :meth:`TaskQueue.ask_again` puts such a job back in line."""
+        restore that brought it back held (#763). :meth:`TaskQueue.lower_priority` puts such a job back in line."""
         uid: str = ""
         """The job's identity across launches, where :attr:`serial` starts again at each (#765): what a child's
         :attr:`parent` is written down as."""
@@ -498,8 +498,8 @@ class TaskQueue:
         and :meth:`resync_sources` re-reads it when a rename has moved that place (#241).
         Whether it is a :class:`~rehuco_core.tasks.PersistableTaskJob` is settled here too, and a job
         that is one is asked for its state now, so that a queue written while it runs still holds it.
-        So is its :attr:`~rehuco_core.tasks.TaskJob.priority` (#763), which only :meth:`ask_again` lowers afterward:
-        the lowest number of a chain runs next, and a 0 asks the running job of another number to give way.
+        So is its :attr:`~rehuco_core.tasks.TaskJob.priority` (#763), which only :meth:`lower_priority` changes
+        afterward: the lowest number of a chain runs next, and a 0 asks the running job of another number to give way.
 
         **The caller's context is captured here and the job runs inside it**
         ([[appendices.task-queue#scopes]]): a thread does not inherit a context, so a job enqueued
@@ -604,8 +604,8 @@ class TaskQueue:
         come back held instead of landing by itself. :meth:`pause_job` holds one.
 
         **Whose hold it is** is kept, and written down (#763): the user's, by default, which nothing but a resume
-        lifts; or, ``by_app``, the app's -- the pause a quit asks -- which :meth:`ask_again` lifts too. A job someone
-        already paused, or asked to, stays theirs.
+        lifts; or, ``by_app``, the app's -- the pause a quit asks -- which :meth:`lower_priority` lifts too. A job
+        someone already paused, or asked to, stays theirs.
 
         :param by_app: whether the app asks, rather than someone.
         """
@@ -613,7 +613,7 @@ class TaskQueue:
             with self.__watching_paused():
                 for entry in self.__entries:
                     if entry.unfinished() and entry.state is not JobState.WAITING:
-                        self.__ask_stop(entry, StopRequest.PAUSE, by_app=by_app)
+                        self.__request_stop(entry, StopRequest.PAUSE, by_app=by_app)
             self.__line_changed()
 
     def resume(self) -> None:
@@ -630,7 +630,7 @@ class TaskQueue:
             with self.__watching_paused():
                 for entry in self.__entries:
                     if entry.stop_requested is StopRequest.PAUSE or entry.state is JobState.PAUSED:
-                        self.__ask_resume(entry)
+                        self.__request_resume(entry)
             self.__line_changed()
 
     def pause_job(self, serial: int) -> None:
@@ -653,7 +653,7 @@ class TaskQueue:
             if entry is None or not entry.unfinished():
                 return
             with self.__watching_paused():
-                self.__ask_stop(entry, StopRequest.PAUSE)
+                self.__request_stop(entry, StopRequest.PAUSE)
             self.__line_changed()
 
     def resume_job(self, serial: int) -> bool:
@@ -681,7 +681,7 @@ class TaskQueue:
             if entry is None or not entry.unfinished():
                 return False
             with self.__watching_paused():
-                taken_back = self.__ask_resume(entry)
+                taken_back = self.__request_resume(entry)
             self.__line_changed()
             return taken_back
 
@@ -712,7 +712,7 @@ class TaskQueue:
             if entry is None or not entry.unfinished():
                 return False
             with self.__watching_paused():
-                taken = self.__ask_stop(entry, StopRequest.CANCEL)
+                taken = self.__request_stop(entry, StopRequest.CANCEL)
             self.__line_changed()
             return taken
 
@@ -757,20 +757,23 @@ class TaskQueue:
             self.__notify(lambda listener: listener.jobs_reordered(order))
             self.__line_changed()  # which 0 is topmost names the one a running job gives way to
 
-    def ask_again(self, serial: int, priority: int) -> bool:
-        """Ask once more for a job already in the queue, instead of adding a row (#763,
-        [[appendices.task-queue#priority]]).
+    def lower_priority(self, serial: int, priority: int) -> bool:
+        """Lower the number of a job already in the queue, for a request of work a row already does, instead of adding
+        a row (#763, [[appendices.task-queue#priority]]).
 
-        The row takes the lower of its number and ``priority``, so a job asked for with more urgency runs sooner. A
-        row the app held -- by quitting, or by a restore that brought it back held -- goes back in line; one someone
-        paused stays held, and a waiting one stays waiting.
+        **Never raised**: the row takes the lower of its number and ``priority``, so a later request never makes a job
+        wait longer, and a job wanted more urgently runs sooner. A row the app held -- by quitting, or by a
+        restore that brought it back held -- goes back in line; one someone paused stays held, and a waiting one stays
+        waiting.
 
-        **A child goes no lower than its parent** (#765, [[appendices.task-queue#parent]]): while it waits for one, it
-        is brought down to the parent's number and no further, and the parent is left as it is. One let go takes the
-        lower number as any job does.
+        **The jobs a child waits for take the number too** (#771, [[appendices.task-queue#parent]]): its parent,
+        that one's parent, and so on up, each held by the same rule, so the child runs as soon as asked rather than
+        after everything queued before its parent. Their other children keep their numbers. A running job takes it
+        too, the row itself or a parent: a 0 queued later never stops it, and a pause, a quit or a restart of it
+        loses nothing of what was asked. A child never has a lower number than its parent.
 
         :param serial: which job, as returned by :meth:`enqueue` or :meth:`restore`.
-        :param priority: the number it is asked for with.
+        :param priority: the number it is wanted with.
         :returns: ``False`` when the job has finished or is not in the queue, so the caller queues a new one.
         """
         with self.__condition:
@@ -778,14 +781,7 @@ class TaskQueue:
             if entry is None or not entry.unfinished():
                 return False
             with self.__watching_paused():
-                if entry.parent is not None:
-                    priority = max(priority, entry.parent.priority)  # never above the job it waits for (#765)
-                lowered = priority < entry.priority
-                entry.priority = min(entry.priority, priority)
-                if entry.state is JobState.PAUSED and entry.app_held:
-                    self.__ask_resume(entry)
-                elif lowered:
-                    self.__notify_updated(entry)  # whoever keeps the queue on disk writes a number that changed
+                self.__lower_with_parents(entry, priority)
             self.__line_changed()
             return True
 
@@ -818,7 +814,7 @@ class TaskQueue:
             with self.__watching_paused():
                 for entry in self.__entries:
                     if entry.serial in wanted and entry.state is JobState.RUNNING:
-                        self.__ask_stop(entry, StopRequest.CANCEL)
+                        self.__request_stop(entry, StopRequest.CANCEL)
                     elif entry.serial in wanted and entry.unfinished():
                         self.__abandon(entry)
                     elif entry.serial in wanted:
@@ -1054,7 +1050,7 @@ class TaskQueue:
             with self.__watching_paused():
                 for entry in self.__entries:
                     if entry.state is JobState.RUNNING:
-                        self.__ask_stop(entry, StopRequest.PAUSE, by_app=True)
+                        self.__request_stop(entry, StopRequest.PAUSE, by_app=True)
             self.__condition.notify_all()
             workers = tuple(self.__workers.values())
             self.__workers.clear()
@@ -1483,6 +1479,30 @@ class TaskQueue:
                 self.__ensure_worker(child.lane)
         return children
 
+    def __lower_with_parents(self, entry: TaskQueue.Entry, priority: int) -> None:
+        """Lower ``entry`` and the jobs it waits for to ``priority`` (#771), running ones included, so the number
+        outlives a pause, a quit or a restart of any of them.
+
+        Each takes the lower of its number and ``priority``: a child's number was no lower than its parent's, so it
+        still is. **From the topmost one down**, since each row is announced, and written down, as it changes: a child
+        written below its parent would come back from a crash with its parent's old number.
+
+        Called with the condition held, inside :meth:`__watching_paused`.
+
+        :param entry: the job asked for.
+        :param priority: the number it is wanted with.
+        """
+        chain = [entry]
+        while chain[-1].parent is not None:
+            chain.append(chain[-1].parent)
+        for held in reversed(chain):
+            lowered = priority < held.priority
+            held.priority = min(held.priority, priority)
+            if held.state is JobState.PAUSED and held.app_held:
+                self.__request_resume(held)
+            elif lowered:
+                self.__notify_updated(held)  # whoever keeps the queue on disk writes a number that changed
+
     def __paused_now(self) -> bool:
         """Work out whether the queue reads as paused.
 
@@ -1510,7 +1530,7 @@ class TaskQueue:
         if before != after:
             self.__notify(lambda listener: listener.queue_paused_changed(after))
 
-    def __ask_stop(self, entry: TaskQueue.Entry, request: StopRequest, *, by_app: bool = False) -> bool:
+    def __request_stop(self, entry: TaskQueue.Entry, request: StopRequest, *, by_app: bool = False) -> bool:
         """Ask one unfinished job to stop, the way its state allows.
 
         The running job is **told** -- the request is recorded inside it, and it acts wherever its work
@@ -1589,7 +1609,7 @@ class TaskQueue:
         except Exception:  # pylint: disable=broad-exception-caught
             LOG.exception("%s could not give back what it held.", entry.label)
 
-    def __ask_resume(self, entry: TaskQueue.Entry) -> bool:
+    def __request_resume(self, entry: TaskQueue.Entry) -> bool:
         """Tell one job to carry on, and find out whether its stop was taken back in time.
 
         A job that is not running is simply put back in line -- the ``resume`` call is its chance to
@@ -1710,7 +1730,7 @@ class TaskQueue:
                     entry.giving_way = False
                     self.__running[lane] = entry
                     self.__notify_updated(entry)
-                self.__ask_to_give_way()
+                self.__preempt_for_urgent()
                 control = TaskQueue.Control(self.__condition, entry, self.__notify_updated, self.__keep_running)
             self.__run(entry, control)
 
@@ -1744,10 +1764,10 @@ class TaskQueue:
 
         Called with the condition held, at the end of every call that changes a job's state, number or place.
         """
-        self.__ask_to_give_way()
+        self.__preempt_for_urgent()
         self.__condition.notify_all()
 
-    def __ask_to_give_way(self) -> None:
+    def __preempt_for_urgent(self) -> None:
         """Ask each running job to give way while a job of priority 0 is queued in its chain, and no longer (#763,
         [[appendices.task-queue#priority]]).
 

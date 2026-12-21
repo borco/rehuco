@@ -4291,7 +4291,7 @@ def test_verifying_twice_is_not_asking_twice(
     add_checksum_files(folders)
     dock.catalog.open_rehuco(REHUCO_PATH)
     enqueue = mocker.patch.object(queue, "enqueue")
-    mocker.patch("rehuco_agent.rehuco.roots_checksum_verbs.AlreadyQueued.ask_again", return_value=True)
+    mocker.patch("rehuco_agent.rehuco.roots_checksum_verbs.AlreadyQueued.join", return_value=mocker.Mock())
     paired = open_root_folder(qtbot, dock, "alpha", "info.checksum")
     dock.roots.roots_context_actions(paired)
 

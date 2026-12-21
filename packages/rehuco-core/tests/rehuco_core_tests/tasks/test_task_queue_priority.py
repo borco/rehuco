@@ -390,12 +390,12 @@ def test_a_0_that_waits_holds_nobody_up_and_try_now_stops_the_job_again(
     assert wait_for_state(listener, serial, JobState.DONE)
 
 
-@mark.parametrize(("hold", "ask_again"), [("pause_job", "resume_job"), ("fail", "retry")])
+@mark.parametrize(("hold", "put_back"), [("pause_job", "resume_job"), ("fail", "retry")])
 def test_resume_and_retry_on_a_0_ask_the_running_job_again(
     queue: TaskQueue,
     listener: RecordingListener,
     hold: str,
-    ask_again: str,
+    put_back: str,
     settles: Callable[[Callable[[], bool]], None],
 ) -> None:
     """Resume and Retry on a 0 queue it, so the running job is asked to give way.
@@ -420,7 +420,7 @@ def test_resume_and_retry_on_a_0_ask_the_running_job_again(
     gate.release.set()
     assert wait_for_state(listener, serial, JobState.RUNNING)
 
-    getattr(queue, ask_again)(zero)
+    getattr(queue, put_back)(zero)
 
     settles(lambda: order == [URGENT_LABEL] and copy.runs == 2)
     copy.release.set()
