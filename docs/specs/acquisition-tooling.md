@@ -222,7 +222,8 @@ knows). **`images`** are the `(slot, url, referrer)` triples the image pipeline 
 any of `images` are also referenced in `description` — ArtStation, Udemy, Gnomon, Domestika, Coloso and Cubebrush
 download images without ever mentioning them in the description text, while a scraper that embeds several of what it
 downloads directly into the description is equally supported (Gumroad: its covers, then the images its description
-shows; Wingfox: its cover, then its introduction's pictures, each address once).
+shows; Wingfox: its cover, then its introduction's pictures, each address once; CG Boost: its cover, then its videos'
+posters, each after the text it comes with).
 **`license_terms`**
 (#703), optional, is the text of each license the result's `licenses` name, by license id: `title`, `url` or `null`,
 `text` as Markdown, and `source_hash`, the hash of the store's own text (#724, [[assets#licenses]]). A result without it
@@ -493,6 +494,17 @@ of the curriculum with its lessons as a list, each with its length as the page w
 none); the markup shows the sections' titles only, so the lessons are the flight data's. A name the page writes with a
 Markdown mark is escaped. A live training program, under `/courses/` too, lists no curriculum and gets no *Content*. The
 price, the sales blocks, the teachers' biographies and the related products are left out.
+**CG Boost** (#776) is served whole to a plain fetch (checked 2026-12-21, the 15 courses the site lists). A course is
+`www.cgboost.com/courses/<slug>`, the `<slug>` its `site_id`. The page has no linked data: it is read by its sections'
+ids, once the blocks it holds but hides are removed. The authors are the instructors, each linked to their own website,
+else their ArtStation, else a plain name; the advertised duration is the running time the enroll box states; `released`
+is the month of the *Official Release* in the course's history, else of the first release it dates. The level is only on
+the `/courses` listing and there are no tags, so neither is filled. The description is `## Overview`,
+`## What's inside?` (a `###` per part and a `####` per chapter, the ones behind *Show more* included, then the course's
+history), `## Who is this for?`, `## Instructor(s)` with their biographies, `## What you'll get`, and `## FAQ`, each
+question a `###` with its answer as the text. A video's preview is the poster the page states, downloaded after the
+cover and placed after the text it comes with, a chapter's at the chapter's end; one without a poster gets no image.
+The reviews, the student results, the prices and the bundles are left out.
 
 **Scraping from a terminal** is `rehuco-scrape URL [URL ...]`, shipped with `rehuco-node` and needing neither the agent
 nor Qt (#762): the same lookup, fetch and parse, as the profile in `--settings-dir` scrapes (the agent's own by default)

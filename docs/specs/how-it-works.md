@@ -217,7 +217,7 @@ app, `rehuco-verify-checksums` (shipped with `rehuco-node`, `rvc` for short) che
 nothing — no date, no lock — so it runs on a read-only disk, or on the NAS beside its disks.
 
 Details can also be **scraped** instead of typed: drop a page's URL on the editor and a scraper — built in for
-ArtStation, Udemy, Coloso, Cubebrush, Domestika, Fab, GameDev.tv, Gumroad, The Gnomon Workshop, Learn Squared,
+ArtStation, Udemy, CG Boost, Coloso, Cubebrush, Domestika, Fab, GameDev.tv, Gumroad, The Gnomon Workshop, Learn Squared,
 LinkedIn Learning, Pluralsight and Wingfox, or a script of your own — fills the fields and fetches the screenshots,
 as an ordinary edit you read before saving. Away from the app, `rehuco-scrape` (shipped with `rehuco-node`) scrapes a
 list of URLs from a terminal with the same scrapers, browser and settings, writing each as a new resource folder. The
