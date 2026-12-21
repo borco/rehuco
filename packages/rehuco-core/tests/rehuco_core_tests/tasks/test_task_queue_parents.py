@@ -354,25 +354,220 @@ def test_a_renamed_parent_is_named_on_its_childrens_rows(queue: TaskQueue, liste
 
 # endregion
 
-# region Asking again for a child
+# region Lowering a child's priority
 
 
-def test_asking_again_for_a_child_brings_it_down_to_its_parents_number_and_no_further(queue: TaskQueue) -> None:
-    """A Verify pressed on a record still being imported waits with the import, and the import is left as it is.
+def test_lowering_a_childs_priority_lowers_the_jobs_it_waits_for(queue: TaskQueue, listener: RecordingListener) -> None:
+    """A Verify pressed on a record still being imported makes the import a 0 too (#771), and each row is announced,
+    so whoever keeps the queue on disk writes its new number.
 
     **Test steps:**
 
-    * queue a 10 and a 15 child of it behind a running job
-    * ask again for the child with 0
-    * verify the child is a 10, and the parent still a 10
+    * queue a 10, a 10 child of it and a 10 child of that, behind a running job
+    * lower the youngest one's priority to 0
+    * verify all three are 0s, and each was announced as one, from the topmost down: a child is never written below
+      its parent
+    """
+    gate = held_chain(queue)
+    grandparent = queue.enqueue(job("scan", priority=PRIORITY_LOW))
+    parent = queue.enqueue(job(PARENT_LABEL, priority=PRIORITY_LOW), parent=grandparent)
+    child = queue.enqueue(job("check", priority=PRIORITY_LOW), parent=parent)
+
+    assert queue.lower_priority(child, PRIORITY_URGENT)
+
+    chain = (grandparent, parent, child)
+    assert [status_of(queue, serial).priority for serial in chain] == [PRIORITY_URGENT] * 3
+    assert [status.serial for status in listener.updated if status.priority == PRIORITY_URGENT] == list(chain)
+    gate.release.set()
+
+
+def test_the_other_children_of_the_jobs_a_child_waits_for_keep_their_numbers(queue: TaskQueue) -> None:
+    """Only the jobs the child waits for are lowered.
+
+    **Test steps:**
+
+    * queue a 10 with two 10 children, one of which has two 10 children, behind a running job
+    * lower the priority of one of the youngest to 0
+    * verify its parent's other child, and that one's other child, are still 10s
+    """
+    gate = held_chain(queue)
+    grandparent = queue.enqueue(job("scan", priority=PRIORITY_LOW))
+    parent = queue.enqueue(job(PARENT_LABEL, priority=PRIORITY_LOW), parent=grandparent)
+    sibling = queue.enqueue(job("other", priority=PRIORITY_LOW), parent=grandparent)
+    child = queue.enqueue(job("check", priority=PRIORITY_LOW), parent=parent)
+    twin = queue.enqueue(job("other check", priority=PRIORITY_LOW), parent=parent)
+
+    assert queue.lower_priority(child, PRIORITY_URGENT)
+
+    assert (status_of(queue, sibling).priority, status_of(queue, twin).priority) == (PRIORITY_LOW, PRIORITY_LOW)
+    assert status_of(queue, parent).priority == PRIORITY_URGENT
+    gate.release.set()
+
+
+def test_a_parent_already_at_a_lower_number_is_left_as_it_is(queue: TaskQueue, listener: RecordingListener) -> None:
+    """Lowering a priority never raises a number.
+
+    **Test steps:**
+
+    * queue a 5 and a 15 child of it behind a running job
+    * lower the child's priority to 10
+    * verify the parent is still a 5 and was not announced again, and the child is a 10
+    """
+    gate = held_chain(queue)
+    parent = queue.enqueue(job(PARENT_LABEL, priority=PRIORITY_DEFAULT))
+    child = queue.enqueue(job("check", priority=PRIORITY_BACKGROUND), parent=parent)
+    announced = len(statuses_of(listener, parent))
+
+    assert queue.lower_priority(child, PRIORITY_LOW)
+
+    assert (status_of(queue, parent).priority, status_of(queue, child).priority) == (PRIORITY_DEFAULT, PRIORITY_LOW)
+    assert len(statuses_of(listener, parent)) == announced
+    gate.release.set()
+
+
+def test_a_running_parent_takes_the_number_too_and_keeps_it_once_paused(
+    queue: TaskQueue, listener: RecordingListener, settles: Callable[[Callable[[], bool]], None]
+) -> None:
+    """What was asked for is not lost when the running parent stops: paused, it is still a 0, and so is its child.
+
+    **Test steps:**
+
+    * run a 10, and queue a 15 child of it
+    * lower the child's priority to 0
+    * verify both are 0s, and the parent was announced as one
+    * pause the parent and let it reach its checkpoint
+    * verify it is paused as a 0, and its child is still a 0
+    """
+    gate = GatedJob()
+    gate.priority = PRIORITY_LOW
+    parent = queue.enqueue(gate)
+    assert gate.entered.wait(TIMEOUT)
+    child = queue.enqueue(job("check", priority=PRIORITY_BACKGROUND), parent=parent)
+
+    assert queue.lower_priority(child, PRIORITY_URGENT)
+
+    assert (status_of(queue, parent).priority, status_of(queue, child).priority) == (PRIORITY_URGENT, PRIORITY_URGENT)
+    assert statuses_of(listener, parent)[-1].priority == PRIORITY_URGENT
+    queue.pause_job(parent)
+    gate.release.set()
+    settles(lambda: state_of(queue, parent) is JobState.PAUSED)
+    assert (status_of(queue, parent).priority, status_of(queue, child).priority) == (PRIORITY_URGENT, PRIORITY_URGENT)
+    queue.cancel(parent)
+
+
+def test_a_canceled_parent_takes_the_number_and_stays_canceled(queue: TaskQueue) -> None:
+    """Nothing is retried for it: the number is there for when someone does.
+
+    **Test steps:**
+
+    * queue a 10 and a 10 child of it behind a running job, and cancel the parent
+    * lower the child's priority to 0
+    * verify the parent is still canceled, as a 0, and the child waits for it, as a 0
     """
     gate = held_chain(queue)
     parent = queue.enqueue(job(PARENT_LABEL, priority=PRIORITY_LOW))
-    child = queue.enqueue(job("check", priority=PRIORITY_BACKGROUND), parent=parent)
+    child = queue.enqueue(job("check", priority=PRIORITY_LOW), parent=parent)
+    queue.cancel(parent)
 
-    assert queue.ask_again(child, PRIORITY_URGENT)
+    assert queue.lower_priority(child, PRIORITY_URGENT)
 
-    assert (status_of(queue, child).priority, status_of(queue, parent).priority) == (PRIORITY_LOW, PRIORITY_LOW)
+    assert (state_of(queue, parent), status_of(queue, parent).priority) == (JobState.CANCELED, PRIORITY_URGENT)
+    assert (state_of(queue, child), status_of(queue, child).priority) == (JobState.QUEUED, PRIORITY_URGENT)
+    gate.release.set()
+
+
+def test_a_parent_brought_to_0_makes_the_running_job_give_way(
+    queue: TaskQueue, settles: Callable[[Callable[[], bool]], None]
+) -> None:
+    """The import runs at once, then its check, then the job that gave way goes on.
+
+    **Test steps:**
+
+    * run a 5 that gives way when asked, and queue a 10 with a 10 child of it
+    * lower the child's priority to 0
+    * verify the parent ran, then the child, while the 5 waited, and that the 5 runs again
+    """
+    copy = YieldingJob()
+    queue.enqueue(copy)
+    settles(lambda: copy.runs == 1)
+    order: list[str] = []
+    parent = queue.enqueue(job(PARENT_LABEL, order, PRIORITY_LOW))
+    child = queue.enqueue(job("check", order, PRIORITY_LOW), parent=parent)
+
+    assert queue.lower_priority(child, PRIORITY_URGENT)
+
+    settles(lambda: order == [PARENT_LABEL, "check"] and copy.runs == 2)
+    copy.release.set()
+
+
+def test_a_child_someone_paused_still_makes_its_parent_a_0(
+    queue: TaskQueue, settles: Callable[[Callable[[], bool]], None]
+) -> None:
+    """Asking again lowers the jobs a child waits for whatever state the child is in (the owner's word, #771): the
+    parent runs at once, and the child stays paused, as a 0.
+
+    **Test steps:**
+
+    * run a 5 that gives way when asked, queue a 10 with a 10 child of it, and pause the child by hand
+    * lower the child's priority to 0
+    * verify the parent ran while the 5 waited, and the child is still paused, as a 0
+    """
+    copy = YieldingJob()
+    queue.enqueue(copy)
+    settles(lambda: copy.runs == 1)
+    order: list[str] = []
+    parent = queue.enqueue(job(PARENT_LABEL, order, PRIORITY_LOW))
+    child = queue.enqueue(job("check", order, PRIORITY_LOW), parent=parent)
+    queue.pause_job(child)
+
+    assert queue.lower_priority(child, PRIORITY_URGENT)
+
+    settles(lambda: order == [PARENT_LABEL] and copy.runs == 2)
+    assert (state_of(queue, child), status_of(queue, child).priority) == (JobState.PAUSED, PRIORITY_URGENT)
+    copy.release.set()
+
+
+def test_a_parent_the_app_held_goes_back_in_line_with_its_child(queue: TaskQueue) -> None:
+    """The pause a quit asks is the app's, so lowering a child's priority puts the jobs it waits for back in line too.
+
+    **Test steps:**
+
+    * queue a 10 and a 10 child of it behind a running job, then pause the queue as the app
+    * lower the child's priority to 0
+    * verify both are queued again, as 0s
+    """
+    gate = held_chain(queue)
+    parent = queue.enqueue(job(PARENT_LABEL, priority=PRIORITY_LOW))
+    child = queue.enqueue(job("check", priority=PRIORITY_LOW), parent=parent)
+    queue.pause(by_app=True)
+    assert state_of(queue, parent) is JobState.PAUSED
+
+    assert queue.lower_priority(child, PRIORITY_URGENT)
+
+    assert [(state_of(queue, serial), status_of(queue, serial).priority) for serial in (parent, child)] == [
+        (JobState.QUEUED, PRIORITY_URGENT)
+    ] * 2
+    gate.release.set()
+
+
+def test_a_parent_someone_paused_stays_paused_with_the_lower_number(queue: TaskQueue) -> None:
+    """A hold someone asked for is theirs to lift.
+
+    **Test steps:**
+
+    * queue a 10 and a 10 child of it behind a running job, and pause the parent by hand
+    * lower the child's priority to 0
+    * verify the parent is still paused, as a 0, and the child waits for it, as a 0
+    """
+    gate = held_chain(queue)
+    parent = queue.enqueue(job(PARENT_LABEL, priority=PRIORITY_LOW))
+    child = queue.enqueue(job("check", priority=PRIORITY_LOW), parent=parent)
+    queue.pause_job(parent)
+
+    assert queue.lower_priority(child, PRIORITY_URGENT)
+
+    assert (state_of(queue, parent), status_of(queue, parent).priority) == (JobState.PAUSED, PRIORITY_URGENT)
+    assert (status_of(queue, child).message, status_of(queue, child).priority) == (WAITING_FOR, PRIORITY_URGENT)
     gate.release.set()
 
 

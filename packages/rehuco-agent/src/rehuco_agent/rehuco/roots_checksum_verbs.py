@@ -228,7 +228,7 @@ class RootsChecksumVerbs:
             label=None if only is None else f"{job_class.verb} checksums (1 file) - {resource_name(resource)}",
         )
         job.priority = PRIORITY_URGENT
-        if AlreadyQueued.ask_again(self.__queue, job):
+        if AlreadyQueued.join(self.__queue, job) is not None:
             return
         with LogScope.open(resource):
             self.__queue.enqueue(job)

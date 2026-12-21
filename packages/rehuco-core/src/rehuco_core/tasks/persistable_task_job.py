@@ -119,7 +119,7 @@ class TaskQueueItem(TypedDict):
         it, which reads as :data:`~rehuco_core.tasks.PRIORITY_DEFAULT`.
     :param held: ``True`` on a paused row someone held, by a pause asked of it or of the whole queue, or by the job
         itself (#763); absent on a row the app held -- by quitting, or by restoring it held -- and in a file written
-        before it. :meth:`~rehuco_core.tasks.TaskQueue.ask_again` puts only an app's hold back in line.
+        before it. :meth:`~rehuco_core.tasks.TaskQueue.lower_priority` puts only an app's hold back in line.
     :param uid: the job's identity across launches (#765), where its serial starts again at each; absent in a file
         written before it, whose jobs are given one as they come back.
     :param parent: the ``uid`` of the job this one waits for until it has succeeded (#765,

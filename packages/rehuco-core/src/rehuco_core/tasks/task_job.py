@@ -396,7 +396,7 @@ class TaskJob(Protocol):
         otherwise; a job of :data:`PRIORITY_URGENT` asks the running job of its chain to :meth:`give_way`.
 
         Read once at enqueue, then kept by the queue, which may lower it
-        (:meth:`~rehuco_core.tasks.TaskQueue.ask_again`) and writes it down.
+        (:meth:`~rehuco_core.tasks.TaskQueue.lower_priority`) and writes it down.
         """
 
     @property
@@ -692,9 +692,9 @@ class JobStatus:
     :param retryable: whether running the job again does anything worth doing, as its :attr:`TaskJob.retryable` says it
         (#743). Nothing about the state either: a job not over is not retried, whatever it says.
     :param priority: the job's :attr:`TaskJob.priority`, read at enqueue and lowered only by
-        :meth:`~rehuco_core.tasks.TaskQueue.ask_again` (#763): which queued job of its chain runs next.
+        :meth:`~rehuco_core.tasks.TaskQueue.lower_priority` (#763): which queued job of its chain runs next.
     :param held: whether a :attr:`JobState.PAUSED` job is held by someone's word rather than by the app (#763):
-        what the queue file writes, and what :meth:`~rehuco_core.tasks.TaskQueue.ask_again` leaves paused.
+        what the queue file writes, and what :meth:`~rehuco_core.tasks.TaskQueue.lower_priority` leaves paused.
     :param parent: the serial of the job this one waits for until it has succeeded (#765,
         [[appendices.task-queue#parent]]), or ``None`` -- for a job queued with none, and from the moment its parent
         succeeded. A queued job with one is held: :attr:`message` says whom it waits for.

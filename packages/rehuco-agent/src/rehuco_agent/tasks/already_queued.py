@@ -3,8 +3,8 @@
 
 **Asking twice adds no row.** Clicking Verify on a document whose verify is still queued, or sweeping a folder that is
 already being swept, leaves one row in the queue, which takes the lower of the two priorities
-(:meth:`~rehuco_core.TaskQueue.ask_again`). The rule has to hold for a job restored from the last session too, which
-is why it is asked of the queue's own rows rather than of anything this process remembers.
+(:meth:`~rehuco_core.TaskQueue.lower_priority`). The rule has to hold for a job restored from the last session too,
+which is why it is asked of the queue's own rows rather than of anything this process remembers.
 
 One module rather than a copy per surface: every surface must agree on what *the same work* means, and two
 implementations of that are two chances to disagree.
@@ -27,7 +27,7 @@ LOG: Final = logging.getLogger(__name__)
 
 
 class AlreadyQueued:
-    """Finds the unfinished row already doing a job's work, and asks it again."""
+    """Finds the unfinished row already doing a job's work, and hands it the request."""
 
     @staticmethod
     def find(queue: TaskQueue, job: TaskJob) -> int | None:
@@ -59,19 +59,10 @@ class AlreadyQueued:
         return None
 
     @staticmethod
-    def ask_again(queue: TaskQueue, job: TaskJob) -> bool:
-        """Ask again for the row already doing ``job``'s work, instead of adding one.
-
-        :param queue: the queue to look in.
-        :param job: the job about to be enqueued.
-        :returns: whether such a row took the request; ``False`` means the caller enqueues ``job``.
-        """
-        return AlreadyQueued.join(queue, job) is not None
-
-    @staticmethod
     def join(queue: TaskQueue, job: TaskJob) -> TaskJob | None:
-        """Ask again for the row already doing ``job``'s work, and say whose it is: a surface that shows what its
-        runs found follows the job it joined as it would its own (#766).
+        """Hand ``job``'s request to the row already doing its work, which takes the lower of the two numbers, instead
+        of adding a row, and say whose it is: a surface that shows what its runs found follows the job it joined as it
+        would its own (#766).
 
         :param queue: the queue to look in.
         :param job: the job about to be enqueued.
@@ -79,7 +70,7 @@ class AlreadyQueued:
         """
         serial = AlreadyQueued.find(queue, job)
         joined = None if serial is None else queue.job(serial)
-        if serial is None or joined is None or not queue.ask_again(serial, job.priority):
+        if serial is None or joined is None or not queue.lower_priority(serial, job.priority):
             return None
         LOG.info("%s is already in the task queue; it was not queued again.", job.label)
         return joined

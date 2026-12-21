@@ -501,7 +501,7 @@ class ChecksumActions(QObject):  # pylint: disable=too-many-instance-attributes
         was stopped part-way has established nothing to say ([[data-model#checksums]]).
 
         **A job whose row has not ended is not read yet, whatever it holds**: a run has its report a moment before its
-        row ends, and a finding told then would invite a verify that :meth:`~.AlreadyQueued.ask_again` refuses.
+        row ends, and a finding told then would invite a verify that :meth:`~.AlreadyQueued.join` refuses.
         """
         reported = ""
         clean = True

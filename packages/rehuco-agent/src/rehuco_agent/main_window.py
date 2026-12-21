@@ -1342,7 +1342,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             # the open catalog's temporary folders, whichever the folder picked lies in or holds (#735)
             passed_over=self.__temporary_folders().folders,
         )
-        if AlreadyQueued.ask_again(self.__task_queue, job):
+        if AlreadyQueued.join(self.__task_queue, job) is not None:
             return
         with LogScope.open(root):
             self.__task_queue.enqueue(job)
@@ -1388,7 +1388,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             return
         wizard, target = answer
         job = wizard.create_job(target)
-        if AlreadyQueued.ask_again(self.__task_queue, job):
+        if AlreadyQueued.join(self.__task_queue, job) is not None:
             return
         with LogScope.open(self.__root_catalog.root_paths()[target.root_id]):
             self.__task_queue.enqueue(job)
