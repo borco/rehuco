@@ -479,6 +479,20 @@ video's length as the page writes it, `mm:ss` (`h:mm:ss` from an hour), and a le
 escaped. Every topic of the chapters is listed (their count is the course's `videosCount`). The hero's one-line
 summary, the price, the testimonials, the bundles, the teacher's biography and the lessons' preview images are left
 out.
+**GameDev.tv** (#775) is served whole to a plain fetch (checked 2026-12-21). A course is `gamedev.tv/courses/<slug>`,
+the `<slug>` its `site_id`; `www` redirects there, and the bundles, the asset packs and a course's `/curriculum`, which
+asks for a login, are not matched. Two structured sources are read, never a hashed class: the page's Next.js flight
+data (the `self.__next_f.push` strings, whose rows point at one another by `$<id>` and `$L<id>`) and its linked data, a
+`Product`. The flight data's own record of the course gives the title, the level (*Beginner*, *Intermediate* or
+*Advanced*; any other name is left out), the exact advertised duration (`h:mm:ss`, where the page rounds it to hours)
+and the categories as tags; the linked data gives the course's text and the cover, the first of its pictures and the
+only image, and its title stands in for a missing record's. The teachers are the page's `author` metas, plain names, as
+the site has no page of a teacher's own. The record's `launchDate` is not read as `released`: what it dates was not
+established. The description is *What you'll learn* as a list, the course's text, then `## Content`, a `###` per section
+of the curriculum with its lessons as a list, each with its length as the page writes it (a lesson with no video has
+none); the markup shows the sections' titles only, so the lessons are the flight data's. A name the page writes with a
+Markdown mark is escaped. A live training program, under `/courses/` too, lists no curriculum and gets no *Content*. The
+price, the sales blocks, the teachers' biographies and the related products are left out.
 
 **Scraping from a terminal** is `rehuco-scrape URL [URL ...]`, shipped with `rehuco-node` and needing neither the agent
 nor Qt (#762): the same lookup, fetch and parse, as the profile in `--settings-dir` scrapes (the agent's own by default)
