@@ -18,6 +18,7 @@ from .sites.coloso import Coloso
 from .sites.cubebrush import Cubebrush
 from .sites.domestika import Domestika
 from .sites.fab import Fab
+from .sites.gamedev_tv import GameDevTv
 from .sites.gnomon import Gnomon
 from .sites.gumroad import Gumroad
 from .sites.learn_squared import LearnSquared
@@ -39,6 +40,7 @@ BUILTIN_SCRAPERS: Final[tuple[type[SiteScraper], ...]] = (
     Cubebrush,
     Domestika,
     Fab,
+    GameDevTv,
     Gnomon,
     Gumroad,
     LearnSquared,
