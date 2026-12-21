@@ -65,6 +65,7 @@ from .tasks import (
     JobOutcome,
     JobPaused,
     JobWaiting,
+    RootChange,
 )
 from .tc_backups_jobs import DEFAULT_DELETER_PROVIDER
 from .temporary_folders import DEFAULT_TEMPORARY_FOLDER_NAMING, PassedOverFolders
@@ -158,6 +159,7 @@ class RebalanceBucketsJob(CatalogRootJob):  # pylint: disable=too-many-instance-
 
     kind = BUCKET_REBALANCE_KIND
     verb = "Balance buckets"
+    root_change = RootChange.KEEP  # of a removed root it pauses, saying to add the root again (#681)
     chain = LIBRARY_CHAIN
     progress_unit = PROGRESS_UNIT_RESOURCES
     resumes_where_it_stopped = True

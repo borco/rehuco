@@ -1627,6 +1627,39 @@ def test_a_sweep_passes_over_the_open_catalogs_temporary_folders(mocker: MockerF
     assert built.call_args.kwargs["passed_over"] == (SWEEP_ROOT / "__TMP", Path("/fake/archive/Staging"))
 
 
+@mark.parametrize(
+    ("picked", "named"),
+    [
+        param(SWEEP_ROOT, True, id="the root's own folder"),
+        param(SWEEP_ROOT / "inside", False, id="a folder inside it"),
+        param(SWEEP_ROOT.parent, False, id="the folder above it"),
+    ],
+)
+def test_a_sweep_names_the_root_whose_own_folder_it_is_over(
+    mocker: MockerFixture, qtbot: QtBot, picked: Path, named: bool
+) -> None:
+    """Changing or removing that root is then about the sweep too; a folder inside or above it is no root's (#772).
+
+    **Test steps:**
+
+    * mock the folder picker, and the open catalog to map a root
+    * trigger ``sweep_checksums_action``
+    * verify the queued sweep names the root only when its own folder was picked
+    """
+    mocker.patch("rehuco_agent.main_window.QFileDialog.getExistingDirectory", return_value=str(picked))
+    window = MainWindow()
+    qtbot.addWidget(window)
+    root_id = uuid4()
+    catalog = window._MainWindow__root_catalog  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    mocker.patch.object(catalog, "root_paths", return_value={root_id: SWEEP_ROOT})
+
+    window._MainWindow__ui.sweep_checksums_action.trigger()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+
+    queue = window._MainWindow__task_queue  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    (status,) = queue.jobs()
+    assert queue.job(status.serial).root_id == (root_id if named else None)
+
+
 def test_sweep_checksums_action_remembers_the_folder_it_was_pointed_at(mocker: MockerFixture, qtbot: QtBot) -> None:
     """A catalog is swept repeatedly, so re-navigating to it every time is the whole friction (#242).
 

@@ -112,7 +112,8 @@ renaming a `.rehuco` keeps it, and a machine that is renamed loses nothing, sinc
 together — and the agent opens one at a time ([[data-model#local-file-trio]], #371). Removing a root asks first, states
 that its files stay where they are, and drops only the reference and the root's cached entries
 ([[data-model#cache-schema]]): its `.rehuroot` and this machine's mapping of it stay, since another catalog may list
-it.
+it. Unfinished tasks naming the root are listed in the question, to stay or be canceled
+([[appendices.task-queue#root-change]], #772).
 
 **Roots do not overlap** within one file ([[multiplicity#instances]]), and no root has an owner.
 
@@ -246,7 +247,8 @@ references** to such files and nothing more about a root: its role is to aggrega
   with a message that changes nothing. *Browse…* points a root this machine maps at another folder, after asking: the
   location is rewritten in its `.rehuroot`, this machine's mapping follows, the root's cached entries are cleared (its
   row stays, as never scanned) and the new folder is scanned, the clear queued before the scan, as its parent
-  ([[appendices.task-queue#parent]]). It is refused for a folder that
+  ([[appendices.task-queue#parent]]). Unfinished tasks naming the root are listed in the question, to stay or be
+  canceled before the clear is queued ([[appendices.task-queue#root-change]], #772). It is refused for a folder that
   overlaps another root or would hold a root file of the catalog, a location another root of the file has,
   a catalog read-only, a bucket rebalance or a move (not done) naming the root, and a record open under
   the root's folder; a failed save puts the old mapping back. *Save As…* moves the `.rehuroot` itself, for any readable

@@ -19,6 +19,12 @@ SOURCE_SIDE: Final = "source"
 DESTINATION_SIDE: Final = "destination"
 """A move's two ends, as a waiting row names the one that does not answer."""
 
+SAVE_PENDING_RETRY: Final = 1.0
+"""How long a move waits before looking again for a save of its record to land, in seconds."""
+
+UNSAVED_RETRY: Final = 5.0
+"""How long a move waits before trying again to have the task queue written down, in seconds (#736)."""
+
 
 class MoveEnds:
     """Each end of a move by the folder it is asked through: a root's folder, or for a record under no root the

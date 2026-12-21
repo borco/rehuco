@@ -653,7 +653,8 @@ file. A third, the **Tag Browser**, lists the values its records share ([[plugin
   leaves its place, which becomes a shadow; the one shadow follows the pointer to where the root would land, the other
   roots closing up around it; leaving the list puts it back at the root's place. The drop is saved at once, like a move.
   The root edits act only while a root row is current, and **Remove Root asks first**, saying the files stay on disk and
-  how many cached entries go. **Add Roots** (#578) adds many roots at once, folders and existing `.rehuroot` files
+  how many cached entries go, and listing the unfinished tasks that name the root, each ticked to stay or not
+  ([[appendices.task-queue#root-change]]). **Add Roots** (#578) adds many roots at once, folders and existing `.rehuroot` files
   ([[mounts-and-storage#rehuroot]]) alike, from one dialog with no dialog over it. **On the left, a file browser**
   opening in the `.rehuco`'s folder shows folders and `.rehuroot` files, many selectable with Ctrl and Shift; the row
   under the pointer, and the current one, show a **`+`**, which stages that row -- or, when it is selected, every

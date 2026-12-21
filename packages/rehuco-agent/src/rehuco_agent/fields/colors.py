@@ -42,6 +42,16 @@ DIRTY_BACKGROUND: Final = "rgba(244, 143, 177, 24)"
 """:data:`DIRTY_COLOR` at low alpha, for tinting a dirty settings frame's background without
 overpowering the labels and controls painted on top of it."""
 
+MOVE_TASK_COLOR: Final = "#26A69A"
+"""Material Teal 400 -- a move, among the tasks a change of a root lists (#772). This and the next two are kept off the
+task states' own colors, which stand in the cell beside them."""
+
+SCAN_TASK_COLOR: Final = "#AB47BC"
+"""Material Purple 400 -- a scan or a sweep, in the same list (#772)."""
+
+LIBRARY_TASK_COLOR: Final = "#8D6E63"
+"""Material Brown 400 -- a balance of buckets or a library scan, in the same list (#772)."""
+
 REMOVED_BACKGROUND: Final = "#30C62828"
 """:data:`ERROR_COLOR` at low alpha: a line one text holds and the other lacks, in a comparison of two texts (#722).
 Written ``#AARRGGBB``, which both ``QColor`` and Qt's rich text read, where ``rgba()`` is rich text's alone."""

@@ -48,12 +48,14 @@ from rehuco_core import (
     JobControl,
     JobOutcome,
     JobPaused,
+    JobRoot,
     JobWaiting,
     LibraryCursor,
     RecordConflict,
     RecordLockedError,
     Records,
     ResourceKey,
+    RootChange,
     TaskJobBase,
 )
 from rehuco_core.scraping.browser_fetcher import PersonaLease, shared_persona_browser
@@ -294,6 +296,13 @@ class LibraryScanJob(TaskJobBase):
         target = self.__target
         summary = None if target is None else self.__counts.summary(target.full_rescan)
         return None if summary is None else JobOutcome(summary)
+
+    @property
+    def roots(self) -> tuple[JobRoot, ...]:
+        """The root its records go to, for its catalog alone (:class:`~rehuco_core.RootedTaskJob`, #772): it stays
+        unless it is chosen to go, since a scan of a removed root pauses, saying to add the root again (#685)."""
+        target = self.__target
+        return () if target is None else (JobRoot(target.root_id, RootChange.KEEP, target.cache_path),)
 
     def validate(self) -> str | None:
         """Say whether this scan can start now: its site is installed, its root mapped, its catalog's cache there.

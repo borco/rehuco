@@ -57,6 +57,7 @@ from rehuco_core import (
     SweepChecksumsJob,
     TaskQueue,
     is_directory_scoped,
+    path_key,
 )
 from rehuco_core.access import Catalog, ChangeFeed, KeyRelocation, Records, ResourceKey
 from rehuco_core.notify import RootNotifiers
@@ -1341,6 +1342,10 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             excluded_patterns=shared_excluded_files_settings().excluded_file_patterns,
             # the open catalog's temporary folders, whichever the folder picked lies in or holds (#735)
             passed_over=self.__temporary_folders().folders,
+            root_id=next(
+                (key for key, folder in self.__root_catalog.root_paths().items() if path_key(folder) == path_key(root)),
+                None,
+            ),
         )
         if AlreadyQueued.join(self.__task_queue, job) is not None:
             return

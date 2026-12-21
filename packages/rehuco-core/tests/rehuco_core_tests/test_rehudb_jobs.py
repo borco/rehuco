@@ -20,11 +20,14 @@ from rehuco_core import (
     REHUDB_SCAN_KIND,
     CatalogRecord,
     CatalogRoot,
+    CatalogRootJob,
     ClearCatalogRootJob,
     HardlinkedRecord,
+    JobRoot,
     RecordKind,
     RemoveCatalogRootJob,
     RenameCoordinator,
+    RootChange,
     RootScanEffects,
     RootScanOutcome,
     RootScanResult,
@@ -580,6 +583,38 @@ def test_a_root_clear_runs_beside_the_scans_on_one_chain() -> None:
     * verify they declare the same chain
     """
     assert ClearCatalogRootJob(CACHE, ROOT_ID).chain == scan_job().chain
+
+
+# endregion
+
+
+# region The root it names
+
+
+@mark.parametrize(
+    ("kind", "change"),
+    [
+        param(ScanCatalogRootJob, RootChange.CANCEL, id="a scan"),
+        param(ClearCatalogRootJob, RootChange.CANCEL, id="a clear"),
+        param(RemoveCatalogRootJob, RootChange.CONTINUE, id="a removal"),
+    ],
+)
+def test_a_root_job_says_what_a_change_of_its_root_means(kind: type[CatalogRootJob], change: RootChange) -> None:
+    """A scan and a clear of the old folder go, a removal goes on; each for its own catalog, before and after a
+    restart (#772).
+
+    **Test steps:**
+
+    * restore a job of the kind from a state naming a root and a cache
+    * verify what it says of that root, and that one naming no root says nothing
+    """
+    original = scan_job() if kind is ScanCatalogRootJob else kind(CACHE, ROOT_ID, root_label="library")
+    restored = kind()
+    assert restored.roots == ()
+
+    restored.restore_state(original.capture_state())
+
+    assert original.roots == restored.roots == (JobRoot(ROOT_ID, change, CACHE),)
 
 
 # endregion
