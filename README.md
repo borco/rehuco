@@ -96,7 +96,8 @@ the rules that keep it trustworthy, the app's panels, and what isn't built.
   newer version of the format opens read-only. Saves are atomic, and one that finds the record changed on disk merges
   the two, listing any clashing details to pick from.
 - **Works in the background.** Saves, scans, checksums, moves and scrapes run on a task queue you can pause, reorder
-  and cancel, with a log beside it; a save or a move whose share goes away waits for it to come back.
+  and cancel, with a log beside it. A check you ask for runs ahead of the scans the app queues itself, a save or a move
+  whose share goes away waits for it to come back, and a quit can wait for the running tasks to finish.
 
 It also remembers your workspace — each file's panel layout and the documents open when you quit — and every keyboard
 shortcut can be rebound in Settings.

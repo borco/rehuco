@@ -39,12 +39,14 @@ It provides:
   root's path layouts rendered per record, and the `.rehudb` SQLite cache of the records found under them: an
   incremental scan, targeted updates after a save or rename, and filtered reads
 - **Record moves** — a rename on one volume or a checksum-verified, resumable copy across volumes, to the place a
-  root's layout gives a record, with crowded folders split into prefix buckets and balanced again
+  root's layout gives a record; a copy reserves its place when queued and is staged in the root's temporary folder,
+  then moved into place in one step; crowded folders are split into prefix buckets and balanced again
 - **Staged images** — an image taken out of a resource, written unchanged under a name that traces it back
-- **A task queue** — jobs run one at a time per chain and chains side by side, pausable, cancelable,
-  reorderable, waiting out an offline share, optionally persisted across restarts
+- **A task queue** — jobs run one at a time per chain and chains side by side, the lowest priority number first,
+  a child never before its parent has succeeded; pausable, cancelable, reorderable, waiting out an offline share,
+  optionally persisted across restarts
 - **Site scrapers** — a store's or course site's page read into a resource's fields and screenshots: built-ins for
-  twelve sites and a user's own scripts from a folder, fetched over plain HTTP or through a Selenium-driven browser on
+  fourteen sites and a user's own scripts from a folder, fetched over plain HTTP or through a Selenium-driven browser on
   a profile of its own, every result checked against a JSON schema
 - **Legacy `.tc` conversion** — parsing the predecessor format and converting it to `.rehu`, one file or
   a whole folder tree, with backups and rollback

@@ -9,6 +9,50 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-21
+
+### Added
+
+- **The site scrapers live here**, in the modules of `rehuco_core.scraping`: the built-ins, the registry of a user's
+  scripts, the fetchers, the scrape attempt and its retries (`scrape_with_refetches`), with no Qt, so a console command
+  scrapes without the agent. `ScrapedRecordWriter` writes a scraped page as a resource folder, and
+  `rehuco_core.agent_settings_file` and `ProfileSettings` read the agent's profile without Qt (#761, #762).
+- **Nine more built-in scrapers**: Domestika, Coloso, Cubebrush, LinkedIn Learning, Wingfox, Pluralsight, Learn
+  Squared, GameDev.tv and CG Boost (#749, #750, #751, #752, #753, #754, #755, #757, #775, #776).
+- **Task priorities**: a job's `priority` (`PRIORITY_URGENT` 0 to `PRIORITY_BACKGROUND` 15), the lowest running first;
+  a queued 0 asks the running job to give way when it can resume where it stopped. `TaskQueue.lower_priority` lowers
+  a row and every job it waits for (#763, #771).
+- **Parent jobs**: `TaskQueue.enqueue(job, parent=serial)` queues a child that never starts before its parent has
+  succeeded; `JobStatus.parent` names it (#765).
+- **Jobs that name their roots** (`RootedTaskJob`, `RootChange`, `tasks_of_root`), saying what removing a root or
+  changing its folder means for each (#772).
+- **A root's temporary folder**: named by the `.rehuroot`'s `temporary_folder` (`DEFAULT_TEMPORARY_FOLDER`, `__TMP`, by
+  default), never scanned, swept or used as a destination (#735, #739).
+- **Staged moves**: a copy reserves its place when queued (`MoveReservation`, a `.rehumove` file read by
+  `read_rehumove`), is written in the temporary folder (`StagedCopy`) and promoted in one step; a staged move can be
+  sent elsewhere on the copy's volume (`NewPlace`, `RedirectRequest`) (#737, #743, #744).
+- **A job's progress**: `JobStatus` carries `step`, `rate`, `remaining` and `cancelable`, set through
+  `JobControl.begin` and `pace`; `JobControl.capture` saves a running job's state from its own run (#736, #738).
+- **A catalog search by every source's title**: `CatalogRecord.alternate_titles` (#756).
+- **`*` as a layout's last level**, and the checks that a last level names the record (`KEEP_NOT_LAST_PROBLEM`,
+  `UNNAMED_LEVEL_PROBLEM` and their kin) and that a layout does not lead into a folder another one buckets
+  (`OVERLAP_PROBLEM`, `layout_overlap_problem`) (#746, #747).
+
+### Changed
+
+- **`.rehudb` schema v16**: each root's temporary folder name (v15) and an `alternate_titles` table (v16); upgraded in
+  place, with every row read again at the next scan (#735, #756).
+- **`TaskJob.cancel` and `TaskQueue.cancel` return whether the cancel was taken**: a move refuses one once its original
+  is being removed (#738).
+- **`CatalogSearchKey` has `titles` and `title_text`** in place of `title` (breaking) (#756).
+- A copy resumed in the same session passes over the files it already copied whole (#764).
+
+### Fixed
+
+- A move resumed after a crash carries on from the state saved at its last phase change (#736).
+- A cancel landing as a move pauses or waits takes its copy back (#769).
+- The Udemy scraper drops a link's query, so a coupon link is not stored as a second source (#758).
+
 ## [0.5.0] - 2026-12-08
 
 ### Added

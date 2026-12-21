@@ -44,8 +44,9 @@ videos. Developed and used daily on Windows; CI runs the tests on Windows, macOS
 - **Checksums** — generate and verify them for one resource or a whole folder, skipping files checked recently
 - **Editing that saves atomically** — with unrecognized fields left untouched, a file from a newer format version
   opened read-only rather than rewritten, and a record changed on disk merged rather than overwritten
-- **Task queue and log** — saves, scans, checksums, moves and scrapes run in the background, in a queue dock with
-  per-job progress, state and log, beside an app-wide log and a per-resource one
+- **Task queue and log** — saves, scans, checksums, moves and scrapes run in the background, in priority order, in a
+  queue dock with per-job progress, state and log, beside an app-wide log and a per-resource one; a quit can wait for
+  the running tasks to finish
 - **A workspace that persists** — per-file panel layout, session restore, rebindable shortcuts, a docked Settings
   page, an optional tray icon, and a single instance that a double-clicked `.rehu` opens in
 

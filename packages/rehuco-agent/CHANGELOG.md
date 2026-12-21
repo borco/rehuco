@@ -10,6 +10,54 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-21
+
+### Added
+
+- **Task priorities**: a Verify or Generate you ask for and a rename on one disk run first, and a copy that is copying
+  stops for them and goes on after; the import wizard's work and the scans the app queues itself run last. Each row's
+  tooltip shows its number, and asking for a task already queued adds no second row (#763, #766, #771).
+- **Tasks that wait for another**: an import's content check waits for its conversion, and the scan of a root pointed
+  at another folder for the clear of its old rows. Clearing a task others wait for lists every one of them first
+  (#765, #767).
+- **Quitting while a task runs asks**: *Finish and Quit*, *Finish All and Quit*, *Quit* or *Cancel*. A Finish adds a
+  *Quit rehuco* row to Tasks, the window stays usable meanwhile, and a countdown shows when the row is due (#770).
+- **Removing a root, or pointing it at another folder, asks which of its tasks stay** (#772).
+- **A copying move is staged**: its copy is written in the root's temporary folder and moved into place in one step,
+  so the record is never in two places at once. Its destination is reserved as soon as it is queued, with a
+  `.rehumove` file saying who holds it. The folder's default name is on *Settings* > *Roots* > *Root Catalog*, and a
+  root's own name is edited in the Roots view (#735, #737, #739, #744).
+- **A move's progress**: the Tasks dock shows its step, how much it copied, its speed and the time left, and Cancel is
+  disabled once the original is being removed (#738, #742).
+- **One move per record**: another destination replaces the record's move, and one on the same disk as its staged copy
+  keeps what it copied. The location field shows where the record is going, with the task's icon beside it: a click
+  opens Tasks on it, a right-click its menu (#740, #741, #743).
+- **Nine more sites to drop**: Domestika, Coloso, Cubebrush, LinkedIn Learning, Wingfox, Pluralsight, Learn Squared,
+  GameDev.tv and CG Boost (#749, #750, #751, #752, #753, #754, #755, #757, #775, #776).
+- **Search by any source's title**: a browser's search and `in:title` find a record by the title of any of its
+  sources (#756).
+- **Copy path** in the Roots view's context menu (#759).
+- **`*` as a layout's last level** keeps the record's own name: `{publisher}/*` (#746).
+
+### Changed
+
+- **Breaking: `--scrape`, `--scrapers-folder`, `--output` and `--scrape-schema` are removed** from `rehuco-agent`.
+  `rehuco-scrape`, in `rehuco-node`, scrapes from a terminal and tests a scraper script (#762).
+- **A layout's last level must be `*` or name `{title}` or `{site_id}`**, and a layout that could put records inside
+  a folder another layout spreads over buckets is shown invalid (#746, #747).
+- **A copy resumed in the same session passes over the files it already copied**; after a restart it reads them back
+  as before (#764).
+- **The catalog cache is upgraded in place**, and the next scan reads every record again (#735, #756).
+
+### Fixed
+
+- **A move resumed after a crash carries on** from where it was, instead of refusing its own partial copy (#736).
+- **A cancel that lands as a move pauses or resumes** takes its copy back, and Cancel is enabled again after a failed
+  step (#769).
+- **The Udemy scraper drops a link's query**, so a coupon link is stored as the course's own (#758).
+- **The location's menu offers Copy path**, the full path in quotes, in place of Qt's Copy Link Location (#760).
+- **Up or Down on a selection of tasks** keeps the rows' order (#773).
+
 ## [0.5.0] - 2026-12-08
 
 ### Added
