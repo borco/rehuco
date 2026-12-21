@@ -8550,18 +8550,18 @@ def test_a_held_document_reached_again_has_its_storage_asked_again(mocker: Mocke
 
     **Test steps:**
 
-    * mock ``RememberedPaths.ask_again`` and construct ``MainWindow``
+    * mock ``RememberedPaths.recheck`` and construct ``MainWindow``
     * have the documents dock ask for a path's storage
     * verify that path was asked about again
     """
     remote = Path("/remote-share/pack/info.rehu")
-    ask_again = mocker.patch("rehuco_agent.main_window.RememberedPaths.ask_again")
+    recheck = mocker.patch("rehuco_agent.main_window.RememberedPaths.recheck")
 
     window = MainWindow()
     qtbot.addWidget(window)
-    documents_dock_of(window).storage_asked.emit(remote)
+    documents_dock_of(window).storage_wanted.emit(remote)
 
-    ask_again.assert_called_once_with(remote)
+    recheck.assert_called_once_with(remote)
 
 
 @mark.usefixtures("real_path_stat")

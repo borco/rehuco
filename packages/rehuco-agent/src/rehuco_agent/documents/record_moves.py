@@ -303,7 +303,7 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
         moves, queueing = moves_of(self.__queue, path), self.__being_queued()
         old = replaced(moves)
         # while one is being queued the last one asked for is the record's move, whatever the queue holds so far
-        asked = already_going(moves, place) is not None if queueing is None else queueing.asks_for(place)
+        asked = already_going(moves, place) is not None if queueing is None else queueing.is_headed_to(place)
         if asked:
             LOG.info("%s is already moving to %s; nothing was queued.", self.__model.label, target)
             return
@@ -371,7 +371,7 @@ class RecordMoves(QObject):  # pylint: disable=too-many-instance-attributes
         thread: threading.Thread
         place: RootDestination
 
-        def asks_for(self, place: RootDestination) -> bool:
+        def is_headed_to(self, place: RootDestination) -> bool:
             """Whether it goes to ``place``.
 
             :param place: the place asked for.

@@ -530,7 +530,7 @@ class MoveRecordJob(TaskJobBase):
         :param keep: has the queue written down with this job as it is now.
         :returns: what became of it.
         """
-        return self.__redirects.ask(place, keep)
+        return self.__redirects.redirect(place, keep)
 
     def checkpoint(self) -> None:
         """Yield, as :meth:`~rehuco_core.tasks.TaskJobBase.checkpoint` does; then go elsewhere, when asked to (#743)."""

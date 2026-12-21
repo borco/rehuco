@@ -614,7 +614,7 @@ def test_the_focused_document_is_held_too_and_read_once_its_storage_answers(
     dock.show()
     qtbot.waitExposed(dock)
     asked: list[Path] = []
-    dock.storage_asked.connect(asked.append)
+    dock.storage_wanted.connect(asked.append)
     session = session_of(FAKE_PATH, SECOND, row=saved_row(FAKE_PATH, SECOND, current=SECOND), focused=SECOND)
 
     dock.restore_session(session, held={SECOND})
@@ -651,7 +651,7 @@ def test_a_storage_that_does_not_answer_is_asked_again_when_the_document_is_reac
     dock.restore_session(session, held={SECOND})
     widget = widget_at(dock, SECOND)
     asked: list[Path] = []
-    dock.storage_asked.connect(asked.append)
+    dock.storage_wanted.connect(asked.append)
 
     dock.storage_answered(SECOND, Presence.OFFLINE)
 
@@ -748,7 +748,7 @@ def test_a_document_in_front_whose_storage_does_not_answer_is_asked_again_on_a_t
     session = session_of(FAKE_PATH, SECOND, row=saved_row(FAKE_PATH, SECOND, current=SECOND), focused=SECOND)
     dock.restore_session(session, held={FAKE_PATH, SECOND})
     asked: list[Path] = []
-    dock.storage_asked.connect(asked.append)
+    dock.storage_wanted.connect(asked.append)
     dock.storage_answered(FAKE_PATH, Presence.OFFLINE)
     dock.storage_answered(SECOND, Presence.OFFLINE)
     timer = retry_of(dock)

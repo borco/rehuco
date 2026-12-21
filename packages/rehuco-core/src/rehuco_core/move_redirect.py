@@ -318,10 +318,10 @@ class MoveRedirects:
         self.__places: Final = places
         self.__working: Final = working
         self.__source: Final = source
-        self.__asking: Final = threading.Lock()
+        self.__redirecting: Final = threading.Lock()
         self.__request: RedirectRequest | None = None
 
-    def ask(self, place: NewPlace, keep: Callable[[], bool]) -> RedirectRequest:
+    def redirect(self, place: NewPlace, keep: Callable[[], bool]) -> RedirectRequest:
         """Have the move go to ``place``, and wait until it does, or will not. Never called with
         :data:`~rehuco_core.BUCKETS_GUARD` held: the move's run may need it to come to its next checkpoint.
 
@@ -329,7 +329,7 @@ class MoveRedirects:
         :param keep: has the queue written down with the move as it is now.
         :returns: the request, answered.
         """
-        with self.__asking:
+        with self.__redirecting:
             request = self.__request = RedirectRequest(place, keep)
             while not request.answered.is_set():
                 if not self.__working.acquire(timeout=IDLE_POLL):
