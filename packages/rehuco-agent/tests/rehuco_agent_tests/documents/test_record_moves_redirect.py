@@ -79,6 +79,16 @@ def copied(
     return job, serial_of(queue, job), go_on
 
 
+def asked(job: MoveRecordJob) -> bool:
+    """Whether the move holds a request to go elsewhere, which its run takes up at its next checkpoint.
+
+    :param job: the move.
+    :returns: the answer.
+    """
+    redirects = job._MoveRecordJob__redirects  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    return redirects._MoveRedirects__request is not None  # pylint: disable=protected-access
+
+
 def landed_at(roots: dict[UUID, Path], where: str) -> None:
     """Check the record is at one place of the archive alone, its content whole, and nothing staged.
 
@@ -109,6 +119,8 @@ def test_a_running_move_keeps_its_row_and_goes_to_the_new_place(
     job, serial, go_on = copied(qtbot, moves, queue, roots, mocker)
 
     moves.move(to(roots, "Smith/Foo"))
+    # let it go only once it was asked: else it may land first, and a slow runner's new place is a second move's
+    qtbot.waitUntil(lambda: asked(job), timeout=WAIT)
     go_on.set()
 
     qtbot.waitUntil(lambda: job.phase is MovePhase.DONE, timeout=WAIT)

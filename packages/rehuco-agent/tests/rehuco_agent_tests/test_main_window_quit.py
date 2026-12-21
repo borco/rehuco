@@ -256,7 +256,8 @@ def test_a_second_close_asks_again_and_its_cancel_keeps_the_quit(
     countdown = countdown_of(window)
     assert countdown is not None
     QTest.keyClick(countdown, Qt.Key.Key_Escape)
-    assert all(found.serial != serial for found in queue.jobs())
+    # on macOS a message box's Escape is an animated click: its Cancel lands a moment later, from the event loop
+    qtbot.waitUntil(lambda: all(found.serial != serial for found in queue.jobs()), timeout=WAIT_MS)
     quit_call.assert_not_called()
 
 

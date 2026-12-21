@@ -217,7 +217,8 @@ def test_every_view_follows_a_staged_move_to_its_final_place(  # pylint: disable
     states = [status.state for status in part(window, "task_queue").jobs()]
     assert set(states) == {JobState.DONE}
     assert landed.is_file() and not record.exists()
-    assert model.path == landed
+    # the move is announced from its job's thread: the document hears it a moment after the queue says it is done
+    qtbot.waitUntil(lambda: model.path == landed, timeout=WAIT)
     after = [(archive.root_id, "Jane/Foo/info.rehu")]
     qtbot.waitUntil(lambda: cached(window) == after, timeout=WAIT)
     qtbot.waitUntil(lambda: all(rows == after for rows in browsed(window)), timeout=WAIT)
