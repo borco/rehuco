@@ -1051,15 +1051,17 @@ is kept as typed.
 
 [[[plugins#bookmarks]]]
 
-- [#777: docs: spec the favorites tree, its menu, toolbar and dock, and the retired `favorite` field](https://github.com/borco/rehuco/issues/777)
+- [#777: docs: spec the bookmarks tree, its menu, toolbar and dock](https://github.com/borco/rehuco/issues/777)
 - [#779: feat(core): the catalog finds a record's rows by its uid](https://github.com/borco/rehuco/issues/779)
-- [#780: feat(agent): the favorites store and its tree model, kept in `favorites.json`](https://github.com/borco/rehuco/issues/780)
-- [#781: feat(agent): the Favorites dock — the tree, Create Folder, Rename, Add Separator, Delete, drag, and a double-click that opens](https://github.com/borco/rehuco/issues/781)
-- [#782: feat(agent): the Favorites menu — the tree, Ctrl+D and its Edit Favorite dialog, Toggle Favorites Dock, Import and Export](https://github.com/borco/rehuco/issues/782)
-- [#783: feat(agent): the Favorites toolbar](https://github.com/borco/rehuco/issues/783)
-- [#784: feat(agent): favorites are dragged in the Favorites menu and toolbar](https://github.com/borco/rehuco/issues/784)
-- [#785: feat(agent): a Favorite column in the browsers, computed from the favorites tree](https://github.com/borco/rehuco/issues/785)
-- [#786: feat: `favorite:yes` and `favorite:no` on a browser's search line](https://github.com/borco/rehuco/issues/786)
+- [#780: feat(agent): the per-catalog bookmarks store and its tree model, kept in `catalogs/<rehuco id>.bookmarks.json`](https://github.com/borco/rehuco/issues/780)
+- [#781: feat(agent): the Bookmarks dock, laid out as Firefox's Library — folder tree, folder contents, details pane, context menu, drag, Open](https://github.com/borco/rehuco/issues/781)
+- [#782: feat(agent): the Bookmarks menu — the tree, Ctrl+D and its Edit Bookmark dialog, the context menu, Toggle Bookmarks Dock, Import and Export](https://github.com/borco/rehuco/issues/782)
+- [#783: feat(agent): the Bookmarks toolbar](https://github.com/borco/rehuco/issues/783)
+- [#784: feat(agent): bookmarks are dragged in the Bookmarks menu and toolbar](https://github.com/borco/rehuco/issues/784)
+- [#785: feat(agent): a Bookmark column in the browsers, computed from the bookmarks tree](https://github.com/borco/rehuco/issues/785)
+- [#786: feat: `bookmark:yes` and `bookmark:no` on a browser's search line, and the Bookmarks dock's search line](https://github.com/borco/rehuco/issues/786)
+- [#787: feat(agent): a bookmark's path follows rehuco's moves, renames and scans](https://github.com/borco/rehuco/issues/787)
+- [#788: refactor: the video notes' bookmarks are timestamps](https://github.com/borco/rehuco/issues/788)
 
 **Bookmarks** are a tree of records, folders and separators **per catalog**, as a web browser's are (Firefox is the
 guideline; the owner's design, 2026-12-21, revised 2026-12-22). The open catalog's tree is the one shown; with no
