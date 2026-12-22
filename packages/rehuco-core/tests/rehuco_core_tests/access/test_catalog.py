@@ -332,6 +332,40 @@ def test_a_record_is_found_by_its_stores_id_in_a_root_of_the_view(cache: MagicMo
     assert catalog.find_by_site_id("Fab", "missing", LIBRARY_ID) is None
 
 
+def test_a_uuid_finds_the_records_under_the_views_roots(cache: MagicMock) -> None:
+    """The records carrying an id are the cache's, less those under a root the view does not list.
+
+    **Test steps:**
+
+    * make the cache answer a row under each of two roots, and look the id up in a view of one
+    * verify only that root's row is found
+    * look an empty id up, and any id in a detached catalog, and verify the cache was not asked
+    """
+    listed = cached_row(1, LIBRARY, "a/info.rehu")
+    cache.find_by_uuid.return_value = [listed, cached_row(2, PACKS, "b/info.rehu")]
+    catalog = attached(LIBRARY)
+
+    assert catalog.find_by_uuid("abc") == [listed]
+    cache.find_by_uuid.assert_called_once_with("abc")
+
+    assert not catalog.find_by_uuid("")
+    assert not Catalog().find_by_uuid("abc")
+    cache.find_by_uuid.assert_called_once()
+
+
+def test_a_uuid_lookup_that_cannot_read_the_cache_raises(cache: MagicMock) -> None:
+    """**Test steps:**
+
+    * attach, then make the lookup raise a database error
+    * verify :class:`~rehuco_core.CatalogUnreadable` is raised
+    """
+    catalog = attached(LIBRARY)
+    cache.find_by_uuid.side_effect = sqlite3.OperationalError("locked")
+
+    with raises(CatalogUnreadable, match="Could not read the catalog .*locked"):
+        catalog.find_by_uuid("abc")
+
+
 def test_the_changed_licenses_are_the_caches_groups_under_the_views_roots(cache: MagicMock) -> None:
     """The groups of records whose store text changed are the cache's, asked under the view's roots and of the licenses
     asked for (#724); a detached catalog asks nothing.

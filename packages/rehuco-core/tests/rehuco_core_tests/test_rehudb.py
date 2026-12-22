@@ -1349,6 +1349,31 @@ def test_a_resource_uuid_is_what_its_row_says_found_by_its_place(
     assert cache.resource_uuid(second.root_id, "other.rehu") == "x"
 
 
+def test_a_uuid_finds_every_record_carrying_it(filled: tuple[CatalogCache, MappedRoot, MappedRoot]) -> None:
+    """The rows carrying an id, one per copy, in root order and then by path; an empty id and an unknown one find
+    nothing (#779).
+
+    **Test steps:**
+
+    * scan two copies of one record under different roots, one with another id and a legacy record without one
+    * verify both copies are found, the first root's first
+    * verify an empty id, which the legacy record's row holds, and an unknown one find nothing
+    """
+    cache, first, second = filled
+    identifier = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    cache.apply_root_scan(second.root_id, [record("copy.rehu", uuid=identifier)])
+    cache.apply_root_scan(
+        first.root_id, [record("Pack/info.rehu", uuid=identifier), record("other.rehu", uuid="x"), record("old.tc")]
+    )
+
+    assert [(row.root_id, row.record.path) for row in cache.find_by_uuid(identifier)] == [
+        (first.root_id, "Pack/info.rehu"),
+        (second.root_id, "copy.rehu"),
+    ]
+    assert not cache.find_by_uuid("")
+    assert not cache.find_by_uuid("missing")
+
+
 def test_a_signature_matches_only_a_readable_uncleared_row_of_the_same_time_and_size() -> None:
     """An error row and a cleared one are always read again.
 

@@ -20,7 +20,7 @@ from .keys import ResourceKey
 LOG: Final = logging.getLogger(__name__)
 
 
-class Catalog:
+class Catalog:  # pylint: disable=too-many-public-methods  # the reads and upkeep of one cache
     """The catalog read from a cache file on this machine.
 
     **Every call opens the cache for its own duration, on the calling thread**: a connection is one thread's
@@ -128,6 +128,22 @@ class Catalog:
         try:
             with CatalogCache.open(session.cache_path) as cache:
                 return next(iter(cache.find_by_site_id(site, site_id, root_id)), None)
+        except (OSError, sqlite3.Error) as error:
+            raise CatalogUnreadable(f"Could not read the catalog {session.cache_path}: {error}") from error
+
+    def find_by_uuid(self, uuid: str) -> list[CatalogRow]:
+        """The records carrying ``uuid`` under the view's roots ([[plugins#bookmarks]]).
+
+        :param uuid: the record's id; an empty one finds nothing.
+        :returns: the rows, in the cache's order; empty when none matches, or while nothing is attached.
+        :raises CatalogUnreadable: when the cache cannot be read.
+        """
+        session = self.__session
+        if session is None or not uuid:
+            return []
+        try:
+            with CatalogCache.open(session.cache_path) as cache:
+                return [row for row in cache.find_by_uuid(uuid) if row.root_id in session.root_ids]
         except (OSError, sqlite3.Error) as error:
             raise CatalogUnreadable(f"Could not read the catalog {session.cache_path}: {error}") from error
 

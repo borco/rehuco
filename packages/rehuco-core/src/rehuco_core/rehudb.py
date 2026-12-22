@@ -1281,6 +1281,15 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             return self.__rows_where(SITE_ID_CLAUSE, (site, site_id))
         return self.__rows_where(f"{SITE_ID_CLAUSE} AND r.root_id = ?", (site, site_id, str(root_id)))
 
+    def find_by_uuid(self, uuid: str) -> list[CatalogRow]:
+        """The records carrying ``uuid``, which is how a bookmark finds its record's place ([[plugins#bookmarks]]): one
+        indexed lookup. Copies of one record share its id, so there may be several.
+
+        :param uuid: the record's id, matched exactly; an empty one, as a legacy record has, finds nothing.
+        :returns: the rows, in :meth:`rows`' order; empty when none matches.
+        """
+        return self.__rows_where("r.uuid = ?", (uuid,)) if uuid else []
+
     def library_cursor(self, site: str, root_id: UUID) -> LibraryCursor:
         """How far ``site``'s records in a root reach in its library ([[acquisition-tooling#library-scan-job]]): the
         records are the scan's cursor, so nothing has to be written per item for a scan to know where it stands.
