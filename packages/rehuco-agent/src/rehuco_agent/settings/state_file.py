@@ -94,12 +94,13 @@ def read_state_file(path: Path, version: int) -> dict[str, Any] | None:
     return values
 
 
-def write_state_file(path: Path, version: int, values: dict[str, Any]) -> None:
+def write_state_file(path: Path, version: int, values: dict[str, Any]) -> bool:
     """Write one state file atomically.
 
     :param path: the file; its folder is made if it is missing.
     :param version: the schema version to stamp it with.
     :param values: what to keep, JSON-ready (see :func:`encode_bytes`).
+    :returns: whether it was written; a failure is logged.
     """
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -107,6 +108,8 @@ def write_state_file(path: Path, version: int, values: dict[str, Any]) -> None:
         atomic_write_text(path, json.dumps({"version": version, **values}, indent=2) + "\n")
     except OSError:
         LOG.exception("The state could not be saved to %s.", path)
+        return False
+    return True
 
 
 def encode_bytes(value: bytes) -> str:

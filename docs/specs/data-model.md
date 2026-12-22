@@ -861,9 +861,10 @@ browsers, and drop and rescan each other's roots on every switch. Each open reme
 ([[appendices.settings-pages#catalog-state]]), the path the id was opened from. A file whose id is remembered at another
 path that is still there and still holds it is a copy, and the agent asks, before the cache is opened, whether to give
 it an id of its own. Yes saves the new id into the copy as any save of a `.rehuco` goes (under its lock, refusing
-another machine's change; if that fails the file is not opened), copies the original's remembered browsers to the new
-id, and starts an empty cache, so its roots are scanned once. No opens it as before, and asks again at the next open.
-A remembered path that is gone, or holds another id now, is a move or a rename and is followed without a question.
+another machine's change; if that fails the file is not opened), copies the original's remembered browsers and its
+bookmarks ([[appendices.settings-pages#bookmarks-file]], #780) to the new id, and starts an empty cache, so its roots
+are scanned once. No opens it as before, and asks again at the next open. A remembered path that is gone, or holds
+another id now, is a move or a rename and is followed without a question.
 
 **A cache outlives the `.rehuco` it was built for** (#731): the file deleted, or given another id, leaves its `.rehudb`
 in the cache folder with nothing to say so. `Roots › Catalog Caches` lists every cache with its size, its last use and

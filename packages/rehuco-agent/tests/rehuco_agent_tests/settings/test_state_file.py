@@ -283,3 +283,16 @@ def test_a_set_aside_that_fails_is_tried_again_by_the_next_save(
 
 
 # endregion
+
+
+def test_a_write_says_whether_it_was_made(written: MagicMock) -> None:
+    """The bookmarks make a change only once it is on disk (#780).
+
+    **Test steps:**
+
+    * write a state, then again with the disk refusing
+    * verify the first says it was written and the second that it was not
+    """
+    assert real_write(FILE, 1, {}) is True
+    written.side_effect = PermissionError
+    assert real_write(FILE, 1, {}) is False
