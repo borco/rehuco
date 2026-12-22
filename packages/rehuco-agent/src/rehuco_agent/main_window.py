@@ -71,6 +71,7 @@ from .app_logging import (
     shared_window_log,
 )
 from .archives import ARCHIVE_EXTENSIONS
+from .bookmarks.bookmarks_notices import BookmarksNotices
 from .bookmarks.bookmarks_store import shared_bookmarks_store
 from .commands import (
     CLOSE_ALL,
@@ -580,6 +581,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         )
         self.__browsers_dock.refresh_license_requested.connect(self.__license_refresh.refresh)
         self.__license_refresh.notices_changed.connect(self.__show_window_banners)
+        self.__bookmarks_notices: Final = BookmarksNotices(shared_bookmarks_store(), self)
+        self.__bookmarks_notices.notices_changed.connect(self.__show_window_banners)
         # the rows a license job wrote are read again as a scan's are
         self.__license_refresh.rows_touched.connect(self.__root_catalog.rows_changed)
         self.__license_update: Final = LicenseUpdate(
@@ -701,10 +704,12 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
     def __show_window_banners(self) -> None:
         """Say on the window's banner which roots of the open ``.rehuco`` overlap, and which records a scan found
         under two names -- whether or not the Root Catalog dock is showing (#498) -- then what the last *Refresh
-        License* found changed at the store (#724); nothing once all is clean."""
+        License* found changed at the store (#724), and that a newer version saved the bookmarks (#780); nothing once
+        all is clean."""
         self.__logged_banner.show(
             [Notice(MessageBannerSeverity.WARNING, line) for line in self.__root_catalog.overlaps.messages]
             + self.__license_refresh.notices
+            + self.__bookmarks_notices.notices
         )
 
     def __on_status_message(self, text: str) -> None:

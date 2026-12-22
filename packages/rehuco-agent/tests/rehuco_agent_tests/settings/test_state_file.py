@@ -296,3 +296,24 @@ def test_a_write_says_whether_it_was_made(written: MagicMock) -> None:
     assert real_write(FILE, 1, {}) is True
     written.side_effect = PermissionError
     assert real_write(FILE, 1, {}) is False
+
+
+@mark.parametrize(
+    "version, expected", [(2, True), (0, False), ("2", False), (None, False)], ids=["newer", "older", "text", "none"]
+)
+def test_a_newer_file_is_answered_only_to_a_caller_that_allows_it(
+    mocker: MockerFixture, version: object, expected: bool
+) -> None:
+    """A caller that may show one must not have it set aside.
+
+    **Test steps:**
+
+    * read a file of another version, allowing a newer one
+    * verify only the newer is answered, and only the others are marked to be set aside
+    """
+    values = {"version": version, "layout": "x"}
+    mocker.patch.object(Path, "read_text", return_value=json.dumps(values))
+    path = Path("/config/state.json")
+
+    assert real_read(path, 1, allow_newer=True) == (values if expected else None)
+    assert (path in state_file.UNREAD) is not expected

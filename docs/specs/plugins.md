@@ -1055,7 +1055,7 @@ is kept as typed.
 - [#779: feat(core): the catalog finds a record's rows by its uid](https://github.com/borco/rehuco/issues/779)
 - [#780: feat(agent): the per-catalog bookmarks store and its tree model, kept in `catalogs/<rehuco id>.bookmarks.json`](https://github.com/borco/rehuco/issues/780)
 - [#781: feat(agent): the Bookmarks dock, laid out as Firefox's Library — folder tree, folder contents, details pane, context menu, drag, Open](https://github.com/borco/rehuco/issues/781)
-- [#782: feat(agent): the Bookmarks menu — the tree, Ctrl+D and its Edit Bookmark dialog, the context menu, Toggle Bookmarks Dock, Import and Export](https://github.com/borco/rehuco/issues/782)
+- [#782: feat(agent): the Bookmarks menu — the tree, Ctrl+D and its Add and Edit Bookmark dialogs, the context menu, Toggle Bookmarks Dock, Import and Export](https://github.com/borco/rehuco/issues/782)
 - [#783: feat(agent): the Bookmarks toolbar](https://github.com/borco/rehuco/issues/783)
 - [#784: feat(agent): bookmarks are dragged in the Bookmarks menu and toolbar](https://github.com/borco/rehuco/issues/784)
 - [#785: feat(agent): a Bookmark column in the browsers, computed from the bookmarks tree](https://github.com/borco/rehuco/issues/785)
@@ -1092,13 +1092,18 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   the GUI thread; a missing file or another uid opens nothing and says why.
 - **A bookmark whose uid the open catalog does not hold** is drawn red, with its name only, and its tooltip shows the
   path. It stays openable through the path, and it can be renamed, moved and deleted.
-- **Bookmark This Rehu** (`Ctrl+D`) appends the focused document to the **last used folder**: the folder a bookmark was
-  last added to, or a folder last created; the top level at first. It is disabled with no catalog open, no focused
-  document, or a legacy `.tc`: **a `.tc` is never bookmarked** (the owner's word, 2026-12-22), because it carries no
-  uid until it is converted, and a uid is what a bookmark is. A document the catalog does not hold is bookmarked all
-  the same, by its uid and path, and drawn red until a scan finds it. On a record already bookmarked it opens **Edit
-  Bookmark** instead: name, parent folder, *Remove Bookmark*, OK, Cancel. **A record is in the tree once**: `Ctrl+D`
-  never adds a second entry, and an import skips a uid the tree holds.
+- **Bookmark This Rehu** (`Ctrl+D`) opens **Add Bookmark**, as Firefox does (the owner's word, 2026-12-22): the name,
+  the document's title at first, and the folder, the **last used folder** at first. OK appends the bookmark to the
+  chosen folder; Cancel adds nothing. The last used folder is the one a bookmark was last added to, or a folder last
+  created; the top level at first, and again once that folder is deleted. A folder chosen in either dialog becomes it
+  on OK, whether or not the bookmark was in it; moving a bookmark by a drag changes nothing of it. **New…** beside the
+  folder asks for a name, creates a folder inside the one chosen, and chooses it; a folder so created stays, and stays
+  the last used one, when the dialog is canceled. It is disabled with no catalog open, no focused document, or a legacy `.tc`: **a
+  `.tc` is never bookmarked** (the owner's word, 2026-12-22), because it carries no uid until it is converted, and a
+  uid is what a bookmark is. A document the catalog does not hold is bookmarked all the same, by its uid and path, and
+  drawn red until a scan finds it. On a record already bookmarked it opens **Edit Bookmark** instead, on the
+  bookmark's own folder: name, folder, *Remove Bookmark*, OK, Cancel. **A record is in the tree once**: `Ctrl+D` never adds a second entry, and an
+  import skips a uid the tree holds.
 - **The dock is laid out as Firefox's Library is**:
   - **left**, the folders alone, under a top-level *Bookmarks* row;
   - **right**, the selected folder's **direct children** in the tree's order — folders, bookmarks, separators — with
@@ -1119,8 +1124,13 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   - **Add Separator**.
 
   **Drag** reorders and moves between folders in both of the dock's panes, on the toolbar and in the open menu.
-- **Export Bookmarks…** writes the tree to a chosen `.json`; **Import Bookmarks…** appends a file's top level to the
-  tree's end.
+- **Export Bookmarks…** writes the tree to a chosen `.json`, replacing a file that is there once its dialog was told
+  to; **Import Bookmarks…** appends a file's top level to the tree's end.
+- **Only a bookmarks file this version reads whole is changed** (the owner's word, 2026-12-22;
+  [[appendices.settings-pages#bookmarks-file]]). One a newer version saved is shown as far as it can be read, one that
+  cannot be read shows nothing, and neither is ever written or set aside. The window's banner says so, a warning for
+  the first and an error for the second, and every change refused or not written is an error there saying what failed
+  and why (*Failed to add the bookmark …*); each can be dismissed.
 - **`bookmark:yes` / `bookmark:no`** on a browser's search line, and a **Bookmark** column in the browsers, are computed
   from the tree, never read from the record. A query takes the tree's uids as one bound parameter (`json_each`) over the
   indexed `resources.uuid`, and the in-memory matcher checks the same set; the dock's search line works the same way.
@@ -1142,9 +1152,16 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
                                +----------------------------------+
  Bookmarks toolbar:  [Anatomy v] [* Sculpting a Head] [* Hard Surface Basics]
 
+  +- Add Bookmark ----------------------------+
+  |  Name:   [ Sculpting a Head             ] |
+  |  Folder: [ Anatomy / Heads   v ] [New...] |
+  |                                           |
+  |                           [Cancel] [ OK ] |
+  +-------------------------------------------+
+
   +- Edit Bookmark ---------------------------+
   |  Name:   [ Sculpting a Head             ] |
-  |  Folder: [ Anatomy / Heads            v ] |
+  |  Folder: [ Anatomy / Heads   v ] [New...] |
   |                                           |
   |  [Remove Bookmark]        [Cancel] [ OK ] |
   +-------------------------------------------+
