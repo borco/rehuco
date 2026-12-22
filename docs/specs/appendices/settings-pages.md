@@ -782,7 +782,8 @@ not — `isolate_shared_image_viewer_settings` is the second reactive one, and
 What is large or grows with use does not live in the `.ini`: the document session, the window's geometry and dock
 layout, and the default dock layouts are JSON files under the app's own config folder (`config_folder()`, the
 `rehuco-agent/` folder beside the `.ini`), next to `task-queue.json` ([[appendices.task-queue#lifetime]]).
-`settings/state_file.py` reads and writes them all, the bookmarks included.
+`settings/state_file.py` reads and writes them all, the bookmarks included -- which alone are never replaced or set
+aside when they cannot be read ([[appendices.settings-pages#bookmarks-file]]).
 
 **Common shape.** One JSON object per file, `"version"` first, then the fields below. A blob (Qt's `saveGeometry()`
 and `saveState()`, a document's dock-layout state) is spelled **base64** so JSON can hold it; a layout *tree*
@@ -870,8 +871,19 @@ when the catalog opens, when the Bookmarks dock is shown, and before every chang
 machines changing it at the same moment means the last write wins.
 
 **A change that cannot be written is not made** (the owner's word, 2026-12-22): the tree shown stays what is on disk,
-and the log says why. A read that fails while the catalog is open, its share off or the file locked, keeps the tree
-last read; when the catalog opens it reads as empty until a read works.
+and an error on the window's banner says what failed and why -- *Failed to add the bookmark …*, *Failed to remove the
+bookmarks …* -- until a change is made or it is dismissed; the log has it too. A read that fails while the catalog is
+open, its share off, keeps the tree last read; when the catalog opens it reads as empty until a read works.
+
+**Only a file this version reads whole is written** (the owner's word, 2026-12-22), on whichever machine it is found.
+A file a newer version saved is shown as far as this one can read it; a file that cannot be read -- damaged, locked, of
+a version this one does not know, a number or not -- shows nothing, or the tree last read when it stopped reading while
+the catalog was open. Every change to either is refused, and **no file is ever set aside as `.bak`**. The window's
+banner says so: a warning for the newer file, an error for the unreadable one, each dismissable until the catalog opens
+again; and each refused change is an error of its own, as a failed write's is. Neither tree is exported, since part of
+it may be missing, and a newer version's file is not imported. A copied `.rehuco` gets its original's newer file as it
+is, and nothing of one that cannot be read. **Export replaces the file chosen**, whatever it held: the dialog that
+chose it asked.
 
 Unlike the files above, it is written **on every change** to the tree, never held until close: a tree arranged by hand
 is not something a crash may take. A scan that moves several bookmarks' paths writes it once, when it ends. The dock's

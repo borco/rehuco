@@ -18,7 +18,7 @@ class MemoryStateFiles:
         self.files: dict[Path, str] = {}
         """Each written file's JSON text, by path."""
 
-    def read(self, path: Path, version: int) -> dict[str, Any] | None:
+    def read(self, path: Path, version: int, *, allow_newer: bool = False) -> dict[str, Any] | None:
         """Answer as ``read_state_file`` does for the file held at ``path``."""
         text = self.files.get(path)
         if text is None:
@@ -27,7 +27,8 @@ class MemoryStateFiles:
             values = json.loads(text)
         except ValueError:
             values = None
-        if isinstance(values, dict) and values.get("version") == version:
+        found = values.get("version") if isinstance(values, dict) else None
+        if found == version or (allow_newer and isinstance(found, int) and found > version):
             return values
         state_file.UNREAD.add(path)
         return None

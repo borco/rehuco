@@ -3,6 +3,7 @@
 
 import logging
 from collections.abc import Callable, Sequence
+from enum import Enum, auto
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Final
@@ -25,6 +26,27 @@ BOOKMARKS_VERSION: Final = 1
 NO_CATALOG_PROBLEM: Final = "No catalog is open."
 
 
+class FileState(Enum):
+    """What the open catalog's bookmarks file is to this build: only one it reads whole is ever written."""
+
+    WRITABLE = auto()
+    """This build's, or not there yet: it is read and written."""
+
+    NEWER = auto()
+    """A newer build's, shown as far as this one can read it, and never written."""
+
+    UNREADABLE = auto()
+    """There, and not read: damaged, locked, of a version this build does not know, or a newer build's in a shape it
+    cannot read. Never written."""
+
+
+READ_ONLY_REASONS: Final = {
+    FileState.NEWER: "The bookmarks were saved by a newer version of rehuco, which this one never writes over.",
+    FileState.UNREADABLE: "The bookmarks file cannot be read, so it is left as it is.",
+}
+"""Why a file is not written, by what it is."""
+
+
 def default_bookmarks_path(rehuco_id: UUID) -> Path:
     """Where a catalog's bookmarks are unless its **Bookmarks file** says otherwise: beside its state file.
 
@@ -45,43 +67,59 @@ def bookmarks_path(rehuco_id: UUID, settings: RootCatalogSettings) -> Path:
     return Path(chosen) if chosen else default_bookmarks_path(rehuco_id)
 
 
-def read_bookmarks(path: Path) -> dict[str, Any] | None:
-    """Read a file of bookmarks. One that is there and cannot be read is remembered in
-    :data:`~rehuco_agent.settings.state_file.UNREAD`, so the next write to it keeps it as ``.bak``; a read that works
-    forgets that an earlier one did not.
+def read_bookmarks(path: Path) -> tuple[dict[str, Any] | None, bool]:
+    """Read a file of bookmarks. A newer build's file is answered as it is, whatever it holds (:func:`is_newer`).
+
+    **No file is ever set aside as** ``.bak``: one that is there and was not read is said to be, and is left out of
+    :data:`~rehuco_agent.settings.state_file.UNREAD`, since what cannot be read is not written over.
 
     :param path: the file.
-    :returns: its values, or ``None`` when there is none that can be read.
+    :returns: its values, ``None`` when there is none that can be read, and whether a file is there that was not read.
     """
     state_file.UNREAD.discard(path)
-    values = state_file.read_state_file(path, BOOKMARKS_VERSION)
-    if values is not None and not isinstance(values.get("items"), list):
-        LOG.warning("The file %s holds no bookmarks; it is ignored.", path)
-        state_file.UNREAD.add(path)
-        return None
-    return values
+    values = state_file.read_state_file(path, BOOKMARKS_VERSION, allow_newer=True)
+    unreadable = path in state_file.UNREAD
+    state_file.UNREAD.discard(path)
+    if values is not None and not is_newer(values) and not isinstance(values.get("items"), list):
+        LOG.warning("The file %s holds no bookmarks.", path)
+        return None, True
+    return values, unreadable
+
+
+def is_newer(values: dict[str, Any]) -> bool:
+    """Whether a newer build wrote a file, which this one must never write over.
+
+    :param values: what :func:`read_bookmarks` answered.
+    :returns: whether its version is a later one.
+    """
+    return values["version"] > BOOKMARKS_VERSION
 
 
 def copy_bookmarks(source: UUID, target: UUID) -> None:
     """Give a copied catalog its original's bookmarks, in its own default file, as it is given the original's browsers
-    (#730). The two are apart from then on.
+    (#730). The two are apart from then on. A newer build's file is copied as it is, never respelled as this one's.
 
     :param source: the original's id.
     :param target: the copy's new id.
     """
-    values = read_bookmarks(bookmarks_path(source, shared_root_catalog_settings()))
-    if values is not None:
-        tree = BookmarksTree.from_values(values)
-        state_file.write_state_file(default_bookmarks_path(target), BOOKMARKS_VERSION, tree.to_values())
+    values, _unreadable = read_bookmarks(bookmarks_path(source, shared_root_catalog_settings()))
+    if values is None:
+        return
+    kept = values if is_newer(values) else BookmarksTree.from_values(values).to_values()
+    state_file.write_state_file(default_bookmarks_path(target), values["version"], kept)
 
 
-class BookmarksStore(QObject):
+class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
     """The open catalog's bookmarks tree, kept in the catalog's own file.
 
     **Every change is read, applied and written at once**: the file is read again first, since another machine may
     share it, the change is made on a copy of what it holds and written, and only then on :attr:`tree`. So a change
     that cannot be written is not made, and what is shown is what is on disk. An item is named by an
     :class:`~.bookmarks_tree.ItemRef`, which finds it again in the tree just read.
+
+    **Only a file this build reads whole is written** (:attr:`file_state`): a newer build's is shown as far as this
+    one can read it, one that cannot be read shows nothing, and every change to either is refused, with the reason
+    said (:attr:`change_refused`). So is a change that could not be written.
 
     With no catalog open the tree is empty and every change is refused.
 
@@ -95,6 +133,12 @@ class BookmarksStore(QObject):
 
     catalog_changed = Signal()
     """Emitted when a catalog was opened or closed, after its tree was read."""
+
+    file_state_changed = Signal()
+    """Emitted when :attr:`file_state` changed, and whenever another file is shown."""
+
+    change_refused = Signal(str)
+    """Emitted with what could not be done and why, when a change was refused or could not be written."""
 
     tree_resetting = Signal()
     """Emitted before :attr:`tree` is replaced by another."""
@@ -114,6 +158,7 @@ class BookmarksStore(QObject):
         self.__catalog_id: UUID | None = None
         self.__path: Path | None = None
         self.__tree = BookmarksTree(self)
+        self.__file_state = FileState.WRITABLE
         settings.bookmarks_files_changed.connect(self.__on_bookmarks_files_changed)
 
     # region The catalog and its file
@@ -122,6 +167,16 @@ class BookmarksStore(QObject):
     def catalog_id(self) -> UUID | None:
         """The open catalog's id; ``None`` with none open."""
         return self.__catalog_id
+
+    @property
+    def path(self) -> Path | None:
+        """The open catalog's file; ``None`` with none open."""
+        return self.__path
+
+    @property
+    def file_state(self) -> FileState:
+        """What the file is to this build, as last read; only a writable one takes a change."""
+        return self.__file_state
 
     @property
     def tree(self) -> BookmarksTree:
@@ -149,10 +204,16 @@ class BookmarksStore(QObject):
         path = self.__path
         if path is None:
             return
-        values = read_bookmarks(path)
-        if values is None and (path in state_file.UNREAD or not path.parent.is_dir()):
+        values, unreadable = read_bookmarks(path)
+        before = self.__file_state
+        if unreadable:
+            self.__file_state = FileState.UNREADABLE
+        elif values is None and not path.parent.is_dir():
             return
-        self.__show(BookmarksTree.from_values(values or {}, self))
+        else:
+            self.__take(values)
+        if self.__file_state is not before:
+            self.file_state_changed.emit()
 
     def __on_bookmarks_files_changed(self, _files: object) -> None:
         """Move to the file the open catalog's setting names now."""
@@ -168,8 +229,30 @@ class BookmarksStore(QObject):
         :param path: the file; ``None`` for none.
         """
         self.__path = path
-        values = read_bookmarks(path) if path is not None else None
-        self.__show(BookmarksTree.from_values(values or {}, self))
+        values, unreadable = read_bookmarks(path) if path is not None else (None, False)
+        if unreadable:
+            self.__file_state = FileState.UNREADABLE
+        else:
+            self.__take(values)
+        if self.__file_state is FileState.UNREADABLE:
+            self.__show(BookmarksTree(self))
+        self.file_state_changed.emit()
+
+    def __take(self, values: dict[str, Any] | None) -> None:
+        """Show what was read, unless it is a newer build's that this one cannot read, and note which it is. Such a
+        file holds no list of items, or items of which none could be read.
+
+        :param values: what the file holds; ``None`` for nothing.
+        """
+        tree = BookmarksTree.from_values(values or {}, self)
+        if values is None or not is_newer(values):
+            self.__file_state = FileState.WRITABLE
+        elif tree.root.children or values.get("items") == []:
+            self.__file_state = FileState.NEWER
+        else:
+            self.__file_state = FileState.UNREADABLE
+            return
+        self.__show(tree)
 
     def __show(self, tree: BookmarksTree) -> None:
         """Replace the tree, unless it holds what is shown already.
@@ -239,12 +322,17 @@ class BookmarksStore(QObject):
         """
 
         def edit(tree: BookmarksTree) -> bool:
+            """Put the bookmark in the last used folder.
+
+            :param tree: the tree to change.
+            :returns: whether it was added.
+            """
             if not uid or tree.find(uid) is not None:
                 return False
             tree.insert(Bookmark(uid=uid, name=name, path=path.as_posix()), tree.folder(tree.last_folder) or tree.root)
             return True
 
-        return self.__change(edit)
+        return self.__change(edit, f"add the bookmark {name}")
 
     def create_folder(self, name: str, parent_id: str = TOP_LEVEL, row: int = APPEND) -> str | None:
         """Make a folder, which becomes the last used one.
@@ -257,12 +345,17 @@ class BookmarksStore(QObject):
         folder_id = str(uuid4())
 
         def edit(tree: BookmarksTree) -> bool:
+            """Put the folder in its place, as the last used one.
+
+            :param tree: the tree to change.
+            :returns: whether it was added.
+            """
             if not self.__insert(tree, Folder(folder_id=folder_id, name=name), parent_id, row):
                 return False
             tree.last_folder = folder_id
             return True
 
-        return folder_id if self.__change(edit) else None
+        return folder_id if self.__change(edit, f"create the folder {name}") else None
 
     def add_separator(self, parent_id: str = TOP_LEVEL, row: int = APPEND) -> bool:
         """Put a separator in a folder.
@@ -271,7 +364,7 @@ class BookmarksStore(QObject):
         :param row: the row it takes there; the end by default.
         :returns: whether it was put there.
         """
-        return self.__change(lambda tree: self.__insert(tree, Separator(), parent_id, row))
+        return self.__change(lambda tree: self.__insert(tree, Separator(), parent_id, row), "add a separator")
 
     def rename(self, ref: ItemRef, name: str) -> bool:
         """Give a folder or a bookmark another name.
@@ -282,10 +375,15 @@ class BookmarksStore(QObject):
         """
 
         def edit(tree: BookmarksTree) -> bool:
+            """Give the item its new name.
+
+            :param tree: the tree to change.
+            :returns: whether it changed.
+            """
             item = tree.item(ref)
             return item is not None and tree.rename(item, name)
 
-        return self.__change(edit)
+        return self.__change(edit, f"rename to {name}")
 
     def set_path(self, uid: str, path: Path) -> bool:
         """Say where a bookmarked record is now.
@@ -296,10 +394,15 @@ class BookmarksStore(QObject):
         """
 
         def edit(tree: BookmarksTree) -> bool:
+            """Give the record's bookmark its new path.
+
+            :param tree: the tree to change.
+            :returns: whether it changed.
+            """
             bookmark = tree.find(uid)
             return bookmark is not None and tree.set_path(bookmark, path.as_posix())
 
-        return self.__change(edit)
+        return self.__change(edit, "update a bookmark's path")
 
     def move(self, refs: Sequence[ItemRef], parent_id: str, row: int = APPEND) -> bool:
         """Move items to a place in a folder, keeping their order.
@@ -311,10 +414,15 @@ class BookmarksStore(QObject):
         """
 
         def edit(tree: BookmarksTree) -> bool:
+            """Move the items into the folder.
+
+            :param tree: the tree to change.
+            :returns: whether anything moved.
+            """
             folder = tree.folder(parent_id)
             return folder is not None and tree.move(self.__items(tree, refs), folder, row)
 
-        return self.__change(edit)
+        return self.__change(edit, "move the bookmarks")
 
     def delete(self, refs: Sequence[ItemRef]) -> bool:
         """Take items out, a folder with everything in it.
@@ -322,7 +430,7 @@ class BookmarksStore(QObject):
         :param refs: the items.
         :returns: whether anything went.
         """
-        return self.__change(lambda tree: tree.remove(self.__items(tree, refs)))
+        return self.__change(lambda tree: tree.remove(self.__items(tree, refs)), "remove the bookmarks")
 
     @staticmethod
     def __items(tree: BookmarksTree, refs: Sequence[ItemRef]) -> list[Item]:
@@ -350,31 +458,47 @@ class BookmarksStore(QObject):
         tree.insert(item, folder, row)
         return True
 
-    def __change(self, edit: Callable[[BookmarksTree], bool]) -> bool:
+    def __change(self, edit: Callable[[BookmarksTree], bool], what: str) -> bool:
         """Read the file again, make a change on a copy, write it, and make it on the tree shown.
 
         :param edit: makes the change on the tree it is given, the same on two that hold the same, and says whether it
             changed anything.
+        :param what: the change, as *Failed to ...* says it; empty for a caller that says a failure itself.
         :returns: whether the change was made and written.
         """
         if self.__path is None:
             return False
         self.reload()
+        if self.__file_state is not FileState.WRITABLE:
+            return self.__refuse(what, READ_ONLY_REASONS[self.__file_state])
         written = BookmarksTree.from_values(self.__tree.to_values())
         if not edit(written):
             return False
         if not state_file.write_state_file(self.__path, BOOKMARKS_VERSION, written.to_values()):
-            return False
+            return self.__refuse(what, f"The file {self.__path} could not be written.")
         edit(self.__tree)
         self.changed.emit()
         return True
+
+    def __refuse(self, what: str, why: str) -> bool:
+        """Log a change that was not made, and say it.
+
+        :param what: the change; empty to say nothing.
+        :param why: the reason, a sentence.
+        :returns: ``False``.
+        """
+        LOG.warning("Nothing was changed in the bookmarks file %s. %s", self.__path, why)
+        if what:
+            self.change_refused.emit(f"Failed to {what}. {why}")
+        return False
 
     # endregion
 
     # region Export and import
 
     def export_to(self, path: Path) -> str:
-        """Write the tree to a file :meth:`import_from` reads.
+        """Write the tree to a file :meth:`import_from` reads, over whatever is there: the caller asked whether to.
+        A tree that may be shown in part, a newer build's or one not read, is not written.
 
         :param path: the file.
         :returns: why it could not be written; empty when it was.
@@ -382,6 +506,9 @@ class BookmarksStore(QObject):
         if self.__path is None:
             return NO_CATALOG_PROBLEM
         self.reload()
+        if self.__file_state is not FileState.WRITABLE:
+            return READ_ONLY_REASONS[self.__file_state]
+        state_file.UNREAD.discard(path)
         if not state_file.write_state_file(path, BOOKMARKS_VERSION, self.__tree.to_values()):
             return f"The bookmarks could not be written to {path}."
         return ""
@@ -395,10 +522,14 @@ class BookmarksStore(QObject):
         """
         if self.__path is None:
             return NO_CATALOG_PROBLEM
-        values = read_bookmarks(path)
+        values, _unreadable = read_bookmarks(path)
         if values is None:
             return f"{path} could not be read as bookmarks."
+        if is_newer(values):
+            return f"{path} was saved by a newer version of rehuco, and cannot be imported by this one."
         self.reload()
+        if self.__file_state is not FileState.WRITABLE:
+            return READ_ONLY_REASONS[self.__file_state]
         source = BookmarksTree.from_values(values)
         taken = {folder_id for folder_id, _names in self.__tree.folders()}
         held = self.__tree.uids()
@@ -411,12 +542,17 @@ class BookmarksStore(QObject):
             return ""
 
         def edit(tree: BookmarksTree) -> bool:
+            """Append the file's items to the top level.
+
+            :param tree: the tree to change.
+            :returns: ``True``: there is always one to append.
+            """
             # items of its own for each tree the change is made on
             for item in list(BookmarksTree.from_values(source.to_values()).root.children):
                 tree.insert(item, tree.root)
             return True
 
-        return "" if self.__change(edit) else "The bookmarks imported could not be saved."
+        return "" if self.__change(edit, "") else "The bookmarks imported could not be saved."
 
     # endregion
 

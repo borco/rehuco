@@ -84,6 +84,11 @@ def model_fixture(
     """
 
     def holds(uid: str) -> bool:
+        """Note the question, and answer it.
+
+        :param uid: the record asked about.
+        :returns: whether it is not one of ``missing``.
+        """
         asked.append(uid)
         return uid not in missing
 

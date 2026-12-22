@@ -12,7 +12,9 @@ from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from rehuco_agent.bookmarks.bookmarks_store import (
     NO_CATALOG_PROBLEM,
+    READ_ONLY_REASONS,
     BookmarksStore,
+    FileState,
     copy_bookmarks,
     default_bookmarks_path,
     shared_bookmarks_store,
@@ -286,48 +288,62 @@ def test_two_stores_on_one_file_read_each_others_changes_before_writing(
 
 @mark.parametrize(
     "text",
-    ["not json", json.dumps({**values(bookmark("z")), "version": 2}), json.dumps({"version": 1, "layout": {}})],
-    ids=["unreadable", "newer", "no-bookmarks"],
+    [
+        "not json",
+        json.dumps({**values(bookmark("z")), "version": 0}),
+        json.dumps({**values(bookmark("z")), "version": "2"}),
+        json.dumps({"version": 1, "layout": {}}),
+    ],
+    ids=["damaged", "unknown-version", "version-as-text", "no-bookmarks"],
 )
-def test_a_file_that_cannot_be_read_opens_empty_and_is_marked_to_be_kept(
+def test_a_file_that_cannot_be_read_opens_empty_and_is_never_written(
     store: BookmarksStore, file: RehucoFile, path: Path, state_files: MemoryStateFiles, text: str
 ) -> None:
-    """The next write keeps it as ``.bak``, which is ``write_state_file``'s to do for a path in ``UNREAD``.
+    """What cannot be read is not written over, nor set aside as ``.bak`` by a later write.
 
     **Test steps:**
 
-    * open the catalog over a file that is damaged, of a newer version, or no bookmarks
-    * verify the tree is empty, the file untouched, and its path marked
+    * open the catalog over a file that is damaged, of a version this one does not know, or no bookmarks
+    * verify the tree is empty and the file is said to be unreadable
+    * ask for a change: verify it is refused with the reason, and the file is untouched and not marked to be set aside
     """
     state_files.files[path] = text
+    refused: list[str] = []
+    store.change_refused.connect(refused.append)
 
     store.open_catalog(file)
 
+    assert store.file_state is FileState.UNREADABLE
     assert not outline(store.tree)
+    assert not store.add("a", "A", Path("T:/a.rehu"))
+    assert refused == [f"Failed to add the bookmark A. {READ_ONLY_REASONS[FileState.UNREADABLE]}"]
     assert state_files.files[path] == text
-    assert path in state_file.UNREAD
+    assert path not in state_file.UNREAD
 
 
-def test_a_read_that_fails_later_keeps_the_tree_and_one_that_works_forgets_it(
+def test_a_read_that_fails_later_keeps_the_tree_and_refuses_changes_until_one_works(
     store: BookmarksStore, path: Path, state_files: MemoryStateFiles
 ) -> None:
-    """A locked file must not blank the bookmarks, nor have the good file set aside once it reads again.
+    """A locked file must not blank the bookmarks, nor be written over.
 
     **Test steps:**
 
-    * bookmark a record, damage the file and read it again: verify the tree is as it was and the file is marked
-    * put the file right and read it again: verify it is not marked any more
+    * bookmark a record, damage the file and read it again: verify the tree is as it was, and a change is refused
+    * put the file right: verify a change is made
     """
     store.add("a", "A", Path("T:/a.rehu"))
     good = state_files.files[path]
     state_files.files[path] = "locked"
     store.reload()
     assert outline(store.tree) == ["a"]
-    assert path in state_file.UNREAD
+    assert store.file_state is FileState.UNREADABLE
+    assert not store.add("b", "B", Path("T:/b.rehu"))
+    assert state_files.files[path] == "locked"
 
     state_files.files[path] = good
-    store.reload()
-    assert outline(store.tree) == ["a"]
+    assert store.add("b", "B", Path("T:/b.rehu"))
+    assert store.file_state is FileState.WRITABLE
+    assert outline(store.tree) == ["a", "b"]
     assert path not in state_file.UNREAD
 
 
@@ -578,6 +594,223 @@ def test_an_import_that_cannot_be_read_or_saved_says_so_and_changes_nothing(
     mocker.patch.object(state_file, "write_state_file", return_value=False)
     assert "could not be saved" in store.import_from(OTHER)
     assert outline(store.tree) == ["a"]
+
+
+# endregion
+
+# region a file a newer version wrote
+
+
+def newer(*items: object) -> dict[str, Any]:
+    """A file's values as a later version would write them.
+
+    :param items: its top level.
+    :returns: the values.
+    """
+    return {"version": 2, "last_folder": "", "colors": {"a": "red"}, "items": list(items)}
+
+
+UNREADABLE: Final = [
+    {"version": 2, "tree": {}},
+    newer({"type": "record", "id": "a"}),
+]
+"""Files of a later version in a shape this one cannot read."""
+
+
+@mark.parametrize("items, expected", [([bookmark("a"), {"type": "tag"}], ["a"]), ([], [])], ids=["items", "empty"])
+def test_a_newer_file_is_shown_and_never_written(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    store: BookmarksStore,
+    file: RehucoFile,
+    path: Path,
+    state_files: MemoryStateFiles,
+    items: list[object],
+    expected: list[str],
+) -> None:
+    """What this version can read is shown, but writing it back would lose the rest.
+
+    **Test steps:**
+
+    * open the catalog over a later version's file, holding an item this one knows and one it does not, or nothing
+    * verify what it knows is shown, and the file is not marked to be set aside
+    * make each kind of change, export, and import: verify each is refused and no file is touched
+    """
+    seed(state_files, path, newer(*items))
+    seed(state_files, OTHER, values(bookmark("c")))
+    before = dict(state_files.files)
+
+    store.open_catalog(file)
+
+    assert store.file_state is FileState.NEWER
+    assert outline(store.tree) == expected
+    assert path not in state_file.UNREAD
+    assert not store.add("b", "B", Path("T:/b.rehu"))
+    assert store.create_folder("F") is None
+    assert not store.add_separator()
+    assert not store.rename(ref("a"), "Z")
+    assert not store.set_path("a", Path("D:/a.rehu"))
+    assert not store.delete([ref("a")])
+    assert store.export_to(SHARED) == READ_ONLY_REASONS[FileState.NEWER]
+    assert store.import_from(OTHER) == READ_ONLY_REASONS[FileState.NEWER]
+    assert outline(store.tree) == expected
+    assert state_files.files == before
+
+
+@mark.parametrize("content", UNREADABLE, ids=["no-items", "unknown-items"])
+def test_a_newer_file_that_cannot_be_read_shows_nothing_and_is_never_written(
+    store: BookmarksStore, file: RehucoFile, path: Path, state_files: MemoryStateFiles, content: dict[str, Any]
+) -> None:
+    """**Test steps:**
+
+    * bookmark a record in one catalog, then open another over a later version's file this one cannot read
+    * verify nothing is shown, the first catalog's bookmark included, and a change is refused with the file untouched
+    """
+    store.open_catalog(catalog())
+    store.add("z", "Z", Path("T:/z.rehu"))
+    seed(state_files, path, content)
+    before = state_files.files[path]
+
+    store.open_catalog(file)
+
+    assert store.file_state is FileState.UNREADABLE
+    assert not outline(store.tree)
+    assert not store.add("b", "B", Path("T:/b.rehu"))
+    assert state_files.files[path] == before
+
+
+@mark.parametrize(
+    "content, expected, tree",
+    [(newer(bookmark("b")), FileState.NEWER, ["b"]), (UNREADABLE[0], FileState.UNREADABLE, ["a"])],
+    ids=["readable", "unreadable"],
+)
+def test_a_file_a_newer_version_saves_while_it_is_shown_is_not_written_over(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    store: BookmarksStore,
+    path: Path,
+    state_files: MemoryStateFiles,
+    content: dict[str, Any],
+    expected: FileState,
+    tree: list[str],
+) -> None:
+    """Another machine was updated: the change that finds it out is the first one refused.
+
+    **Test steps:**
+
+    * bookmark a record, have a later version save the file, and bookmark another
+    * verify it is refused, the file is untouched, the tree is the file's or as last read, and it is announced once
+    * have the file fail to read, and verify a change is still refused
+    * put this version's file back: verify a change is made, and the file is said to be writable again
+    """
+    store.add("a", "A", Path("T:/a.rehu"))
+    good = state_files.files[path]
+    heard: list[FileState] = []
+    store.file_state_changed.connect(lambda: heard.append(store.file_state))
+    seed(state_files, path, content)
+    before = state_files.files[path]
+
+    assert not store.add("c", "C", Path("T:/c.rehu"))
+    assert not store.add("c", "C", Path("T:/c.rehu"))
+    assert (state_files.files[path], outline(store.tree), heard) == (before, tree, [expected])
+
+    state_files.files[path] = "locked"
+    assert not store.add("c", "C", Path("T:/c.rehu"))
+    assert state_files.files[path] == "locked"
+
+    state_files.files[path] = good
+    assert store.add("c", "C", Path("T:/c.rehu"))
+    assert outline(store.tree) == ["a", "c"]
+    assert heard[-1] is FileState.WRITABLE
+
+
+def test_a_newer_file_is_not_imported(store: BookmarksStore, state_files: MemoryStateFiles) -> None:
+    """**Test steps:**
+
+    * import a later version's file
+    * verify it says why not, and neither the file nor the tree changed
+    """
+    store.add("a", "A", Path("T:/a.rehu"))
+    seed(state_files, OTHER, newer(bookmark("b")))
+    before = state_files.files[OTHER]
+
+    assert "newer version" in store.import_from(OTHER)
+
+    assert state_files.files[OTHER] == before
+    assert outline(store.tree) == ["a"]
+
+
+@mark.parametrize("text", ["my notes", json.dumps(newer(bookmark("b")))], ids=["no-bookmarks", "newer"])
+def test_an_export_replaces_whatever_the_file_held_and_sets_nothing_aside(
+    store: BookmarksStore, state_files: MemoryStateFiles, text: str
+) -> None:
+    """Whoever chose the file was asked whether to replace it.
+
+    **Test steps:**
+
+    * fail to import a file that is no bookmarks, or a later version's, then export over it
+    * verify it holds the tree, and was not marked to be set aside as ``.bak`` at any point
+    """
+    store.add("a", "A", Path("T:/a.rehu"))
+    state_files.files[OTHER] = text
+    assert store.import_from(OTHER)
+    assert OTHER not in state_file.UNREAD
+
+    assert store.export_to(OTHER) == ""
+
+    assert outline(held(state_files, OTHER)) == ["a"]
+    assert OTHER not in state_file.UNREAD
+
+
+def test_each_change_that_fails_says_what_was_not_done(mocker: MockerFixture, store: BookmarksStore) -> None:
+    """A change that changes nothing is no failure, and an import's is its caller's to say.
+
+    **Test steps:**
+
+    * bookmark a record and make a folder, then make every write fail
+    * ask for each kind of change, one that would change nothing, and an import
+    * verify each change that could not be written was said, with the file, and nothing else
+    """
+    store.add("a", "A", Path("T:/a.rehu"))
+    folder_id = store.create_folder("F")
+    assert folder_id is not None
+    store.export_to(OTHER)
+    refused: list[str] = []
+    store.change_refused.connect(refused.append)
+    mocker.patch.object(state_file, "write_state_file", return_value=False)
+
+    store.add("b", "B", Path("T:/b.rehu"))
+    store.create_folder("G")
+    store.add_separator()
+    store.rename(ref("a"), "Z")
+    store.set_path("a", Path("D:/a.rehu"))
+    store.move([ref("a")], folder_id)
+    store.delete([ref("a")])
+    store.add("a", "A", Path("T:/a.rehu"))
+    store.open_catalog(catalog())
+    store.import_from(OTHER)
+
+    assert [text.split(". ")[0] for text in refused] == [
+        "Failed to add the bookmark B",
+        "Failed to create the folder G",
+        "Failed to add a separator",
+        "Failed to rename to Z",
+        "Failed to update a bookmark's path",
+        "Failed to move the bookmarks",
+        "Failed to remove the bookmarks",
+    ]
+    assert all("could not be written" in text for text in refused)
+
+
+@mark.parametrize("content", [newer(bookmark("a")), UNREADABLE[0]], ids=["readable", "unreadable"])
+def test_a_copied_catalog_gets_a_newer_file_as_it_is(state_files: MemoryStateFiles, content: dict[str, Any]) -> None:
+    """**Test steps:**
+
+    * copy the bookmarks of a catalog whose file a later version wrote
+    * verify the copy's file holds the same, its version and what this one does not know included
+    """
+    source, target = uuid4(), uuid4()
+    seed(state_files, default_bookmarks_path(source), content)
+
+    copy_bookmarks(source, target)
+
+    assert json.loads(state_files.files[default_bookmarks_path(target)]) == content
 
 
 # endregion
