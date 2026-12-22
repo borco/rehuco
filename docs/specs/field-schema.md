@@ -702,7 +702,7 @@ read against:
 
 - [#571: feat(core): per-user video notes and favorites — notes, video_notes, video_favorites in the sidecar, record_notes, rename and Forget follow](https://github.com/borco/rehuco/issues/571)
 
-The notes and bookmarks Follow mode has always named ([[plugins#tutorial-plugin]], [[data-model#single-file]],
+The notes and timestamps Follow mode has always named ([[plugins#tutorial-plugin]], [[data-model#single-file]],
 [[sync#compare-and-swap]]), made concrete. Four more per-user keys beside `progress`, in the same `users` map and so
 in the same sidecar:
 
@@ -727,10 +727,10 @@ in the same sidecar:
   be read, and a video left with neither loses it. Why it exists is why a progress entry records its size
   ([[field-schema#watch-progress]]): once the file is gone nothing else holds it, and a video noted but never played has
   no progress entry to hold it.
-- **There is no bookmark schema.** A bookmark is a timestamped line in a video's notes: a link of the form
+- **There is no timestamp schema.** A timestamp is a line of a video's notes that carries a time: a link of the form
   `rehuco-video:<url-encoded key>#t=<seconds>`, which the agent's notes views turn into a seek of the player
   ([[plugins#video-notes-dock]]); without `#t` it loads the video. The full form is used everywhere, so a line pasted
-  into the tutorial's notes still works. [[sync#compare-and-swap]]'s "bookmarks a union by position" is therefore
+  into the tutorial's notes still works. [[sync#compare-and-swap]]'s "timestamps a union by position" is therefore
   answered by the notes rule: two sets of notes that collide keep both.
 - **A renamed file takes its notes and favorite with it**, by the rename detection that moves a progress entry, both
   rungs, on the size its entry or `video_sizes` recorded. Everything a user keeps about one video — entry, note,
