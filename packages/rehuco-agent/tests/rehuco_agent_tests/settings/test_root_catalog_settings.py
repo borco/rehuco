@@ -1,12 +1,14 @@
 """Tests for RootCatalogSettings: how the Root Catalog dock behaves while it is browsed (#457)."""
 
 import logging
+from uuid import uuid4
 
 from pytest import LogCaptureFixture, fixture, mark, param
 from pytest_mock import MockerFixture
 from rehuco_agent.settings import root_catalog_settings
 from rehuco_agent.settings.root_catalog_settings import (
     AUTO_PREVIEW_KEY,
+    BOOKMARKS_FILES_KEY,
     DEFAULT_AUTO_PREVIEW,
     DEFAULT_LAYOUTS_KEY,
     DEFAULT_ROOT_LAYOUTS,
@@ -348,3 +350,50 @@ def test_a_stored_name_that_cannot_be_a_temporary_folders_is_dropped(
 
     assert settings.temporary_folder == DEFAULT_TEMPORARY_FOLDER
     assert "The default temporary folder was dropped" in caplog.text
+
+
+def test_each_catalogs_bookmarks_file_is_saved_and_read_back(stored: FakeSettings) -> None:
+    """**Test steps:**
+
+    * load from an empty store: verify a catalog has no file chosen
+    * choose files for two catalogs, take one back, save, and load into a second object
+    * verify the second object has the one left, and said so
+    """
+    first, second = uuid4(), uuid4()
+    settings = RootCatalogSettings()
+    settings.load(stored)  # type: ignore[arg-type]
+    assert settings.bookmarks_file(first) == ""
+    settings.set_bookmarks_file(first, "T:/Știri/bookmarks.json")
+    settings.set_bookmarks_file(second, "T:/other.json")
+    settings.set_bookmarks_file(second, "")
+    settings.save(stored)  # type: ignore[arg-type]
+    reloaded = RootCatalogSettings()
+    heard: list[object] = []
+    reloaded.bookmarks_files_changed.connect(heard.append)
+
+    reloaded.load(stored)  # type: ignore[arg-type]
+
+    assert reloaded.bookmarks_file(first) == "T:/Știri/bookmarks.json"
+    assert reloaded.bookmarks_file(second) == ""
+    assert heard == [{str(first): "T:/Știri/bookmarks.json"}]
+
+
+@mark.parametrize("text", ["not json", "[]", '{"id": 3}'])
+def test_stored_bookmarks_files_that_are_no_paths_are_dropped(
+    stored: FakeSettings, caplog: LogCaptureFixture, text: str
+) -> None:
+    """**Test steps:**
+
+    * store something else than an object of strings and load the settings
+    * verify no file is chosen and the log says so
+    """
+    stored.beginGroup(GROUP)
+    stored.setValue(BOOKMARKS_FILES_KEY, text)
+    stored.endGroup()
+    settings = RootCatalogSettings()
+
+    with caplog.at_level(logging.WARNING):
+        settings.load(stored)  # type: ignore[arg-type]
+
+    assert settings.bookmarks_files == {}
+    assert "The bookmarks files are not" in caplog.text

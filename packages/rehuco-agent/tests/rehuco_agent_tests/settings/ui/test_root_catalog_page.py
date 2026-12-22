@@ -1,14 +1,18 @@
 """Tests for RootCatalogPage: the Roots › Root Catalog settings page (#457)."""
 
-from PySide6.QtWidgets import QCheckBox, QLabel, QLineEdit
+from pathlib import Path
+
+from PySide6.QtWidgets import QCheckBox, QFileDialog, QLabel, QLineEdit, QPushButton
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path, shared_bookmarks_store
 from rehuco_agent.settings.root_catalog_settings import shared_root_catalog_settings
 from rehuco_agent.settings.ui import root_catalog_page
-from rehuco_agent.settings.ui.root_catalog_page import RootCatalogPage
+from rehuco_agent.settings.ui.root_catalog_page import BOOKMARKS_FILE_PROBLEM, NO_CATALOG_PLACEHOLDER, RootCatalogPage
+from rehuco_agent.settings.ui.settings_dialog import SettingsDialog
 from rehuco_agent.settings.ui.settings_page import ExternallySavedPage, SaveGatedPage, SettingsPage
-from rehuco_core import DEFAULT_TEMPORARY_FOLDER, temporary_folder_problem
+from rehuco_core import DEFAULT_TEMPORARY_FOLDER, RehucoFile, temporary_folder_problem
 
 from rehuco_agent_tests.conftest import FakeSettings
 
@@ -256,6 +260,177 @@ def test_both_edits_are_applied_when_the_page_is_rebased_meanwhile(page: RootCat
     settings = shared_root_catalog_settings()
     assert settings.auto_preview is False
     assert settings.temporary_folder == "__STAGE"
+
+
+# endregion
+
+# region the bookmarks file (#780)
+
+
+def bookmarks_edit(page: RootCatalogPage) -> QLineEdit:
+    """The field of the open catalog's bookmarks file.
+
+    :param page: the page.
+    :returns: the field.
+    """
+    found = page.findChild(QLineEdit, "bookmarks_file_edit")
+    assert found is not None
+    return found
+
+
+def browse_button(page: RootCatalogPage) -> QPushButton:
+    """The button that picks the bookmarks file.
+
+    :param page: the page.
+    :returns: the button.
+    """
+    found = page.findChild(QPushButton, "bookmarks_file_browse_button")
+    assert found is not None
+    return found
+
+
+@fixture(name="catalog")
+def catalog_fixture() -> RehucoFile:
+    """An open catalog.
+
+    :returns: it.
+    """
+    opened = RehucoFile.new()
+    shared_bookmarks_store().open_catalog(opened)
+    return opened
+
+
+@fixture(name="file")
+def file_fixture() -> str:
+    """A file named by its whole path on this platform.
+
+    :returns: the path.
+    """
+    return str(Path(Path.cwd().anchor) / "share" / "bookmarks.json")
+
+
+def test_with_no_catalog_open_there_is_no_file_to_choose(page: RootCatalogPage) -> None:
+    """**Test steps:**
+
+    * build the page with no catalog open, ask for the defaults, and apply
+    * verify the field and its button are disabled, it says why, and nothing was chosen for any catalog
+    * open a catalog and close it, and verify the field follows
+    """
+    assert not bookmarks_edit(page).isEnabled() and not browse_button(page).isEnabled()
+    assert bookmarks_edit(page).placeholderText() == NO_CATALOG_PLACEHOLDER
+    page.seed_defaults()
+    assert not page.is_dirty()
+    page.save_changes()
+    assert shared_root_catalog_settings().bookmarks_files == {}
+
+    shared_bookmarks_store().open_catalog(RehucoFile.new())
+    assert bookmarks_edit(page).isEnabled() and browse_button(page).isEnabled()
+    shared_bookmarks_store().close_catalog()
+    assert not bookmarks_edit(page).isEnabled()
+
+
+def test_the_open_catalogs_file_is_staged_applied_dropped_and_reset(
+    catalog: RehucoFile, page: RootCatalogPage, stored: FakeSettings, file: str
+) -> None:
+    """**Test steps:**
+
+    * verify the empty field shows the default file behind it
+    * type a path with spaces around it: verify the page is dirty and nothing is chosen
+    * apply: verify it is chosen for the open catalog and persisted, and the page is clean
+    * type another and drop it, then ask for the defaults: verify what the field says each time
+    """
+    settings = shared_root_catalog_settings()
+    assert bookmarks_edit(page).placeholderText() == str(default_bookmarks_path(catalog.rehuco_id))
+    bookmarks_edit(page).setText(f" {file} ")
+    assert page.is_dirty()
+    assert settings.bookmarks_file(catalog.rehuco_id) == ""
+
+    page.save_changes()
+
+    assert settings.bookmarks_file(catalog.rehuco_id) == file
+    assert not page.is_dirty()
+    stored.beginGroup("root_catalog")
+    assert str(catalog.rehuco_id) in stored.value("bookmarks_files")
+
+    bookmarks_edit(page).setText("other")
+    page.drop_changes()
+    assert bookmarks_edit(page).text() == file
+    page.seed_defaults()
+    assert bookmarks_edit(page).text() == ""
+    assert page.is_dirty()
+
+
+@mark.usefixtures("catalog")
+def test_a_path_that_is_not_whole_says_why_and_is_never_saved(page: RootCatalogPage) -> None:
+    """**Test steps:**
+
+    * type a bare file name and apply
+    * verify the reason is shown, the page cannot be saved, and nothing was chosen
+    * clear the field and verify the reason is gone
+    """
+    label = page.findChild(QLabel, "bookmarks_file_problem_label")
+    assert label is not None and label.isHidden()
+    bookmarks_edit(page).setText("bookmarks.json")
+
+    assert label.text() == BOOKMARKS_FILE_PROBLEM and not label.isHidden()
+    assert not page.can_save()
+    page.save_changes()
+    assert shared_root_catalog_settings().bookmarks_files == {}
+
+    bookmarks_edit(page).clear()
+    assert label.isHidden() and page.can_save()
+
+
+@mark.usefixtures("catalog")
+def test_browse_stages_the_file_picked_and_a_cancel_leaves_the_field(
+    mocker: MockerFixture, page: RootCatalogPage, file: str
+) -> None:
+    """A file that is there is picked without a question about overwriting it.
+
+    **Test steps:**
+
+    * pick a file, then cancel a second pick
+    * verify the field has the file both times, and how the dialog was opened
+    """
+    dialog = mocker.patch.object(QFileDialog, "getSaveFileName", return_value=(file, ""))
+    browse_button(page).click()
+    assert bookmarks_edit(page).text() == file
+
+    dialog.return_value = ("", "")
+    browse_button(page).click()
+    assert bookmarks_edit(page).text() == file
+    assert dialog.call_args.args[2] == file
+    assert dialog.call_args.kwargs["options"] == QFileDialog.Option.DontConfirmOverwrite
+
+
+def test_a_path_staged_for_one_catalog_is_not_saved_for_the_next(
+    qtbot: QtBot, catalog: RehucoFile, page: RootCatalogPage, file: str
+) -> None:
+    """In the dialog, which keeps a page's edits when its saved values change behind its back.
+
+    **Test steps:**
+
+    * put the page in a settings dialog, stage a path for the open catalog and an edit in another frame
+    * open another catalog, one with a file of its own chosen
+    * verify the field shows that catalog's file, the other frame keeps its edit, and Apply chose nothing for either
+    """
+    settings = shared_root_catalog_settings()
+    other = RehucoFile.new()
+    chosen = f"{file}.other"
+    settings.set_bookmarks_file(other.rehuco_id, chosen)
+    dialog = SettingsDialog()
+    qtbot.addWidget(dialog)
+    dialog.add_page("Roots", "Root Catalog", page)
+    bookmarks_edit(page).setText(file)
+    box(page).setChecked(False)
+
+    shared_bookmarks_store().open_catalog(other)
+
+    assert bookmarks_edit(page).text() == chosen
+    assert not box(page).isChecked()
+    page.save_changes()
+    assert settings.bookmarks_files == {str(other.rehuco_id): chosen}
+    assert settings.bookmarks_file(catalog.rehuco_id) == ""
 
 
 # endregion

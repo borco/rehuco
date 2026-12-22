@@ -12,11 +12,12 @@ from uuid import UUID, uuid4
 
 import pytest
 from pytest import mark
+from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path
 from rehuco_agent.rehuco.catalog_copies import CatalogCopies
 from rehuco_agent.settings.catalog_state_store import CatalogState
 from rehuco_core import CURRENT_REHUCO_VERSION, RehucoChangedError, RehucoFile
 
-from rehuco_agent_tests.conftest import MemoryCatalogStateStore
+from rehuco_agent_tests.conftest import MemoryCatalogStateStore, MemoryStateFiles
 
 pytestmark = mark.usefixtures("real_path_stat")
 
@@ -212,6 +213,27 @@ def test_a_copy_split_has_an_id_of_its_own_and_its_originals_browsers(tmp_path: 
     assert json.loads((tmp_path / "home.rehuco").read_text(encoding="utf-8"))["id"] == str(REHUCO_ID)
     assert store.load(copy.rehuco_id) == CatalogState(LAYOUT, "", None, copy_path)
     assert store.load(REHUCO_ID) == CatalogState(LAYOUT, "", None, home.path)
+
+
+def test_a_copy_split_has_its_originals_bookmarks(tmp_path: Path, state_files: MemoryStateFiles) -> None:
+    """They are the copy's own from then on, as its browsers are (#780).
+
+    **Test steps:**
+
+    * keep a bookmark of a file, and split a copy of it
+    * verify the copy's bookmarks file holds it, and the original's is as it was
+    """
+    copies = CatalogCopies(MemoryCatalogStateStore())
+    copies.original_of(write_rehuco(tmp_path / "home.rehuco"))
+    bookmarks = {"version": 1, "last_folder": "", "items": [{"type": "bookmark", "uid": "a", "name": "A", "path": ""}]}
+    original_file = default_bookmarks_path(REHUCO_ID)
+    state_files.files[original_file] = json.dumps(bookmarks)
+    copy = RehucoFile.load(copy_of(tmp_path / "home.rehuco"))
+
+    copies.split_copy(copy)
+
+    assert json.loads(state_files.files[default_bookmarks_path(copy.rehuco_id)]) == bookmarks
+    assert json.loads(state_files.files[original_file]) == bookmarks
 
 
 def test_a_copy_that_cannot_be_saved_gets_no_state(tmp_path: Path) -> None:

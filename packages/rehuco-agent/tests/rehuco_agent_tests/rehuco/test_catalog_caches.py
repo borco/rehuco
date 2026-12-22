@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 from borco_core import Presence
 from pytest import fixture, mark, raises
 from pytest_mock import MockerFixture
+from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path
 from rehuco_agent.rehuco.catalog_caches import CacheStatus, CatalogCacheEntry, CatalogCaches
 from rehuco_agent.settings.catalog_state_store import CATALOG_STATE_FOLDER, CatalogStateStore
 from rehuco_core import REHUDB_SUFFIX, SIDECAR_SUFFIXES, CatalogCache, Deleter, rehudb_path
@@ -365,6 +366,24 @@ def test_a_removal_takes_the_sidecars_then_the_database_then_the_view_state_when
         folders.state / f"{rehuco_id}.json",
     ]
     assert not list(folders.cache.iterdir()) and not list(folders.state.iterdir())
+
+
+def test_a_removal_never_takes_the_bookmarks(folders: Folders) -> None:
+    """Nothing but the owner removes them, whatever is ticked (#780).
+
+    **Test steps:**
+
+    * make a cache with view state and a bookmarks file beside it, and remove it with the view state
+    * verify the bookmarks file alone is left
+    """
+    rehuco_id = folders.add_cache(view_state=True, sidecars=True)
+    bookmarks = folders.state / default_bookmarks_path(rehuco_id).name
+    bookmarks.write_text("{}", encoding="utf-8")
+
+    folders.caches.remove(folders.entry(rehuco_id), unlinking_deleter(), None, view_state=True)
+
+    assert not list(folders.cache.iterdir())
+    assert list(folders.state.iterdir()) == [bookmarks]
 
 
 def test_a_removal_keeps_the_view_state_unless_asked(folders: Folders) -> None:

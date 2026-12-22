@@ -132,7 +132,11 @@ the *Roots view* frame, the *Automatically preview the current rehu* checkbox, a
 that stages there; a root's own name is edited in the Roots view, never here. A name that is not one legal folder
 name on every platform, starts with a dot, or is one character long, is refused with the reason under the field, as the
 `.rehuroot`'s own is, and Apply keeps the saved one. A change shows at once on every root whose file names none.
-Stored under `root_catalog/temporary_folder`. **Roots › Catalog Caches** (#731) holds no setting and has nothing to apply: its
+Stored under `root_catalog/temporary_folder`. Its *Bookmarks file* frame (#780) is where this machine keeps the **open
+catalog's** bookmarks ([[appendices.settings-pages#bookmarks-file]]): empty for the default, which the empty field
+shows, and disabled with no catalog open. A path that is not whole is refused with the reason under the field, and a
+path staged when another catalog opens is dropped, not saved for that one. Stored under `root_catalog/bookmarks_files`
+as JSON text, a path by catalog id. **Roots › Catalog Caches** (#731) holds no setting and has nothing to apply: its
 *Catalog caches* frame is the cache folder as a link, a table of every `.rehudb` in it -- the catalog, size, last use,
 the `.rehuco` it was last opened from and what became of that file -- and a *Manage Caches…* button, the one
 `Tools ▸ Manage Caches…` opens, where the caches are ticked and removed. The table is read on a daemon thread each
@@ -860,8 +864,14 @@ owner ticks its *View state* box, and only then: it holds the browsers and the l
 A catalog's bookmarks tree ([[plugins#bookmarks]]), version `1`, kept as the catalog's saved searches are
 ([[plugins#saved-searches]]): by default beside the catalog's state file, and anywhere else the Root Catalog settings
 page's **Bookmarks file** points it — typically one file on the share that every machine names. The setting is per
-machine. The file is read again when the catalog opens, when the Bookmarks dock is shown, and before every change is
-written (read, apply, write); two machines changing it at the same moment means the last write wins.
+machine and per catalog (the owner's word, 2026-12-22): one path for every catalog would give them all one tree. A
+file it names that is not there yet starts an empty tree, and the old file is left as it is. The file is read again
+when the catalog opens, when the Bookmarks dock is shown, and before every change is written (read, apply, write); two
+machines changing it at the same moment means the last write wins.
+
+**A change that cannot be written is not made** (the owner's word, 2026-12-22): the tree shown stays what is on disk,
+and the log says why. A read that fails while the catalog is open, its share off or the file locked, keeps the tree
+last read; when the catalog opens it reads as empty until a read works.
 
 Unlike the files above, it is written **on every change** to the tree, never held until close: a tree arranged by hand
 is not something a crash may take. A scan that moves several bookmarks' paths writes it once, when it ends. The dock's
@@ -870,7 +880,8 @@ file, not here.
 
 **Nothing but the owner removes it** (the owner's word, 2026-12-22). `Tools ▸ Manage Caches…` leaves it where it is,
 whatever is ticked: a bookmark names a record by the `id` its own file carries, never by the cache's row, so removing
-the cache and scanning again brings every bookmark back as it was.
+the cache and scanning again brings every bookmark back as it was. **A copied `.rehuco` given an id of its own** (#730)
+starts with a copy of its original's bookmarks, in its own default file; the two are apart from then on.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -897,6 +908,7 @@ the cache and scanning again brings every bookmark back as it was.
 }
 ```
 
-A malformed item costs only itself, and a folder's malformed child only that child. A bookmark with no `path` has no
-fallback until the next open, move or scan gives it one. An export has the same shape, so a file written by **Export
-Bookmarks…** is one **Import Bookmarks…** reads.
+A malformed item costs only itself, and a folder's malformed child only that child. A second bookmark of one record is
+dropped. A folder with no `id`, or one another folder has, is given another and keeps its children. A bookmark with no
+`path` has no fallback until the next open, move or scan gives it one. An export has the same shape, so a file written
+by **Export Bookmarks…** is one **Import Bookmarks…** reads; a folder imported under an id the tree has gets another.

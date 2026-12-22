@@ -1,5 +1,5 @@
-"""How the Root Catalog dock behaves while it is browsed (#457), the layouts a new root can start with (#578), and the
-default name of a root's temporary folder (#739)."""
+"""How the Root Catalog dock behaves while it is browsed (#457), the layouts a new root can start with (#578), the
+default name of a root's temporary folder (#739), and where each catalog's bookmarks are kept (#780)."""
 
 import json
 import logging
@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, Final, cast
+from uuid import UUID
 
 from borco_pyside.core import SimpleProperty
 from PySide6.QtCore import QObject, QSettings, Signal
@@ -24,6 +25,7 @@ LABEL_KEY: Final = "label"
 LAYOUTS_KEY: Final = "layouts"
 FALLBACKS_KEY: Final = "fallbacks"
 TEMPORARY_FOLDER_KEY: Final = "temporary_folder"
+BOOKMARKS_FILES_KEY: Final = "bookmarks_files"
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +75,8 @@ class RootCatalogSettings(QObject):
     :attr:`default_layouts` is the settings page's, and also grows **from the Add Roots dialog's** *New layout…*, which
     saves at once.
 
-    :attr:`temporary_folder` is the settings page's alone; a root's own name is edited in the Roots view.
+    :attr:`temporary_folder` is the settings page's alone; a root's own name is edited in the Roots view. So is
+    :attr:`bookmarks_files`, which the page edits one catalog at a time.
 
     :param parent: optional Qt parent.
     """
@@ -82,6 +85,7 @@ class RootCatalogSettings(QObject):
     scan_after_adding_changed = Signal(object)
     default_layouts_changed = Signal(object)
     temporary_folder_changed = Signal(object)
+    bookmarks_files_changed = Signal(object)
 
     auto_preview = SimpleProperty(DEFAULT_AUTO_PREVIEW)
     """Whether the Documents preview follows the Roots view's current row: its record -- a folder's ``info.rehu``, a
@@ -100,6 +104,29 @@ class RootCatalogSettings(QObject):
     Always one that can name a folder; read from any thread, through what the main window lends
     :data:`~rehuco_core.DEFAULT_TEMPORARY_FOLDER_NAMING`."""
 
+    bookmarks_files = SimpleProperty[Mapping[str, str]](default_factory=dict)
+    """The file each catalog's bookmarks are kept in on this machine, by the catalog's id; one with no entry keeps them
+    beside its state file ([[appendices.settings-pages#bookmarks-file]], #780)."""
+
+    def bookmarks_file(self, rehuco_id: UUID) -> str:
+        """The file chosen for a catalog's bookmarks.
+
+        :param rehuco_id: the catalog's id.
+        :returns: its path; empty when none was chosen.
+        """
+        return self.bookmarks_files.get(str(rehuco_id), "")
+
+    def set_bookmarks_file(self, rehuco_id: UUID, path: str) -> None:
+        """Choose the file of a catalog's bookmarks.
+
+        :param rehuco_id: the catalog's id.
+        :param path: the file; empty for the one beside the catalog's state file.
+        """
+        files = {key: value for key, value in self.bookmarks_files.items() if key != str(rehuco_id)}
+        if path:
+            files[str(rehuco_id)] = path
+        self.bookmarks_files = files
+
     def load(self, settings: QSettings) -> None:
         """Replace the current choices with what is in persistent storage.
 
@@ -112,6 +139,7 @@ class RootCatalogSettings(QObject):
                 bool, settings.value(SCAN_AFTER_ADDING_KEY, DEFAULT_SCAN_AFTER_ADDING, type=bool)
             )
             self.temporary_folder = RootCatalogSettings.__read_temporary_folder(settings)
+            self.bookmarks_files = RootCatalogSettings.__read_bookmarks_files(settings)
             layouts: list[RootLayout] = []
             for index in range(settings.beginReadArray(DEFAULT_LAYOUTS_KEY)):
                 settings.setArrayIndex(index)
@@ -137,6 +165,7 @@ class RootCatalogSettings(QObject):
             settings.setValue(AUTO_PREVIEW_KEY, self.auto_preview)
             settings.setValue(SCAN_AFTER_ADDING_KEY, self.scan_after_adding)
             settings.setValue(TEMPORARY_FOLDER_KEY, self.temporary_folder)
+            settings.setValue(BOOKMARKS_FILES_KEY, json.dumps(dict(self.bookmarks_files), ensure_ascii=False))
             # the array writer never deletes the indexed keys a longer list left behind
             settings.remove(DEFAULT_LAYOUTS_KEY)
             settings.beginWriteArray(DEFAULT_LAYOUTS_KEY)
@@ -163,6 +192,23 @@ class RootCatalogSettings(QObject):
             LOG.warning("The default temporary folder was dropped: %s", problem)
             return DEFAULT_TEMPORARY_FOLDER
         return name
+
+    @staticmethod
+    def __read_bookmarks_files(settings: QSettings) -> dict[str, str]:
+        """The stored files of the catalogs' bookmarks, written as JSON text.
+
+        :param settings: the ``QSettings``, in the section's group.
+        :returns: them, by catalog id; empty, and logged, when they are not an object of strings.
+        """
+        text = str(settings.value(BOOKMARKS_FILES_KEY, "{}"))
+        try:
+            value: Any = json.loads(text)
+        except json.JSONDecodeError:
+            value = None
+        if not isinstance(value, dict) or not all(isinstance(item, str) for item in value.values()):
+            LOG.warning("The bookmarks files are not an object of paths, and were dropped: %s", text)
+            return {}
+        return value
 
     @staticmethod
     def __read_layouts(settings: QSettings) -> dict[str, tuple[str, ...]]:

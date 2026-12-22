@@ -71,6 +71,7 @@ from .app_logging import (
     shared_window_log,
 )
 from .archives import ARCHIVE_EXTENSIONS
+from .bookmarks.bookmarks_store import shared_bookmarks_store
 from .commands import (
     CLOSE_ALL,
     CLOSE_DOCUMENT,
@@ -482,6 +483,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
                 copy, original
             ),
         )
+        # the bookmarks are the open catalog's, in a file of their own (#780)
+        self.__root_catalog.opened.connect(shared_bookmarks_store().open_catalog)
+        self.__root_catalog.closing.connect(shared_bookmarks_store().close_catalog)
 
         # one view-model per open document whoever shows it (#375): every holder acquires through this,
         # so a resource open in two places is one model, edited live in both

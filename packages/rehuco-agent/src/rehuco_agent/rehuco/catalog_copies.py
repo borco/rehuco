@@ -22,6 +22,7 @@ from rehuco_core import (
     path_key,
 )
 
+from ..bookmarks.bookmarks_store import copy_bookmarks
 from ..settings.catalog_state_store import CatalogStateStore
 
 LOG: Final = logging.getLogger(__name__)
@@ -90,8 +91,8 @@ class CatalogCopies:
 
     def split_copy(self, file: RehucoFile) -> None:
         """Give a copy an id of its own: the new id is saved into it, under its lock and refusing another machine's
-        change as any save does, and then the original's browsers and Roots row become the copy's, its cache starting
-        empty. The original's state and cache are left as they were.
+        change as any save does, and then the original's browsers, Roots row and bookmarks (#780) become the copy's,
+        its cache starting empty. The original's state, bookmarks and cache are left as they were.
 
         :param file: the copy, as :meth:`original_of` found it.
         :raises ValueError: the file is read-only.
@@ -104,6 +105,7 @@ class CatalogCopies:
         file.split_copy()
         file.save()
         self.__store.copy_state(original, file.rehuco_id)
+        copy_bookmarks(original, file.rehuco_id)
         self.remember(file)
 
     @staticmethod
