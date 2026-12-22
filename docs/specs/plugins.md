@@ -603,7 +603,8 @@ catalog is opened. The word *collection* is not used for it: that is a resource 
 Browser*; *Scan all roots*, *Add Roots* and *Remove Root* are entries of `Root Catalog` and *Rename Browser* of
 `Browsers`, the rare actions being the menu's ([[appendices.code-conventions#command-surfaces]]). **One object owns the
 open file and its cache** — the catalog — and both docks read it and hear from it when it changed; neither holds the
-file. A third, the **Tag Browser**, lists the values its records share ([[plugins#tag-browser]]).
+file. A third, the **Tag Browser**, lists the values its records share ([[plugins#tag-browser]]), and a fourth, the
+**Bookmarks** dock, the catalog's bookmarks ([[plugins#bookmarks]]).
 
 - **The Root Catalog dock** (#378) — a column view: the first column is the `.rehuco`'s roots by label
   ([[mounts-and-storage#rehuco-scope]]), each further column one folder's listing, drawn like the files sub-dock
@@ -821,7 +822,8 @@ file. A third, the **Tag Browser**, lists the values its records share ([[plugin
     selected rows, so Ctrl+A costs no call per cell), e.g. `— 3 selected / 4.1G / 120 images`; nothing selected shows
     nothing. The line is an elided label: the selection part shortens first, then the totals, and the whole line is its
     tooltip (#462). An unknown field is reported on the line, never silently dropped, and the rest of the line still
-    applies. The text is the browser's remembered filter; a `columns:` word an earlier build saved in it is dropped as
+    applies. `bookmark:yes` and `bookmark:no` keep the records that are, or are not, in the catalog's bookmarks
+    ([[plugins#bookmarks]]). The text is the browser's remembered filter; a `columns:` word an earlier build saved in it is dropped as
     it loads. A folder's context menu in Roots — *Show only rehu in this folder* — sets
     `folder:"<root label>/<relative path>"` on the current browser, click-to-filter links set the same tokens on it
     ([[plugins#filter-urls]]), and an **Authors** cell's context menu (#460) offers *Filter by \<author\>* for each
@@ -887,7 +889,8 @@ file. A third, the **Tag Browser**, lists the values its records share ([[plugin
     dropped too. The stored values are the file's and are reseeded from the new file as every other field is. A
     revert or a rename is not a switch: a measurement running through either still lands.
 
-**The menu bar is the complete index** (#402, #465): `File`, `Root Catalog`, `Browsers`, `View` and `Tools`.
+**The menu bar is the complete index** (#402, #465): `File`, `Root Catalog`, `Browsers`, `Bookmarks`
+([[plugins#bookmarks]]), `View` and `Tools`.
 `File` and `Browsers` are twins — the verbs that open or create, the verbs on the open set, then the open list,
 A–Z, with the focused one checked; `File` ends with Settings and Quit. `Root Catalog` is the same shape without a list,
 there being one catalog: New, Open, Open Recent, then Scan all roots, Add Roots and Remove Root, which are the dock's own
@@ -1043,6 +1046,121 @@ case and diacritics ignored, from the snapshot the Tag Browser counts and the na
 one inserts it as the catalog spells it. In a comma-separated line it completes the item under the caret. With no
 catalog open there is nothing to offer and nothing pops up. Completion only suggests: a value the catalog has never seen
 is kept as typed.
+
+### §13.5.4 Bookmarks
+
+[[[plugins#bookmarks]]]
+
+- [#777: docs: spec the favorites tree, its menu, toolbar and dock, and the retired `favorite` field](https://github.com/borco/rehuco/issues/777)
+- [#779: feat(core): the catalog finds a record's rows by its uid](https://github.com/borco/rehuco/issues/779)
+- [#780: feat(agent): the favorites store and its tree model, kept in `favorites.json`](https://github.com/borco/rehuco/issues/780)
+- [#781: feat(agent): the Favorites dock — the tree, Create Folder, Rename, Add Separator, Delete, drag, and a double-click that opens](https://github.com/borco/rehuco/issues/781)
+- [#782: feat(agent): the Favorites menu — the tree, Ctrl+D and its Edit Favorite dialog, Toggle Favorites Dock, Import and Export](https://github.com/borco/rehuco/issues/782)
+- [#783: feat(agent): the Favorites toolbar](https://github.com/borco/rehuco/issues/783)
+- [#784: feat(agent): favorites are dragged in the Favorites menu and toolbar](https://github.com/borco/rehuco/issues/784)
+- [#785: feat(agent): a Favorite column in the browsers, computed from the favorites tree](https://github.com/borco/rehuco/issues/785)
+- [#786: feat: `favorite:yes` and `favorite:no` on a browser's search line](https://github.com/borco/rehuco/issues/786)
+
+**Bookmarks** are a tree of records, folders and separators **per catalog**, as a web browser's are (Firefox is the
+guideline; the owner's design, 2026-12-21, revised 2026-12-22). The open catalog's tree is the one shown; with no
+catalog open the Bookmarks menu holds only its commands, disabled, and the toolbar and the dock are empty. The tree is a
+file of the catalog's own, kept as its saved searches are ([[plugins#saved-searches]],
+[[appendices.settings-pages#bookmarks-file]]), and is shared by export and import.
+
+- **One tree, three surfaces.** The **Bookmarks** menu shows the whole tree under its own commands; the **Bookmarks
+  toolbar** shows its top level, a folder as a button with a drop-down and a separator as a line; the **Bookmarks
+  dock**, a fourth top-level dock beside Root Catalog, Browsers and the Tag Browser, hidden until its toggle shows
+  it, is where the tree is arranged.
+- **A bookmark is not a favorite.** The record's `favorite` ([[field-schema#boolean-flags]]) is a per-user fact about
+  the record, saved in it; a bookmark is a place in the catalog's tree. A record can be either without the other.
+- **A bookmark is a record's uid, a name and the record's last known path.** The uid is the record's `id`
+  ([[field-schema#resource-types]]), the cache's `uuid`. The name is the record's title when the
+  bookmark is made and is the user's to change afterward: it does not follow a later change of the title. The path is
+  the record's file, POSIX-style, as saved; with several copies of one uid it is the copy the bookmark would open. It
+  is set when the bookmark is made and kept current:
+  - **when rehuco moves or renames a bookmarked record**, by a move job or an inline rename, the path follows it;
+  - **when a scan** finds the uid somewhere other than the stored path, the scan's changes written once, when it ends;
+  - **when the bookmark opens through the cache.**
+- **A click** in the menu or on the toolbar shows the record in the preview dock
+  ([[plugins#dock-shell]]); **Open** opens it in the Documents
+  dock. The uid's rows come from the open catalog's cache, and a uid with several copies opens the first copy whose
+  root is online.
+- **The path is the fallback** when the catalog's cache has no row for the uid: a record not scanned yet, or one
+  bookmarked from outside the catalog's roots. The file there opens only if its own uid is the bookmark's, read off
+  the GUI thread; a missing file or another uid opens nothing and says why.
+- **A bookmark whose uid the open catalog does not hold** is drawn red, with its name only, and its tooltip shows the
+  path. It stays openable through the path, and it can be renamed, moved and deleted.
+- **Bookmark This Rehu** (`Ctrl+D`) appends the focused document to the **last used folder**: the folder a bookmark was
+  last added to, or a folder last created; the top level at first. It is disabled with no catalog open, no focused
+  document, or a legacy `.tc`: **a `.tc` is never bookmarked** (the owner's word, 2026-12-22), because it carries no
+  uid until it is converted, and a uid is what a bookmark is. A document the catalog does not hold is bookmarked all
+  the same, by its uid and path, and drawn red until a scan finds it. On a record already bookmarked it opens **Edit
+  Bookmark** instead: name, parent folder, *Remove Bookmark*, OK, Cancel. **A record is in the tree once**: `Ctrl+D`
+  never adds a second entry, and an import skips a uid the tree holds.
+- **The dock is laid out as Firefox's Library is**:
+  - **left**, the folders alone, under a top-level *Bookmarks* row;
+  - **right**, the selected folder's **direct children** in the tree's order — folders, bookmarks, separators — with
+    **Name** and the generic resource browser's columns ([[plugins#browsers]]) and **Type**, chosen from the header's
+    menu as in a browser. A folder, or a record the open catalog does not hold, fills Name only. A double-click enters
+    a folder or opens a bookmark;
+  - **a search line** above the list, in the browsers' grammar, matching only bookmarked records; while it holds text
+    the list shows the matches as one flat list;
+  - **a details pane** under the list: for a bookmark, its **Name**, editable, and the record's **Title**, its **Rehu
+    id** and the **Path**, read-only, as Firefox shows a bookmark's URL; for a folder, its **Name**; for several rows,
+    their count.
+- **One context menu**, after Firefox's and kept to what applies here, opened by a right-click on an item in the dock,
+  in the open Bookmarks menu and on the toolbar, and acting on the item clicked:
+  - **Open**: every selected bookmark; a selected folder opens the bookmarks directly inside it, not deeper;
+  - **Rename…** (`F2`);
+  - **Delete**, a question only for a non-empty folder;
+  - **Create Folder…**, which becomes the last used folder;
+  - **Add Separator**.
+
+  **Drag** reorders and moves between folders in both of the dock's panes, on the toolbar and in the open menu.
+- **Export Bookmarks…** writes the tree to a chosen `.json`; **Import Bookmarks…** appends a file's top level to the
+  tree's end.
+- **`bookmark:yes` / `bookmark:no`** on a browser's search line, and a **Bookmark** column in the browsers, are computed
+  from the tree, never read from the record. A query takes the tree's uids as one bound parameter (`json_each`) over the
+  indexed `resources.uuid`, and the in-memory matcher checks the same set; the dock's search line works the same way.
+  A legacy `.tc` row, having no uid, is always `bookmark:no`.
+  There is no table of bookmarks in the cache: the tree's file is the one place it is kept, and another machine sharing
+  that file changes it without touching this machine's cache, so a table would be a copy that goes stale.
+
+```text
+ File  Root Catalog  Browsers  Bookmarks  View  Tools
+                               +----------------------------------+
+                               | Bookmark This Rehu        Ctrl+D |
+                               | Toggle Bookmarks Dock            |
+                               | Import Bookmarks...              |
+                               | Export Bookmarks...              |
+                               |----------------------------------|
+                               | [folder] Anatomy               > |
+                               | * Sculpting a Head               |
+                               | * Hard Surface Basics      (red) |
+                               +----------------------------------+
+ Bookmarks toolbar:  [Anatomy v] [* Sculpting a Head] [* Hard Surface Basics]
+
+  +- Edit Bookmark ---------------------------+
+  |  Name:   [ Sculpting a Head             ] |
+  |  Folder: [ Anatomy / Heads            v ] |
+  |                                           |
+  |  [Remove Bookmark]        [Cancel] [ OK ] |
+  +-------------------------------------------+
+
+  +- Bookmarks -------------------------------------------------------------------------+
+  | v Bookmarks      | [ search the bookmarked records                               ]  |
+  |   v Anatomy  <-  | Name                   Title                   Publisher  Type   |
+  |       Heads      | [folder] Heads                                                   |
+  |   > Blender      | * Figure Drawing       Figure Drawing for...   Foo        tut.   |
+  |                  | ---------------------------------------------------------------- |
+  |                  | * Hard Surface Basics  (red)                                     |
+  |                  |------------------------------------------------------------------|
+  |                  | Name:      [ Figure Drawing                                  ]   |
+  |                  | Title:       Figure Drawing for Artists                          |
+  |                  | Rehu id:     3f2a9c4e-...                                        |
+  |                  | Path:        T:/TUTORIALS_DRAWING/Figure Drawing/info.rehu       |
+  +-------------------------------------------------------------------------------------+
+```
 
 ## §13.6 Tutorial plugin
 
@@ -1245,7 +1363,7 @@ The tutorial type's four surfaces, composed over the shared field toolkit ([[plu
   name is still on screen.
 - **Follow** (a distinct mode from viewer/editor): sequential playback of the tutorial's files, recording watch progress
   and duration ([[plugins#in-app-player]]); the tutorial's videos as a tree with their progress and favorites
-  ([[plugins#video-tree]]); notes per video and for the tutorial, with timestamped lines as the bookmarks
+  ([[plugins#video-tree]]); notes per video and for the tutorial, whose timestamped lines seek the player
   ([[plugins#video-notes-dock]], [[field-schema#video-notes]]). Progress — per file, a resume position and a *viewed*
   flag — is [[field-schema#watch-progress]]; its sync follows [[sync#overview]]/[[mounts-and-storage#node-handoff]].
 - **Web**: search/browse tutorials the user has access to; follow a tutorial from the browser, with the same
@@ -1550,13 +1668,13 @@ entry of `watch_totals`), redrawn with every refresh of the model, so it follows
 of unknown length is in neither time, and the tooltip says how many there are. It shows nothing while the videos on disk
 are not known or there are none. The view is one, so the player's `T` panel carries the line too.
 
-**A video's bookmarks are its children**, sorted by time ([[field-schema#video-notes]]): one row per line of its note
+**A video's timestamps are its children**, sorted by time ([[field-schema#video-notes]]): one row per line of its note
 that carries a time, with the markup taken off — `- [12:34](rehuco-video:…#t=754) the smudge trick` reads
 `12:34 the smudge trick`. The note is the user's to edit and may be in any order, so the tree sorts what it finds; a
 line with no time is not a row, and is read and edited in the notes dock (#573). The row is elided to the dock's width;
 its tooltip carries the line wrapped at 80 columns and cut after eight lines with an ellipsis, so a long note never
 covers the screen. A double-click on a video loads and plays it in the document's player, showing the player dock as
-the Files route does; on a bookmark it plays the video its link names from the link's `#t`. A missing video plays
+the Files route does; on a timestamp it plays the video its link names from the link's `#t`. A missing video plays
 nothing.
 
 The row's actions, shown only where they apply and also on the dock's title bar: **Favorite** (a toggle), **Viewed** (a
@@ -1578,13 +1696,13 @@ is written is [[field-schema#video-notes]], writer-owned: the text goes to the u
 the moment editing ends — leaving edit, focus leaving the editor, the player switching video, the dock or the document
 closing, quitting — never dirtying the record, never asking for a save, and the notes stay editable while the video
 plays. Only a part the user changed is written. A video with no data yet is looked for among the renamed ones
-first, and until that search answers its notes are not safe to edit: the editor is disabled, and a bookmark asked for
+first, and until that search answers its notes are not safe to edit: the editor is disabled, and a timestamp asked for
 meanwhile is added once the search answers, so nothing typed over an empty note replaces the one the search finds.
 
 **Which video's notes show.** The player's video drives them: they change when the player loads another, previous
 and next included. A single click on a video in the Tree or the Files sub-dock — or on a line of its notes in the Tree
 — shows that video's notes without loading it, a missing video's too; a click on the player's picture, or a
-double-click on a video, a note or a bookmark, or a followed link, ties them to the video it names again. *Add note*
+double-click on a video, a note or a timestamp, or a followed link, ties them to the video it names again. *Add note*
 always acts on the player's video, so it ties them to it first. The player's `T` and `N` panels
 ([[plugins#player-maximized]]) behave as these docks do: they are the same views, shown differently.
 
@@ -1596,19 +1714,19 @@ viewer's fields ([[plugins#filter-urls]]) are the precedent for the dispatch.
 
 **Add note at** sits on the player's transport bar and in the player's commands (`B`, armed in the player like its other
 keys), so it works while the player is maximized too ([[plugins#player-maximized]]): it adds a line `-
-[mm:ss](rehuco-video:…#t=…)` and a space to the video's notes. That line is the bookmark: there is no other, and a note
+[mm:ss](rehuco-video:…#t=…)` and a space to the video's notes. That line is the timestamp: there is no other, and a note
 with no time is written by editing the notes. **The line goes beside its neighbors in time**, whatever order the user
-left the note in: after the latest bookmark at or before its time and the lines under that bookmark, else just before
-the earliest bookmark after it, else at the end; nothing else moves. **That is all it does**, docked or maximized:
-playback, the notes dock, its mode and the focus stay as they are, so a video can be listened to through, bookmarked as
+left the note in: after the latest timestamp at or before its time and the lines under that timestamp, else just before
+the earliest timestamp after it, else at the end; nothing else moves. **That is all it does**, docked or maximized:
+playback, the notes dock, its mode and the focus stay as they are, so a video can be listened to through, timestamped as
 it goes, and the notes added later; a note to write now is one pause, by Space or a click, away (owner in #574; #573
 paused and opened the notes in edit by default, behind a Videos-page setting since removed). The player's seek slider
-marks each bookmark of the video loaded with a tick, drawn under the handle.
+marks each timestamp of the video loaded with a tick, drawn under the handle.
 
 The panel — view, editor, toggle, link dispatch — is one widget; the dock and the player's `N` panel each host an
 instance. **They share one model** (`VideoNotesEdit`), which holds which video's notes show, the search for them, the
 write rules above and the text of an edit: each part is one Scintilla document that every panel's editor shows, so a
-key typed in one is in the other as it is typed, while each panel keeps its own mode, caret and scroll. A bookmark goes
+key typed in one is in the other as it is typed, while each panel keeps its own mode, caret and scroll. A timestamp goes
 into that one document, so text typed and unwritten in either panel is never lost to it, and the two are written once,
 by whichever way editing ends first.
 
@@ -1658,7 +1776,7 @@ and rebinds it; which are shown is session state, not saved:
 - **`T` — tree** (#575): a second view over the Tree sub-dock's rows, the name, the progress and the
   length (the dock's Length column) with no header, the current video marked and brought into view as the panel is
   shown. Clicks are the dock's: a click shows that video's notes without loading it, a double-click plays it, a
-  bookmark row from its time.
+  timestamp row from its time.
 - **`N` — notes** (#575): a second view of the notes, under the info, with no button: **F2** (*Edit notes*, a command of
   the player's like the rest) shows it if hidden, starts editing and puts the keyboard in the editor, and ends editing
   when pressed again, as **Esc** does. It and the Notes dock are one model ([[plugins#video-notes-dock]]): the same
@@ -1674,7 +1792,7 @@ player's. **The tree and the rendered notes claim the plain arrows, Home, End, P
 `T`, `N`, `[`, `]` and the Ctrl arrows stay the player's. Showing a panel never takes the keyboard, and one hidden while
 it holds it hands it to the player.
 
-**`B`** works as it does docked: it adds its bookmark line and changes nothing else
+**`B`** works as it does docked: it adds its timestamp line and changes nothing else
 ([[plugins#video-notes-dock]]).
 
 `I` and `T` mean what they mean in the lightbox; `N` is new; `[`, `]`, the arrows and Space stay the player's.
@@ -1852,8 +1970,8 @@ Renaming an entity **A** onto the name of an existing **B** of the same kind ([[
 [[[plugins#shared-capability]]]
 
 "Follow tutorial" ([[plugins#tutorial-plugin]]) and the sketch-practice slideshow ([[plugins#refimages-plugin]]) both
-want a **timed/sequential presentation** capability, just configured differently (tracked progress + notes/bookmarks vs.
+want a **timed/sequential presentation** capability, just configured differently (tracked progress + notes/timestamps vs.
 a fixed-duration rotating display + a session log). Worth designing this as one shared core capability that plugins
 configure, rather than reimplementing similar sequencing/timer logic independently in two plugins. The practice
-side's requirements are in [[reference-images#practice-sessions]]; the tutorial side's notes and bookmarks are now
+side's requirements are in [[reference-images#practice-sessions]]; the tutorial side's notes and timestamps are now
 [[plugins#video-notes-dock]] and [[field-schema#video-notes]].

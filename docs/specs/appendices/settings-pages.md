@@ -118,7 +118,7 @@ only selected languages* (`subtitles_show_all`), and a reorderable list of langu
 spelled as libvlc spells it, with *Unknown* for the tracks that name none; a name libvlc does not know is dropped on
 save and an empty list is `English` ([[plugins#in-app-player]]). The *Notes* frame #573 added, with its *Adding a note
 pauses the video and opens the notes for editing* box (`add_note_edits`), is gone (owner, #574): the player's `B` only
-adds its bookmark, docked or maximized ([[plugins#video-notes-dock]]), and a stored value is ignored. **Roots › New Root
+adds its timestamp, docked or maximized ([[plugins#video-notes-dock]]), and a stored value is ignored. **Roots › New Root
 Presets** (#578, moved here by #637; it was a frame of Root Catalog) is the *New root presets* frame — a list of named
 entries, each a per-type layout map (one row per template, a type or `*` repeating) and a fallback map, edited below the
 list for the entry selected with the same two tables the Roots view's edit mode uses, seeded with *Keep folder names*
@@ -778,7 +778,7 @@ not — `isolate_shared_image_viewer_settings` is the second reactive one, and
 What is large or grows with use does not live in the `.ini`: the document session, the window's geometry and dock
 layout, and the default dock layouts are JSON files under the app's own config folder (`config_folder()`, the
 `rehuco-agent/` folder beside the `.ini`), next to `task-queue.json` ([[appendices.task-queue#lifetime]]).
-`settings/state_file.py` reads and writes all three.
+`settings/state_file.py` reads and writes them all, the bookmarks included.
 
 **Common shape.** One JSON object per file, `"version"` first, then the fields below. A blob (Qt's `saveGeometry()`
 and `saveState()`, a document's dock-layout state) is spelled **base64** so JSON can hold it; a layout *tree*
@@ -845,9 +845,58 @@ A type with no entry has no default: layouts are never inherited across types.
 
 The per-catalog, per-machine file the Browsers dock keeps ([[plugins#browsers]]): each browser's name, filter, header
 state and saved search, and where the browsers' sub-docks sit. [[plugins#session-restore]] (#576) adds each browser's
-`selection`, its rows' keys; `maximized_dock`, the browser's sub-dock filling the dock; and `roots_current`, the Root
+`selection`, its rows' keys; `maximized_dock`, the browser's sub-dock filling the dock; the folder the Bookmarks dock
+shows ([[plugins#bookmarks]]); and `roots_current`, the Root
 Catalog's current row as its `root` and the `path` of names down from it — re-selected once the rows and listings load,
 and written back unchanged until they have. The Browsers dock and the Root Catalog each write their own half of the
 file. `rehuco_path` (#730) is the `.rehuco` the id was last opened from, which tells a copy of the file from a move
 ([[data-model#local-file-trio]]). `Tools ▸ Manage Caches…` (#731) removes the file with its catalog's cache when the
 owner ticks its *View state* box, and only then: it holds the browsers and the layout, which a scan does not bring back.
+
+### `catalogs/<rehuco id>.bookmarks.json`
+
+[[[appendices.settings-pages#bookmarks-file]]]
+
+A catalog's bookmarks tree ([[plugins#bookmarks]]), version `1`, kept as the catalog's saved searches are
+([[plugins#saved-searches]]): by default beside the catalog's state file, and anywhere else the Root Catalog settings
+page's **Bookmarks file** points it — typically one file on the share that every machine names. The setting is per
+machine. The file is read again when the catalog opens, when the Bookmarks dock is shown, and before every change is
+written (read, apply, write); two machines changing it at the same moment means the last write wins.
+
+Unlike the files above, it is written **on every change** to the tree, never held until close: a tree arranged by hand
+is not something a crash may take. A scan that moves several bookmarks' paths writes it once, when it ends. The dock's
+split and columns go with the window's layout in `main-window.json`, and the folder it shows with the catalog's state
+file, not here.
+
+**Nothing but the owner removes it** (the owner's word, 2026-12-22). `Tools ▸ Manage Caches…` leaves it where it is,
+whatever is ticked: a bookmark names a record by the `id` its own file carries, never by the cache's row, so removing
+the cache and scanning again brings every bookmark back as it was.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `last_folder` | string | the id of the folder `Ctrl+D` adds to; `""`, or an id no folder has, is the top level |
+| `items` | list of objects | the top level, in order; each item one of the three shapes below |
+
+| Item | Shape |
+| --- | --- |
+| folder | `{"type": "folder", "id": <uuid4>, "name": string, "children": [items]}` |
+| bookmark | `{"type": "bookmark", "uid": <record uid>, "name": string, "path": string}`, the path POSIX-style as saved |
+| separator | `{"type": "separator"}` |
+
+```json
+{
+  "version": 1,
+  "last_folder": "<folder id, or empty for the top level>",
+  "items": [
+    {"type": "folder", "id": "<uuid4>", "name": "Anatomy", "children": [
+      {"type": "bookmark", "uid": "<record uid>", "name": "Figure Drawing", "path": "T:/TUTORIALS_DRAWING/Figure Drawing/info.rehu"}
+    ]},
+    {"type": "separator"},
+    {"type": "bookmark", "uid": "<record uid>", "name": "Sculpting a Head", "path": "D:/SCULPTING/Head/info.rehu"}
+  ]
+}
+```
+
+A malformed item costs only itself, and a folder's malformed child only that child. A bookmark with no `path` has no
+fallback until the next open, move or scan gives it one. An export has the same shape, so a file written by **Export
+Bookmarks…** is one **Import Bookmarks…** reads.

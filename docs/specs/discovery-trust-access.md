@@ -89,7 +89,7 @@ A browser user logs in to the web pages, and nothing else needs a login:
   one-time password for that username, good for `n` minutes. The person types it once into the login page on their
   device; the node then issues that **device** a long-lived session (a cookie or token), remembered until it is revoked
   by the CLI or expires. The OTP is per device, once.
-- **The username is the sidecar's name.** What the watch page writes — progress, *viewed*, bookmarks — goes into
+- **The username is the sidecar's name.** What the watch page writes — progress, *viewed*, timestamps — goes into
   `<stem>.user-<name>.rehuser` for that name ([[data-model#single-file]]), through the same lock and merge as the
   agent's
   own writes ([[sync#overview]]). The username of a per-user write comes from the session, never from the request.

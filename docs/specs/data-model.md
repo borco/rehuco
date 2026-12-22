@@ -75,8 +75,8 @@ Inside the record that is a conflict machine; beside it, in a file with one writ
 but that user's other device.
 
 - **`<stem>.user-<name>.rehuser`** holds one user's state for one record: ratings, favorites, *viewed* flags,
-  progress, bookmarks, notes, learning-path memberships — what the plugin blocks' `users` maps hold today
-  ([[field-schema#per-user-shared]]; notes, favorites and bookmarks as timestamped notes are
+  progress, timestamps, notes, learning-path memberships — what the plugin blocks' `users` maps hold today
+  ([[field-schema#per-user-shared]]; notes, video favorites and the notes' timestamps are
   [[field-schema#video-notes]]). `<name>` is the username, lower-cased, ASCII, filesystem-safe; Windows and macOS
   compare names case-insensitively, so the fold is not optional. The fold is NFKD to ASCII, lower case, every run of
   characters outside `a-z 0-9 . _ -` one `_`, the ends trimmed of `._-` (`Ioan Călin` → `ioan_calin`); two names that
