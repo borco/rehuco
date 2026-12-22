@@ -1093,17 +1093,25 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
 - **A bookmark whose uid the open catalog does not hold** is drawn red, with its name only, and its tooltip shows the
   path. It stays openable through the path, and it can be renamed, moved and deleted.
 - **Bookmark This Rehu** (`Ctrl+D`) opens **Add Bookmark**, as Firefox does (the owner's word, 2026-12-22): the name,
-  the document's title at first, and the folder, the **last used folder** at first. OK appends the bookmark to the
-  chosen folder; Cancel adds nothing. The last used folder is the one a bookmark was last added to, or a folder last
-  created; the top level at first, and again once that folder is deleted. A folder chosen in either dialog becomes it
-  on OK, whether or not the bookmark was in it; moving a bookmark by a drag changes nothing of it. **New…** beside the
-  folder asks for a name, creates a folder inside the one chosen, and chooses it; a folder so created stays, and stays
-  the last used one, when the dialog is canceled. It is disabled with no catalog open, no focused document, or a legacy `.tc`: **a
-  `.tc` is never bookmarked** (the owner's word, 2026-12-22), because it carries no uid until it is converted, and a
-  uid is what a bookmark is. A document the catalog does not hold is bookmarked all the same, by its uid and path, and
-  drawn red until a scan finds it. On a record already bookmarked it opens **Edit Bookmark** instead, on the
-  bookmark's own folder: name, folder, *Remove Bookmark*, OK, Cancel. **A record is in the tree once**: `Ctrl+D` never adds a second entry, and an
-  import skips a uid the tree holds.
+  the document's title at first, and the folder, the most recent one at first -- the top level in a catalog that has
+  none. Save appends the bookmark to the chosen folder, which becomes the most recent; Cancel adds nothing. On a record
+  already bookmarked it opens **Edit Bookmark** instead, on the bookmark's own folder: the same dialog with *Remove
+  Bookmark*. **The recent folders** are the ten a bookmark was last saved into or that were last created, the most
+  recent first; the top level counts as one, a deleted folder leaves the list, and moving a bookmark by a drag changes
+  nothing of it. They are kept in the bookmarks file, so machines sharing the file share them. **Both dialogs are laid
+  out as Firefox's** (the owner's word, 2026-12-22): *Name*; *Location*, a drop-down with a button beside it that
+  unfolds the folder tree under it, where a folder is chosen by a click; under the tree **New Folder**, which creates a
+  folder inside the one chosen, named in place, and chooses it; and the **Show editor when saving** box. The drop-down
+  lists the top level, *Choose…*, which unfolds the tree, and then the recent folders. Add Bookmark has *Save* and
+  *Cancel*, Edit Bookmark *Save* and *Remove Bookmark*; `Esc` leaves either without saving. A folder created from a
+  dialog stays, as the most recent one, when the dialog is left without saving. **Show editor when saving** is a setting
+  of this machine, checked on a clean install. Unchecked, `Ctrl+D` on a record not yet bookmarked saves it at once,
+  under its title, in the most recent folder, with no dialog; a second `Ctrl+D` opens Edit Bookmark, where the box is
+  checked again. It is disabled with no catalog open, no focused document, or a legacy `.tc`: **a `.tc` is never
+  bookmarked** (the owner's word, 2026-12-22), because it carries no uid until it is converted, and a uid is what a
+  bookmark is. A document the catalog does not hold is bookmarked all the same, by its uid and path, and drawn red until
+  a scan finds it. **A record is in the tree once**: `Ctrl+D` never adds a second entry, and an import skips a uid the
+  tree holds. Export replaces a newer version's file too, once its dialog was told to.
 - **The dock is laid out as Firefox's Library is**:
   - **left**, the folders alone, under a top-level *Bookmarks* row;
   - **right**, the selected folder's **direct children** in the tree's order — folders, bookmarks, separators — with
@@ -1120,7 +1128,7 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   - **Open**: every selected bookmark; a selected folder opens the bookmarks directly inside it, not deeper;
   - **Rename…** (`F2`);
   - **Delete**, a question only for a non-empty folder;
-  - **Create Folder…**, which becomes the last used folder;
+  - **Create Folder…**, which becomes the most recent folder;
   - **Add Separator**.
 
   **Drag** reorders and moves between folders in both of the dock's panes, on the toolbar and in the open menu.
@@ -1152,18 +1160,22 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
                                +----------------------------------+
  Bookmarks toolbar:  [Anatomy v] [* Sculpting a Head] [* Hard Surface Basics]
 
-  +- Add Bookmark ----------------------------+
-  |  Name:   [ Sculpting a Head             ] |
-  |  Folder: [ Anatomy / Heads   v ] [New...] |
-  |                                           |
-  |                           [Cancel] [ OK ] |
-  +-------------------------------------------+
-
   +- Edit Bookmark ---------------------------+
-  |  Name:   [ Sculpting a Head             ] |
-  |  Folder: [ Anatomy / Heads   v ] [New...] |
+  |  Name                                     |
+  |  [ Sculpting a Head                     ] |
+  |  Location                                 |
+  |  [ Anatomy / Heads                v ] [^] |
+  |  +-------------------------------------+  |
+  |  | v Bookmarks                         |  |
+  |  |   v Anatomy                         |  |
+  |  |       Heads                         |  |
+  |  |   > Blender                         |  |
+  |  +-------------------------------------+  |
+  |  [New Folder]                             |
   |                                           |
-  |  [Remove Bookmark]        [Cancel] [ OK ] |
+  |  [x] Show editor when saving              |
+  |                                           |
+  |               [ Save ] [Remove Bookmark]  |
   +-------------------------------------------+
 
   +- Bookmarks -------------------------------------------------------------------------+

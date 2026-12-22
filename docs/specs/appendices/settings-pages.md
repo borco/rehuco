@@ -898,6 +898,7 @@ starts with a copy of its original's bookmarks, in its own default file; the two
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `last_folder` | string | the id of the folder `Ctrl+D` adds to; `""`, or an id no folder has, is the top level |
+| `recent_folders` | list of strings | #782: replaces `last_folder` -- up to ten folder ids, the most recent first, `""` the top level; an id no folder has is skipped |
 | `items` | list of objects | the top level, in order; each item one of the three shapes below |
 
 | Item | Shape |
