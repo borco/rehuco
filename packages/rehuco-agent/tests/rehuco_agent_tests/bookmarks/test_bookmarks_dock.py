@@ -13,6 +13,8 @@ from rehuco_agent.bookmarks.bookmarks_dock import COLUMNS_STATE_KEY
 from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path
 from rehuco_agent.bookmarks.bookmarks_tree import ItemKind, ItemRef
 from rehuco_agent.bookmarks.bookmarks_tree_model import COLUMN_COUNT, FIRST_RECORD_COLUMN
+from rehuco_agent.fields.path_field import REVEAL_HINT
+from rehuco_agent.fields.widgets import LocationLine
 from rehuco_agent.rehuco.catalog_table_model import DEFAULT_HIDDEN, CatalogColumn
 from rehuco_agent.rehuco.table_browser import TableBrowser
 from rehuco_agent.settings.catalog_state_store import CatalogState
@@ -199,7 +201,7 @@ def test_the_details_follow_the_selection(parts: DockParts) -> None:
     parts.select(2)
     assert parts.page == "bookmark_page"
     assert (parts.name_edit.text(), parts.label("title_value")) == ("C", "Title of c")
-    assert (parts.label("rehu_id_value"), parts.label("path_value")) == ("c", "T:/c/info.rehu")
+    assert parts.label("rehu_id_value") == "c"
 
     parts.select(3)
     assert (parts.name_edit.text(), parts.label("title_value")) == ("D", "")
@@ -217,6 +219,34 @@ def test_the_details_follow_the_selection(parts: DockParts) -> None:
     assert parts.page == "empty_page"
     parts.folders_view.setCurrentIndex(parts.folder(0))
     assert (parts.page, parts.folder_name_edit.text()) == ("folder_page", "Anatomy")
+
+
+def test_the_path_is_a_link_that_reveals_the_file(parts: DockParts, mocker: MockerFixture) -> None:
+    """**Test steps:**
+
+    * select a bookmark, and verify its path is a link, in the system's separators, whatever the file holds
+    * click it, and verify its file is revealed
+    * select one with no path, and verify there is no link, and a click reveals nothing
+    """
+    reveal = mocker.patch("rehuco_agent.rehuco.file_reveals.reveal_in_file_browser")
+    line = parts.part(LocationLine, "path_value")
+    line.resize(2000, line.height())
+
+    parts.select(2)
+    assert f">{Path('T:/c/info.rehu')}</a>" in line.text()
+    assert line.toolTip() == REVEAL_HINT and line.copy_path_action.isEnabled()
+    line.linkActivated.emit("#open")
+    reveal.assert_called_once_with(Path("T:/c/info.rehu"))
+
+    reveal.reset_mock()
+    found = parts.store.find("c")
+    assert found is not None
+    found.path = ""
+    parts.select(3)
+    parts.select(2)
+    assert not line.text()
+    line.linkActivated.emit("#open")
+    reveal.assert_not_called()
 
 
 def test_a_name_typed_in_the_details_is_the_items(qtbot: QtBot, parts: DockParts) -> None:

@@ -38,6 +38,9 @@ class BookmarkOpener(QObject):
     open_requested = Signal(object)
     """Emitted with the :class:`~pathlib.Path` of the record to open."""
 
+    preview_requested = Signal(object)
+    """Emitted with the :class:`~pathlib.Path` of the record to show in the preview, in place of opening it."""
+
     refused = Signal(str)
     """Emitted with why a bookmark opened nothing."""
 
@@ -49,10 +52,11 @@ class BookmarkOpener(QObject):
         self.__catalog: Final = catalog
         self.__reader: Final = reader
 
-    def open(self, uid: str) -> None:
+    def open(self, uid: str, *, preview: bool = False) -> None:
         """Open a bookmark's record.
 
         :param uid: the record's id; one with no bookmark opens nothing.
+        :param preview: whether it is shown in the preview rather than opened.
         """
         bookmark = self.__store.find(uid)
         if bookmark is None:
@@ -63,7 +67,7 @@ class BookmarkOpener(QObject):
             LOG.warning("%s", error)
             rows = []
         if not rows:
-            self.__open_by_path(bookmark)
+            self.__open_by_path(bookmark, preview)
             return
         unreachable = self.__catalog.unreachable_roots()
         for row in rows:
@@ -72,15 +76,16 @@ class BookmarkOpener(QObject):
                 # asked only when it differs: a file this build never writes would refuse even the same path aloud
                 if key.path.as_posix() != bookmark.path:
                     self.__store.set_path(uid, key.path)
-                self.open_requested.emit(key.path)
+                self.__emit(key.path, preview)
                 return
         roots = ", ".join(dict.fromkeys(row.root_label for row in rows))
         self.__refuse(bookmark.name, f"Its root cannot be reached: {roots}.")
 
-    def __open_by_path(self, bookmark: Bookmark) -> None:
+    def __open_by_path(self, bookmark: Bookmark, preview: bool) -> None:
         """Read the file at a bookmark's path, to open it if it is still the record's.
 
         :param bookmark: the bookmark.
+        :param preview: whether it is for the preview.
         """
         if not bookmark.path:
             self.__refuse(bookmark.name, "The open catalog does not hold its record, and it has no path.")
@@ -88,16 +93,27 @@ class BookmarkOpener(QObject):
         try:
             key = ResourceKey(Path(bookmark.path))
         except ValueError:
-            self.__refuse(bookmark.name, f"The open catalog does not hold its record, and {bookmark.path} is no path.")
+            self.__refuse(
+                bookmark.name, f"The open catalog does not hold its record, and {bookmark.native_path} is no path."
+            )
             return
-        self.__reader.read(key, partial(self.__on_read, bookmark.uid, bookmark.name, key.path))
+        self.__reader.read(key, partial(self.__on_read, bookmark.uid, bookmark.name, key.path, preview))
 
-    def __on_read(self, uid: str, name: str, path: Path, record: LoadedRecord) -> None:
+    def __emit(self, path: Path, preview: bool) -> None:
+        """Ask for a record to be opened or previewed.
+
+        :param path: its file.
+        :param preview: which of the two.
+        """
+        (self.preview_requested if preview else self.open_requested).emit(path)
+
+    def __on_read(self, uid: str, name: str, path: Path, preview: bool, record: LoadedRecord) -> None:
         """Open the file a bookmark names, if it is the record's (GUI thread).
 
         :param uid: the record's id.
         :param name: what the bookmark reads.
         :param path: the file.
+        :param preview: whether it is for the preview.
         :param record: what was read from it.
         """
         document = record.document
@@ -107,7 +123,7 @@ class BookmarkOpener(QObject):
         elif document.id != uid:
             self.__refuse(name, f"{path} is another record's now.")
         else:
-            self.open_requested.emit(path)
+            self.__emit(path, preview)
 
     def __refuse(self, name: str, why: str) -> None:
         """Say a bookmark opened nothing.

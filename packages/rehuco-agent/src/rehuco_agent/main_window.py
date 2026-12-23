@@ -73,7 +73,9 @@ from .app_logging import (
 from .archives import ARCHIVE_EXTENSIONS
 from .bookmarks.bookmark_opener import BookmarkOpener
 from .bookmarks.bookmark_records import BookmarkRecords
+from .bookmarks.bookmarker import Bookmarker
 from .bookmarks.bookmarks_dock import BookmarksDock
+from .bookmarks.bookmarks_menu import BookmarksMenu
 from .bookmarks.bookmarks_notices import BookmarksNotices
 from .bookmarks.bookmarks_store import shared_bookmarks_store
 from .commands import (
@@ -593,6 +595,17 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__license_refresh.notices_changed.connect(self.__show_window_banners)
         self.__bookmarks_notices: Final = BookmarksNotices(shared_bookmarks_store(), self)
         self.__bookmarks_notices.notices_changed.connect(self.__show_window_banners)
+        # what the Bookmarks dock and menu both read and open through (#781, #782)
+        self.__bookmark_records: Final = BookmarkRecords(shared_bookmarks_store(), self.__root_catalog, self)
+        # the documents' reader, which is stopped with the documents before the window goes
+        self.__bookmark_opener: Final = BookmarkOpener(
+            shared_bookmarks_store(), self.__root_catalog, self.__document_registry.reader, self
+        )
+        self.__bookmark_opener.open_requested.connect(self.open_path)
+        self.__bookmark_opener.preview_requested.connect(self.show_in_preview)
+        self.__bookmark_opener.refused.connect(
+            lambda reason: self.statusBar().showMessage(reason, STATUS_MESSAGE_TIMEOUT_MS)
+        )
         self.__bookmarks_dock: Final = self.__make_bookmarks_dock()
         # the rows a license job wrote are read again as a scan's are
         self.__license_refresh.rows_touched.connect(self.__root_catalog.rows_changed)
@@ -665,6 +678,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__remembered.start()
 
         self.__setup_view_menu()
+        self.__setup_bookmarks_menu()
 
         # must be called after restoring the geometry and the session (open documents) so
         # the outer dock layout can be restored to the right place, and any floating
@@ -2102,6 +2116,22 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         dock.toggleView(False)
         return dock
 
+    def __setup_bookmarks_menu(self) -> None:
+        """Put ``Bookmarks`` between ``Browsers`` and ``View`` (#782): its commands, then the open catalog's tree, a
+        click on a bookmark showing its record in the preview."""
+        store = shared_bookmarks_store()
+        bookmarker = Bookmarker(store, self.__documents_dock, shared_root_catalog_settings(), self)
+        menu = BookmarksMenu(
+            store,
+            self.__bookmark_records,
+            self.__bookmark_opener,
+            bookmarker.action,
+            self.__bookmarks_dock_widget,
+            self,
+        )
+        menu.failed.connect(self.__bookmarks_notices.report)
+        self.__ui.menu_bar.insertMenu(self.__ui.view_menu.menuAction(), menu)
+
     def __make_bookmarks_dock(self) -> BookmarksDock:
         """Build what the Bookmarks dock shows, over the open catalog's bookmarks (#781): a bookmark opens through the
         ordinary route, and one that opens nothing says why on the status bar.
@@ -2109,12 +2139,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         :returns: the dock's content.
         """
         store = shared_bookmarks_store()
-        records = BookmarkRecords(store, self.__root_catalog, self)
-        # the documents' reader, which is stopped with the documents before the window goes
-        opener = BookmarkOpener(store, self.__root_catalog, self.__document_registry.reader, self)
-        opener.open_requested.connect(self.open_path)
-        opener.refused.connect(lambda reason: self.statusBar().showMessage(reason, STATUS_MESSAGE_TIMEOUT_MS))
-        return BookmarksDock(store, records, opener, self)
+        return BookmarksDock(store, self.__bookmark_records, self.__bookmark_opener, self)
 
     def __add_bookmarks_dock(self) -> QtAds.CDockWidget:
         """Build the Bookmarks dock on the outer manager (#781): tabbed into the Documents area and closed, as the

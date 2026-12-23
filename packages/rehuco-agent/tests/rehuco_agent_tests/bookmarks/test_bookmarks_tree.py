@@ -54,10 +54,10 @@ def test_a_tree_reads_and_writes_the_files_shape() -> None:
 
     **Test steps:**
 
-    * read a tree of every kind of item with a last used folder
+    * read a tree of every kind of item with a recent folder
     * verify it writes the same values
     """
-    held = values(folder("anatomy", bookmark("a"), SEPARATOR), bookmark("b"), last_folder="anatomy")
+    held = values(folder("anatomy", bookmark("a"), SEPARATOR), bookmark("b"), recent=("anatomy", ""))
 
     assert {"version": 1, **BookmarksTree.from_values(held).to_values()} == held
 
@@ -131,14 +131,49 @@ def test_a_folder_without_an_id_of_its_own_keeps_its_children_and_reads_alike_tw
     assert first.to_values() == second.to_values()
 
 
-@mark.parametrize("last_folder", ["gone", 3, None])
-def test_an_unknown_last_folder_reads_as_the_top_level(last_folder: Any) -> None:
+@mark.parametrize("unknown", ["gone", 3, None])
+def test_an_unknown_recent_folder_is_skipped(unknown: Any) -> None:
     """**Test steps:**
 
-    * read a tree whose last used folder is not one of its folders
-    * verify it is the top level
+    * read a tree whose recent folders name one that is not there, among others and one twice
+    * verify only its folders and the top level are kept, each once
     """
-    assert BookmarksTree.from_values({**values(folder("f")), "last_folder": last_folder}).last_folder == ""
+    held = {**values(folder("f")), "recent_folders": [unknown, "f", "", "f"]}
+
+    tree = BookmarksTree.from_values(held)
+
+    assert tree.recent_folders == ["f", ""]
+    assert tree.recent_folder == "f"
+
+
+@mark.parametrize("last_folder, recent", [("f", ["f"]), ("", [""]), ("gone", []), (3, [])])
+def test_the_one_last_folder_of_an_earlier_file_reads_as_the_only_recent_one(
+    last_folder: Any, recent: list[str]
+) -> None:
+    """**Test steps:**
+
+    * read a file holding a last folder and no recent ones
+    * verify the list is that one, or empty for a folder it does not have
+    """
+    held = {"version": 1, "last_folder": last_folder, "items": [folder("f")]}
+
+    assert BookmarksTree.from_values(held).recent_folders == recent
+
+
+def test_only_ten_folders_are_recent() -> None:
+    """**Test steps:**
+
+    * use eleven folders in turn, then the last one again
+    * verify the ten latest are kept, most recent first, and using the most recent changes nothing
+    """
+    names = [f"f{number}" for number in range(11)]
+    tree = BookmarksTree.from_values(values(*(folder(name) for name in names)))
+
+    for name in names:
+        assert tree.use_folder(name)
+
+    assert tree.recent_folders == names[:0:-1]
+    assert not tree.use_folder(names[-1])
 
 
 # endregion
@@ -238,33 +273,33 @@ def test_a_folder_never_goes_into_itself_or_beneath(tree: BookmarksTree, destina
     assert outline(tree) == before
 
 
-def test_a_removed_folder_takes_what_it_holds_and_the_last_used_folder(tree: BookmarksTree) -> None:
+def test_a_removed_folder_takes_what_it_holds_and_the_recent_folder(tree: BookmarksTree) -> None:
     """**Test steps:**
 
-    * make the inner folder the last used one, and remove the outer folder and a bookmark in it
-    * verify both are gone, the last used folder is the top level, and removing nothing says so
+    * make the inner folder the recent one, and remove the outer folder and a bookmark in it
+    * verify both are gone, the recent folder is the top level, and removing nothing says so
     """
-    tree.last_folder = "heads"
+    tree.use_folder("heads")
 
     assert tree.remove([item(tree, "anatomy"), item(tree, "a")])
 
     assert outline(tree) == ["-", "c", "d"]
-    assert tree.last_folder == ""
+    assert not tree.recent_folders
     assert not tree.remove([])
     assert not tree.remove([tree.root])
 
 
-def test_a_removal_elsewhere_keeps_the_last_used_folder(tree: BookmarksTree) -> None:
+def test_a_removal_elsewhere_keeps_the_recent_folder(tree: BookmarksTree) -> None:
     """**Test steps:**
 
-    * make the inner folder the last used one and remove a bookmark
+    * make the inner folder the recent one and remove a bookmark
     * verify it still is
     """
-    tree.last_folder = "heads"
+    tree.use_folder("heads")
 
     tree.remove([item(tree, "c")])
 
-    assert tree.last_folder == "heads"
+    assert tree.recent_folder == "heads"
 
 
 def test_a_rename_and_a_path_change_only_what_differs(tree: BookmarksTree) -> None:

@@ -897,8 +897,7 @@ starts with a copy of its original's bookmarks, in its own default file; the two
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `last_folder` | string | the id of the folder `Ctrl+D` adds to; `""`, or an id no folder has, is the top level |
-| `recent_folders` | list of strings | #782: replaces `last_folder` -- up to ten folder ids, the most recent first, `""` the top level; an id no folder has is skipped |
+| `recent_folders` | list of strings | up to ten folder ids, the most recent first, `""` the top level; an id no folder has is skipped. `Ctrl+D` adds to the first |
 | `items` | list of objects | the top level, in order; each item one of the three shapes below |
 
 | Item | Shape |
@@ -910,7 +909,7 @@ starts with a copy of its original's bookmarks, in its own default file; the two
 ```json
 {
   "version": 1,
-  "last_folder": "<folder id, or empty for the top level>",
+  "recent_folders": ["<folder id>", ""],
   "items": [
     {"type": "folder", "id": "<uuid4>", "name": "Anatomy", "children": [
       {"type": "bookmark", "uid": "<record uid>", "name": "Figure Drawing", "path": "T:/TUTORIALS_DRAWING/Figure Drawing/info.rehu"}
@@ -921,6 +920,7 @@ starts with a copy of its original's bookmarks, in its own default file; the two
 }
 ```
 
+A file with no `recent_folders` but a `last_folder`, the one folder an earlier build kept, reads it as a list of one.
 A malformed item costs only itself, and a folder's malformed child only that child. A second bookmark of one record is
 dropped. A folder with no `id`, or one another folder has, is given another and keeps its children. A bookmark with no
 `path` has no fallback until the next open, move or scan gives it one. An export has the same shape, so a file written

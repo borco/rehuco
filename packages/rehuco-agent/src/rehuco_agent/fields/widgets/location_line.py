@@ -26,13 +26,13 @@ class LocationLine(ElidedLabel):
     location (:meth:`set_path`) on the clipboard in double quotes, as a browser's *Copy paths* writes it
     (#646). It is enabled while the text is a link.
 
+    :param parent: optional Qt parent; first, as a ``.ui`` file's widgets are made.
     :param hint: the tooltip's second line, naming what a click does.
-    :param parent: optional Qt parent.
     """
 
     open_requested = Signal()
 
-    def __init__(self, hint: str = "", parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, hint: str = "") -> None:
         super().__init__(parent, rich=True)
         self.__hint = hint
         self.__text = ""
@@ -48,6 +48,14 @@ class LocationLine(ElidedLabel):
     def copy_path_action(self) -> QAction:
         """Puts the full location on the clipboard, quoted; enabled while there is something to open (#760)."""
         return self.__copy_path_action
+
+    def set_hint(self, hint: str) -> None:
+        """Name what a click does, for a line made by a ``.ui`` file.
+
+        :param hint: the tooltip.
+        """
+        self.__hint = hint
+        self.__render()
 
     def set_path(self, path: str) -> None:
         """Name the full location *Copy path* copies, which the shown text need not be: the editor shows only

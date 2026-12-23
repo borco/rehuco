@@ -165,6 +165,7 @@ name = "borco-pyside"
 source = { editable = "packages/borco-pyside" }
 dependencies = [
     { name = "borco-core" },
+    { name = "cbor2" },
     { name = "colorama" },
     { name = "pyside6-essentials" },
     { name = "pyside6-qtads" },
@@ -179,6 +180,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "borco-core", editable = "packages/borco-core" },
+    { name = "cbor2", specifier = ">=6.1.3" },
     { name = "colorama", specifier = ">=0.4.6" },
     { name = "pyside6-essentials", specifier = ">=6.9" },
     { name = "pyside6-qtads", specifier = ">=5.0.0.2" },

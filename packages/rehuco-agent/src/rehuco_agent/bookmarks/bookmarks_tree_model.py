@@ -212,7 +212,7 @@ class BookmarksTreeModel(QAbstractItemModel):
         if role == Qt.ItemDataRole.ForegroundRole and self.__is_missing(item):
             return QBrush(QColor(ERROR_COLOR))
         if role == Qt.ItemDataRole.ToolTipRole and isinstance(item, Bookmark) and self.__is_missing(item):
-            return item.path or None
+            return item.native_path or None
         if index.column() != NAME_COLUMN:
             return self.__record_data(item, CatalogColumn(index.column() - FIRST_RECORD_COLUMN), role)
         return self.__name_data(item, role)

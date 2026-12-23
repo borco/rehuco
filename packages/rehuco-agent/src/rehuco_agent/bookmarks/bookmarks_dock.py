@@ -1,6 +1,7 @@
 """Where a catalog's bookmarks are browsed, arranged and opened from ([[plugins#bookmarks]], #781)."""
 
 import json
+from pathlib import Path
 from typing import Final, cast, override
 
 from borco_pyside.widgets import HeaderSectionsMenu, RowBandDelegate
@@ -8,8 +9,10 @@ from PySide6.QtCore import QByteArray, QModelIndex, QPersistentModelIndex
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import QLineEdit, QWidget
 
+from ..fields.path_field import REVEAL_HINT
 from ..rehuco.catalog_delegates import COLUMN_DELEGATES
 from ..rehuco.catalog_table_model import DEFAULT_HIDDEN, CatalogColumn, title_of
+from ..rehuco.file_reveals import reveal_places
 from ..rehuco.table_browser import TableBrowser
 from ..settings.catalog_state_store import CatalogStateStore
 from ..settings.state_file import decode_bytes, encode_bytes
@@ -128,6 +131,8 @@ class BookmarksDock(QWidget):  # pylint: disable=too-many-instance-attributes
         items_view.doubleClicked.connect(self.__on_double_clicked)
         for edit in (self.__ui.name_edit, self.__ui.folder_name_edit):
             edit.editingFinished.connect(lambda edit=edit: self.__on_name_edited(edit))
+        self.__ui.path_value.set_hint(REVEAL_HINT)
+        self.__ui.path_value.open_requested.connect(self.__on_path_clicked)
 
     def __folder_at(self, index: QModelIndex | QPersistentModelIndex) -> Item | None:
         """The folder a row of the left view shows.
@@ -257,17 +262,26 @@ class BookmarksDock(QWidget):  # pylint: disable=too-many-instance-attributes
             for label, text in (
                 (ui.title_value, title_of(row) if row is not None else ""),
                 (ui.rehu_id_value, item.uid),
-                (ui.path_value, item.path),
             ):
                 label.setText(text)
                 # cut off at the pane's edge when it is longer
                 label.setToolTip(text)
+            path = item.native_path
+            ui.path_value.set_location(path)
+            ui.path_value.set_path(path)
+            ui.path_value.set_openable(bool(path))
             ui.details_stack.setCurrentWidget(ui.bookmark_page)
         elif isinstance(item, Folder) and is_named:
             self.__set_name(ui.folder_name_edit, item.name)
             ui.details_stack.setCurrentWidget(ui.folder_page)
         else:
             ui.details_stack.setCurrentWidget(ui.empty_page)
+
+    def __on_path_clicked(self) -> None:
+        """Reveal the file of the bookmark shown in the system's file browser, as a document's location does."""
+        bookmark = self.__store.find(self.__detailed.key) if self.__detailed is not None else None
+        if bookmark is not None and bookmark.path:
+            reveal_places(self, [Path(bookmark.path)])
 
     @staticmethod
     def __set_name(edit: QLineEdit, name: str) -> None:

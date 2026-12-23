@@ -228,5 +228,25 @@ def test_a_bookmark_with_no_usable_path_opens_nothing(
     assert not opened and not reader.asked
     assert said == [
         "Failed to open the bookmark B. The open catalog does not hold its record, and it has no path.",
-        "Failed to open the bookmark C. The open catalog does not hold its record, and c/info.rehu is no path.",
+        "Failed to open the bookmark C. The open catalog does not hold its record, "
+        f"and {Path('c/info.rehu')} is no path.",
     ]
+
+
+@mark.parametrize("by_path", [False, True], ids=["by-row", "by-path"])
+def test_an_open_for_the_preview_asks_for_that_instead(
+    opener: BookmarkOpener, catalog: FakeCatalog, opened: list[Path], by_path: bool
+) -> None:
+    """**Test steps:**
+
+    * open for the preview a bookmark the cache has a row for, or none
+    * verify the preview was asked for, and no document
+    """
+    catalog.rows["a"] = [] if by_path else [catalog_row("a")]
+    previewed: list[Path] = []
+    opener.preview_requested.connect(previewed.append)
+
+    opener.open("a", preview=True)
+
+    assert len(previewed) == 1 and not opened
+    assert (previewed[0] == PATH) == by_path

@@ -1102,12 +1102,14 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   out as Firefox's** (the owner's word, 2026-12-22): *Name*; *Location*, a drop-down with a button beside it that
   unfolds the folder tree under it, where a folder is chosen by a click; under the tree **New Folder**, which creates a
   folder inside the one chosen, named in place, and chooses it; and the **Show editor when saving** box. The drop-down
-  lists the top level, *Choose…*, which unfolds the tree, and then the recent folders. Add Bookmark has *Save* and
+  lists the top level, then the recent folders, then *Choose…*, which unfolds the tree; a folder reads its name
+  alone, and the chosen one is listed even when it is not recent. Add Bookmark has *Save* and
   *Cancel*, Edit Bookmark *Save* and *Remove Bookmark*; `Esc` leaves either without saving. A folder created from a
   dialog stays, as the most recent one, when the dialog is left without saving. **Show editor when saving** is a setting
   of this machine, checked on a clean install. Unchecked, `Ctrl+D` on a record not yet bookmarked saves it at once,
-  under its title, in the most recent folder, with no dialog; a second `Ctrl+D` opens Edit Bookmark, where the box is
-  checked again. It is disabled with no catalog open, no focused document, or a legacy `.tc`: **a `.tc` is never
+  under its title, in the most recent folder, with no dialog; a second `Ctrl+D` opens Edit Bookmark, where the box can
+  be checked again. The box is kept as it is left, however the dialog is closed. `Ctrl+D` is disabled with no catalog
+  open, no focused document, or a legacy `.tc`: **a `.tc` is never
   bookmarked** (the owner's word, 2026-12-22), because it carries no uid until it is converted, and a uid is what a
   bookmark is. A document the catalog does not hold is bookmarked all the same, by its uid and path, and drawn red until
   a scan finds it. **A record is in the tree once**: `Ctrl+D` never adds a second entry, and an import skips a uid the
@@ -1121,8 +1123,9 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   - **a search line** above the list, in the browsers' grammar, matching only bookmarked records; while it holds text
     the list shows the matches as one flat list;
   - **a details pane** under the list: for a bookmark, its **Name**, editable, and the record's **Title**, its **Rehu
-    id** and the **Path**, read-only, as Firefox shows a bookmark's URL; for a folder, its **Name**; for several rows,
-    their count.
+    id** and the **Path**, read-only, as Firefox shows a bookmark's URL, the path a link that reveals the file as a
+    document's Location does, with its *Copy path*; for a folder, its **Name**; for several rows, their count. A
+    path is shown in the system's separators everywhere, and kept POSIX-style.
 - **One context menu**, after Firefox's and kept to what applies here, opened by a right-click on an item in the dock,
   in the open Bookmarks menu and on the toolbar, and acting on the item clicked:
   - **Open**: every selected bookmark; a selected folder opens the bookmarks directly inside it, not deeper;
@@ -1164,7 +1167,7 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   |  Name                                     |
   |  [ Sculpting a Head                     ] |
   |  Location                                 |
-  |  [ Anatomy / Heads                v ] [^] |
+  |  [ Heads                          v ] [^] |
   |  +-------------------------------------+  |
   |  | v Bookmarks                         |  |
   |  |   v Anatomy                         |  |

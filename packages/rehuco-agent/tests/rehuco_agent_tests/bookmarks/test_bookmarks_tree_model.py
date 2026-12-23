@@ -6,6 +6,7 @@ finds is a warning, read back from pytest-qt's log as the test ends.
 
 import json
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any, Final
 
 from PySide6.QtCore import QMimeData, QModelIndex, QPersistentModelIndex, Qt
@@ -379,7 +380,7 @@ def test_a_record_not_held_is_red_with_its_path_and_a_row_like_any_other(
 
     red = at(model, 2)
     assert red.data(Qt.ItemDataRole.ForegroundRole).color() == QColor(ERROR_COLOR)
-    assert red.data(Qt.ItemDataRole.ToolTipRole) == "T:/c/info.rehu"
+    assert red.data(Qt.ItemDataRole.ToolTipRole) == str(Path("T:/c/info.rehu"))
     for index in (at(model, 0), at(model, 1), at(model, 3)):
         assert index.data(Qt.ItemDataRole.ForegroundRole) is None
         assert index.data(Qt.ItemDataRole.ToolTipRole) is None
