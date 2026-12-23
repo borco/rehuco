@@ -124,6 +124,7 @@ def test_a_save_writes_the_ids_path_and_creates_its_folder() -> None:
         "maximized_dock": "",
         "roots_current": None,
         "rehuco_path": None,
+        "bookmarks_folder": "",
     }
 
 
@@ -412,12 +413,12 @@ def test_a_copys_state_is_its_originals_without_the_originals_path(tmp_path: Pat
     store = CatalogStateStore()
     current = (uuid4(), ("folder",))
     other = uuid4()
-    original = CatalogState(LAYOUT, "a-browser", current, tmp_path / "tutorials.rehuco")
+    original = CatalogState(LAYOUT, "a-browser", current, tmp_path / "tutorials.rehuco", "a-folder")
     store.save(REHUCO_ID, original)
 
     store.copy_state(REHUCO_ID, other)
 
-    assert store.load(other) == CatalogState(LAYOUT, "a-browser", current)
+    assert store.load(other) == CatalogState(LAYOUT, "a-browser", current, None, "a-folder")
     assert store.load(REHUCO_ID) == original
 
 
@@ -446,6 +447,30 @@ def test_a_malformed_roots_row_costs_only_itself(config: Path, entry: object) ->
     )
 
     assert CatalogStateStore().load(REHUCO_ID) == CatalogState(LAYOUT)
+
+
+@mark.usefixtures("config")
+def test_the_folder_of_the_bookmarks_is_kept_beside_the_rest() -> None:
+    """The Bookmarks dock's folder is saved as the other docks' halves are, and one that is no text reads as the top
+    level (#781).
+
+    **Test steps:**
+
+    * save a layout, then the folder, then the layout again, and verify the state holds both
+    * put a number where the folder is, and verify the state loads without one
+    """
+    store = CatalogStateStore()
+    store.save_browsers(REHUCO_ID, LAYOUT, "")
+
+    store.save_bookmarks_folder(REHUCO_ID, "a-folder")
+    store.save_browsers(REHUCO_ID, LAYOUT, "")
+
+    assert store.load(REHUCO_ID) == CatalogState(LAYOUT, bookmarks_folder="a-folder")
+
+    path = catalog_state_path(REHUCO_ID)
+    path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | {"bookmarks_folder": 7}))
+
+    assert store.load(REHUCO_ID) == CatalogState(LAYOUT)
 
 
 def test_a_browsers_selection_survives_its_bytes_and_a_bad_key_costs_only_itself() -> None:

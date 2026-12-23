@@ -1,4 +1,4 @@
-"""Tests for BookmarksTreeModel: the open catalog's bookmarks as a Qt tree (#780).
+"""Tests for BookmarksTreeModel: the open catalog's bookmarks as a Qt tree (#780, #781).
 
 Every model here is watched by a ``QAbstractItemModelTester``, which checks each announcement against the rows; what it
 finds is a warning, read back from pytest-qt's log as the test ends.
@@ -17,8 +17,16 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore, default_bookmarks_path
 from rehuco_agent.bookmarks.bookmarks_tree import ItemKind, ItemRef
-from rehuco_agent.bookmarks.bookmarks_tree_model import BOOKMARKS_MIME_TYPE, KIND_ROLE, BookmarksTreeModel
+from rehuco_agent.bookmarks.bookmarks_tree_model import (
+    BOOKMARKS_MIME_TYPE,
+    COLUMN_COUNT,
+    FIRST_RECORD_COLUMN,
+    KIND_ROLE,
+    TOP_ROW_NAME,
+    BookmarksTreeModel,
+)
 from rehuco_agent.fields.colors import ERROR_COLOR
+from rehuco_agent.rehuco.catalog_table_model import COLUMNS, CatalogColumn
 from rehuco_agent.settings import state_file
 from rehuco_agent.settings.root_catalog_settings import RootCatalogSettings
 from rehuco_core import RehucoFile
@@ -101,13 +109,13 @@ def model_fixture(
 
 
 def at(model: BookmarksTreeModel, *rows: int) -> QModelIndex:
-    """A row by its place.
+    """A row by its place under the top one.
 
     :param model: the model.
-    :param rows: the row at each level down to it.
+    :param rows: the row at each level down to it; none for the top row itself.
     :returns: its index.
     """
-    index = QModelIndex()
+    index = model.index(0, 0)
     for row in rows:
         index = model.index(row, 0, index)
     return index
@@ -117,10 +125,10 @@ def shown(model: BookmarksTreeModel, parent: QModelIndex | None = None) -> list[
     """The names a view would show, as nested lists; ``None`` for a separator.
 
     :param model: the model.
-    :param parent: the row to start from; the top level by default.
+    :param parent: the row to start from; the top row by default.
     :returns: the names.
     """
-    above = parent or QModelIndex()
+    above = parent or at(model)
     names: list[Any] = []
     for row in range(model.rowCount(above)):
         index = model.index(row, 0, above)
@@ -132,7 +140,7 @@ def shown(model: BookmarksTreeModel, parent: QModelIndex | None = None) -> list[
 def test_the_rows_are_the_tree(model: BookmarksTreeModel) -> None:
     """**Test steps:**
 
-    * read the names, the kinds, the header and a row's item back
+    * read the names, the kinds, the header, the top row and a row's item back
     * verify them, that a row leads back to its item, and an index of nothing says nothing
     """
     assert shown(model) == [["Anatomy", "A", ["Heads", "B"]], None, "C", "D"]
@@ -143,6 +151,10 @@ def test_the_rows_are_the_tree(model: BookmarksTreeModel) -> None:
     ]
     assert model.headerData(0, Qt.Orientation.Horizontal) == "Name"
     assert model.headerData(0, Qt.Orientation.Vertical) is None
+    assert model.rowCount() == 1
+    assert at(model).data() == TOP_ROW_NAME == at(model).data(Qt.ItemDataRole.EditRole)
+    assert at(model).data(KIND_ROLE) == ItemKind.FOLDER
+    assert not at(model).parent().isValid()
     inner = at(model, 0, 1, 0)
     item = model.item_at(inner)
     assert item is not None
@@ -154,8 +166,8 @@ def test_the_rows_are_the_tree(model: BookmarksTreeModel) -> None:
 def test_only_folders_take_a_drop_and_separators_have_no_name_to_edit(model: BookmarksTreeModel) -> None:
     """**Test steps:**
 
-    * read the flags of a folder, a separator, a bookmark and the top level
-    * verify each row can be selected and dragged, and which can be edited and dropped on
+    * read the flags of a folder, a separator, a bookmark, another column, the top row and no row
+    * verify each can be selected and dragged but the top row, which can be edited and dropped on, and only by name
     """
     every = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsDragEnabled
     editable, droppable = Qt.ItemFlag.ItemIsEditable, Qt.ItemFlag.ItemIsDropEnabled
@@ -168,17 +180,21 @@ def test_only_folders_take_a_drop_and_separators_have_no_name_to_edit(model: Boo
         assert flags & every == every
         assert bool(flags & editable) is can_edit
         assert bool(flags & droppable) is can_drop
-    assert model.flags(QModelIndex()) == droppable
+    assert not model.flags(at(model, 2).siblingAtColumn(1)) & editable
+    assert model.flags(at(model)) == Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | droppable
+    assert model.flags(QModelIndex()) == Qt.ItemFlag.NoItemFlags
 
 
 def test_a_name_is_edited_through_the_store(model: BookmarksTreeModel, store: BookmarksStore) -> None:
     """**Test steps:**
 
-    * edit a bookmark's name, then the same again, another role, a separator and no row
+    * edit a bookmark's name, then the same again, a blank one, another role, a separator, the top row and no row
     * verify the first alone is taken, and the store and the row have it
     """
     assert model.setData(at(model, 2), "Renamed")
     assert not model.setData(at(model, 2), "Renamed")
+    assert not model.setData(at(model, 2), " ")
+    assert not model.setData(at(model), "x")
     assert not model.setData(at(model, 2), "x", Qt.ItemDataRole.ToolTipRole)
     assert not model.setData(at(model, 1), "x")
     assert not model.setData(QModelIndex(), "x")
@@ -209,7 +225,7 @@ def test_the_rows_follow_every_change_of_the_store(model: BookmarksTreeModel, st
     assert store.delete([ItemRef(ItemKind.BOOKMARK, "e")])
     assert shown(model) == [["Anatomy", ["Heads", ["New"], "A", "C", "B"]], None, "D"]
     model.refresh_held()  # an empty folder has no row to redraw
-    assert not model.index(9, 0).isValid()
+    assert not model.index(9, 0, at(model)).isValid()
     assert not model.index(0, 0, at(model, 1)).isValid()
     store.open_catalog(RehucoFile.new())
     assert not shown(model)
@@ -252,6 +268,18 @@ def test_a_drop_moves_the_rows(
     assert shown(model) == expected
 
 
+def test_nothing_is_dropped_beside_the_top_row(model: BookmarksTreeModel) -> None:
+    """**Test steps:**
+
+    * drop a bookmark above the top row
+    * verify it is refused
+    """
+    data = model.mimeData([at(model, 2)])
+
+    assert not model.canDropMimeData(data, MOVE, 0, 0, QModelIndex())
+    assert not model.dropMimeData(data, MOVE, 0, 0, QModelIndex())
+
+
 @mark.parametrize("parent", [(0,), (0, 1), (2,)], ids=["itself", "beneath-itself", "a-bookmark"])
 def test_a_drop_that_cannot_be_is_refused(model: BookmarksTreeModel, parent: tuple[int, ...]) -> None:
     """**Test steps:**
@@ -277,8 +305,8 @@ def test_only_the_models_own_rows_are_moved_and_never_copied(model: BookmarksTre
     text = QMimeData()
     text.setText("a.rehu")
 
-    assert not model.canDropMimeData(text, MOVE, 0, 0, QModelIndex())
-    assert not model.canDropMimeData(model.mimeData([at(model, 2)]), Qt.DropAction.CopyAction, 0, 0, QModelIndex())
+    assert not model.canDropMimeData(text, MOVE, 0, 0, at(model))
+    assert not model.canDropMimeData(model.mimeData([at(model, 2)]), Qt.DropAction.CopyAction, 0, 0, at(model))
     assert model.supportedDropActions() == MOVE
 
 
@@ -291,9 +319,24 @@ def test_a_drop_that_cannot_be_written_moves_nothing(mocker: MockerFixture, mode
     before = shown(model)
     mocker.patch.object(state_file, "write_state_file", return_value=False)
 
-    assert not model.dropMimeData(model.mimeData([at(model, 3)]), MOVE, 0, 0, QModelIndex())
+    assert not model.dropMimeData(model.mimeData([at(model, 3)]), MOVE, 0, 0, at(model))
 
     assert shown(model) == before
+
+
+def test_a_drag_of_a_whole_row_carries_it_once(model: BookmarksTreeModel) -> None:
+    """A view drags every cell of a row.
+
+    **Test steps:**
+
+    * make a drag of two cells of a bookmark and one of another
+    * verify it carries the two bookmarks
+    """
+    row = at(model, 2)
+
+    data = model.mimeData([row, row.siblingAtColumn(3), at(model, 3)])
+
+    assert json.loads(bytes(data.data(BOOKMARKS_MIME_TYPE).data())) == [["bookmark", "c", 0], ["bookmark", "d", 0]]
 
 
 def test_a_views_clean_up_after_a_drag_takes_nothing(qtbot: QtBot, model: BookmarksTreeModel) -> None:
@@ -361,13 +404,14 @@ def test_the_catalog_is_asked_once_until_it_is_said_to_have_changed(
     assert nested.data(Qt.ItemDataRole.ForegroundRole) is None
     assert asked == ["b"]
 
-    redrawn: list[tuple[Any, int, int]] = []
+    redrawn: list[tuple[Any, int, int, int]] = []
     model.dataChanged.connect(
-        lambda top, bottom, _roles: redrawn.append((top.parent().data(), top.row(), bottom.row()))
+        lambda top, bottom, _roles: redrawn.append((top.parent().data(), top.row(), bottom.row(), bottom.column()))
     )
     model.refresh_held()
 
-    assert redrawn == [(None, 0, 3), ("Anatomy", 0, 1), ("Heads", 0, 0)]
+    last = COLUMN_COUNT - 1
+    assert redrawn == [(TOP_ROW_NAME, 0, 3, last), ("Anatomy", 0, 1, last), ("Heads", 0, 0, last)]
     assert nested.data(Qt.ItemDataRole.ForegroundRole) is not None
 
 
@@ -378,6 +422,58 @@ def test_with_no_resolver_no_row_is_red(store: BookmarksStore) -> None:
     * verify a bookmark has no color
     """
     assert at(BookmarksTreeModel(store, parent=store), 2).data(Qt.ItemDataRole.ForegroundRole) is None
+
+
+# endregion
+
+# region the browsers' columns
+
+
+def test_the_browsers_columns_are_filled_for_a_bookmark_alone(store: BookmarksStore) -> None:
+    """**Test steps:**
+
+    * build a model whose cells say their record and column, but none for the server
+    * verify a bookmark's row is filled and aligned as the browsers' is, an empty value is none, and a folder's, a
+      separator's and the top row's say nothing
+    * verify every column is titled as the browsers' is
+    """
+
+    def cell(uid: str, column: CatalogColumn) -> object:
+        """Say what was asked.
+
+        :param uid: the record.
+        :param column: the column.
+        :returns: the two; empty for the server.
+        """
+        return "" if column is CatalogColumn.SERVER else (uid, column)
+
+    model = BookmarksTreeModel(store, parent=store, cell=cell)
+    title, size, server = (
+        FIRST_RECORD_COLUMN + column for column in (CatalogColumn.TITLE, CatalogColumn.SIZE, CatalogColumn.SERVER)
+    )
+    bookmarked = at(model, 2)
+
+    assert bookmarked.siblingAtColumn(title).data() == ("c", CatalogColumn.TITLE)
+    assert bookmarked.siblingAtColumn(title).data(Qt.ItemDataRole.TextAlignmentRole) is None
+    assert Qt.AlignmentFlag.AlignRight in bookmarked.siblingAtColumn(size).data(Qt.ItemDataRole.TextAlignmentRole)
+    assert bookmarked.siblingAtColumn(server).data() is None
+    for index in (at(model), at(model, 0), at(model, 1)):
+        assert index.siblingAtColumn(title).data() is None
+    titles = [
+        model.headerData(section, Qt.Orientation.Horizontal) for section in range(FIRST_RECORD_COLUMN, COLUMN_COUNT)
+    ]
+    assert titles == [spec.title for spec in COLUMNS.values()]
+
+
+def test_without_cells_the_browsers_columns_are_empty(store: BookmarksStore) -> None:
+    """**Test steps:**
+
+    * build a model with no cells
+    * verify a bookmark's title column is empty
+    """
+    index = at(BookmarksTreeModel(store, parent=store), 2)
+
+    assert index.siblingAtColumn(FIRST_RECORD_COLUMN + CatalogColumn.TITLE).data() is None
 
 
 # endregion
