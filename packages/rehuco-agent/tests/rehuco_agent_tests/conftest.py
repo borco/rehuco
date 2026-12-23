@@ -34,6 +34,7 @@ from rehuco_agent import (  # pylint: disable=unused-import  # main_rc registers
     node_host,
 )
 from rehuco_agent.app_logging import shared_log_bridge, shared_log_link_relay, shared_window_log
+from rehuco_agent.bookmarks import bookmarks_dock
 from rehuco_agent.commands import shared_command_registry
 from rehuco_agent.dialogs import conversion_backups_dialog
 from rehuco_agent.fields.widgets.markdown_view import render_markdown
@@ -398,7 +399,7 @@ def isolate_catalog_state_store(mocker: MockerFixture) -> MemoryCatalogStateStor
     :returns: the store, for a test that wants to look inside.
     """
     store = MemoryCatalogStateStore()
-    for module in (browsers_dock, roots_panel, root_catalog):
+    for module in (bookmarks_dock, browsers_dock, roots_panel, root_catalog):
         mocker.patch.object(module, "CatalogStateStore", return_value=store)
     return store
 

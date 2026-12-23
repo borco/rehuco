@@ -52,6 +52,7 @@ from rehuco_agent.documents.pending_saves import PendingSaves
 from rehuco_agent.documents.storage_wait import StorageWait
 from rehuco_agent.glyphs import TAB_CLOSE_GLYPH
 from rehuco_agent.main_window import (
+    BOOKMARKS_DOCK_OBJECT_NAME,
     BROWSERS_DOCK_OBJECT_NAME,
     DOCK_PIN_SIDES_GROUP,
     DOCUMENTS_DOCK_OBJECT_NAME,
@@ -4337,6 +4338,7 @@ def test_installs_a_documents_dock_and_no_central_widget(qtbot: QtBot) -> None:
         DOCUMENTS_DOCK_OBJECT_NAME,
         REHUCO_DOCK_OBJECT_NAME,
         BROWSERS_DOCK_OBJECT_NAME,
+        BOOKMARKS_DOCK_OBJECT_NAME,
         LOG_DOCK_OBJECT_NAME,
         TASK_QUEUE_DOCK_OBJECT_NAME,
         SETTINGS_DIALOG_OBJECT_NAME,
@@ -7341,14 +7343,16 @@ def test_the_root_catalog_toggle_leads_the_action_bar(qtbot: QtBot) -> None:
 
     assert actions.index(rehuco_toggle) == 0
     assert actions.index(browsers_toggle) == 1
-    assert actions.index(documents_toggle) == 2
+    assert actions[2].text() == "Bookmarks"
+    assert actions.index(documents_toggle) == 3
     assert actions.index(documents_toggle) < actions.index(log_dock(window).toggleViewAction())
     assert not rehuco_toggle.icon().isNull()
     assert not browsers_toggle.icon().isNull()
 
 
 def test_the_root_catalog_companion_leads_the_dock_entries_in_the_view_menu(qtbot: QtBot) -> None:
-    """``View`` lists ``rehuco_action``, then ``browsers_action``, right before ``documents_action`` (#377, #461).
+    """``View`` lists ``rehuco_action``, ``browsers_action`` and ``bookmarks_action`` right before ``documents_action``
+    (#377, #461, #781).
 
     **Test steps:**
 
@@ -7361,7 +7365,8 @@ def test_the_root_catalog_companion_leads_the_dock_entries_in_the_view_menu(qtbo
     actions = ui.view_menu.actions()
 
     assert actions.index(ui.rehuco_action) + 1 == actions.index(ui.browsers_action)
-    assert actions.index(ui.browsers_action) + 1 == actions.index(ui.documents_action)
+    assert actions.index(ui.browsers_action) + 1 == actions.index(ui.bookmarks_action)
+    assert actions.index(ui.bookmarks_action) + 1 == actions.index(ui.documents_action)
 
 
 def test_new_rehuco_creates_the_chosen_file_and_reveals_the_dock(mocker: MockerFixture, qtbot: QtBot) -> None:

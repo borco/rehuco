@@ -1,12 +1,18 @@
-"""Tests for the main window giving the bookmarks the catalog that is open (#780)."""
+"""Tests for the main window giving the bookmarks the catalog that is open (#780), and their dock a place (#781)."""
 
 import json
+from pathlib import Path
+from typing import Any
 
+import PySide6QtAds as QtAds
 from borco_pyside.widgets import MessageBanner, MessageBannerSeverity
 from pytest import fixture, mark
+from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.bookmarks.bookmark_opener import BookmarkOpener
+from rehuco_agent.bookmarks.bookmarks_dock import BookmarksDock
 from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path, shared_bookmarks_store
-from rehuco_agent.main_window import MainWindow
+from rehuco_agent.main_window import BOOKMARKS_DOCK_OBJECT_NAME, MainWindow
 from rehuco_agent.rehuco import RootCatalog
 from rehuco_core import RehucoFile
 
@@ -60,7 +66,7 @@ def test_the_banner_says_that_a_newer_version_saved_the_bookmarks(
     banner = window.findChild(MessageBanner, "banner")
     assert banner is not None
     file = RehucoFile.new()
-    state_files.files[default_bookmarks_path(file.rehuco_id)] = json.dumps({"version": 2, "items": []})
+    state_files.files[default_bookmarks_path(file.rehuco_id)] = json.dumps({"version": 2, "items": []})  # pylint: disable=unsupported-assignment-operation
 
     catalog.opened.emit(file)
     [(severity, text)] = banner_rows(banner)
@@ -69,3 +75,67 @@ def test_the_banner_says_that_a_newer_version_saved_the_bookmarks(
 
     catalog.closing.emit(file)
     assert not banner_rows(banner)
+
+
+def bookmarks_dock(window: MainWindow) -> Any:
+    """The window's Bookmarks dock.
+
+    :param window: the window.
+    :returns: the QtAds dock.
+    """
+    manager = window.findChild(QtAds.CDockManager)
+    assert manager is not None
+    dock = manager.findDockWidget(BOOKMARKS_DOCK_OBJECT_NAME)
+    assert dock is not None
+    return dock
+
+
+def test_the_dock_is_closed_until_its_toggle_opens_it(window: MainWindow) -> None:
+    """**Test steps:**
+
+    * verify a first window's Bookmarks dock is closed, and the menu's entry unchecked and with an icon
+    * trigger the entry, and verify the dock is open
+    """
+    dock = bookmarks_dock(window)
+    ui = window._MainWindow__ui  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    assert dock.isClosed()
+    assert not ui.bookmarks_action.isChecked() and not ui.bookmarks_action.icon().isNull()
+    assert dock.toggleViewAction() in ui.action_bar.actions()
+
+    ui.bookmarks_action.trigger()
+
+    assert not dock.isClosed()
+
+
+def test_a_bookmark_opens_by_the_ordinary_route_or_says_why_not(window: MainWindow, mocker: MockerFixture) -> None:
+    """**Test steps:**
+
+    * have the window's opener ask for a file, and verify the window opens it
+    * have it refuse, and verify the status bar says so
+    """
+    opener = window.findChild(BookmarkOpener)
+    assert opener is not None
+    open_file = mocker.patch.object(MainWindow, "open_file")
+    path = Path.cwd() / "record" / "info.rehu"
+
+    opener.open_requested.emit(path)
+    open_file.assert_called_once_with(path)
+
+    opener.refused.emit("Failed to open the bookmark A.")
+    assert window.statusBar().currentMessage() == "Failed to open the bookmark A."
+
+
+def test_the_docks_layout_is_kept_with_the_windows(window: MainWindow, mocker: MockerFixture) -> None:
+    """**Test steps:**
+
+    * have the dock say its state is a certain one, and save the window's layout
+    * restore that layout, and verify the dock is handed the same state
+    """
+    dock = bookmarks_dock(window)
+    mocker.patch.object(BookmarksDock, "save_state", return_value=b"a state")
+    restore = mocker.patch.object(BookmarksDock, "restore_state")
+
+    state = window._MainWindow__outer_dock_state(dock)  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    window._MainWindow__restore_outer_dock_state(dock, state)  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+
+    restore.assert_called_once_with(b"a state")

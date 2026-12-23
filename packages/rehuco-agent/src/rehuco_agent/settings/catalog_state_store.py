@@ -138,6 +138,9 @@ class CatalogState:
     """The ``.rehuco`` this id was last opened from (#730): a later open of another file with this id, the remembered
     one still there and still holding it, is a copy. ``None`` until the id is first opened."""
 
+    bookmarks_folder: str = ""
+    """The id of the folder the Bookmarks dock shows (#781); empty for the top level."""
+
 
 class CatalogStateStore:
     """Reads and writes :class:`CatalogState` files, one per catalog.
@@ -162,12 +165,13 @@ class CatalogStateStore:
             UNREAD.add(path)
             return CatalogState()
         layout, maximized_dock = values.get("layout"), values.get("maximized_dock")
-        rehuco_path = values.get("rehuco_path")
+        rehuco_path, bookmarks_folder = values.get("rehuco_path"), values.get("bookmarks_folder")
         return CatalogState(
             layout if isinstance(layout, dict) else None,
             maximized_dock if isinstance(maximized_dock, str) else "",
             self.__read_roots_current(values.get("roots_current")),
             Path(rehuco_path) if isinstance(rehuco_path, str) and rehuco_path else None,
+            bookmarks_folder if isinstance(bookmarks_folder, str) else "",
         )
 
     def save_browsers(self, rehuco_id: UUID, layout: dict[str, Any] | None, maximized_dock: str) -> None:
@@ -191,6 +195,16 @@ class CatalogStateStore:
         state.roots_current = current
         self.save(rehuco_id, state)
 
+    def save_bookmarks_folder(self, rehuco_id: UUID, folder_id: str) -> None:
+        """Write which folder the Bookmarks dock shows of ``rehuco_id``'s, keeping the rest of its state (#781).
+
+        :param rehuco_id: the catalog's id.
+        :param folder_id: the folder's id; empty for the top level.
+        """
+        state = self.load(rehuco_id)
+        state.bookmarks_folder = folder_id
+        self.save(rehuco_id, state)
+
     def remember_path(self, rehuco_id: UUID, path: Path) -> None:
         """Write the ``.rehuco`` ``rehuco_id`` was opened from, keeping the rest of its state (#730).
 
@@ -202,9 +216,9 @@ class CatalogStateStore:
         self.save(rehuco_id, state)
 
     def copy_state(self, source: UUID, target: UUID) -> None:
-        """Give ``target`` what was remembered of ``source`` -- the browsers, their layout and the Roots row -- as a
-        copy of a catalog starts out (#730). The path ``target`` was opened from is its own, left for
-        :meth:`remember_path`.
+        """Give ``target`` what was remembered of ``source`` -- the browsers, their layout, the Roots row and the
+        folder of the bookmarks -- as a copy of a catalog starts out (#730). The path ``target`` was opened from is
+        its own, left for :meth:`remember_path`.
 
         :param source: the original's id.
         :param target: the copy's new id.
@@ -242,6 +256,7 @@ class CatalogStateStore:
             "maximized_dock": state.maximized_dock,
             "roots_current": None if current is None else {"root": str(current[0]), "path": list(current[1])},
             "rehuco_path": None if state.rehuco_path is None else str(state.rehuco_path),
+            "bookmarks_folder": state.bookmarks_folder,
         }
         try:
             # the folder does not exist until something is first written to it

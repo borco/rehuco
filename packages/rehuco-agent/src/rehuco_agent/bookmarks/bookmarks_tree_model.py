@@ -1,4 +1,4 @@
-"""The open catalog's bookmarks as a Qt tree ([[plugins#bookmarks]], #780)."""
+"""The open catalog's bookmarks as a Qt tree ([[plugins#bookmarks]], #780, #781)."""
 
 import json
 from collections.abc import Callable, Sequence
@@ -8,6 +8,7 @@ from PySide6.QtCore import QAbstractItemModel, QMimeData, QModelIndex, QObject, 
 from PySide6.QtGui import QBrush, QColor
 
 from ..fields.colors import ERROR_COLOR
+from ..rehuco.catalog_table_model import COLUMNS, CatalogColumn
 from .bookmarks_store import BookmarksStore
 from .bookmarks_tree import APPEND, Bookmark, ChangeKind, Folder, Item, ItemKind, ItemRef, Separator, TreeChange
 
@@ -16,15 +17,26 @@ type ModelIndex = QModelIndex | QPersistentModelIndex
 BOOKMARKS_MIME_TYPE: Final = "application/x-rehuco-bookmarks"
 """What a drag of rows carries: the :class:`~.bookmarks_tree.ItemRef` of each."""
 
+TOP_ROW_NAME: Final = "Bookmarks"
+"""What the one top row reads, which everything else is under."""
+
 NAME_COLUMN: Final = 0
-COLUMN_COUNT: Final = 1
+
+FIRST_RECORD_COLUMN: Final = 1
+"""Where the generic browser's columns start: each is at its own number after this, so one the browsers gain later goes
+to the end and a header state saved before it still names the same columns."""
+
+COLUMN_COUNT: Final = FIRST_RECORD_COLUMN + len(COLUMNS)
 
 KIND_ROLE: Final = Qt.ItemDataRole.UserRole + 1
 """What the row is: an :class:`~.bookmarks_tree.ItemKind`."""
 
 
 class BookmarksTreeModel(QAbstractItemModel):
-    """The rows of a :class:`~.bookmarks_store.BookmarksStore`'s tree, in its order.
+    """The rows of a :class:`~.bookmarks_store.BookmarksStore`'s tree, in its order, under one top row that stands for
+    the tree's own root: a view shows the top level as any other folder, and drops onto it.
+
+    **Name, then the generic browser's columns**, which only a bookmark of a record the catalog holds fills.
 
     A rename and a drop are the store's changes, so they are written before they show, and every model over the store
     follows each of them, whoever asked for it.
@@ -36,14 +48,21 @@ class BookmarksTreeModel(QAbstractItemModel):
     :param store: what the rows are read from and changed through.
     :param holds: whether the open catalog holds a record, by its uid; ``None`` to draw no row red.
     :param parent: optional Qt parent.
+    :param cell: a record's value in one of the browser's columns, by its uid; ``None`` to fill none.
     """
 
     def __init__(
-        self, store: BookmarksStore, holds: Callable[[str], bool] | None = None, parent: QObject | None = None
+        self,
+        store: BookmarksStore,
+        holds: Callable[[str], bool] | None = None,
+        parent: QObject | None = None,
+        *,
+        cell: Callable[[str, CatalogColumn], object] | None = None,
     ) -> None:
         super().__init__(parent)
         self.__store: Final = store
         self.__holds: Final = holds
+        self.__cell: Final = cell
         self.__held: dict[str, bool] = {}
         store.tree_resetting.connect(self.__on_tree_resetting)
         store.tree_reset.connect(self.__on_tree_reset)
@@ -55,24 +74,30 @@ class BookmarksTreeModel(QAbstractItemModel):
     def item_at(self, index: ModelIndex) -> Item | None:
         """The item a row shows.
 
-        :param index: the row; an invalid one stands for the top level.
-        :returns: the item.
+        :param index: the row.
+        :returns: the item, the tree's root for the top row; ``None`` for an invalid index.
         """
-        item = index.internalPointer() if index.isValid() else self.__store.tree.root
+        item = index.internalPointer() if index.isValid() else None
         return item if isinstance(item, Item) else None
 
     def index_of(self, item: Item) -> QModelIndex:
         """Where an item's row is.
 
         :param item: an item of the store's tree.
-        :returns: the row's index; invalid for the top level.
+        :returns: the row's index; the top row's for the tree's root.
         """
-        return QModelIndex() if item.parent is None else self.createIndex(item.row, NAME_COLUMN, item)
+        return self.createIndex(item.row, NAME_COLUMN, item)
 
     def refresh_held(self) -> None:
-        """Ask again which records the open catalog holds: a scan ended, or its rows changed."""
+        """Ask again which records the open catalog holds, and what it says of them: a scan ended, or its rows
+        changed."""
         self.__held.clear()
-        self.__redraw(self.__store.tree.root)
+        self.__redraw(self.__root)
+
+    @property
+    def __root(self) -> Folder:
+        """The tree's own root, which the top row shows."""
+        return self.__store.tree.root
 
     def __redraw(self, folder: Folder) -> None:
         """Tell the views the rows of a folder, and those beneath them, may be drawn differently now.
@@ -82,7 +107,7 @@ class BookmarksTreeModel(QAbstractItemModel):
         if not folder.children:
             return
         first, last = self.index_of(folder.children[0]), self.index_of(folder.children[-1])
-        self.dataChanged.emit(first, last, [Qt.ItemDataRole.ForegroundRole, Qt.ItemDataRole.ToolTipRole])
+        self.dataChanged.emit(first, last.siblingAtColumn(COLUMN_COUNT - 1))
         for item in folder.children:
             if isinstance(item, Folder):
                 self.__redraw(item)
@@ -139,7 +164,7 @@ class BookmarksTreeModel(QAbstractItemModel):
             self.endMoveRows()
         else:
             index = self.index_of(change.parent.children[change.row])
-            self.dataChanged.emit(index, index)
+            self.dataChanged.emit(index, index.siblingAtColumn(COLUMN_COUNT - 1))
 
     # endregion
 
@@ -147,10 +172,10 @@ class BookmarksTreeModel(QAbstractItemModel):
 
     @override
     def index(self, row: int, column: int, parent: ModelIndex = QModelIndex()) -> QModelIndex:
-        folder = self.item_at(parent)
-        if not self.hasIndex(row, column, parent) or not isinstance(folder, Folder):
+        if not self.hasIndex(row, column, parent):
             return QModelIndex()
-        return self.createIndex(row, column, folder.children[row])
+        folder = self.item_at(parent)
+        return self.createIndex(row, column, folder.children[row] if isinstance(folder, Folder) else self.__root)
 
     @override
     def parent(self, child: ModelIndex) -> QModelIndex:  # type: ignore[override]
@@ -159,8 +184,10 @@ class BookmarksTreeModel(QAbstractItemModel):
 
     @override
     def rowCount(self, parent: ModelIndex = QModelIndex()) -> int:  # noqa: N802  (Qt API)
+        if not parent.isValid():
+            return 1
         folder = self.item_at(parent)
-        return len(folder.children) if isinstance(folder, Folder) and parent.column() <= 0 else 0
+        return len(folder.children) if isinstance(folder, Folder) and parent.column() == NAME_COLUMN else 0
 
     @override
     def columnCount(self, parent: ModelIndex = QModelIndex()) -> int:  # noqa: N802  (Qt API)
@@ -171,41 +198,72 @@ class BookmarksTreeModel(QAbstractItemModel):
     def headerData(  # noqa: N802  (Qt API)
         self, section: int, orientation: Qt.Orientation, role: int = Qt.ItemDataRole.DisplayRole
     ) -> Any:
-        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole and section == NAME_COLUMN:
-            return "Name"
-        return None
+        if orientation != Qt.Orientation.Horizontal or role != Qt.ItemDataRole.DisplayRole:
+            return None
+        return "Name" if section == NAME_COLUMN else COLUMNS[CatalogColumn(section - FIRST_RECORD_COLUMN)].title
 
     @override
     def data(self, index: ModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
         item = self.item_at(index)
-        if not index.isValid() or item is None:
+        if item is None:
             return None
         if role == KIND_ROLE:
             return item.kind
-        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
-            return item.name if isinstance(item, Folder | Bookmark) else None
         if role == Qt.ItemDataRole.ForegroundRole and self.__is_missing(item):
             return QBrush(QColor(ERROR_COLOR))
         if role == Qt.ItemDataRole.ToolTipRole and isinstance(item, Bookmark) and self.__is_missing(item):
             return item.path or None
-        return None
+        if index.column() != NAME_COLUMN:
+            return self.__record_data(item, CatalogColumn(index.column() - FIRST_RECORD_COLUMN), role)
+        return self.__name_data(item, role)
+
+    def __name_data(self, item: Item, role: int) -> str | None:
+        """What a cell of the Name column says.
+
+        :param item: the row's item.
+        :param role: what is asked of it.
+        :returns: the item's name, the top row's for the tree's root; ``None`` for a separator or another role.
+        """
+        if role not in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
+            return None
+        if item is self.__root:
+            return TOP_ROW_NAME
+        return item.name if isinstance(item, Folder | Bookmark) else None
+
+    def __record_data(self, item: Item, column: CatalogColumn, role: int) -> Any:
+        """What a cell of the browser's columns says.
+
+        :param item: the row's item.
+        :param column: the column.
+        :param role: what is asked of it.
+        :returns: the record's value or its alignment; ``None`` for a row with no record the catalog holds.
+        """
+        if role == Qt.ItemDataRole.TextAlignmentRole and COLUMNS[column].numeric:
+            return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        if role != Qt.ItemDataRole.DisplayRole or self.__cell is None or not isinstance(item, Bookmark):
+            return None
+        value = self.__cell(item.uid, column)
+        return None if value == "" else value
 
     @override
     def setData(  # noqa: N802  (Qt API)
         self, index: ModelIndex, value: Any, role: int = Qt.ItemDataRole.EditRole
     ) -> bool:
         item = self.item_at(index)
-        if role != Qt.ItemDataRole.EditRole or not index.isValid() or item is None:
+        if role != Qt.ItemDataRole.EditRole or item is None or not str(value).strip():
             return False
         return self.__store.rename(ItemRef.of(item), str(value))
 
     @override
     def flags(self, index: ModelIndex) -> Qt.ItemFlag:
         item = self.item_at(index)
-        if not index.isValid():
-            return Qt.ItemFlag.ItemIsDropEnabled
-        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsDragEnabled
-        if not isinstance(item, Separator):
+        if item is None:
+            return Qt.ItemFlag.NoItemFlags
+        flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+        if item is self.__root:
+            return flags | Qt.ItemFlag.ItemIsDropEnabled
+        flags |= Qt.ItemFlag.ItemIsDragEnabled
+        if not isinstance(item, Separator) and index.column() == NAME_COLUMN:
             flags |= Qt.ItemFlag.ItemIsEditable
         if isinstance(item, Folder):
             return flags | Qt.ItemFlag.ItemIsDropEnabled
@@ -228,7 +286,8 @@ class BookmarksTreeModel(QAbstractItemModel):
 
     @override
     def mimeData(self, indexes: Sequence[QModelIndex]) -> QMimeData:  # noqa: N802  (Qt API)
-        refs = [ItemRef.of(item) for index in indexes if index.isValid() and (item := self.item_at(index)) is not None]
+        # a view hands over every shown cell of the rows it drags
+        refs = dict.fromkeys(ItemRef.of(item) for index in indexes if (item := self.item_at(index)) is not None)
         mime = QMimeData()
         mime.setData(BOOKMARKS_MIME_TYPE, json.dumps([[ref.kind, ref.key, ref.row] for ref in refs]).encode("utf-8"))
         return mime
