@@ -122,7 +122,7 @@ def test_the_commands_come_first_and_then_the_tree(parts: Parts) -> None:
     assert parts.texts(parts.submenu("Anatomy")) == ["A"]
     assert [action.text() for action in parts.menu.missing] == ["D"]
     found = parts.store.find("d")
-    assert found is not None and found.path and parts.entry("D").toolTip() == found.path
+    assert found is not None and found.path and parts.entry("D").toolTip() == str(Path(found.path))
     assert parts.menu.toolTipsVisible() and parts.submenu("Anatomy").toolTipsVisible()
     assert not parts.submenu("Anatomy").missing
 

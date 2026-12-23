@@ -231,7 +231,7 @@ class BookmarksMenu(BookmarkEntriesMenu):  # pylint: disable=too-many-instance-a
         is_missing = not self.__records.holds(bookmark.uid)
         color = QColor(ERROR_COLOR) if is_missing else self.palette().color(QPalette.ColorRole.Text)
         action.setIcon(self.__icons.icon(GLYPHS[ItemKind.BOOKMARK], color))
-        action.setToolTip(bookmark.path if is_missing else "")
+        action.setToolTip(bookmark.native_path if is_missing else "")
         if is_missing:
             menu.add_missing(action)
 

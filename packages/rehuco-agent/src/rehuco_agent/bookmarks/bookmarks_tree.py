@@ -5,6 +5,7 @@ import logging
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, ClassVar, Final, Protocol, cast
 from uuid import UUID, uuid5
 
@@ -70,6 +71,11 @@ class Bookmark(Item):
     uid: str = ""
     name: str = ""
     path: str = ""
+
+    @property
+    def native_path(self) -> str:
+        """The path as the system writes it, which is how it is shown; empty when none is known."""
+        return str(Path(self.path)) if self.path else ""
 
 
 @dataclass(eq=False)

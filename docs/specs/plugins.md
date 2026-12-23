@@ -1123,8 +1123,9 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   - **a search line** above the list, in the browsers' grammar, matching only bookmarked records; while it holds text
     the list shows the matches as one flat list;
   - **a details pane** under the list: for a bookmark, its **Name**, editable, and the record's **Title**, its **Rehu
-    id** and the **Path**, read-only, as Firefox shows a bookmark's URL; for a folder, its **Name**; for several rows,
-    their count.
+    id** and the **Path**, read-only, as Firefox shows a bookmark's URL, the path a link that reveals the file as a
+    document's Location does, with its *Copy path*; for a folder, its **Name**; for several rows, their count. A
+    path is shown in the system's separators everywhere, and kept POSIX-style.
 - **One context menu**, after Firefox's and kept to what applies here, opened by a right-click on an item in the dock,
   in the open Bookmarks menu and on the toolbar, and acting on the item clicked:
   - **Open**: every selected bookmark; a selected folder opens the bookmarks directly inside it, not deeper;

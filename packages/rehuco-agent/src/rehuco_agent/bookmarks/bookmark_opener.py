@@ -93,7 +93,9 @@ class BookmarkOpener(QObject):
         try:
             key = ResourceKey(Path(bookmark.path))
         except ValueError:
-            self.__refuse(bookmark.name, f"The open catalog does not hold its record, and {bookmark.path} is no path.")
+            self.__refuse(
+                bookmark.name, f"The open catalog does not hold its record, and {bookmark.native_path} is no path."
+            )
             return
         self.__reader.read(key, partial(self.__on_read, bookmark.uid, bookmark.name, key.path, preview))
 

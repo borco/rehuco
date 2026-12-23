@@ -228,7 +228,8 @@ def test_a_bookmark_with_no_usable_path_opens_nothing(
     assert not opened and not reader.asked
     assert said == [
         "Failed to open the bookmark B. The open catalog does not hold its record, and it has no path.",
-        "Failed to open the bookmark C. The open catalog does not hold its record, and c/info.rehu is no path.",
+        "Failed to open the bookmark C. The open catalog does not hold its record, "
+        f"and {Path('c/info.rehu')} is no path.",
     ]
 
 
