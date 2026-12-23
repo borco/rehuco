@@ -141,7 +141,8 @@ def test_a_folder_is_made_by_what_is_selected(
     """**Test steps:**
 
     * with nothing, a folder or a bookmark selected, create a folder
-    * verify it is at the end of the folder shown, inside the selected one, or after the bookmark, and is the last used
+    * verify it is at the end of the folder shown, inside the selected one, or after the bookmark, and is the most
+      recent
     """
     mocker.patch.object(BookmarkCommands, "ask_folder_name", return_value=" New ")
     mocker.patch.object(bookmarks_store, "uuid4", return_value="new")
@@ -152,7 +153,7 @@ def test_a_folder_is_made_by_what_is_selected(
     assert outline(parts.store.tree) == expected
     made = parts.store.tree.folder("new")
     assert made is not None and made.name == "New"
-    assert parts.store.tree.last_folder == "new"
+    assert parts.store.tree.recent_folder == "new"
 
 
 @mark.parametrize(

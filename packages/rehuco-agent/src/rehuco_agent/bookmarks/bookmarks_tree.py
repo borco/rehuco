@@ -11,10 +11,13 @@ from uuid import UUID, uuid5
 LOG: Final = logging.getLogger(__name__)
 
 TOP_LEVEL: Final = ""
-"""The id the top level answers to, as a parent and as the last used folder."""
+"""The id the top level answers to, as a parent and as a recent folder."""
 
 APPEND: Final = -1
 """The row that means *after the last item*."""
+
+RECENT_FOLDERS_LIMIT: Final = 10
+"""How many folders are remembered as recent."""
 
 FOLDER_IDS: Final = UUID("b6b8a6c5-3d0a-4c55-9d5f-6f1f6f1a7780")
 """The namespace of the ids given to folders whose own id cannot be used."""
@@ -157,15 +160,16 @@ class TreeListener(Protocol):
 
 class BookmarksTree:
     """The bookmarks of one catalog: folders, bookmarks and separators in the user's order, each record in it once,
-    and the folder a bookmark goes to next.
+    and the recent folders, the first of which a bookmark goes to next.
 
     :param listener: told of each step of every change; ``None`` for a tree nothing shows.
     """
 
     def __init__(self, listener: TreeListener | None = None) -> None:
         self.root: Final = Folder()
-        self.last_folder = TOP_LEVEL
-        """The id of the folder a bookmark was last added to, or of the one last created."""
+        self.recent_folders: list[str] = []
+        """The ids of the folders a bookmark was last saved into or that were last created, the most recent first;
+        at most :data:`RECENT_FOLDERS_LIMIT`, the top level counting as one."""
         self.__listener: Final = listener
 
     # region The file's shape
@@ -181,9 +185,12 @@ class BookmarksTree:
         """
         tree = cls(listener)
         tree.__read(values.get("items"), tree.root, "", set(), {TOP_LEVEL})
-        last_folder = values.get("last_folder")
-        if isinstance(last_folder, str) and tree.folder(last_folder) is not None:
-            tree.last_folder = last_folder
+        recent = values.get("recent_folders")
+        if not isinstance(recent, list):
+            # a file written before the list held the one folder last used
+            recent = [values.get("last_folder")]
+        known = (entry for entry in recent if isinstance(entry, str) and tree.folder(entry) is not None)
+        tree.recent_folders = list(dict.fromkeys(known))[:RECENT_FOLDERS_LIMIT]
         return tree
 
     # called on the new tree by `from_values`, which pylint does not see
@@ -246,7 +253,7 @@ class BookmarksTree:
 
         :returns: the values.
         """
-        return {"last_folder": self.last_folder, "items": self.values_of(self.root)}
+        return {"recent_folders": list(self.recent_folders), "items": self.values_of(self.root)}
 
     @staticmethod
     def values_of(folder: Folder) -> list[dict[str, Any]]:
@@ -271,6 +278,11 @@ class BookmarksTree:
     # endregion
 
     # region Reading
+
+    @property
+    def recent_folder(self) -> str:
+        """The id of the most recent folder; the top level when there is none."""
+        return self.recent_folders[0] if self.recent_folders else TOP_LEVEL
 
     @staticmethod
     def walk(folder: Folder) -> Iterator[Item]:
@@ -380,7 +392,7 @@ class BookmarksTree:
         self.__done(change)
 
     def remove(self, items: Sequence[Item]) -> bool:
-        """Take items out, a folder with everything in it. The last used folder becomes the top level when it goes.
+        """Take items out, a folder with everything in it. A folder that goes leaves the recent ones.
 
         :param items: the items.
         :returns: whether there was one to take.
@@ -394,8 +406,7 @@ class BookmarksTree:
             parent.children.remove(item)
             item.parent = None
             self.__done(change)
-        if self.folder(self.last_folder) is None:
-            self.last_folder = TOP_LEVEL
+        self.recent_folders = [folder_id for folder_id in self.recent_folders if self.folder(folder_id) is not None]
         return bool(tops)
 
     def move(self, items: Sequence[Item], destination: Folder, row: int = APPEND) -> bool:
@@ -433,6 +444,18 @@ class BookmarksTree:
         destination.children.insert(row - 1 if parent is destination and row > source else row, item)
         item.parent = destination
         self.__done(change)
+        return True
+
+    def use_folder(self, folder_id: str) -> bool:
+        """Make a folder the most recent one.
+
+        :param folder_id: its id.
+        :returns: whether that changed the recent folders.
+        """
+        recent = [folder_id, *(other for other in self.recent_folders if other != folder_id)][:RECENT_FOLDERS_LIMIT]
+        if recent == self.recent_folders:
+            return False
+        self.recent_folders = recent
         return True
 
     def rename(self, item: Item, name: str) -> bool:

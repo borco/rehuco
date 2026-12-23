@@ -397,3 +397,22 @@ def test_stored_bookmarks_files_that_are_no_paths_are_dropped(
 
     assert settings.bookmarks_files == {}
     assert "The bookmarks files are not" in caplog.text
+
+
+def test_the_bookmark_editor_is_shown_until_turned_off(stored: FakeSettings) -> None:
+    """**Test steps:**
+
+    * load from an empty store, and verify the editor is shown
+    * turn it off, save, and load into a second object
+    * verify it is off there
+    """
+    settings = RootCatalogSettings()
+    settings.load(stored)  # type: ignore[arg-type]
+    assert settings.show_bookmark_editor
+    settings.show_bookmark_editor = False
+    settings.save(stored)  # type: ignore[arg-type]
+    reloaded = RootCatalogSettings()
+
+    reloaded.load(stored)  # type: ignore[arg-type]
+
+    assert not reloaded.show_bookmark_editor

@@ -224,7 +224,8 @@ def scopes_overlap(first: Command, first_scope: CommandScope, second: Command, s
 
     Every scope overlaps every other -- a window-wide key reaches into every widget of the window -- except
     two focus-armed commands (`CommandScope.WIDGET` or `CommandScope.DOCUMENT_FOCUSED`) declared in
-    *different* focus groups: their keys only ever reach different widgets.
+    *different* focus groups: their keys only ever reach different widgets. Nor does a command overlap one of the
+    focus group it yields to (`Command.yields_to`), while that one is focus-armed on its widget alone.
 
     :param first: one command.
     :param first_scope: its effective scope.
@@ -232,6 +233,13 @@ def scopes_overlap(first: Command, first_scope: CommandScope, second: Command, s
     :param second_scope: its effective scope.
     :returns: whether one key on both would be ambiguous somewhere.
     """
+    for yielding, other, other_scope in ((first, second, second_scope), (second, first, first_scope)):
+        if (
+            yielding.yields_to is not None
+            and yielding.yields_to == other.focus_group
+            and other_scope is CommandScope.WIDGET
+        ):
+            return False
     focus_scopes = (CommandScope.WIDGET, CommandScope.DOCUMENT_FOCUSED)
     if first_scope in focus_scopes and second_scope in focus_scopes:
         return first.focus_group is None or second.focus_group is None or first.focus_group == second.focus_group

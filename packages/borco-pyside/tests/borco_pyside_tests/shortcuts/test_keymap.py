@@ -5,7 +5,7 @@ from typing import Any
 from borco_pyside.shortcuts import UNBOUND, Command, CommandScope, Keymap, find_conflicts
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
-from pytest import fixture, raises
+from pytest import fixture, mark, raises
 
 # region Sample classes
 
@@ -283,6 +283,26 @@ def test_a_value_that_is_not_text_reads_as_no_keys(keymap: Keymap) -> None:
 # endregion
 
 # region find_conflicts tests
+
+
+@mark.parametrize("yields_first", [True, False])
+@mark.parametrize(
+    "group, scope, conflicts",
+    [("list", CommandScope.WIDGET, 0), ("other", CommandScope.WIDGET, 1), ("list", CommandScope.DOCUMENT_FOCUSED, 1)],
+)
+def test_a_command_is_no_conflict_with_the_widget_group_it_yields_to(
+    yields_first: bool, group: str, scope: CommandScope, conflicts: int
+) -> None:
+    """**Test steps:**
+
+    * declare a window command yielding to a group, and another on the same key
+    * verify they conflict unless the other is that group's and armed on its widget alone
+    """
+    yielding = Command("app.add", "Add", "Add", ("Ctrl+D",), (CommandScope.WINDOW,), yields_to="list")
+    other = Command("list.copy", "Copy", "Copy", ("Ctrl+D",), (scope,), focus_group=group)
+    commands = [yielding, other] if yields_first else [other, yielding]
+
+    assert len(find_conflicts(commands, Keymap())) == conflicts
 
 
 def test_an_equal_key_in_overlapping_scopes_conflicts(keymap: Keymap) -> None:

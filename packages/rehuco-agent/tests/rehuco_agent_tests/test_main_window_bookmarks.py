@@ -11,6 +11,7 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.bookmarks.bookmark_opener import BookmarkOpener
 from rehuco_agent.bookmarks.bookmarks_dock import BookmarksDock
+from rehuco_agent.bookmarks.bookmarks_menu import BookmarksMenu
 from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path, shared_bookmarks_store
 from rehuco_agent.main_window import BOOKMARKS_DOCK_OBJECT_NAME, MainWindow
 from rehuco_agent.rehuco import RootCatalog
@@ -139,3 +140,56 @@ def test_the_docks_layout_is_kept_with_the_windows(window: MainWindow, mocker: M
     window._MainWindow__restore_outer_dock_state(dock, state)  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
 
     restore.assert_called_once_with(b"a state")
+
+
+def test_the_menu_is_between_browsers_and_view(window: MainWindow) -> None:
+    """**Test steps:**
+
+    * read the menu bar
+    * verify Bookmarks stands between Browsers and View
+    """
+    titles = [action.text().replace("&", "") for action in window.menuBar().actions()]
+
+    at = titles.index("Bookmarks")
+    assert titles[at - 1 : at + 2] == ["Browsers", "Bookmarks", "View"]
+
+
+def test_a_preview_asked_for_and_a_failed_import_reach_the_window(qtbot: QtBot, mocker: MockerFixture) -> None:
+    """**Test steps:**
+
+    * have the window's opener ask for a preview, and the menu say an import failed
+    * verify the file is shown in the preview, and the banner says so
+    """
+    preview = mocker.patch.object(MainWindow, "show_in_preview")
+    window = MainWindow()
+    qtbot.addWidget(window)
+    opener = window.findChild(BookmarkOpener)
+    menu = window.findChild(BookmarksMenu)
+    banner = window.findChild(MessageBanner, "banner")
+    assert opener is not None and menu is not None and banner is not None
+    path = Path.cwd() / "record" / "info.rehu"
+
+    opener.preview_requested.emit(path)
+    menu.failed.emit("Failed to import the bookmarks.")
+
+    preview.assert_called_once_with(path)
+    assert banner_rows(banner) == [(MessageBannerSeverity.ERROR.value, "Failed to import the bookmarks.")]
+
+
+def test_the_menus_toggle_opens_and_closes_the_dock(window: MainWindow) -> None:
+    """**Test steps:**
+
+    * trigger the menu's toggle twice, enabled as with a catalog open
+    * verify the dock opened, and then closed
+    """
+    menu = window.findChild(BookmarksMenu)
+    assert menu is not None
+    toggle = next(action for action in menu.actions() if "Toggle" in action.text())
+    toggle.setEnabled(True)
+    dock = bookmarks_dock(window)
+
+    toggle.trigger()
+    assert not dock.isClosed()
+
+    toggle.trigger()
+    assert dock.isClosed()

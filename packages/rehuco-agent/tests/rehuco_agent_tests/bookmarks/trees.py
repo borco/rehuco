@@ -26,14 +26,14 @@ def folder(folder_id: str, *children: dict[str, Any]) -> dict[str, Any]:
     return {"type": "folder", "id": folder_id, "name": folder_id.title(), "children": list(children)}
 
 
-def values(*items: dict[str, Any], last_folder: str = "") -> dict[str, Any]:
+def values(*items: dict[str, Any], recent: tuple[str, ...] = ()) -> dict[str, Any]:
     """A file's values.
 
     :param items: its top level.
-    :param last_folder: its last used folder.
+    :param recent: its recent folders, the most recent first.
     :returns: the values, version included.
     """
-    return {"version": 1, "last_folder": last_folder, "items": list(items)}
+    return {"version": 1, "recent_folders": list(recent), "items": list(items)}
 
 
 def outline(tree: BookmarksTree, at: Folder | None = None) -> list[Any]:

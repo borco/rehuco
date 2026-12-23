@@ -8089,21 +8089,22 @@ def menu_titles(window: MainWindow) -> list[str]:
     return [action.text() for action in window._MainWindow__ui.menu_bar.actions()]  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
 
 
-def test_the_menu_bar_has_five_menus_in_order(qtbot: QtBot) -> None:
-    """The bar is File / Root Catalog / Browsers / View / Tools, each with its own mnemonic (#402, #465).
+def test_the_menu_bar_has_six_menus_in_order(qtbot: QtBot) -> None:
+    """The bar is File / Root Catalog / Browsers / Bookmarks / View / Tools, each with its own mnemonic
+    (#402, #465, #782).
 
     **Test steps:**
 
     * construct a real ``MainWindow``
-    * verify the five titles in order, and that no two mnemonics collide
+    * verify the six titles in order, and that no two mnemonics collide
     """
     window = MainWindow()
     qtbot.addWidget(window)
 
     titles = menu_titles(window)
 
-    assert titles == ["&File", "&Root Catalog", "&Browsers", "&View", "&Tools"]
-    assert len({title[title.index("&") + 1].lower() for title in titles}) == 5
+    assert titles == ["&File", "&Root Catalog", "&Browsers", "Book&marks", "&View", "&Tools"]
+    assert len({title[title.index("&") + 1].lower() for title in titles}) == 6
 
 
 def test_file_holds_the_verbs_the_open_list_and_settings_and_quit(qtbot: QtBot) -> None:

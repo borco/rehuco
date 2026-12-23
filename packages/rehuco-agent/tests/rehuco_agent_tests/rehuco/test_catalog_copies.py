@@ -225,7 +225,11 @@ def test_a_copy_split_has_its_originals_bookmarks(tmp_path: Path, state_files: M
     """
     copies = CatalogCopies(MemoryCatalogStateStore())
     copies.original_of(write_rehuco(tmp_path / "home.rehuco"))
-    bookmarks = {"version": 1, "last_folder": "", "items": [{"type": "bookmark", "uid": "a", "name": "A", "path": ""}]}
+    bookmarks = {
+        "version": 1,
+        "recent_folders": [],
+        "items": [{"type": "bookmark", "uid": "a", "name": "A", "path": ""}],
+    }
     original_file = default_bookmarks_path(REHUCO_ID)
     state_files.files[original_file] = json.dumps(bookmarks)
     copy = RehucoFile.load(copy_of(tmp_path / "home.rehuco"))

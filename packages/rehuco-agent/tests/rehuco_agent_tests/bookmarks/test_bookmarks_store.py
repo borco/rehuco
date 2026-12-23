@@ -134,7 +134,7 @@ def test_what_is_bookmarked_is_there_when_the_catalog_opens_again(store: Bookmar
 
     * add a folder, a bookmark, which goes into it, and a separator
     * open the catalog in the store again after closing it
-    * verify the tree, the bookmark's parts and the last used folder are as they were
+    * verify the tree, the bookmark's parts and the recent folders are as they were
     """
     folder_id = store.create_folder("Anatomy")
     assert store.add("a", "Figure Drawing", Path("T:/Figure Drawing/info.rehu"))
@@ -145,7 +145,7 @@ def test_what_is_bookmarked_is_there_when_the_catalog_opens_again(store: Bookmar
     store.open_catalog(file)
 
     assert outline(store.tree) == [[folder_id, "a"], "-"]
-    assert store.tree.last_folder == folder_id
+    assert store.tree.recent_folder == folder_id
     found = store.find("a")
     assert found is not None
     assert (found.name, found.path) == ("Figure Drawing", "T:/Figure Drawing/info.rehu")
@@ -394,7 +394,7 @@ def test_a_change_that_cannot_be_written_is_not_made(mocker: MockerFixture, stor
     assert "could not be written" in store.export_to(OTHER)
 
     assert outline(store.tree) == ["a"]
-    assert store.tree.last_folder == ""
+    assert store.tree.recent_folder == ""
     assert not heard
 
 
@@ -442,7 +442,7 @@ def test_each_change_is_made_on_the_tree_and_in_the_file(
     assert store.delete([ref("b")])
 
     assert outline(store.tree) == [["f", [inner, "c"], "-", "a"]]
-    assert store.tree.last_folder == inner
+    assert store.tree.recent_folder == inner
     assert held(state_files, path).to_values() == store.tree.to_values()
     assert len(heard) == 6
     renamed = store.find("a")
@@ -473,12 +473,12 @@ def test_what_another_machine_took_away_is_not_changed(
     assert outline(store.tree) == ["b"]
 
 
-def test_a_read_that_finds_only_the_last_folder_changed_resets_nothing(
+def test_a_read_that_finds_only_the_recent_folders_changed_resets_nothing(
     store: BookmarksStore, file: RehucoFile, path: Path, state_files: MemoryStateFiles
 ) -> None:
     """**Test steps:**
 
-    * have another machine change only the last used folder, and read again
+    * have another machine change only the recent folders, and read again
     * verify it is taken, and no reset or change was announced
     """
     seed(state_files, path, values(folder("f")))
@@ -486,12 +486,62 @@ def test_a_read_that_finds_only_the_last_folder_changed_resets_nothing(
     heard: list[str] = []
     store.tree_reset.connect(lambda: heard.append("reset"))
     store.changed.connect(lambda: heard.append("changed"))
-    seed(state_files, path, values(folder("f"), last_folder="f"))
+    seed(state_files, path, values(folder("f"), recent=("f",)))
 
     store.reload()
 
-    assert store.tree.last_folder == "f"
+    assert store.tree.recent_folder == "f"
     assert not heard
+
+
+def test_an_addition_takes_the_folder_named_or_the_most_recent(store: BookmarksStore, file: RehucoFile) -> None:
+    """**Test steps:**
+
+    * make two folders, add a bookmark to the first by name, then one with no folder, then one to a folder gone
+    * verify the second follows the first, the third is at the top level, and the folder used is the most recent
+    """
+    store.open_catalog(file)
+    first, second = str(store.create_folder("First")), str(store.create_folder("Second"))
+
+    assert store.add("a", "A", Path("T:/a.rehu"), first)
+    assert store.add("b", "B", Path("T:/b.rehu"))
+    assert store.recent_folders() == (first, second)
+    assert store.add("c", "C", Path("T:/c.rehu"), "gone")
+
+    assert outline(store.tree) == [[first, "a", "b"], [second], "c"]
+    assert store.recent_folders() == ("", first, second)
+
+
+def test_a_bookmark_is_named_and_filed_in_one_change(
+    store: BookmarksStore,
+    file: RehucoFile,
+    path: Path,
+    state_files: MemoryStateFiles,
+) -> None:
+    """**Test steps:**
+
+    * file a bookmark of a folder's first under the same folder, under another, and with a blank name
+    * verify it moves to the end only of another folder, the name is kept for a blank one, and ``changed`` comes once
+    * ask the same again, and for a record and a folder there are none of, and verify nothing changes
+    """
+    seed(state_files, path, values(folder("f", bookmark("a"), bookmark("b")), folder("g", bookmark("c"))))
+    store.open_catalog(file)
+    heard: list[str] = []
+    store.changed.connect(lambda: heard.append("changed"))
+
+    assert store.file_bookmark("a", "Renamed", "f")
+    assert outline(store.tree) == [["f", "a", "b"], ["g", "c"]]
+    assert store.file_bookmark("a", " ", "g")
+    assert outline(store.tree) == [["f", "b"], ["g", "c", "a"]]
+    assert store.recent_folders() == ("g", "f")
+    found = store.find("a")
+    assert found is not None and found.name == "Renamed"
+    assert len(heard) == 2
+
+    assert not store.file_bookmark("a", "Renamed", "g")
+    assert not store.file_bookmark("z", "Z", "g")
+    assert not store.file_bookmark("a", "Z", "gone")
+    assert len(heard) == 2
 
 
 # endregion
@@ -519,25 +569,25 @@ def test_an_export_is_read_by_an_import_into_another_catalog(store: BookmarksSto
 def test_an_import_appends_the_top_level_without_the_records_held(
     store: BookmarksStore, file: RehucoFile, path: Path, state_files: MemoryStateFiles
 ) -> None:
-    """A record held is skipped at any depth, and so is an item with no uid; the last used folder stays this tree's.
+    """A record held is skipped at any depth, and so is an item with no uid; the recent folders stay this tree's.
 
     **Test steps:**
 
     * hold a folder with a bookmark, and import a file repeating the record twice, deep and at the top, beside new ones
     * verify the new items are after the tree's own, in the file's order, the repeated ones nowhere else
     """
-    seed(state_files, path, values(folder("f", bookmark("a")), last_folder="f"))
+    seed(state_files, path, values(folder("f", bookmark("a")), recent=("f",)))
     store.open_catalog(file)
     seed(
         state_files,
         OTHER,
-        values(bookmark("b"), folder("g", bookmark("a"), bookmark("c")), bookmark(""), SEPARATOR, last_folder="g"),
+        values(bookmark("b"), folder("g", bookmark("a"), bookmark("c")), bookmark(""), SEPARATOR, recent=("g",)),
     )
 
     assert store.import_from(OTHER) == ""
 
     assert outline(store.tree) == [["f", "a"], "b", ["g", "c"], "-"]
-    assert store.tree.last_folder == "f"
+    assert store.tree.recent_folder == "f"
     assert held(state_files, path).to_values() == store.tree.to_values()
 
 
@@ -607,7 +657,7 @@ def newer(*items: object) -> dict[str, Any]:
     :param items: its top level.
     :returns: the values.
     """
-    return {"version": 2, "last_folder": "", "colors": {"a": "red"}, "items": list(items)}
+    return {"version": 2, "recent_folders": [], "colors": {"a": "red"}, "items": list(items)}
 
 
 UNREADABLE: Final = [
@@ -829,7 +879,7 @@ def test_a_copied_catalog_gets_the_bookmarks_in_its_own_default_file(state_files
     """
     source, target, empty = uuid4(), uuid4(), UUID(int=7)
     shared_root_catalog_settings().set_bookmarks_file(source, str(SHARED))
-    seed(state_files, SHARED, values(folder("f", bookmark("a")), last_folder="f"))
+    seed(state_files, SHARED, values(folder("f", bookmark("a")), recent=("f",)))
     before = state_files.files[SHARED]
 
     copy_bookmarks(source, target)
@@ -837,7 +887,7 @@ def test_a_copied_catalog_gets_the_bookmarks_in_its_own_default_file(state_files
 
     copied = held(state_files, default_bookmarks_path(target))
     assert outline(copied) == [["f", "a"]]
-    assert copied.last_folder == "f"
+    assert copied.recent_folder == "f"
     assert state_files.files[SHARED] == before
     assert default_bookmarks_path(empty) not in state_files.files
 

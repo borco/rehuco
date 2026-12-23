@@ -58,6 +58,13 @@ class BookmarksNotices(QObject):
             notices.append(Notice(MessageBannerSeverity.ERROR, self.__failure, dismiss=self.__dismiss_failure))
         return notices
 
+    def report(self, failure: str) -> None:
+        """Say that something asked of the bookmarks could not be done, as a change that failed is said.
+
+        :param failure: what was not done, and why.
+        """
+        self.__on_change_refused(failure)
+
     def __on_file_state_changed(self) -> None:
         """Say it anew: another file is shown, or the file is not what it was."""
         self.__dismissed = False

@@ -184,3 +184,16 @@ def test_a_change_refused_on_a_newer_file_is_said_beside_the_files_warning(
     assert (warning.severity, error.severity) == (MessageBannerSeverity.WARNING, MessageBannerSeverity.ERROR)
     assert error.text.startswith("Failed to remove the bookmarks. ")
     assert "newer version" in error.text
+
+
+def test_a_failure_reported_to_them_is_an_error_like_a_refused_change(notices: BookmarksNotices) -> None:
+    """**Test steps:**
+
+    * report a failure
+    * verify it is said as an error
+    """
+    notices.report("Failed to import the bookmarks.")
+
+    assert [(notice.severity, notice.text) for notice in notices.notices] == [
+        (MessageBannerSeverity.ERROR, "Failed to import the bookmarks.")
+    ]

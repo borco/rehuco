@@ -138,6 +138,8 @@ class Command:
     :ivar focus_group: the family of widgets the command is armed on, for commands whose keys only ever
         reach one kind of widget: two commands in *different* focus groups never share a focus, so they
         may share a key.
+    :ivar yields_to: a focus group whose commands take the key while their widget has focus: the action carrying
+        this command's keys is disabled then, by whoever bound it, so the two are no conflict.
     """
 
     id: str
@@ -146,6 +148,7 @@ class Command:
     default_keys: tuple[KeySpec, ...]
     scopes: tuple[CommandScope, ...]
     focus_group: str | None = None
+    yields_to: str | None = None
 
     def __post_init__(self) -> None:
         if not self.id or "/" in self.id:

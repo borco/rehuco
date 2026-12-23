@@ -260,7 +260,7 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
         :param tree: the tree just read.
         """
         if tree.to_values()["items"] == self.__tree.to_values()["items"]:
-            self.__tree.last_folder = tree.last_folder
+            self.__tree.recent_folders = tree.recent_folders
             return
         self.tree_resetting.emit()
         self.__tree = tree
@@ -300,6 +300,13 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
         """
         return self.__tree.folders()
 
+    def recent_folders(self) -> tuple[str, ...]:
+        """The recent folders.
+
+        :returns: their ids, the most recent first, the top level as ``""``.
+        """
+        return tuple(self.__tree.recent_folders)
+
     def uids(self) -> frozenset[str]:
         """The records bookmarked.
 
@@ -311,31 +318,59 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
 
     # region Changing
 
-    def add(self, uid: str, name: str, path: Path) -> bool:
-        """Bookmark a record, at the end of the last used folder.
+    def add(self, uid: str, name: str, path: Path, folder_id: str | None = None) -> bool:
+        """Bookmark a record, at the end of a folder, which becomes the most recent.
 
         :param uid: the record's id.
         :param name: what the bookmark reads.
         :param path: the record's file.
+        :param folder_id: the folder; ``None`` for the most recent one. The top level stands for one that is gone.
         :returns: whether it was added; not when the record is in the tree already or has no id, as a legacy ``.tc``
             has none.
         """
 
         def edit(tree: BookmarksTree) -> bool:
-            """Put the bookmark in the last used folder.
+            """Put the bookmark in its folder, as the most recent one.
 
             :param tree: the tree to change.
             :returns: whether it was added.
             """
             if not uid or tree.find(uid) is not None:
                 return False
-            tree.insert(Bookmark(uid=uid, name=name, path=path.as_posix()), tree.folder(tree.last_folder) or tree.root)
+            folder = tree.folder(tree.recent_folder if folder_id is None else folder_id) or tree.root
+            tree.insert(Bookmark(uid=uid, name=name, path=path.as_posix()), folder)
+            tree.use_folder(folder.folder_id)
             return True
 
         return self.__change(edit, f"add the bookmark {name}")
 
+    def file_bookmark(self, uid: str, name: str, folder_id: str) -> bool:
+        """Give a record's bookmark a name and a folder in one change; the folder becomes the most recent.
+
+        :param uid: the record's id.
+        :param name: what the bookmark reads; a blank one leaves it.
+        :param folder_id: the folder. The bookmark goes to its end, and stays where it is when that is its folder.
+        :returns: whether anything changed.
+        """
+
+        def edit(tree: BookmarksTree) -> bool:
+            """Name and place the bookmark.
+
+            :param tree: the tree to change.
+            :returns: whether anything changed.
+            """
+            bookmark, folder = tree.find(uid), tree.folder(folder_id)
+            if bookmark is None or folder is None:
+                return False
+            renamed = bool(name.strip()) and tree.rename(bookmark, name)
+            moved = bookmark.parent is not folder and tree.move([bookmark], folder)
+            used = tree.use_folder(folder_id)
+            return renamed or moved or used
+
+        return self.__change(edit, f"save the bookmark {name}")
+
     def create_folder(self, name: str, parent_id: str = TOP_LEVEL, row: int = APPEND) -> str | None:
-        """Make a folder, which becomes the last used one.
+        """Make a folder, which becomes the most recent one.
 
         :param name: what it reads.
         :param parent_id: the folder it goes in.
@@ -345,14 +380,14 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
         folder_id = str(uuid4())
 
         def edit(tree: BookmarksTree) -> bool:
-            """Put the folder in its place, as the last used one.
+            """Put the folder in its place, as the most recent one.
 
             :param tree: the tree to change.
             :returns: whether it was added.
             """
             if not self.__insert(tree, Folder(folder_id=folder_id, name=name), parent_id, row):
                 return False
-            tree.last_folder = folder_id
+            tree.use_folder(folder_id)
             return True
 
         return folder_id if self.__change(edit, f"create the folder {name}") else None

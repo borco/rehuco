@@ -26,6 +26,7 @@ LAYOUTS_KEY: Final = "layouts"
 FALLBACKS_KEY: Final = "fallbacks"
 TEMPORARY_FOLDER_KEY: Final = "temporary_folder"
 BOOKMARKS_FILES_KEY: Final = "bookmarks_files"
+SHOW_BOOKMARK_EDITOR_KEY: Final = "show_bookmark_editor"
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +51,9 @@ DEFAULT_AUTO_PREVIEW: Final = True
 """Whether the Roots view previews the record of the row it stands on, on a fresh install with nothing persisted. On:
 a folder with an ``info.rehu`` showing its record as soon as it is entered is what browsing a catalog is for, and the
 switch is for the reader who wants the preview to stay where it is."""
+
+DEFAULT_SHOW_BOOKMARK_EDITOR: Final = True
+"""Whether bookmarking a record opens its editor, on a fresh install with nothing persisted."""
 
 DEFAULT_SCAN_AFTER_ADDING: Final = True
 """Whether adding a root scans it, on a fresh install with nothing persisted. On: a root added and left empty looks
@@ -78,6 +82,8 @@ class RootCatalogSettings(QObject):
     :attr:`temporary_folder` is the settings page's alone; a root's own name is edited in the Roots view. So is
     :attr:`bookmarks_files`, which the page edits one catalog at a time.
 
+    :attr:`show_bookmark_editor` is written, and saved at once, by the Add and Edit Bookmark dialogs.
+
     :param parent: optional Qt parent.
     """
 
@@ -86,6 +92,7 @@ class RootCatalogSettings(QObject):
     default_layouts_changed = Signal(object)
     temporary_folder_changed = Signal(object)
     bookmarks_files_changed = Signal(object)
+    show_bookmark_editor_changed = Signal(object)
 
     auto_preview = SimpleProperty(DEFAULT_AUTO_PREVIEW)
     """Whether the Documents preview follows the Roots view's current row: its record -- a folder's ``info.rehu``, a
@@ -107,6 +114,10 @@ class RootCatalogSettings(QObject):
     bookmarks_files = SimpleProperty[Mapping[str, str]](default_factory=dict)
     """The file each catalog's bookmarks are kept in on this machine, by the catalog's id; one with no entry keeps them
     beside its state file ([[appendices.settings-pages#bookmarks-file]], #780)."""
+
+    show_bookmark_editor = SimpleProperty(DEFAULT_SHOW_BOOKMARK_EDITOR)
+    """Whether ``Ctrl+D`` on a record not yet bookmarked opens **Add Bookmark**, rather than saving it at once
+    ([[plugins#bookmarks]], #782)."""
 
     def bookmarks_file(self, rehuco_id: UUID) -> str:
         """The file chosen for a catalog's bookmarks.
@@ -140,6 +151,9 @@ class RootCatalogSettings(QObject):
             )
             self.temporary_folder = RootCatalogSettings.__read_temporary_folder(settings)
             self.bookmarks_files = RootCatalogSettings.__read_bookmarks_files(settings)
+            self.show_bookmark_editor = cast(
+                bool, settings.value(SHOW_BOOKMARK_EDITOR_KEY, DEFAULT_SHOW_BOOKMARK_EDITOR, type=bool)
+            )
             layouts: list[RootLayout] = []
             for index in range(settings.beginReadArray(DEFAULT_LAYOUTS_KEY)):
                 settings.setArrayIndex(index)
@@ -166,6 +180,7 @@ class RootCatalogSettings(QObject):
             settings.setValue(SCAN_AFTER_ADDING_KEY, self.scan_after_adding)
             settings.setValue(TEMPORARY_FOLDER_KEY, self.temporary_folder)
             settings.setValue(BOOKMARKS_FILES_KEY, json.dumps(dict(self.bookmarks_files), ensure_ascii=False))
+            settings.setValue(SHOW_BOOKMARK_EDITOR_KEY, self.show_bookmark_editor)
             # the array writer never deletes the indexed keys a longer list left behind
             settings.remove(DEFAULT_LAYOUTS_KEY)
             settings.beginWriteArray(DEFAULT_LAYOUTS_KEY)
