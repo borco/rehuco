@@ -164,6 +164,10 @@ docstring of `borco_core.path_presence` — read it there, where the code is.
   a rename waits for the step itself. A save's path, read off a document that only hears of renames, is tracked by
   `track_announced`, which carries it across a move the GUI thread has not heard yet (`ResourceEvents.carry_renames`
   says when it has); a path just listed is tracked by `track`, as every other job's still is.
+- **A file a job removes is read by the GUI through `shared_read_open`** (#741): on Windows, any other read can refuse
+  the removal.
+- **Reading a SQLite file another process may hold** (#731): `?mode=ro` over a WAL file leaves `-wal` and `-shm` behind;
+  `immutable=1` creates nothing, but skips an uncheckpointed `-wal`.
 
 ### Qt and PySide behavior
 
@@ -198,6 +202,7 @@ Facts about Qt and PySide that cost time to find, beyond the thread rules above.
   `editingFinished` fires before the button's action — a test patching `hasFocus` hides it (#514); trace real
   connection order (#376); state kept by a signal is as reliable as its quietest listener — compute at paint time
   (#304, #457); a `focusChanged` connection outlives its widget (#387).
+- **Disabling a focused `QLineEdit` emits `editingFinished`** (#739): a slot that commits checks `isEnabled()` first.
 - **Rows**: filtering the current row out of a proxy drops the current index (#344); Qt moves it inside
   `rowsAboutToBeRemoved` — defer with `QTimer.singleShot(0, self, ...)` (#387).
 - **Sizing**: never from geometry before the first layout — `sizeHint()` (#377); a pane's minimum width must not follow
@@ -213,6 +218,8 @@ Facts about Qt and PySide that cost time to find, beyond the thread rules above.
   next wait — test `shiboken6.isValid`, not `isVisible` (#505).
 - **Menus**: a `QWidgetAction` row owns its columns — raise `maxIconWidth` (#465); an `aboutToShow` tail keeps one
   `QActionGroup` (#402); a card list marks its current card by its buttons alone (#463).
+- **Two checkable actions in one `QActionGroup` with `ExclusiveOptional` give *one or none*** (#633): a slot reading
+  both actions' states does not depend on the order the group unchecks and checks them in.
 - **Drag routing** (#387, #461, #485): a drag belongs to the widget that accepted its enter; a disabled widget gets
   none; an *ignored* enter hands the drag to the nearest accepting ancestor, so a filter that ignores a link passes it
   on and forwarding by hand delivers it twice (#567); a test link carries its `text/plain` too, or a `QLineEdit`
@@ -223,8 +230,12 @@ Facts about Qt and PySide that cost time to find, beyond the thread rules above.
   takes its place — the banner read a bound method as its text.
 - **Settings blocks** (#508): exact `QFrame` direct children in child order; a platform's blocks are `QObject`
   controllers `setParent`ed before `setupUi`, then `insertWidget`ed first.
+- **A settings group row shows its pages' frames, never the pages** (#731): a page that acts when shown watches its
+  frame's `Show`.
 - **Dialog traps** (#416): `.ui` `QTableWidget` headers fail pyright; `QDialogButtonBox` orders by role; `ScintillaEdit`
   eats Esc and shadows `setFocus`. A floating QtAds container ignores close — quit on an accepted close (#507).
+- **`QDialog.open()` makes a dialog modal over its window, whatever was set** (#770): one that must block every window
+  sets `ApplicationModal` and calls `show()`.
 - **Glyphs**: the Phosphor fonts name their glyphs `uniXXXX` only — render a codepoint to check it (#505: `\ue30c` is
   the magnifier).
 - **Layout and sizing**: a `QSplitter` takes its maximum from its children; `heightForWidth` is expanded to the minimum
@@ -233,6 +244,8 @@ Facts about Qt and PySide that cost time to find, beyond the thread rules above.
   viewer tabs returns a row per tab from `make_viewer_rows` (#620). A widget shown or hidden from inside a sibling's
   `resizeEvent`, during the parent layout's own pass, asks for a relayout Qt drops, and the parent keeps the old
   height: queue the change (`MessageBanner`'s *more lines* line, #709).
+- **A widget placed by hand beside a row of another grid cell** (#741) is placed by the two cells' own offsets, never by
+  global coordinates: the form moves one cell, then the other.
 - **Views and editors**: a second view over listed rows gets no reset; two `ScintillaEdit`s share a document by
   `setDocPointer` (#575). A combo item grayed by `ForegroundRole` stays pickable (#618). `ItemListEditor` takes a
   `delegate=`, since a column delegate set later misses its `closeEditor`; a class promoted in a `.ui` needs its own
@@ -250,6 +263,9 @@ Facts about Qt and PySide that cost time to find, beyond the thread rules above.
   lines are read. A layout is one paragraph and does not break at `\n`, which `drawText` does: lay the text out with
   U+2028 in its place, one character for one, so offsets into the text still hold (`LogMessageDelegate`). Its line
   heights are not `QFontMetrics`' (the leading differs by font), so paint, size and hit-testing read the one layout.
+- **Qt counts text in UTF-16 units, Python in characters** (#700): an offset into a `str` handed to a `QTextLayout` is
+  converted, or an emoji shifts everything after it. PySide's stub types `QTextLine.cursorToX` as `object`; it answers a
+  pair.
 - **`QAction.menu()` owns what it answers** (#783, PySide 6.11.1): the menu is destroyed with the wrapper, and a
   toolbar's button for its `menuAction()` goes with it. Keep the menu in a reference of your own, or find it with
   `findChildren`; never ask the action.
