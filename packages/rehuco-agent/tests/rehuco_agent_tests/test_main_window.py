@@ -8270,14 +8270,14 @@ def test_triggering_a_browsers_entry_focuses_it_and_shows_the_browsers_dock(qtbo
 def test_view_no_longer_lists_documents_and_tools_holds_the_library_scan_and_the_maintenance_operations(
     qtbot: QtBot,
 ) -> None:
-    """``View`` ends on its last dock toggle, however many documents are open, and ``Tools`` holds the library scan
-    (#685), the balance of buckets (#681), the sweep, the legacy import, the conversion backups (#402) and the catalog
-    caches' manager (#731).
+    """``View`` ends on the Bookmarks toolbar's toggle, however many documents are open, and ``Tools`` holds the
+    library scan (#685), the balance of buckets (#681), the sweep, the legacy import, the conversion backups (#402) and
+    the catalog caches' manager (#731).
 
     **Test steps:**
 
     * construct a real ``MainWindow`` and show ``View``
-    * verify its last entry is the image previews toggle
+    * verify its last two entries are the image previews toggle and the Bookmarks toolbar's
     * verify ``Tools``'s six actions in order
     """
     window = MainWindow()
@@ -8286,7 +8286,8 @@ def test_view_no_longer_lists_documents_and_tools_holds_the_library_scan_and_the
 
     ui.view_menu.aboutToShow.emit()
 
-    assert ui.view_menu.actions()[-1] is ui.image_previews_action
+    assert ui.view_menu.actions()[-2] is ui.image_previews_action
+    assert ui.view_menu.actions()[-1].text() == "Bookmarks Toolbar"
     assert ui.tools_menu.actions() == [
         ui.scan_library_action,
         ui.balance_buckets_action,

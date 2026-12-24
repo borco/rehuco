@@ -78,6 +78,7 @@ from .bookmarks.bookmarks_dock import BookmarksDock
 from .bookmarks.bookmarks_menu import BookmarksMenu
 from .bookmarks.bookmarks_notices import BookmarksNotices
 from .bookmarks.bookmarks_store import shared_bookmarks_store
+from .bookmarks.bookmarks_toolbar import BookmarksToolBar
 from .commands import (
     CLOSE_ALL,
     CLOSE_DOCUMENT,
@@ -634,6 +635,11 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__ui.browsers_menu.aboutToShow.connect(lambda: self.__add_open_browsers(self.__ui.browsers_menu))
         self.__setup_file_menu()
         self.__setup_root_catalog_menu()
+        # before the toolbars' state is restored, which places only the toolbars there are
+        self.__bookmarks_toolbar: Final = BookmarksToolBar(
+            shared_bookmarks_store(), self.__bookmark_records, self.__bookmark_opener, self
+        )
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.__bookmarks_toolbar)
 
         self.__window_settings: Final = MainWindowSettings()
         self.__window_settings.load()
@@ -931,6 +937,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__ui.view_menu.addAction(self.__ui.log_action)
         self.__ui.view_menu.addAction(self.__ui.tasks_action)
         self.__ui.view_menu.addAction(self.__ui.image_previews_action)
+        self.__ui.view_menu.addAction(self.__bookmarks_toolbar.toggleViewAction())
 
     def __bind_ui_actions(self) -> None:
         """Bind the `.ui`'s actions to their commands (#343): the catalog, not the `.ui`, holds their keys.
