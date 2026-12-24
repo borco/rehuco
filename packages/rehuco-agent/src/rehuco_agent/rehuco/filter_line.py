@@ -15,11 +15,14 @@ says where (#647): ``in:title`` keeps every term to titles, ``in:authors,publish
 ``advertised_triangles<15``, ``advertised_texture_size>=2048``. A range matches when **any** value of it does, so
 ``<15`` finds ``14``, ``10-20`` and ``12,40-60``. A word that names no range field is a free-text term as ever, and a
 ``"quoted"`` one is a phrase.
+
+**``bookmark:yes`` and ``bookmark:no``** (#786, [[plugins#bookmarks]]) are the one token no cached field answers: the
+line says only which was asked for, and :meth:`ParsedFilter.query_for` is given the bookmarked records.
 """
 
 import re
-from collections.abc import Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, replace
 from typing import Final
 
 from borco_core import read_value
@@ -30,6 +33,7 @@ from rehuco_core import (
     CatalogQuery,
     CatalogRangeField,
     CatalogTextField,
+    CatalogUidCondition,
     ValueRange,
 )
 
@@ -38,6 +42,15 @@ SCOPE_TOKEN: Final = "in"
 
 SCOPE_SEPARATOR: Final = ","
 """What separates the places an ``in:`` token names."""
+
+BOOKMARK_TOKEN: Final = "bookmark"
+"""The token keeping the bookmarked records, or all the others."""
+
+BOOKMARKED: Final = "yes"
+NOT_BOOKMARKED: Final = "no"
+
+BOOKMARK_VALUES: Final = {BOOKMARKED: True, NOT_BOOKMARKED: False}
+"""What a :data:`BOOKMARK_TOKEN` token may say, in any case, and whether that is the bookmarked records."""
 
 RETIRED_TOKENS: Final = ("columns",)
 """Tokens an older build wrote into a browser's remembered line and this one no longer reads: ``columns:`` named the
@@ -72,12 +85,14 @@ class FilterToken:
     :param value: the value, unquoted and unescaped; empty while it is still being typed.
     :param start: where the word starts in the line.
     :param end: where it ends, exclusive.
+    :param is_refused: whether the line could not apply it.
     """
 
     name: str
     value: str
     start: int
     end: int
+    is_refused: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,14 +100,43 @@ class ParsedFilter:
     """What a filter line says.
 
     :param query: the free-text terms and every field token, in the line's order, and where the terms are looked for.
-    :param problems: one sentence per word or place that was not applied -- an unknown field, or a place ``in:`` does
-        not know. The rest of the line still applies.
+    :param problems: one sentence per word or place that was not applied -- an unknown field, a place ``in:`` does
+        not know, or a value ``bookmark:`` does not. The rest of the line still applies.
     :param tokens: every ``name:value`` word, applied or not, so the line can be rewritten around them.
+    :param bookmarked: what each ``bookmark:`` token asks for: ``True`` for the bookmarked records, ``False`` for the
+        others. The query leaves them out: :meth:`query_for` puts them in.
     """
 
     query: CatalogQuery
     problems: tuple[str, ...]
     tokens: tuple[FilterToken, ...]
+    bookmarked: tuple[bool, ...] = ()
+
+    def query_for(self, uids: frozenset[str]) -> CatalogQuery:
+        """The query, its ``bookmark:`` tokens included.
+
+        :param uids: the ids of the bookmarked records.
+        :returns: the query; the same whatever is bookmarked for a line with no such token.
+        """
+        if not self.bookmarked:
+            return self.query
+        return replace(self.query, uid_conditions=tuple(CatalogUidCondition(uids, kept) for kept in self.bookmarked))
+
+    def contradictions(self, implied: Mapping[str, str]) -> tuple[str, ...]:
+        """Which tokens ask for what a line whose every result is known to match some tokens can never find.
+
+        :param implied: the value of each token such a line implies, by the token's name. Typing one with its own value
+            is as good as leaving it out, and one the line refused is a problem already.
+        :returns: a sentence for each.
+        """
+        return tuple(
+            f'"{token.name}:{token.value}" finds nothing here: every result is {token.name}:{implied[token.name]}'
+            for token in self.tokens
+            if token.name in implied
+            and token.value
+            and not token.is_refused
+            and token.value.lower() != implied[token.name]
+        )
 
 
 def parse_filter(text: str) -> ParsedFilter:
@@ -110,6 +154,7 @@ def parse_filter(text: str) -> ParsedFilter:
     comparisons: list[CatalogComparison] = []
     scope: set[CatalogTextField] = set()
     problems: list[str] = []
+    bookmarked: list[bool] = []
     for name, value, start, end in split_words(text):
         if name is None:
             if text[start] != '"' and read_comparison(value, comparisons, problems):
@@ -117,18 +162,28 @@ def parse_filter(text: str) -> ParsedFilter:
             if value:
                 terms.append(value)
             continue
-        tokens.append(FilterToken(name, value, start, end))
+        token = FilterToken(name, value, start, end)
+        tokens.append(token)
         if not value and not (name == CatalogField.KIND.value and text[start:end].endswith(EMPTY_KIND_END)):
             continue
         if name == SCOPE_TOKEN:
             problems += read_scope(value, scope)
             continue
+        if name == BOOKMARK_TOKEN:
+            kept = BOOKMARK_VALUES.get(value.lower())
+            if kept is None:
+                tokens[-1] = replace(token, is_refused=True)
+                problems.append(f'Unknown value "{value}" for {BOOKMARK_TOKEN}: it is {" or ".join(BOOKMARK_VALUES)}')
+            else:
+                bookmarked.append(kept)
+            continue
         try:
             fields.append((CatalogField(name), value))
         except ValueError:
+            tokens[-1] = replace(token, is_refused=True)
             problems.append(f'Unknown field "{name}"')
     query = CatalogQuery(tuple(terms), tuple(fields), frozenset(scope or CatalogTextField), tuple(comparisons))
-    return ParsedFilter(query, tuple(problems), tuple(tokens))
+    return ParsedFilter(query, tuple(problems), tuple(tokens), tuple(bookmarked))
 
 
 def read_comparison(word: str, comparisons: list[CatalogComparison], problems: list[str]) -> bool:

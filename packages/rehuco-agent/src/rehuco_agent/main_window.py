@@ -499,7 +499,6 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         )
         # the bookmarks are the open catalog's, in a file of their own (#780)
         self.__root_catalog.opened.connect(shared_bookmarks_store().open_catalog)
-        self.__root_catalog.closing.connect(shared_bookmarks_store().close_catalog)
 
         # one view-model per open document whoever shows it (#375): every holder acquires through this,
         # so a resource open in two places is one model, edited live in both
@@ -569,6 +568,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             holds=RootHolds(self.__document_registry, self.__move_host),
         )
         self.__browsers_dock: Final = self.__make_browsers_dock()
+        # after the browsers' own: one filtered by its bookmarks is saved with the rows and the selection it has (#786)
+        self.__root_catalog.closing.connect(shared_bookmarks_store().close_catalog)
         self.__browsers_dock.open_refused.connect(
             lambda reason: self.statusBar().showMessage(reason, STATUS_MESSAGE_TIMEOUT_MS)
         )
@@ -2148,7 +2149,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         return BrowsersDock(self.__root_catalog, self, stylesheet_host=self.__dock_manager)
 
     def __on_bookmarks_changed(self) -> None:
-        """Mark in the browsers the records bookmarked now."""
+        """Mark in the browsers the records bookmarked now, and filter by them."""
         self.__browsers_dock.set_bookmarked(shared_bookmarks_store().uids())
 
     def __make_bookmarks_dock(self) -> BookmarksDock:

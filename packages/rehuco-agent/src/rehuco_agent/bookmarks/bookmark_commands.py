@@ -32,6 +32,8 @@ class BookmarkCommands(BookmarkOperations):
     :param store: the bookmarks.
     :param item_at: the item a row of the view shows.
     :param shown_folder: the folder whose items the dock shows.
+    :param is_adding: whether the view offers to add a folder or a separator, which a list of what a search found has no
+        place for.
     """
 
     def __init__(
@@ -40,6 +42,8 @@ class BookmarkCommands(BookmarkOperations):
         store: BookmarksStore,
         item_at: Callable[[QModelIndex | QPersistentModelIndex], Item | None],
         shown_folder: Callable[[], Folder],
+        *,
+        is_adding: bool = True,
     ) -> None:
         super().__init__(store, view, shown_folder, view)
         self.__view: Final = view
@@ -47,11 +51,13 @@ class BookmarkCommands(BookmarkOperations):
         self.__open_action: Final = self.__add_action("&Open", BOOKMARKS_OPEN.id, self.__open)
         self.__rename_action: Final = self.__add_action("&Rename...", BOOKMARKS_RENAME.id, self.__rename)
         self.__delete_action: Final = self.__add_action("&Delete", BOOKMARKS_DELETE.id, self.__delete)
-        self.__create_folder_action: Final = self.__add_action(
-            "Create &Folder...", BOOKMARKS_CREATE_FOLDER.id, self.__create_folder
-        )
-        self.__add_separator_action: Final = self.__add_action(
-            "Add &Separator", BOOKMARKS_ADD_SEPARATOR.id, self.__add_separator
+        self.__adding_actions: Final = (
+            [
+                self.__add_action("Create &Folder...", BOOKMARKS_CREATE_FOLDER.id, self.__create_folder),
+                self.__add_action("Add &Separator", BOOKMARKS_ADD_SEPARATOR.id, self.__add_separator),
+            ]
+            if is_adding
+            else []
         )
         view.selectionModel().selectionChanged.connect(self.refresh)
         view.customContextMenuRequested.connect(self.__on_context_menu)
@@ -102,8 +108,9 @@ class BookmarkCommands(BookmarkOperations):
         menu = QMenu(self.__view)
         try:
             menu.addActions([self.__open_action, self.__rename_action, self.__delete_action])
-            menu.addSeparator()
-            menu.addActions([self.__create_folder_action, self.__add_separator_action])
+            if self.__adding_actions:
+                menu.addSeparator()
+                menu.addActions(self.__adding_actions)
             menu.exec(self.__view.viewport().mapToGlobal(position))
         finally:
             menu.deleteLater()

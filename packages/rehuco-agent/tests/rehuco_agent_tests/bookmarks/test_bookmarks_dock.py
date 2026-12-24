@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QLineEdit
 from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.bookmarks import bookmarks_dock
 from rehuco_agent.bookmarks.bookmarks_dock import COLUMNS_STATE_KEY
 from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path
 from rehuco_agent.bookmarks.bookmarks_tree import ItemKind, ItemRef
@@ -16,7 +17,6 @@ from rehuco_agent.bookmarks.bookmarks_tree_model import COLUMN_COUNT, FIRST_RECO
 from rehuco_agent.fields.path_field import REVEAL_HINT
 from rehuco_agent.fields.widgets import LocationLine
 from rehuco_agent.rehuco.catalog_table_model import DEFAULT_HIDDEN, CatalogColumn
-from rehuco_agent.rehuco.table_browser import TableBrowser
 from rehuco_agent.settings.catalog_state_store import CatalogState
 from rehuco_core import RehucoFile
 
@@ -432,7 +432,7 @@ def test_a_column_newer_than_the_layout_starts_as_it_would(parts: DockParts, moc
     for section in range(columns.count()):
         columns.setSectionHidden(section, False)
     state = parts.dock.save_state()
-    mocker.patch.object(TableBrowser, "saved_column_count", return_value=FIRST_RECORD_COLUMN + CatalogColumn.LICENSES)
+    mocker.patch.object(bookmarks_dock, "saved_column_count", return_value=FIRST_RECORD_COLUMN + CatalogColumn.LICENSES)
 
     parts.dock.restore_state(state)
 

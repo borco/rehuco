@@ -26,6 +26,7 @@ from rehuco_core import (
     CatalogSearchKey,
     CatalogSnapshot,
     CatalogTextField,
+    CatalogUidCondition,
     MappedRoot,
     RecordKind,
 )
@@ -102,6 +103,10 @@ LABELS: Final = ("R1", "Two/Lab")
 
 RECORDS_PER_ROOT: Final = 300
 
+NAMED_UIDS: Final = ("uid-0", "UID-0", "ünï 'quoted\" \\ [1]")
+"""The uids of the first records of :func:`fixture_catalog`'s named ones: two alike but for case, and one JSON and SQL
+would each have to escape. Every other record has none, as a legacy one."""
+
 
 @dataclass(frozen=True)
 class Catalog:
@@ -170,12 +175,26 @@ def fixture_catalog(tmp_path_factory: TempPathFactory) -> Generator[Catalog]:
     rng = random.Random(4)
     named = [
         CatalogRecord(
-            "Art/named 0/r.rehu", RecordKind.REHU, title="named", authors=(ONLY_IN[CatalogTextField.AUTHORS],)
+            "Art/named 0/r.rehu",
+            RecordKind.REHU,
+            title="named",
+            authors=(ONLY_IN[CatalogTextField.AUTHORS],),
+            uuid=NAMED_UIDS[0],
         ),
         CatalogRecord(
-            "Art/named 1/r.rehu", RecordKind.REHU, title="named", publishers=(ONLY_IN[CatalogTextField.PUBLISHERS],)
+            "Art/named 1/r.rehu",
+            RecordKind.REHU,
+            title="named",
+            publishers=(ONLY_IN[CatalogTextField.PUBLISHERS],),
+            uuid=NAMED_UIDS[1],
         ),
-        CatalogRecord("Art/named 2/r.rehu", RecordKind.REHU, title="named", tags=(ONLY_IN[CatalogTextField.TAGS],)),
+        CatalogRecord(
+            "Art/named 2/r.rehu",
+            RecordKind.REHU,
+            title="named",
+            tags=(ONLY_IN[CatalogTextField.TAGS],),
+            uuid=NAMED_UIDS[2],
+        ),
         CatalogRecord("Art/named 3/r.rehu", RecordKind.REHU, title="named", alternate_titles=("other", ONLY_ALTERNATE)),
     ]
     with CatalogCache.open(path) as cache:
@@ -229,6 +248,7 @@ def battery() -> list[CatalogQuery]:
     queries += [CatalogQuery(tokens=((CatalogField.FOLDER, value),)) for value in folders]
     queries.append(CatalogQuery(terms=("cafe", "1"), tokens=((CatalogField.TYPE, "tutorial"),)))
     queries += asset_battery()
+    queries += uid_battery()
     combined = ((CatalogField.FOLDER, "R1/Art"), (CatalogField.AUTHORS, "plain"), (CatalogField.TAGS, "abc"))
     queries.append(CatalogQuery(tokens=combined))
     return queries
@@ -264,14 +284,39 @@ def asset_battery() -> list[CatalogQuery]:
     return queries
 
 
+def uid_battery() -> list[CatalogQuery]:
+    """The queries a set of uids narrows (#786): in it and out of it, with no uid, with one no record has and with many,
+    two sets at once, and beside a term and a token.
+
+    :returns: the queries.
+    """
+    many = frozenset({*NAMED_UIDS, *(f"none-{number}" for number in range(2000))})
+    sets = (frozenset[str](), frozenset({"nothing"}), frozenset({NAMED_UIDS[0]}), frozenset(NAMED_UIDS), many)
+    queries = [
+        CatalogQuery(uid_conditions=(CatalogUidCondition(uids, is_member),))
+        for uids in sets
+        for is_member in (True, False)
+    ]
+    inside, outside = CatalogUidCondition(sets[3], True), CatalogUidCondition(sets[2], False)
+    queries.append(CatalogQuery(uid_conditions=(inside, outside)))
+    queries.append(CatalogQuery(uid_conditions=(inside, CatalogUidCondition(sets[3], False))))
+    queries.append(CatalogQuery(terms=("named",), uid_conditions=(outside,)))
+    queries.append(CatalogQuery(tokens=((CatalogField.TYPE, "tutorial"),), uid_conditions=(outside,)))
+    return queries
+
+
 def query_id(query: CatalogQuery) -> str:
     """A query's test id, the same in every process -- a set's own order follows the string hash seed, which differs
     between test workers.
 
     :param query: the query.
-    :returns: its terms, tokens and places, the places sorted.
+    :returns: its terms, tokens and places, the places sorted, and how many uids each of its conditions names.
     """
-    return f"{query.terms}-{query.tokens}-{sorted(query.scope)}-{query.comparisons}"
+    uids = [
+        (len(condition.uids), min(condition.uids, default=""), condition.is_member)
+        for condition in query.uid_conditions
+    ]
+    return f"{query.terms}-{query.tokens}-{sorted(query.scope)}-{query.comparisons}-{uids}"
 
 
 @mark.parametrize("query", battery(), ids=query_id)
@@ -345,6 +390,24 @@ def test_free_text_finds_a_row_by_part_of_an_alternate_title_alone(catalog: Cata
     found = [(catalog.sql(query), [row.resource_id for row in catalog.snapshot.select(query)]) for query in queries]
 
     assert found == [([named.resource_id],) * 2, ([named.resource_id],) * 2, ([],) * 2]
+
+
+def test_a_set_of_uids_picks_the_records_in_it_or_all_the_others(catalog: Catalog) -> None:
+    """A uid is matched exactly, and a record with none is out of every set (#786).
+
+    **Test steps:**
+
+    * select the records whose uid is the first, and those whose uid is not, through the cache and the snapshot
+    * verify the first is that one record, not the one alike but for case, and the second is every other, those with no
+      uid among them
+    """
+    uids = frozenset({NAMED_UIDS[0]})
+    (named,) = (row.resource_id for row in catalog.snapshot.rows if row.record.uuid == NAMED_UIDS[0])
+    others = [row.resource_id for row in catalog.snapshot.rows if row.resource_id != named]
+
+    for is_member, expected in ((True, [named]), (False, others)):
+        query = CatalogQuery(uid_conditions=(CatalogUidCondition(uids, is_member),))
+        assert catalog.sql(query) == [row.resource_id for row in catalog.snapshot.select(query)] == expected
 
 
 def test_matches_tests_one_key(catalog: Catalog) -> None:

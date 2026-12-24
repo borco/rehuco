@@ -10,6 +10,7 @@ from pytestqt.qtbot import QtBot
 from rehuco_agent.rehuco import TableBrowser
 from rehuco_agent.rehuco.catalog_delegates import BOOKMARK_ICON_SIZE
 from rehuco_agent.rehuco.catalog_table_model import CatalogColumn, CatalogTableModel
+from rehuco_agent.rehuco.saved_columns import saved_column_count
 from rehuco_agent.resource_events import ResourceEvents
 from rehuco_agent.settings.catalog_state_store import TABLE_BROWSER_KIND, BrowserState
 from rehuco_core import CatalogRecord, RecordKind
@@ -216,7 +217,7 @@ def test_a_browser_saved_before_the_column_existed_hides_it_and_keeps_its_own(qt
     qtbot.addWidget(browser)
 
     header = browser.view.horizontalHeader()
-    assert TableBrowser.saved_column_count(saved) == CatalogColumn.BOOKMARK
+    assert saved_column_count(saved) == CatalogColumn.BOOKMARK
     assert {column for column in CatalogColumn if header.isSectionHidden(column)} == {
         CatalogColumn.TITLE,
         CatalogColumn.BOOKMARK,
