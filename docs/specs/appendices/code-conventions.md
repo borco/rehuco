@@ -250,6 +250,11 @@ Facts about Qt and PySide that cost time to find, beyond the thread rules above.
   lines are read. A layout is one paragraph and does not break at `\n`, which `drawText` does: lay the text out with
   U+2028 in its place, one character for one, so offsets into the text still hold (`LogMessageDelegate`). Its line
   heights are not `QFontMetrics`' (the leading differs by font), so paint, size and hit-testing read the one layout.
+- **`QAction.menu()` owns what it answers** (#783, PySide 6.11.1): the menu is destroyed with the wrapper, and a
+  toolbar's button for its `menuAction()` goes with it. Keep the menu in a reference of your own, or find it with
+  `findChildren`; never ask the action.
+- **A button's text from `setIconText` is not escaped**: Qt doubles `&` only in the text it makes itself from
+  `text()`, which also loses any `...` (#783).
 - **The QtAds stub** `typings/PySide6QtAds/__init__.pyi` lists only the methods the code calls: one pyright calls
   unknown is added there (#624).
 - **Images beyond Qt** (#650): the PySide wheels read no HEIC or AVIF, so `image_source` routes both to Pillow

@@ -30,9 +30,9 @@ def main_window_state_path() -> Path:
     return config_folder() / WINDOW_FILENAME
 
 
-TOOLBARS_STATE_VERSION: Final = 2
+TOOLBARS_STATE_VERSION: Final = 3
 """Version passed to Qt's own ``QMainWindow.saveState``/``restoreState`` (the toolbar-area/floating
-layout for ``action_bar`` -- distinct from :attr:`MainWindowSettings.outer_layout`,
+layout for ``action_bar`` and the Bookmarks toolbar -- distinct from :attr:`MainWindowSettings.outer_layout`,
 which is QtAds' own, separate state). Qt rejects a mismatched version itself (``restoreState``
 returns ``False`` and leaves the default layout), so this is passed straight through rather than
 checked here. Bump whenever the toolbar set changes."""

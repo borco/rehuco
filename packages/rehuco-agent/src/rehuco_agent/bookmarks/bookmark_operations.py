@@ -1,13 +1,15 @@
 """What can be done to the items of a bookmarks tree, wherever they are picked ([[plugins#bookmarks]], #781, #782)."""
 
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Final
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import QInputDialog, QMessageBox, QWidget
+from PySide6.QtGui import QAction
+from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox, QWidget
 
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import APPEND, Bookmark, Folder, Item, ItemRef
+from .bookmarks_tree import APPEND, Bookmark, Folder, Item, ItemRef, Separator
 
 
 class BookmarkOperations(QObject):
@@ -73,6 +75,44 @@ class BookmarkOperations(QObject):
             QMessageBox.StandardButton.No,
         )
         return answer == QMessageBox.StandardButton.Yes
+
+    # endregion
+
+    # region the context menu of one item
+
+    def run_context_menu(
+        self, item: Item, menu: QMenu, execute: Callable[[QMenu], QAction | None], before_run: Callable[[], object]
+    ) -> None:
+        """Fill the context menu of one item, show it, and run what is chosen.
+
+        :param item: the item right-clicked.
+        :param menu: an empty menu, which is deleted here.
+        :param execute: shows the menu and waits, answering the entry chosen or ``None``.
+        :param before_run: closes the menus the item was picked from, before a chosen command runs.
+        """
+        try:
+            open_action = menu.addAction("&Open")
+            open_action.setEnabled(bool(self.bookmarks_of([item])))
+            rename_action = menu.addAction("&Rename...")
+            rename_action.setEnabled(not isinstance(item, Separator))
+            delete_action = menu.addAction("&Delete")
+            menu.addSeparator()
+            create_folder_action = menu.addAction("Create &Folder...")
+            add_separator_action = menu.addAction("Add &Separator")
+            runs = {
+                open_action: partial(self.open_items, [item]),
+                rename_action: partial(self.rename_item, item),
+                delete_action: partial(self.delete_items, [item]),
+                create_folder_action: partial(self.create_folder_by, item),
+                add_separator_action: partial(self.add_separator_after, item),
+            }
+            chosen = execute(menu)
+            run = runs.get(chosen) if chosen is not None else None
+        finally:
+            menu.deleteLater()
+        if run is not None:
+            before_run()
+            run()
 
     # endregion
 

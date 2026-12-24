@@ -11,9 +11,10 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMenu
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.bookmarks.bookmark_entries import BookmarkEntriesMenu
 from rehuco_agent.bookmarks.bookmark_opener import BookmarkOpener
 from rehuco_agent.bookmarks.bookmark_records import BookmarkRecords
-from rehuco_agent.bookmarks.bookmarks_menu import BookmarkEntriesMenu, BookmarksMenu
+from rehuco_agent.bookmarks.bookmarks_menu import BookmarksMenu
 from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore, default_bookmarks_path
 from rehuco_agent.settings.root_catalog_settings import RootCatalogSettings
 from rehuco_core import RehucoFile

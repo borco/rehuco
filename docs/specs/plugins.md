@@ -1072,7 +1072,8 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
 - **One tree, three surfaces.** The **Bookmarks** menu shows the whole tree under its own commands; the **Bookmarks
   toolbar** shows its top level, a folder as a button with a drop-down and a separator as a line; the **Bookmarks
   dock**, a fourth top-level dock beside Root Catalog, Browsers and the Tag Browser, hidden until its toggle shows
-  it, is where the tree is arranged.
+  it, is where the tree is arranged. The toolbar is along the top at first, moved as the action bar is, shown or hidden
+  from `View`, and kept so with the window.
 - **A bookmark is not a favorite.** The record's `favorite` ([[field-schema#boolean-flags]]) is a per-user fact about
   the record, saved in it; a bookmark is a place in the catalog's tree. A record can be either without the other.
 - **A bookmark is a record's uid, a name and the record's last known path.** The uid is the record's `id`

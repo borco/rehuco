@@ -6,6 +6,7 @@ from typing import Any
 
 import PySide6QtAds as QtAds
 from borco_pyside.widgets import MessageBanner, MessageBannerSeverity
+from PySide6.QtCore import Qt
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -13,8 +14,10 @@ from rehuco_agent.bookmarks.bookmark_opener import BookmarkOpener
 from rehuco_agent.bookmarks.bookmarks_dock import BookmarksDock
 from rehuco_agent.bookmarks.bookmarks_menu import BookmarksMenu
 from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path, shared_bookmarks_store
+from rehuco_agent.bookmarks.bookmarks_toolbar import BookmarksToolBar
 from rehuco_agent.main_window import BOOKMARKS_DOCK_OBJECT_NAME, MainWindow
 from rehuco_agent.rehuco import RootCatalog
+from rehuco_agent.settings.main_window_settings import MainWindowSettings
 from rehuco_core import RehucoFile
 
 from .conftest import MemoryStateFiles
@@ -152,6 +155,44 @@ def test_the_menu_is_between_browsers_and_view(window: MainWindow) -> None:
 
     at = titles.index("Bookmarks")
     assert titles[at - 1 : at + 2] == ["Browsers", "Bookmarks", "View"]
+
+
+def test_the_toolbar_is_shown_or_hidden_from_view_and_restored(mocker: MockerFixture, qtbot: QtBot) -> None:
+    """**Test steps:**
+
+    * verify a first window has the Bookmarks toolbar along the top, movable, not hidden, its toggle in ``View``
+    * hide it from ``View``, move it to the bottom, and save the window
+    * verify a second window given that state restores both
+    """
+    first = MainWindow()
+    qtbot.addWidget(first)
+    toolbar = first.findChild(BookmarksToolBar)
+    assert toolbar is not None
+    toggle = toolbar.toggleViewAction()
+    ui = first._MainWindow__ui  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    assert toggle in ui.view_menu.actions()
+    assert first.toolBarArea(toolbar) == Qt.ToolBarArea.TopToolBarArea
+    assert toolbar.isMovable() and not toolbar.isHidden()
+
+    # an unshown window's toggle reads unchecked, which a shown one's does not
+    toggle.setChecked(True)
+    toggle.trigger()
+    first.addToolBar(Qt.ToolBarArea.BottomToolBarArea, toolbar)
+    first._MainWindow__save_window_state()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    saved = first._MainWindow__window_settings.toolbars_state  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+
+    def fake_load(self: MainWindowSettings, path: object = None) -> None:
+        del path
+        self.toolbars_state = saved
+
+    mocker.patch.object(MainWindowSettings, "load", fake_load)
+    second = MainWindow()
+    qtbot.addWidget(second)
+
+    restored = second.findChild(BookmarksToolBar)
+    assert restored is not None
+    assert second.toolBarArea(restored) == Qt.ToolBarArea.BottomToolBarArea
+    assert restored.isHidden()
 
 
 def test_a_preview_asked_for_and_a_failed_import_reach_the_window(qtbot: QtBot, mocker: MockerFixture) -> None:
