@@ -1,9 +1,10 @@
 """Tests for the filter line's grammar: free text and ``field:"value"`` tokens, read into a query (#398); the
-``columns:`` token it once had is retired (#379); ``in:`` says where free text looks (#647)."""
+``columns:`` token it once had is retired (#379); ``in:`` says where free text looks (#647), and
+``bookmark:`` keeps the bookmarked records or the others (#786)."""
 
 import pytest
 from rehuco_agent.rehuco.filter_line import format_token, parse_filter, with_token, without_retired_tokens
-from rehuco_core import CatalogField, CatalogQuery, CatalogTextField
+from rehuco_core import CatalogField, CatalogQuery, CatalogTextField, CatalogUidCondition
 
 
 def test_free_text_only_is_one_term_per_word() -> None:
@@ -314,6 +315,77 @@ def test_an_in_word_is_a_token_the_line_can_be_rewritten_around() -> None:
     """
     assert with_token("owl in:title", "authors", "Ann") == "owl in:title authors:Ann"
     assert with_token("owl in:title", "in", "tags") == "owl in:tags"
+
+
+# endregion
+
+# region The bookmarked records (#786)
+
+UIDS = frozenset({"a", "b"})
+"""The bookmarked records."""
+
+
+@pytest.mark.parametrize(
+    "line, kept",
+    [
+        ("bookmark:yes", (True,)),
+        ("bookmark:no", (False,)),
+        ('Bookmark:"YES"', (True,)),
+        ("bookmark:yes bookmark:no", (True, False)),
+    ],
+    ids=["yes", "no", "any case", "both"],
+)
+def test_a_bookmark_token_keeps_the_bookmarked_records_or_the_others(line: str, kept: tuple[bool, ...]) -> None:
+    """**Test steps:**
+
+    * parse the token beside a word and a field
+    * verify the query for some bookmarked records holds a condition on them, the word and the field, with no problem
+    """
+    parsed = parse_filter(f"intro {line} type:tutorial")
+
+    assert not parsed.problems
+    assert parsed.query_for(UIDS) == CatalogQuery(
+        ("intro",),
+        ((CatalogField.TYPE, "tutorial"),),
+        uid_conditions=tuple(CatalogUidCondition(UIDS, is_member) for is_member in kept),
+    )
+
+
+def test_a_line_with_no_bookmark_token_asks_the_same_whatever_is_bookmarked() -> None:
+    """**Test steps:**
+
+    * parse a line without the token, and one whose token has no value yet
+    * verify each one's query is the same for some bookmarked records and for none, with no problem
+    """
+    for line in ("intro", "intro bookmark:"):
+        parsed = parse_filter(line)
+
+        assert not parsed.problems
+        assert parsed.query_for(UIDS) == parsed.query_for(frozenset()) == CatalogQuery(("intro",))
+
+
+def test_another_value_is_reported_and_the_rest_still_applies() -> None:
+    """**Test steps:**
+
+    * parse a token that is neither value, beside a word
+    * verify the problem names it and what it may be, and the query holds the word alone
+    """
+    parsed = parse_filter("intro bookmark:maybe")
+
+    assert parsed.problems == ('Unknown value "maybe" for bookmark: it is yes or no',)
+    assert parsed.query_for(UIDS) == CatalogQuery(("intro",))
+
+
+def test_a_bookmark_token_is_replaced_and_removed_like_any_other() -> None:
+    """**Test steps:**
+
+    * set the other value on a line holding one, then remove it
+    * verify the rest of the line is kept both times
+    """
+    line = with_token("intro bookmark:yes tags:python", "bookmark", "no")
+
+    assert line == "intro tags:python bookmark:no"
+    assert with_token(line, "bookmark", None) == "intro tags:python"
 
 
 # endregion

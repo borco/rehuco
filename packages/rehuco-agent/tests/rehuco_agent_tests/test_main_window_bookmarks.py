@@ -22,7 +22,7 @@ from rehuco_agent.rehuco.browsers_dock import BrowsersDock
 from rehuco_agent.settings.main_window_settings import MainWindowSettings
 from rehuco_core import RehucoFile
 
-from .conftest import MemoryStateFiles
+from .conftest import MemoryCatalogStateStore, MemoryStateFiles
 from .test_main_window import mock_persistent_settings  # noqa: F401  # pylint: disable=unused-import
 from .test_main_window_root_overlaps import banner_rows
 
@@ -82,6 +82,34 @@ def test_the_browsers_mark_what_the_open_catalogs_bookmarks_hold(window: MainWin
 
     catalog.closing.emit(file)
     marked.assert_called_with(frozenset())
+
+
+def test_the_browsers_are_saved_before_the_bookmarks_are_let_go(
+    window: MainWindow, mocker: MockerFixture, catalog_store: MemoryCatalogStateStore
+) -> None:
+    """A browser filtered by ``bookmark:yes`` would lose its rows, and the selection saved with it, if the bookmarks
+    went first (#786).
+
+    **Test steps:**
+
+    * open a catalog and bookmark a record, then have the catalog let go
+    * verify the browsers were told that nothing is bookmarked only once their layout was saved
+    """
+    catalog = window.findChild(RootCatalog)
+    assert catalog is not None
+    file = RehucoFile.new()
+    catalog.opened.emit(file)
+    assert shared_bookmarks_store().add("a", "A", Path("a/info.rehu"))
+    saved: list[bool] = []
+    mocker.patch.object(
+        BrowsersDock,
+        "set_bookmarked",
+        side_effect=lambda _uids: saved.append(catalog_store.load(file.rehuco_id).layout is not None),
+    )
+
+    catalog.closing.emit(file)
+
+    assert saved and all(saved)
 
 
 def test_the_banner_says_that_a_newer_version_saved_the_bookmarks(

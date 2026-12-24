@@ -238,7 +238,7 @@ class AssetMatcher:
         return bound is not None and COMPARISONS[comparison.operator](bound, comparison.number)
 
 
-class CatalogMatcher:
+class CatalogMatcher:  # pylint: disable=too-many-instance-attributes  # one per kind of condition
     """A :class:`~rehuco_core.CatalogQuery` compiled to test :class:`CatalogSearchKey` objects -- the cache's ``WHERE``
     (:meth:`~rehuco_core.CatalogCache.rows`) in Python.
 
@@ -277,6 +277,7 @@ class CatalogMatcher:
             )
         )
         self.__assets: Final = AssetMatcher.of(query)
+        self.__uid_conditions: Final = query.uid_conditions
         self.__folders: Final = tuple(
             self.__folder_ranges(value) for field, value in query.tokens if field is CatalogField.FOLDER
         )
@@ -296,6 +297,9 @@ class CatalogMatcher:
         :returns: the matching rows.
         """
         picked = list(keys)
+        for condition in self.__uid_conditions:
+            uids, is_member = condition.uids, condition.is_member
+            picked = [key for key in picked if (key.row.record.uuid in uids) is is_member]
         for term in self.__terms:
             picked = self.__with_term(term, picked)
         for value in self.__types:

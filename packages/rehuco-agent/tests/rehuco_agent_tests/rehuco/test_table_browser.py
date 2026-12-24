@@ -16,7 +16,8 @@ from rehuco_agent.rehuco import TableBrowser, table_browser
 from rehuco_agent.rehuco.browser_presets import BrowserPreset, browser_presets
 from rehuco_agent.rehuco.catalog_delegates import DurationDelegate, LocalTimeDelegate, SizeDelegate
 from rehuco_agent.rehuco.catalog_table_model import DEFAULT_HIDDEN, CatalogColumn
-from rehuco_agent.rehuco.table_browser import FILTER_HELP, FILTER_SETTLE_MS, PROBLEMS_ACTION_NAME
+from rehuco_agent.rehuco.saved_columns import saved_column_count
+from rehuco_agent.rehuco.search_line import FILTER_HELP, FILTER_SETTLE_MS, PROBLEMS_ACTION_NAME
 from rehuco_agent.settings.catalog_state_store import TABLE_BROWSER_KIND, BrowserState
 from rehuco_core import CatalogField, CatalogQuery, CatalogRecord, CatalogRow, RecordKind
 from shiboken6 import invalidate
@@ -441,7 +442,7 @@ def test_a_header_saved_before_the_later_columns_existed_keeps_them_at_their_def
     browser = TableBrowser(BrowserState(uuid4(), TABLE_BROWSER_KIND, "Old", "", saved))
     qtbot.addWidget(browser)
 
-    assert TableBrowser.saved_column_count(saved) == 4
+    assert saved_column_count(saved) == 4
     assert hidden_columns(browser) == DEFAULT_HIDDEN | {CatalogColumn.TYPE, CatalogColumn.SERVER}
     assert browser.view.horizontalHeader().sectionSize(CatalogColumn.TITLE) == 321
 
@@ -480,7 +481,7 @@ def test_a_header_state_the_header_refuses_leaves_the_defaults(qtbot: QtBot) -> 
     browser = TableBrowser(BrowserState(uuid4(), TABLE_BROWSER_KIND, "Junk", "", b"junk"))
     qtbot.addWidget(browser)
 
-    assert TableBrowser.saved_column_count(b"junk") == 0
+    assert saved_column_count(b"junk") == 0
     assert hidden_columns(browser) == DEFAULT_HIDDEN
 
 
@@ -773,6 +774,18 @@ def right_click(
     :param row_number: the clicked row.
     :returns: the menu's actions as they stood when it would have shown.
     """
+    index = browser.model.index(row_number, column)
+    return menu_at(browser, browser.view.visualRect(index).center(), monkeypatch)
+
+
+def menu_at(browser: TableBrowser, position: QPoint, monkeypatch: MonkeyPatch) -> list[QAction]:
+    """Right-click the table and return the actions of the menu it opened, empty if none opened.
+
+    :param browser: the browser.
+    :param position: where, in the table's viewport.
+    :param monkeypatch: swaps the browser's menu for one that runs no modal loop.
+    :returns: the menu's actions as they stood when it would have shown.
+    """
     opened: list[list[QAction]] = []
 
     class RecordingMenu(QMenu):
@@ -783,9 +796,7 @@ def right_click(
             opened.append(self.actions())
 
     monkeypatch.setattr(table_browser, "QMenu", RecordingMenu)
-    view = browser.view
-    index = browser.model.index(row_number, column)
-    view.customContextMenuRequested.emit(view.visualRect(index).center())
+    browser.view.customContextMenuRequested.emit(position)
     return opened[0] if opened else []
 
 

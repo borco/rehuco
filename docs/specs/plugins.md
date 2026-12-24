@@ -824,9 +824,12 @@ file. A third, the **Tag Browser**, lists the values its records share ([[plugin
     selected rows, so Ctrl+A costs no call per cell), e.g. `— 3 selected / 4.1G / 120 images`; nothing selected shows
     nothing. The line is an elided label: the selection part shortens first, then the totals, and the whole line is its
     tooltip (#462). An unknown field is reported on the line, never silently dropped, and the rest of the line still
-    applies. `bookmark:yes` and `bookmark:no` keep the records that are, or are not, in the catalog's bookmarks
-    ([[plugins#bookmarks]]). The text is the browser's remembered filter; a `columns:` word an earlier build saved in it is dropped as
-    it loads. A folder's context menu in Roots — *Show only rehu in this folder* — sets
+    applies. `bookmark:yes` and `bookmark:no` (#786) keep the records that are, or are not, in the catalog's bookmarks
+    ([[plugins#bookmarks]]); another value is reported like an unknown field. A right-click in the **Bookmark** column,
+    under the last row too since such a filter may leave none, offers *Show only bookmarked*, *Show only unbookmarked*
+    and *Show all*, which set the one, set the other or remove either, before the selection's own entries. The text is
+    the browser's remembered filter; a `columns:` word an earlier build saved in it is dropped as it loads. A
+    folder's context menu in Roots — *Show only rehu in this folder* — sets
     `folder:"<root label>/<relative path>"` on the current browser, click-to-filter links set the same tokens on it
     ([[plugins#filter-urls]]), and an **Authors** cell's context menu (#460) offers *Filter by \<author\>* for each
     author of its row, read from the record rather than split from the cell, or *Clear the filter by \<author\>* for one
@@ -1123,8 +1126,16 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
     **Name** and the generic resource browser's columns ([[plugins#browsers]]) and **Type**, chosen from the header's
     menu as in a browser; there is no **Bookmark** column, which would mark every row. A folder, or a record the
     open catalog does not hold, fills Name only. A double-click enters a folder or opens a bookmark;
-  - **a search line** above the list, in the browsers' grammar, matching only bookmarked records; while it holds text
-    the list shows the matches as one flat list;
+  - **a search line** above the list, in the browsers' grammar (#786). While it holds text, the bookmarks it matches
+    are listed in place of the folder:
+    - one flat list from the whole tree, in the tree's order, with the same columns; a double-click opens one; a row
+      is dragged from it to a folder on the left, the toolbar or the menu, and nothing is dropped among the rows;
+    - free text looks in the bookmark's own name as well, as in one more title. A bookmark whose record the open
+      catalog does not hold is found by its name and path alone, and a record with several copies by the copy the
+      bookmark would open;
+    - `bookmark:yes` is implied. Typing it changes nothing, and `bookmark:no` is reported on the line, over an empty
+      list;
+    - emptying the line, or a click on a folder on the left, shows the folder again; another catalog empties the line;
   - **a details pane** under the list: for a bookmark, its **Name**, editable, and the record's **Title**, its **Rehu
     id** and the **Path**, read-only, as Firefox shows a bookmark's URL, the path a link that reveals the file as a
     document's Location does, with its *Copy path*; for a folder, its **Name**; for several rows, their count. A
@@ -1137,8 +1148,9 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   - **Create Folder…**, which becomes the most recent folder;
   - **Add Separator**.
 
-  On the toolbar beside its buttons it holds the last two alone, which add at the end (the owner's word, 2026-12-24);
-  with no catalog open the window's own menu of its toolbars opens there.
+  Over what a search found it holds the first three alone. On the toolbar beside its buttons it holds the last two
+  alone, which add at the end (the owner's word, 2026-12-24); with no catalog open the window's own menu
+  of its toolbars opens there.
 - **Drag** reorders and moves between folders in both of the dock's panes, on the toolbar and in the open menu, and
   from any of them to another. A folder is never dropped into itself or beneath itself.
   - **In the dock a drop means one thing in each pane**: on the list it goes above or below the row it is over, on the
@@ -1159,8 +1171,8 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   and why (*Failed to add the bookmark …*); each can be dismissed.
 - **`bookmark:yes` / `bookmark:no`** on a browser's search line, and a **Bookmark** column in the browsers, are computed
   from the tree, never read from the record. A query takes the tree's uids as one bound parameter (`json_each`) over the
-  indexed `resources.uuid`, and the in-memory matcher checks the same set; the dock's search line works the same way.
-  A legacy `.tc` row, having no uid, is always `bookmark:no`.
+  indexed `resources.uuid`, and the in-memory matcher checks the same set. A browser so filtered follows each change
+  of the tree in place, its selection kept. A legacy `.tc` row, having no uid, is always `bookmark:no`.
   The column is hidden until it is chosen in the header's menu, in a new browser and in a saved one. It holds a
   mark or nothing, sorts the bookmarked records together, and follows each change of the tree at once.
   There is no table of bookmarks in the cache: the tree's file is the one place it is kept, and another machine sharing
