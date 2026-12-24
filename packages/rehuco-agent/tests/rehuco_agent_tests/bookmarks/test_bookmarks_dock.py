@@ -12,7 +12,7 @@ from pytestqt.qtbot import QtBot
 from rehuco_agent.bookmarks.bookmarks_dock import COLUMNS_STATE_KEY
 from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path
 from rehuco_agent.bookmarks.bookmarks_tree import ItemKind, ItemRef
-from rehuco_agent.bookmarks.bookmarks_tree_model import COLUMN_COUNT, FIRST_RECORD_COLUMN
+from rehuco_agent.bookmarks.bookmarks_tree_model import COLUMN_COUNT, FIRST_RECORD_COLUMN, RECORD_COLUMNS
 from rehuco_agent.fields.path_field import REVEAL_HINT
 from rehuco_agent.fields.widgets import LocationLine
 from rehuco_agent.rehuco.catalog_table_model import DEFAULT_HIDDEN, CatalogColumn
@@ -27,6 +27,9 @@ from .trees import bookmark, folder, values
 
 ANATOMY = ItemRef(ItemKind.FOLDER, "anatomy")
 
+HIDDEN_AT_FIRST = DEFAULT_HIDDEN - {CatalogColumn.BOOKMARK}
+"""The columns the list starts with hidden: a browser's, but the Bookmark, which it does not have."""
+
 
 def hidden_columns(parts: DockParts) -> set[CatalogColumn]:
     """Which of the browser's columns the list hides, by the header's own menu.
@@ -34,8 +37,8 @@ def hidden_columns(parts: DockParts) -> set[CatalogColumn]:
     :param parts: the dock.
     :returns: the columns.
     """
-    actions = parts.sections_menu.build_menu().actions()
-    return {column for column in CatalogColumn if not actions[FIRST_RECORD_COLUMN + column].isChecked()}
+    actions = parts.sections_menu.build_menu().actions()[FIRST_RECORD_COLUMN:]
+    return {column for column, action in zip(RECORD_COLUMNS, actions, strict=True) if not action.isChecked()}
 
 
 # region the two views
@@ -46,7 +49,7 @@ def test_the_dock_shows_the_folders_and_what_the_top_level_holds(parts: DockPart
 
     * read the folder tree, open one level, and the list
     * verify the tree holds folders alone under the top row, and the list every kind in the tree's order
-    * verify the columns start as a browser's do, with Type the last one shown
+    * verify the columns start as a browser's do, with Type the last one shown, and none is the Bookmark
     """
     tree = parts.folders_view.model()
     assert tree.columnCount() == 1
@@ -56,7 +59,8 @@ def test_the_dock_shows_the_folders_and_what_the_top_level_holds(parts: DockPart
     assert parts.names == ["Anatomy", None, "C", "D"]
 
     header = parts.items_view.header()
-    assert hidden_columns(parts) == DEFAULT_HIDDEN
+    assert hidden_columns(parts) == HIDDEN_AT_FIRST
+    assert "Bookmark" not in [action.text() for action in parts.sections_menu.build_menu().actions()]
     assert header.logicalIndex(COLUMN_COUNT - 1) == FIRST_RECORD_COLUMN + CatalogColumn.TYPE
     assert parts.item(2).siblingAtColumn(FIRST_RECORD_COLUMN + CatalogColumn.TITLE).data() == "Title of c"
 
@@ -413,7 +417,7 @@ def test_a_refused_header_starts_with_the_columns_a_browser_does(parts: DockPart
     """
     parts.dock.restore_state(json.dumps({COLUMNS_STATE_KEY: "bm90IGEgaGVhZGVy"}).encode())
 
-    assert hidden_columns(parts) == DEFAULT_HIDDEN
+    assert hidden_columns(parts) == HIDDEN_AT_FIRST
 
 
 def test_a_column_newer_than_the_layout_starts_as_it_would(parts: DockParts, mocker: MockerFixture) -> None:
@@ -433,7 +437,7 @@ def test_a_column_newer_than_the_layout_starts_as_it_would(parts: DockParts, moc
     parts.dock.restore_state(state)
 
     hidden = hidden_columns(parts)
-    assert hidden == {column for column in DEFAULT_HIDDEN if column >= CatalogColumn.LICENSES}
+    assert hidden == {column for column in HIDDEN_AT_FIRST if column >= CatalogColumn.LICENSES}
 
 
 # endregion

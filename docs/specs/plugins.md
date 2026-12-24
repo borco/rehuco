@@ -744,6 +744,8 @@ file. A third, the **Tag Browser**, lists the values its records share ([[plugin
     An asset's thirteen (#678) are appended after the others, so a header state saved before them is unchanged: kind,
     licenses, formats, compatibility, the two dates, the two versions, the advertised size and ranges, and the measured
     counts. A preset shows only the one the library is sorted by, *Acquired*; the rest are ticked in the header menu.
+    So is **Bookmark** (#785), after them all, which marks the records in the catalog's bookmarks
+    ([[plugins#bookmarks]]).
     A header state saved before a column existed shows that column at its default. **A cell holds its value** (a size
     in bytes, a duration in seconds) and a delegate says how it reads, so two sizes that read alike still sort apart;
     the exact size is the cell's tooltip. A missing value sorts as the smallest — first ascending, last descending
@@ -1119,8 +1121,8 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   - **left**, the folders alone, under a top-level *Bookmarks* row;
   - **right**, the selected folder's **direct children** in the tree's order — folders, bookmarks, separators — with
     **Name** and the generic resource browser's columns ([[plugins#browsers]]) and **Type**, chosen from the header's
-    menu as in a browser. A folder, or a record the open catalog does not hold, fills Name only. A double-click enters
-    a folder or opens a bookmark;
+    menu as in a browser; there is no **Bookmark** column, which would mark every row. A folder, or a record the
+    open catalog does not hold, fills Name only. A double-click enters a folder or opens a bookmark;
   - **a search line** above the list, in the browsers' grammar, matching only bookmarked records; while it holds text
     the list shows the matches as one flat list;
   - **a details pane** under the list: for a bookmark, its **Name**, editable, and the record's **Title**, its **Rehu
@@ -1159,6 +1161,8 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   from the tree, never read from the record. A query takes the tree's uids as one bound parameter (`json_each`) over the
   indexed `resources.uuid`, and the in-memory matcher checks the same set; the dock's search line works the same way.
   A legacy `.tc` row, having no uid, is always `bookmark:no`.
+  The column is hidden until it is chosen in the header's menu, in a new browser and in a saved one. It holds a
+  mark or nothing, sorts the bookmarked records together, and follows each change of the tree at once.
   There is no table of bookmarks in the cache: the tree's file is the one place it is kept, and another machine sharing
   that file changes it without touching this machine's cache, so a table would be a copy that goes stale.
 
