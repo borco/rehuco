@@ -1135,7 +1135,19 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   - **Create Folder…**, which becomes the most recent folder;
   - **Add Separator**.
 
-  **Drag** reorders and moves between folders in both of the dock's panes, on the toolbar and in the open menu.
+  On the toolbar beside its buttons it holds the last two alone, which add at the end (the owner's word, 2026-12-24);
+  with no catalog open the window's own menu of its toolbars opens there.
+- **Drag** reorders and moves between folders in both of the dock's panes, on the toolbar and in the open menu, and
+  from any of them to another. A folder is never dropped into itself or beneath itself.
+  - **In the dock a drop means one thing in each pane**: on the list it goes above or below the row it is over, on the
+    folder tree into the folder.
+  - **On the toolbar and in the menu**, as in Firefox (the owner's word, 2026-12-24), it goes before or after the entry
+    it is over, by halves; over a folder's entry the middle half puts it at the folder's end. A line shows the one, the
+    entry filled the other. Past the toolbar's last button is after it, and the menu's commands take nothing.
+  - **A drag resting on a folder opens its menu**, and goes on into it.
+  - **The menus stay open after a drop** (the owner's word, 2026-12-24) and show the new order; a change of the tree
+    leaves every open folder menu it is not about as it is. A press that does not travel is a click, so a folder's
+    button on the toolbar opens its menu when it is let go.
 - **Export Bookmarks…** writes the tree to a chosen `.json`, replacing a file that is there once its dialog was told
   to; **Import Bookmarks…** appends a file's top level to the tree's end.
 - **Only a bookmarks file this version reads whole is changed** (the owner's word, 2026-12-22;

@@ -81,31 +81,32 @@ class BookmarkOperations(QObject):
     # region the context menu of one item
 
     def run_context_menu(
-        self, item: Item, menu: QMenu, execute: Callable[[QMenu], QAction | None], before_run: Callable[[], object]
+        self,
+        item: Item | None,
+        menu: QMenu,
+        execute: Callable[[QMenu], QAction | None],
+        before_run: Callable[[], object],
     ) -> None:
-        """Fill the context menu of one item, show it, and run what is chosen.
+        """Fill the context menu of one item, or of the space beside the items, show it, and run what is chosen.
 
-        :param item: the item right-clicked.
+        :param item: the item right-clicked; ``None`` for none, which offers only what adds to the folder shown.
         :param menu: an empty menu, which is deleted here.
         :param execute: shows the menu and waits, answering the entry chosen or ``None``.
         :param before_run: closes the menus the item was picked from, before a chosen command runs.
         """
         try:
-            open_action = menu.addAction("&Open")
-            open_action.setEnabled(bool(self.bookmarks_of([item])))
-            rename_action = menu.addAction("&Rename...")
-            rename_action.setEnabled(not isinstance(item, Separator))
-            delete_action = menu.addAction("&Delete")
-            menu.addSeparator()
-            create_folder_action = menu.addAction("Create &Folder...")
-            add_separator_action = menu.addAction("Add &Separator")
-            runs = {
-                open_action: partial(self.open_items, [item]),
-                rename_action: partial(self.rename_item, item),
-                delete_action: partial(self.delete_items, [item]),
-                create_folder_action: partial(self.create_folder_by, item),
-                add_separator_action: partial(self.add_separator_after, item),
-            }
+            runs: dict[QAction, Callable[[], None]] = {}
+            if item is not None:
+                open_action = menu.addAction("&Open")
+                open_action.setEnabled(bool(self.bookmarks_of([item])))
+                runs[open_action] = partial(self.open_items, [item])
+                rename_action = menu.addAction("&Rename...")
+                rename_action.setEnabled(not isinstance(item, Separator))
+                runs[rename_action] = partial(self.rename_item, item)
+                runs[menu.addAction("&Delete")] = partial(self.delete_items, [item])
+                menu.addSeparator()
+            runs[menu.addAction("Create &Folder...")] = partial(self.create_folder_by, item)
+            runs[menu.addAction("Add &Separator")] = partial(self.add_separator_after, item)
             chosen = execute(menu)
             run = runs.get(chosen) if chosen is not None else None
         finally:

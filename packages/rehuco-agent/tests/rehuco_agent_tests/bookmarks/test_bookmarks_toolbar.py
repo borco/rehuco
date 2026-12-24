@@ -294,13 +294,34 @@ def test_a_right_click_on_a_button_opens_the_context_menu(parts: Parts, mocker: 
     parts.open_bookmark.assert_not_called()
 
 
-def test_a_right_click_beside_the_buttons_is_left_to_the_window(parts: Parts, mocker: MockerFixture) -> None:
+@mark.parametrize("command, added", [("Create Folder", ["new"]), ("Add Separator", "-")])
+def test_a_right_click_beside_the_buttons_adds_at_the_end(
+    parts: Parts, mocker: MockerFixture, command: str, added: Any
+) -> None:
     """**Test steps:**
 
-    * right-click past the last button
+    * right-click past the last button, and choose a command
+    * verify only the two that add were offered, and what was added is last
+    """
+    shown = choose(mocker, command)
+    mocker.patch.object(QInputDialog, "getText", return_value=("Blender", True))
+    mocker.patch("rehuco_agent.bookmarks.bookmarks_store.uuid4", return_value="new")
+
+    event = right_click(parts, QPoint(parts.toolbar.width() - 2, parts.toolbar.height() // 2))
+
+    assert event.isAccepted()
+    assert shown == [["Create Folder", "Add Separator"]]
+    assert outline(parts.store.tree) == [["anatomy", "a", ["heads"]], "-", "c", "d", added]
+
+
+def test_with_no_catalog_a_right_click_is_left_to_the_window(parts: Parts, mocker: MockerFixture) -> None:
+    """**Test steps:**
+
+    * close the catalog and right-click the empty toolbar
     * verify the event is not taken and no menu of bookmarks is shown
     """
     shown = choose(mocker, None)
+    parts.store.close_catalog()
 
     event = right_click(parts, QPoint(parts.toolbar.width() - 2, parts.toolbar.height() // 2))
 
