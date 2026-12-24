@@ -22,11 +22,14 @@ TOP_ROW_NAME: Final = "Bookmarks"
 
 NAME_COLUMN: Final = 0
 
-FIRST_RECORD_COLUMN: Final = 1
-"""Where the generic browser's columns start: each is at its own number after this, so one the browsers gain later goes
-to the end and a header state saved before it still names the same columns."""
+RECORD_COLUMNS: Final = tuple(column for column in CatalogColumn if column is not CatalogColumn.BOOKMARK)
+"""The generic browser's columns, in its order, but the Bookmark, which would mark every row here (#785)."""
 
-COLUMN_COUNT: Final = FIRST_RECORD_COLUMN + len(COLUMNS)
+FIRST_RECORD_COLUMN: Final = 1
+"""Where :data:`RECORD_COLUMNS` start: one the browsers gain later goes to the end, so a header state saved before it
+still names the same columns."""
+
+COLUMN_COUNT: Final = FIRST_RECORD_COLUMN + len(RECORD_COLUMNS)
 
 KIND_ROLE: Final = Qt.ItemDataRole.UserRole + 1
 """What the row is: an :class:`~.bookmarks_tree.ItemKind`."""
@@ -36,7 +39,8 @@ class BookmarksTreeModel(QAbstractItemModel):
     """The rows of a :class:`~.bookmarks_store.BookmarksStore`'s tree, in its order, under one top row that stands for
     the tree's own root: a view shows the top level as any other folder, and drops onto it.
 
-    **Name, then the generic browser's columns**, which only a bookmark of a record the catalog holds fills.
+    **Name, then the generic browser's columns** but its Bookmark (:data:`RECORD_COLUMNS`), which only a bookmark of a
+    record the catalog holds fills.
 
     A rename and a drop are the store's changes, so they are written before they show, and every model over the store
     follows each of them, whoever asked for it.
@@ -200,7 +204,7 @@ class BookmarksTreeModel(QAbstractItemModel):
     ) -> Any:
         if orientation != Qt.Orientation.Horizontal or role != Qt.ItemDataRole.DisplayRole:
             return None
-        return "Name" if section == NAME_COLUMN else COLUMNS[CatalogColumn(section - FIRST_RECORD_COLUMN)].title
+        return "Name" if section == NAME_COLUMN else COLUMNS[RECORD_COLUMNS[section - FIRST_RECORD_COLUMN]].title
 
     @override
     def data(self, index: ModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
@@ -214,7 +218,7 @@ class BookmarksTreeModel(QAbstractItemModel):
         if role == Qt.ItemDataRole.ToolTipRole and isinstance(item, Bookmark) and self.__is_missing(item):
             return item.native_path or None
         if index.column() != NAME_COLUMN:
-            return self.__record_data(item, CatalogColumn(index.column() - FIRST_RECORD_COLUMN), role)
+            return self.__record_data(item, RECORD_COLUMNS[index.column() - FIRST_RECORD_COLUMN], role)
         return self.__name_data(item, role)
 
     def __name_data(self, item: Item, role: int) -> str | None:

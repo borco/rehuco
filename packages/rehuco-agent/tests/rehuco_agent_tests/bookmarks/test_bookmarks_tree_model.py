@@ -436,7 +436,7 @@ def test_the_browsers_columns_are_filled_for_a_bookmark_alone(store: BookmarksSt
     * build a model whose cells say their record and column, but none for the server
     * verify a bookmark's row is filled and aligned as the browsers' is, an empty value is none, and a folder's, a
       separator's and the top row's say nothing
-    * verify every column is titled as the browsers' is
+    * verify every column is titled as the browsers' is, all of theirs but the Bookmark
     """
 
     def cell(uid: str, column: CatalogColumn) -> object:
@@ -463,7 +463,7 @@ def test_the_browsers_columns_are_filled_for_a_bookmark_alone(store: BookmarksSt
     titles = [
         model.headerData(section, Qt.Orientation.Horizontal) for section in range(FIRST_RECORD_COLUMN, COLUMN_COUNT)
     ]
-    assert titles == [spec.title for spec in COLUMNS.values()]
+    assert titles == [spec.title for column, spec in COLUMNS.items() if column is not CatalogColumn.BOOKMARK]
 
 
 def test_without_cells_the_browsers_columns_are_empty(store: BookmarksStore) -> None:

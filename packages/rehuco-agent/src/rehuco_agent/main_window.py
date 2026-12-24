@@ -568,7 +568,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             records=self.__records,
             holds=RootHolds(self.__document_registry, self.__move_host),
         )
-        self.__browsers_dock: Final = BrowsersDock(self.__root_catalog, self, stylesheet_host=self.__dock_manager)
+        self.__browsers_dock: Final = self.__make_browsers_dock()
         self.__browsers_dock.open_refused.connect(
             lambda reason: self.statusBar().showMessage(reason, STATUS_MESSAGE_TIMEOUT_MS)
         )
@@ -2138,6 +2138,18 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         )
         menu.failed.connect(self.__bookmarks_notices.report)
         self.__ui.menu_bar.insertMenu(self.__ui.view_menu.menuAction(), menu)
+
+    def __make_browsers_dock(self) -> BrowsersDock:
+        """Build what the Browsers dock shows, over the open catalog, its bookmarked records marked (#785).
+
+        :returns: the dock's content.
+        """
+        shared_bookmarks_store().changed.connect(self.__on_bookmarks_changed)
+        return BrowsersDock(self.__root_catalog, self, stylesheet_host=self.__dock_manager)
+
+    def __on_bookmarks_changed(self) -> None:
+        """Mark in the browsers the records bookmarked now."""
+        self.__browsers_dock.set_bookmarked(shared_bookmarks_store().uids())
 
     def __make_bookmarks_dock(self) -> BookmarksDock:
         """Build what the Bookmarks dock shows, over the open catalog's bookmarks (#781): a bookmark opens through the

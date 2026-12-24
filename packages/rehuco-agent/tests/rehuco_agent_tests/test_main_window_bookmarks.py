@@ -15,8 +15,10 @@ from rehuco_agent.bookmarks.bookmarks_dock import BookmarksDock
 from rehuco_agent.bookmarks.bookmarks_menu import BookmarksMenu
 from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path, shared_bookmarks_store
 from rehuco_agent.bookmarks.bookmarks_toolbar import BookmarksToolBar
+from rehuco_agent.bookmarks.bookmarks_tree import ItemKind, ItemRef
 from rehuco_agent.main_window import BOOKMARKS_DOCK_OBJECT_NAME, MainWindow
 from rehuco_agent.rehuco import RootCatalog
+from rehuco_agent.rehuco.browsers_dock import BrowsersDock
 from rehuco_agent.settings.main_window_settings import MainWindowSettings
 from rehuco_core import RehucoFile
 
@@ -55,6 +57,31 @@ def test_the_bookmarks_follow_the_open_catalog(window: MainWindow) -> None:
 
     catalog.closing.emit(file)
     assert shared_bookmarks_store().catalog_id is None
+
+
+def test_the_browsers_mark_what_the_open_catalogs_bookmarks_hold(window: MainWindow, mocker: MockerFixture) -> None:
+    """**Test steps:**
+
+    * open a catalog, bookmark a record, take the bookmark away, bookmark it again and let the catalog go
+    * verify the browsers were told what is bookmarked after each change, and nothing once the catalog is gone
+    """
+    catalog = window.findChild(RootCatalog)
+    assert catalog is not None
+    marked = mocker.patch.object(BrowsersDock, "set_bookmarked")
+    store, file = shared_bookmarks_store(), RehucoFile.new()
+    catalog.opened.emit(file)
+
+    assert store.add("a", "A", Path("a/info.rehu"))
+    marked.assert_called_with(frozenset({"a"}))
+
+    assert store.delete([ItemRef(ItemKind.BOOKMARK, "a")])
+    marked.assert_called_with(frozenset())
+
+    assert store.add("a", "A", Path("a/info.rehu"))
+    marked.assert_called_with(frozenset({"a"}))
+
+    catalog.closing.emit(file)
+    marked.assert_called_with(frozenset())
 
 
 def test_the_banner_says_that_a_newer_version_saved_the_bookmarks(

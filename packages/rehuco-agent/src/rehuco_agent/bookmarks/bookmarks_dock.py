@@ -24,7 +24,13 @@ from .bookmarks_dock_ui import Ui_BookmarksDock
 from .bookmarks_folders_model import BookmarksFoldersModel
 from .bookmarks_store import BookmarksStore
 from .bookmarks_tree import TOP_LEVEL, Bookmark, Folder, Item, ItemRef
-from .bookmarks_tree_model import COLUMN_COUNT, FIRST_RECORD_COLUMN, NAME_COLUMN, BookmarksTreeModel
+from .bookmarks_tree_model import (
+    COLUMN_COUNT,
+    FIRST_RECORD_COLUMN,
+    NAME_COLUMN,
+    RECORD_COLUMNS,
+    BookmarksTreeModel,
+)
 
 NAME_COLUMN_WIDTH: Final = 280
 """How wide the Name column starts."""
@@ -110,15 +116,14 @@ class BookmarksDock(QWidget):  # pylint: disable=too-many-instance-attributes
         view = self.__ui.items_view
         view.setModel(self.__model)
         view.setItemDelegateForColumn(NAME_COLUMN, BookmarkNameDelegate(view))
-        for column in CatalogColumn:
-            delegate = COLUMN_DELEGATES.get(column, RowBandDelegate)
-            view.setItemDelegateForColumn(FIRST_RECORD_COLUMN + column, delegate(view))
         header = view.header()
+        for section, column in enumerate(RECORD_COLUMNS, FIRST_RECORD_COLUMN):
+            delegate = COLUMN_DELEGATES.get(column, RowBandDelegate)
+            view.setItemDelegateForColumn(section, delegate(view))
+            header.setSectionHidden(section, column in DEFAULT_HIDDEN)
         menu = HeaderSectionsMenu(header)
         header.resizeSection(NAME_COLUMN, NAME_COLUMN_WIDTH)
         header.moveSection(header.visualIndex(FIRST_RECORD_COLUMN + CatalogColumn.TYPE), COLUMN_COUNT - 1)
-        for column in DEFAULT_HIDDEN:
-            header.setSectionHidden(FIRST_RECORD_COLUMN + column, True)
         return menu
 
     def __connect_views(self) -> None:
@@ -363,8 +368,8 @@ class BookmarksDock(QWidget):  # pylint: disable=too-many-instance-attributes
             return
         # the header shows a column that came after the state was saved, as every one after a state it refuses
         covered = TableBrowser.saved_column_count(columns) if self.__sections_menu.restore_state(columns) else 0
-        for column in DEFAULT_HIDDEN:
-            if FIRST_RECORD_COLUMN + column >= covered:
-                self.__ui.items_view.header().setSectionHidden(FIRST_RECORD_COLUMN + column, True)
+        for section, column in enumerate(RECORD_COLUMNS, FIRST_RECORD_COLUMN):
+            if section >= covered and column in DEFAULT_HIDDEN:
+                self.__ui.items_view.header().setSectionHidden(section, True)
 
     # endregion
