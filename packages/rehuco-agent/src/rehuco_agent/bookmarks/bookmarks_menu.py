@@ -8,12 +8,13 @@ from PySide6.QtCore import QPoint, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFileDialog, QMenu, QWidget
 
-from .bookmark_entries import BookmarkEntries, BookmarkEntriesMenu, BookmarkEntry
+from .bookmark_drag import BookmarkDrag
+from .bookmark_entries import BookmarkEntries, BookmarkEntriesMenu
 from .bookmark_opener import BookmarkOpener
 from .bookmark_operations import BookmarkOperations
 from .bookmark_records import BookmarkRecords
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import ItemRef
+from .bookmarks_tree import ItemRef, TreeChange
 
 FILE_FILTER: Final = "Bookmarks (*.json);;All files (*)"
 
@@ -21,7 +22,8 @@ FILE_FILTER: Final = "Bookmarks (*.json);;All files (*)"
 class BookmarksMenu(BookmarkEntriesMenu):  # pylint: disable=too-many-instance-attributes
     """**Bookmark This Rehu**, **Toggle Bookmarks Dock**, **Import** and **Export**, then the tree, a folder as a
     submenu and a separator as a separator, built anew each time the menu opens. With no catalog open there are the
-    commands alone, disabled.
+    commands alone, disabled. An open menu follows the tree, and its entries are dragged to other places in it
+    (:class:`~.bookmark_drag.BookmarkDrag`).
 
     A click on a bookmark asks for its record in the preview. A right-click on an entry of the tree opens the dock's
     context menu on it, over the open menu; choosing a command closes the Bookmarks menu before it runs.
@@ -49,12 +51,12 @@ class BookmarksMenu(BookmarkEntriesMenu):  # pylint: disable=too-many-instance-a
         super().__init__("Book&marks", parent)
         self.__store: Final = store
         self.__dock: Final = dock
-        self.__tree_entries: Final = BookmarkEntries(store, records, opener)
+        drag = BookmarkDrag(store, self)
+        self.take_drags(drag)
+        self.__entries: Final = BookmarkEntries(self, store, records, opener, drag)
         self.__operations: Final = BookmarkOperations(store, parent or self, lambda: store.tree.root, self)
         self.__operations.open_requested.connect(opener.open)
         self.context_requested.connect(self.__on_context_requested)
-        self.__entries: Final[list[BookmarkEntry]] = []
-        """What the last build added to this menu for the tree."""
 
         self.__toggle_action: Final = QAction("&Toggle Bookmarks Dock", self)
         self.__toggle_action.setCheckable(True)
@@ -65,7 +67,12 @@ class BookmarksMenu(BookmarkEntriesMenu):  # pylint: disable=too-many-instance-a
         self.__export_action.triggered.connect(lambda _checked=False: self.__export())
         self.addActions([bookmark_action, self.__toggle_action, self.__import_action, self.__export_action])
         self.aboutToShow.connect(self.rebuild)
+        # the commands above, the tree below
+        self.__tree_separator: Final = QAction(self)
+        self.__tree_separator.setSeparator(True)
         records.changed.connect(self.__on_records_changed)
+        store.step_done.connect(self.__on_step_done)
+        store.tree_reset.connect(self.__on_tree_reset)
         self.rebuild()
 
     def __on_toggle(self, checked: bool) -> None:
@@ -82,28 +89,36 @@ class BookmarksMenu(BookmarkEntriesMenu):  # pylint: disable=too-many-instance-a
         for action in (self.__toggle_action, self.__import_action, self.__export_action):
             action.setEnabled(is_open)
         self.__toggle_action.setChecked(not self.__dock.isClosed())
-        self.__clear_entries()
-        if not is_open or not self.__store.tree.root.children:
-            return
-        separator = QAction(self)
-        separator.setSeparator(True)
-        self.addAction(separator)
-        self.__entries.append(BookmarkEntry(separator))
-        self.__entries.extend(self.__tree_entries.add(self, item) for item in self.__store.tree.root.children)
+        self.__entries.rebuild()
+        self.__show_tree_separator()
 
-    def __clear_entries(self) -> None:
-        """Take out what the last build added."""
-        self.forget_missing()
-        for entry in self.__entries:
-            self.removeAction(entry.action)
-            entry.delete_later()
-        self.__entries.clear()
+    def __show_tree_separator(self) -> None:
+        """Part the commands from the tree, if it holds anything."""
+        top = self.__entries.top
+        if top:
+            self.insertAction(top[0], self.__tree_separator)
+        else:
+            self.removeAction(self.__tree_separator)
+
+    def __on_step_done(self, change: TreeChange) -> None:
+        """Follow a change of the tree while the menu is open; a closed one is built when it opens.
+
+        :param change: the step made.
+        """
+        if self.isVisible():
+            self.__entries.follow(change)
+            self.__show_tree_separator()
+
+    def __on_tree_reset(self) -> None:
+        """Show another tree in the open menu."""
+        if self.isVisible():
+            self.rebuild()
 
     def __on_records_changed(self) -> None:
         """Draw the open menu's entries anew: what the catalog holds is read in the background, and may be known only
         after the menu opened."""
         if self.isVisible():
-            self.__tree_entries.refresh_held(self)
+            self.__entries.refresh_held()
 
     # region the context menu
 
