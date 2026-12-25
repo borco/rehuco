@@ -279,6 +279,33 @@ def test_a_name_typed_in_the_details_is_the_items(qtbot: QtBot, parts: DockParts
     assert parts.folder_name_edit.text() == "Body"
 
 
+def test_a_name_being_typed_in_the_list_is_kept(qtbot: QtBot, parts: DockParts) -> None:
+    """A move or a scan's end changes the bookmark, and the catalog's rows, while the reader types (#787).
+
+    **Test steps:**
+
+    * rename a bookmark in the list, typing half a name
+    * have its path change, then the catalog be read again
+    * verify what was typed is still there, and pressing Enter gives the bookmark that name
+    """
+    parts.dock.show()
+    parts.select(2)
+    parts.action(parts.items_view, "Rename").trigger()
+    editor = parts.items_view.viewport().findChild(QLineEdit)
+    assert editor is not None and editor.text() == "C"
+    qtbot.keyClicks(editor, "Half")
+
+    assert parts.store.set_path("c", Path("T:/moved/info.rehu"))
+    assert editor.text() == "Half"
+
+    with qtbot.waitSignal(parts.items_view.model().dataChanged, timeout=WAIT_MS):
+        parts.catalog.rows_changed.emit({1})
+    assert editor.text() == "Half"
+
+    qtbot.keyClick(editor, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: parts.names[2] == "Half", timeout=WAIT_MS)
+
+
 def test_a_name_being_typed_is_kept_for_its_own_item_alone(qtbot: QtBot, parts: DockParts) -> None:
     """**Test steps:**
 

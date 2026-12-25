@@ -2,7 +2,7 @@
 [[appendices.settings-pages#bookmarks-file]], #780)."""
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from enum import Enum, auto
 from functools import lru_cache
 from pathlib import Path
@@ -427,17 +427,28 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
         :param path: its file.
         :returns: whether that changed its bookmark.
         """
+        return self.set_paths({uid: path})
+
+    def set_paths(self, paths: Mapping[str, Path]) -> bool:
+        """Say where bookmarked records are now, in one change however many they are (#787).
+
+        :param paths: their files, by the records' ids; one that is not bookmarked is passed over.
+        :returns: whether that changed any bookmark.
+        """
 
         def edit(tree: BookmarksTree) -> bool:
-            """Give the record's bookmark its new path.
+            """Give the records' bookmarks their new paths.
 
             :param tree: the tree to change.
-            :returns: whether it changed.
+            :returns: whether any changed.
             """
-            bookmark = tree.find(uid)
-            return bookmark is not None and tree.set_path(bookmark, path.as_posix())
+            changed = False
+            for item in tree.walk(tree.root):
+                if isinstance(item, Bookmark) and item.uid in paths:
+                    changed = tree.set_path(item, paths[item.uid].as_posix()) or changed
+            return changed
 
-        return self.__change(edit, "update a bookmark's path")
+        return self.__change(edit, "update the bookmarks' paths")
 
     def move(self, refs: Sequence[ItemRef], parent_id: str, row: int = APPEND) -> bool:
         """Move items to a place in a folder, keeping their order.

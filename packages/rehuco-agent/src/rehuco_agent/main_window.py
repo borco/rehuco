@@ -72,6 +72,7 @@ from .app_logging import (
 )
 from .archives import ARCHIVE_EXTENSIONS
 from .bookmarks.bookmark_opener import BookmarkOpener
+from .bookmarks.bookmark_paths import BookmarkPaths
 from .bookmarks.bookmark_records import BookmarkRecords
 from .bookmarks.bookmarker import Bookmarker
 from .bookmarks.bookmarks_dock import BookmarksDock
@@ -599,6 +600,10 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__bookmarks_notices.notices_changed.connect(self.__show_window_banners)
         # what the Bookmarks dock and menu both read and open through (#781, #782)
         self.__bookmark_records: Final = BookmarkRecords(shared_bookmarks_store(), self.__root_catalog, self)
+        # nothing holds onto it: it parents itself to this window and only listens (#787)
+        BookmarkPaths(
+            shared_bookmarks_store(), self.__bookmark_records, self.__root_catalog, self.__resource_events, self
+        )
         # the documents' reader, which is stopped with the documents before the window goes
         self.__bookmark_opener: Final = BookmarkOpener(
             shared_bookmarks_store(), self.__root_catalog, self.__document_registry.reader, self

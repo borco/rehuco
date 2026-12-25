@@ -88,6 +88,12 @@ class BookmarkRecords(QObject):  # pylint: disable=too-many-instance-attributes
             return None
         return self.__servers.get(row.root_id, "") if column is CatalogColumn.SERVER else COLUMNS[column].value(row)
 
+    def refresh(self) -> None:
+        """Have the records read, :attr:`changed` saying when they were. A read that is out already is that read: a
+        change of the catalog since it began has it done again."""
+        if not self.__is_reading:
+            self.__read()
+
     def __on_bookmarks_changed(self) -> None:
         """Read again if other records are bookmarked now; a rename or a move changes nothing here."""
         if self.__store.uids() != self.__uids:

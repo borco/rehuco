@@ -1086,9 +1086,14 @@ file of the catalog's own, kept as its saved searches are ([[plugins#saved-searc
   bookmark is made and is the user's to change afterward: it does not follow a later change of the title. The path is
   the record's file, POSIX-style, as saved; with several copies of one uid it is the copy the bookmark would open. It
   is set when the bookmark is made and kept current:
-  - **when rehuco moves or renames a bookmarked record**, by a move job or an inline rename, the path follows it;
+  - **when rehuco moves or renames a bookmarked record**, by a move job or an inline rename, or a folder it is in, the
+    path follows it;
   - **when a scan** finds the uid somewhere other than the stored path, the scan's changes written once, when it ends;
   - **when the bookmark opens through the cache.**
+
+  A scan leaves the path of a record the catalog does not hold, or whose every copy is under a root that cannot be
+  reached. A bookmarks file this version may not write is passed over without a word, its banner having said so; a
+  write that fails is said as any change's is.
 - **A click** in the menu or on the toolbar shows the record in the preview dock
   ([[plugins#dock-shell]]); **Open** opens it in the Documents
   dock. The uid's rows come from the open catalog's cache, and a uid with several copies opens the first copy whose

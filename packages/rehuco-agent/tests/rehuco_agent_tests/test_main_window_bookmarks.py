@@ -20,7 +20,7 @@ from rehuco_agent.main_window import BOOKMARKS_DOCK_OBJECT_NAME, MainWindow
 from rehuco_agent.rehuco import RootCatalog
 from rehuco_agent.rehuco.browsers_dock import BrowsersDock
 from rehuco_agent.settings.main_window_settings import MainWindowSettings
-from rehuco_core import RehucoFile
+from rehuco_core import RehucoFile, Relocation
 
 from .conftest import MemoryCatalogStateStore, MemoryStateFiles
 from .test_main_window import mock_persistent_settings  # noqa: F401  # pylint: disable=unused-import
@@ -110,6 +110,26 @@ def test_the_browsers_are_saved_before_the_bookmarks_are_let_go(
     catalog.closing.emit(file)
 
     assert saved and all(saved)
+
+
+def test_a_rename_reaches_the_bookmarks_file(window: MainWindow, state_files: MemoryStateFiles) -> None:
+    """**Test steps:**
+
+    * open a catalog and bookmark a record, then have the window's rename barrier run a rename of its folder
+    * verify the file holds the new path
+    """
+    catalog = window.findChild(RootCatalog)
+    assert catalog is not None
+    file = RehucoFile.new()
+    catalog.opened.emit(file)
+    source, destination = Path.cwd() / "old name", Path.cwd() / "new name"
+    assert shared_bookmarks_store().add("a", "A", source / "info.rehu")
+    coordinator = window._MainWindow__rename_coordinator  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+
+    coordinator.run(source / "info.rehu", lambda: Relocation(((source, destination),)))
+
+    [item] = json.loads(state_files.files[default_bookmarks_path(file.rehuco_id)])["items"]
+    assert item["path"] == (destination / "info.rehu").as_posix()
 
 
 def test_the_banner_says_that_a_newer_version_saved_the_bookmarks(

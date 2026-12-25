@@ -6,7 +6,7 @@ from borco_pyside.widgets import RowBandDelegate
 from borco_pyside.widgets.row_band_delegate import TEXT_PADDING
 from PySide6.QtCore import QModelIndex, QObject, QPersistentModelIndex, QRect, QSize, Qt
 from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QAbstractItemView, QStyleOptionViewItem
+from PySide6.QtWidgets import QAbstractItemView, QLineEdit, QStyleOptionViewItem, QWidget
 
 from ..svg_icon_cache import SvgIconCache
 from .bookmarks_tree import ItemKind
@@ -56,6 +56,14 @@ class BookmarkNameDelegate(RowBandDelegate):
             painter.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
         finally:
             painter.restore()
+
+    @override
+    def setEditorData(  # noqa: N802  (Qt API name)
+        self, editor: QWidget, index: QModelIndex | QPersistentModelIndex
+    ) -> None:
+        # asked again whenever the row changes: a path that follows its record, or a scan's end (#787)
+        if not (isinstance(editor, QLineEdit) and editor.isModified()):
+            super().setEditorData(editor, index)
 
     @override
     def sizeHint(  # noqa: N802  (Qt API name)

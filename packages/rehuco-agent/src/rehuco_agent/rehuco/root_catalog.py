@@ -129,6 +129,9 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
     """Emitted with the ``set`` of cache row ids a change may have touched -- a rename, a file changed, a scan's
     end; only those are to be read again (#379, #511)."""
 
+    scanned: Signal = Signal()
+    """Emitted when scans ended, after :attr:`rows_changed`, whether or not they changed a row (#787)."""
+
     root_reachable: Signal = Signal(object, bool)
     """Emitted with a root's :class:`~uuid.UUID` and whether its folder can be reached, once the cache holds it
     (#511)."""
@@ -938,6 +941,8 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
             self.roots_changed.emit()
         if touched:
             self.rows_changed.emit(touched)
+        if any(isinstance(job, ScanCatalogRootJob) for job in jobs):
+            self.scanned.emit()
 
     # endregion
 

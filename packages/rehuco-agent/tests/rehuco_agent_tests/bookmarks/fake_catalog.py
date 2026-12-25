@@ -32,6 +32,7 @@ class FakeCatalog(QObject):
     roots_changed = Signal()
     rows_changed = Signal(object)
     root_reachable = Signal(object, bool)
+    scanned = Signal()
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
