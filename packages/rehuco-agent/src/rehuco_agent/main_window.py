@@ -90,6 +90,7 @@ from .commands import (
     NEW_REHUCO,
     OPEN_COMPANION,
     OPEN_FOLDER,
+    OPEN_PERSONA_BROWSER,
     OPEN_REHU,
     OPEN_REHUCO,
     QUIT,
@@ -136,6 +137,7 @@ from .rehuco.table_browser import TableBrowser
 from .remembered_paths import RememberedPaths
 from .resource_events import ResourceEvents
 from .scraping.library_scan_job import LibraryScanTarget
+from .scraping.persona_browser_button import PersonaBrowserButton
 from .scraping.scraper_wizard import ScraperWizard
 from .scraping.scraper_wizard_registry import register_library_scan_kind, shared_scraper_wizard_registry
 from .settings.checksum_settings import shared_checksum_settings
@@ -558,6 +560,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # a root added or removed changes which documents are under no root
         self.__root_catalog.roots_changed.connect(self.__document_registry.watch_loose_folders)
         self.__move_host.follow_catalog(self.__root_catalog)  # type: ignore[arg-type]
+        # **Open Persona Browser** on the toolbar (#792), its failure one more notice on the window's banner
+        self.__persona_browser: Final = PersonaBrowserButton(self.__ui.open_persona_browser_action, parent=self)
+        self.__persona_browser.changed.connect(self.__show_window_banners)
         self.__root_catalog.overlaps.changed.connect(self.__show_window_banners)
         self.__roots_panel: Final = RootsPanel(
             self.__root_catalog,
@@ -741,12 +746,13 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
     def __show_window_banners(self) -> None:
         """Say on the window's banner which roots of the open ``.rehuco`` overlap, and which records a scan found
         under two names -- whether or not the Root Catalog dock is showing (#498) -- then what the last *Refresh
-        License* found changed at the store (#724), and that a newer version saved the bookmarks (#780); nothing once
-        all is clean."""
+        License* found changed at the store (#724), that a newer version saved the bookmarks (#780), and why **Open
+        Persona Browser** could not open it (#792); nothing once all is clean."""
         self.__logged_banner.show(
             [Notice(MessageBannerSeverity.WARNING, line) for line in self.__root_catalog.overlaps.messages]
             + self.__license_refresh.notices
             + self.__bookmarks_notices.notices
+            + self.__persona_browser.notices
         )
 
     def __on_status_message(self, text: str) -> None:
@@ -963,6 +969,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             (ui.close_all_action, CLOSE_ALL),
             (ui.save_all_action, SAVE_ALL),
             (ui.import_legacy_catalog_action, IMPORT_LEGACY_CATALOG),
+            (ui.open_persona_browser_action, OPEN_PERSONA_BROWSER),
             (ui.quit_action, QUIT),
             (ui.theme_action, CYCLE_THEME),
             (ui.image_previews_action, IMAGE_PREVIEWS),
@@ -1836,6 +1843,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # pushes theme/settings to the bottom of the vertical action_bar (#59)
         self.__ui.action_bar.addWidget(ToolBarStretch())
         self.__ui.action_bar.addAction(self.__ui.theme_action)
+        self.__ui.action_bar.addAction(self.__ui.open_persona_browser_action)
         self.__ui.action_bar.addAction(self.__ui.image_previews_toggle_action)
         self.__ui.action_bar.addAction(settings_dock.toggleViewAction())
 

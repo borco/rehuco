@@ -10,6 +10,11 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 
 ## [Unreleased]
 
+### Added
+
+- **Open Persona Browser** on the main toolbar: opens the scrapers' browser to log in to a site by hand, without going
+  to *Settings* > *Scrapers* (#792).
+
 ## [0.5.2] - 2026-12-25
 
 ### Added

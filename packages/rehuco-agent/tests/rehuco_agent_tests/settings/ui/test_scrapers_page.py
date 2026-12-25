@@ -464,7 +464,7 @@ def test_open_the_browser_runs_off_the_gui_thread_and_disables_the_controls_mean
     release = threading.Event()
     persona_browser = mocker.Mock()
     persona_browser.open_for_login.side_effect = lambda *_: release.wait(timeout=5)
-    mocker.patch("rehuco_agent.settings.ui.scrapers_page.shared_persona_browser", return_value=persona_browser)
+    mocker.patch("rehuco_agent.scraping.persona_action.shared_persona_browser", return_value=persona_browser)
 
     ui.open_browser_button.click()
 
@@ -477,7 +477,7 @@ def test_open_the_browser_runs_off_the_gui_thread_and_disables_the_controls_mean
     assert ui.reset_persona_button.isEnabled()
     assert ui.browser_combo.isEnabled()
     persona_browser.open_for_login.assert_called_once_with(
-        Browser.CHROME, shared_scrapers_settings().persona_folder(Browser.CHROME)
+        Browser.CHROME, shared_scrapers_settings().persona_folder(Browser.CHROME), None
     )
 
 
@@ -495,7 +495,7 @@ def test_open_the_browser_shows_a_warning_on_failure(qtbot: QtBot, mocker: Mocke
     ui = page_ui(page)
     persona_browser = mocker.Mock()
     persona_browser.open_for_login.side_effect = FetchError("no Firefox installed")
-    mocker.patch("rehuco_agent.settings.ui.scrapers_page.shared_persona_browser", return_value=persona_browser)
+    mocker.patch("rehuco_agent.scraping.persona_action.shared_persona_browser", return_value=persona_browser)
     warning = mocker.patch("rehuco_agent.settings.ui.scrapers_page.QMessageBox.warning")
 
     ui.open_browser_button.click()
@@ -519,7 +519,7 @@ def test_every_persona_action_runs_on_the_pages_one_runner(qtbot: QtBot, mocker:
     ui = page_ui(page)
     persona_browser = mocker.Mock()
     persona_browser.open_for_login.side_effect = FetchError("no Firefox installed")
-    mocker.patch("rehuco_agent.settings.ui.scrapers_page.shared_persona_browser", return_value=persona_browser)
+    mocker.patch("rehuco_agent.scraping.persona_action.shared_persona_browser", return_value=persona_browser)
     warning = mocker.patch("rehuco_agent.settings.ui.scrapers_page.QMessageBox.warning")
 
     for _ in range(3):
@@ -552,7 +552,7 @@ def test_a_site_link_while_a_persona_action_runs_is_refused(qtbot: QtBot, mocker
 
     persona_browser = mocker.Mock()
     persona_browser.open_for_login.side_effect = open_for_login
-    mocker.patch("rehuco_agent.settings.ui.scrapers_page.shared_persona_browser", return_value=persona_browser)
+    mocker.patch("rehuco_agent.scraping.persona_action.shared_persona_browser", return_value=persona_browser)
     warning = mocker.patch("rehuco_agent.settings.ui.scrapers_page.QMessageBox.warning")
     delegate = ui.scrapers_table.itemDelegateForColumn(SCRAPER_NAME_COLUMN)
     assert isinstance(delegate, ScrapersScraperColumnDelegate)
@@ -583,7 +583,7 @@ def test_reset_persona_asks_for_confirmation_and_resets_on_yes(qtbot: QtBot, moc
     qtbot.addWidget(page)
     ui = page_ui(page)
     persona_browser = mocker.Mock()
-    mocker.patch("rehuco_agent.settings.ui.scrapers_page.shared_persona_browser", return_value=persona_browser)
+    mocker.patch("rehuco_agent.scraping.persona_action.shared_persona_browser", return_value=persona_browser)
     mocker.patch(
         "rehuco_agent.settings.ui.scrapers_page.QMessageBox.question",
         return_value=QMessageBox.StandardButton.Yes,
@@ -609,7 +609,7 @@ def test_reset_persona_does_nothing_on_no(qtbot: QtBot, mocker: MockerFixture) -
     page = ScrapersPage()
     qtbot.addWidget(page)
     persona_browser = mocker.Mock()
-    mocker.patch("rehuco_agent.settings.ui.scrapers_page.shared_persona_browser", return_value=persona_browser)
+    mocker.patch("rehuco_agent.scraping.persona_action.shared_persona_browser", return_value=persona_browser)
     mocker.patch(
         "rehuco_agent.settings.ui.scrapers_page.QMessageBox.question",
         return_value=QMessageBox.StandardButton.No,
@@ -634,7 +634,7 @@ def test_reset_persona_shows_a_warning_when_deleting_fails(qtbot: QtBot, mocker:
     ui = page_ui(page)
     persona_browser = mocker.Mock()
     persona_browser.reset.side_effect = OSError("file in use")
-    mocker.patch("rehuco_agent.settings.ui.scrapers_page.shared_persona_browser", return_value=persona_browser)
+    mocker.patch("rehuco_agent.scraping.persona_action.shared_persona_browser", return_value=persona_browser)
     mocker.patch(
         "rehuco_agent.settings.ui.scrapers_page.QMessageBox.question",
         return_value=QMessageBox.StandardButton.Yes,
@@ -713,7 +713,7 @@ def test_activating_a_scraper_cells_link_opens_it_in_the_persona_browser(qtbot: 
     qtbot.addWidget(page)
     ui = page_ui(page)
     persona_browser = mocker.Mock()
-    mocker.patch("rehuco_agent.settings.ui.scrapers_page.shared_persona_browser", return_value=persona_browser)
+    mocker.patch("rehuco_agent.scraping.persona_action.shared_persona_browser", return_value=persona_browser)
     delegate = ui.scrapers_table.itemDelegateForColumn(SCRAPER_NAME_COLUMN)
     assert isinstance(delegate, ScrapersScraperColumnDelegate)
 
