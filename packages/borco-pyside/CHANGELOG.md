@@ -9,6 +9,17 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-25
+
+### Added
+
+- `Command.yields_to`: a focus group whose commands take the key while their widget has focus, so the two sharing a key
+  are not reported as a conflict (#782).
+
+### Fixed
+
+- `cbor2` is declared as a dependency: importing the log widget failed where nothing else had installed it (#782).
+
 ## [0.5.0] - 2026-12-08
 
 ### Added

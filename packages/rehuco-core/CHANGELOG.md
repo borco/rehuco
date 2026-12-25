@@ -9,6 +9,20 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-25
+
+### Added
+
+- `CatalogCache.find_by_uuid` and `Catalog.find_by_uuid`: the rows of the records carrying an id, every copy of one
+  included (#779).
+- `CatalogUidCondition` and `CatalogQuery.uid_conditions`: a query narrowed to the records whose ids are in a set, or
+  to those whose ids are not, by the cache and by `CatalogMatcher` alike (#786).
+
+### Changed
+
+- **Breaking: `insert_bookmark` is `insert_timestamp`**: a line of a video's notes that carries a time is a timestamp.
+  Nothing in a file changes (#788).
+
 ## [0.5.1] - 2026-12-21
 
 ### Added

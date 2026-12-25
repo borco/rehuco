@@ -10,6 +10,29 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-25
+
+### Added
+
+- **Bookmarks**: a tree of records, folders and separators for each catalog, as a web browser's. `Ctrl+D` bookmarks the
+  document in front, or edits its bookmark. The **Bookmarks** menu shows the tree, and a click on a bookmark previews
+  its record; a record the catalog does not hold is red, and opens from its last known path (#780, #782).
+- **The Bookmarks dock**: the folders on the left, the chosen folder's items and their details on the right. It is
+  hidden until chosen in *Bookmarks* > *Toggle Bookmarks Dock* or in *View* (#781).
+- **The Bookmarks toolbar**: the tree's top level as buttons, a folder's opening its menu (#783).
+- **Bookmarks are dragged** in the dock, on the toolbar and in the open menu, and from one to another (#781, #784).
+- **A Bookmark column** in the browsers, hidden until chosen in the header's menu (#785).
+- **`bookmark:yes` and `bookmark:no`** on a browser's search line, and a search line in the Bookmarks dock that looks
+  through the whole tree (#786).
+- **A bookmark follows its record** when rehuco moves or renames it, and when a scan finds it in another place (#787).
+- **Import and export** of a catalog's bookmarks. The file they are kept in is chosen on *Settings* > *Roots* >
+  *Root Catalog*, so machines can share one; a file saved by a newer version, or one that cannot be read, is never
+  written over (#780, #782).
+
+### Changed
+
+- **The toolbars go back to their default places once**, as the window has a new one (#783).
+
 ## [0.5.1] - 2026-12-21
 
 ### Added

@@ -32,6 +32,8 @@ videos. Developed and used daily on Windows; CI runs the tests on Windows, macOS
 - **Root catalog and browsers** — open a `.rehuco` naming your folders, scan them into a cache, and browse it in
   filterable tables, with a column view of the folders and a preview of whatever is selected; the catalog follows
   changes on disk without a Scan
+- **Bookmarks** — a tree of records and folders per catalog, as a web browser's, in a menu, a toolbar and a dock, with
+  drag, search, import and export
 - **Records filed where they belong** — moved to the place a folder's layout gives them, by a rename or a
   checksum-verified copy, with crowded folders spread over prefix buckets
 - **A tutorial player that tracks progress** — double-click a video in the Files panel: seek bar, speed, keyboard,
