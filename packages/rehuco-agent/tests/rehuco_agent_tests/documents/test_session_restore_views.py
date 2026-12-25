@@ -37,7 +37,7 @@ pytestmark = mark.usefixtures("real_path_stat")
 
 TIMEOUT: Final = 5000
 OTHER: Final = "a.mp4"
-BOOKMARK: Final = "- [1:05](rehuco-video:01%20Basics/c.mp4#t=65) the trick"
+TIMESTAMP: Final = "- [1:05](rehuco-video:01%20Basics/c.mp4#t=65) the trick"
 
 
 def tree_widget(view: VideoTreeView) -> QTreeView:
@@ -99,7 +99,7 @@ def test_the_selected_row_comes_back_once_the_rows_are_listed(
     * restore it into a hidden tree, which has listed nothing
     * show that tree, and verify the same row is selected and no video was reported clicked
     """
-    model.record_notes(video_notes={KEY: BOOKMARK})
+    model.record_notes(video_notes={KEY: TIMESTAMP})
     source = shown_tree(qtbot, model)
     index = row_of(source, kind)
     tree_widget(source).setCurrentIndex(index)

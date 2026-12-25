@@ -1,6 +1,6 @@
 """Tests for what the player says about the video it has selected, and for starting one at a given time (#572).
 
-The video tree marks the player's video from ``video_changed`` and plays a bookmark through ``jump(key, position)``;
+The video tree marks the player's video from ``video_changed`` and plays a timestamp through ``jump(key, position)``;
 the player's own loading, holding and recording are ``test_player_view``'s.
 """
 

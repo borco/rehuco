@@ -35,8 +35,8 @@ videos. Developed and used daily on Windows; CI runs the tests on Windows, macOS
 - **Records filed where they belong** — moved to the place a folder's layout gives them, by a rename or a
   checksum-verified copy, with crowded folders spread over prefix buckets
 - **A tutorial player that tracks progress** — double-click a video in the Files panel: seek bar, speed, keyboard,
-  continuous play through the whole tutorial, resuming where you stopped; per-video progress, notes with timestamp
-  bookmarks, and the time watched and remaining; with VLC installed, the same dock can decode with VLC's own library
+  continuous play through the whole tutorial, resuming where you stopped; per-video progress, notes with timestamps,
+  and the time watched and remaining; with VLC installed, the same dock can decode with VLC's own library
 - **An image viewer** — the resource's screenshots as a thumbnail strip with a double-click lightbox, a reference
   pack's own images inside its archives and loose in its folders, and drag or copy any of them into another app
 - **A Fab library scan** — files each item a Fab account owns as an asset record, with the licenses owned and their

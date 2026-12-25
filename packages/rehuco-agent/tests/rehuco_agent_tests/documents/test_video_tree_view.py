@@ -29,7 +29,7 @@ pytestmark = mark.usefixtures("real_path_stat")
 
 TIMEOUT: Final = 5000
 
-BOOKMARK: Final = "- [1:05](rehuco-video:01%20Basics/c.mp4#t=65) the trick"
+TIMESTAMP: Final = "- [1:05](rehuco-video:01%20Basics/c.mp4#t=65) the trick"
 
 
 @fixture(name="events")
@@ -180,20 +180,20 @@ def test_a_video_double_click_reports_it_with_no_position(view: VideoTreeView, q
     assert signal.args == ["01 Basics/b.mp4", None]
 
 
-def test_a_bookmark_double_click_reports_its_video_and_time(
+def test_a_timestamp_double_click_reports_its_video_and_time(
     view: VideoTreeView, model: RehuDocumentModel, qtbot: QtBot
 ) -> None:
     """**Test steps:**
 
-    * write a bookmark under one video, linking another
-    * double-click the bookmark and verify the link's video and time are reported
+    * write a timestamp under one video, linking another
+    * double-click the timestamp and verify the link's video and time are reported
     """
-    model.record_notes(video_notes={"a.mp4": BOOKMARK})
+    model.record_notes(video_notes={"a.mp4": TIMESTAMP})
 
-    with qtbot.waitSignal(view.video_activated) as bookmark:
+    with qtbot.waitSignal(view.video_activated) as timestamp:
         double_click(view, index_named(view, "a", "1:05 the trick"))
 
-    assert bookmark.args == ["01 Basics/c.mp4", 65.0]
+    assert timestamp.args == ["01 Basics/c.mp4", 65.0]
 
 
 def test_a_folder_double_click_opens_and_closes_it_and_a_missing_video_reports_nothing(
@@ -474,15 +474,15 @@ def test_the_ticks_follow_a_redraw_in_place(view: VideoTreeView, model: RehuDocu
     assert (actions.viewed_action.isChecked(), actions.favorite_action.isChecked()) == (True, True)
 
 
-def test_a_selected_bookmark_stays_with_its_own_video_across_a_rebuild(
+def test_a_selected_timestamp_stays_with_its_own_video_across_a_rebuild(
     view: VideoTreeView, model: RehuDocumentModel, qtbot: QtBot
 ) -> None:
     """**Test steps:**
 
-    * select a bookmark under one video whose link names another, then edit a note
-    * verify the selection comes back on the bookmark's own video, not the linked one
+    * select a timestamp under one video whose link names another, then edit a note
+    * verify the selection comes back on the timestamp's own video, not the linked one
     """
-    model.record_notes(video_notes={"a.mp4": BOOKMARK})
+    model.record_notes(video_notes={"a.mp4": TIMESTAMP})
     tree_of(view).setCurrentIndex(index_named(view, "a", "1:05 the trick"))
 
     with qtbot.waitSignal(view.tree.modelReset):
@@ -517,12 +517,12 @@ def test_a_click_reports_the_video_of_a_row_or_of_a_line_of_its_notes_and_a_fold
 ) -> None:
     """**Test steps:**
 
-    * write a bookmark under one video
-    * click the video and the bookmark and verify each reported its own video -- the bookmark's the video whose notes
+    * write a timestamp under one video
+    * click the video and the timestamp and verify each reported its own video -- the timestamp's the video whose notes
       hold it, not the one its link names
     * click a folder and verify nothing was reported
     """
-    model.record_notes(video_notes={"a.mp4": BOOKMARK})
+    model.record_notes(video_notes={"a.mp4": TIMESTAMP})
     tree = tree_of(view)
 
     with qtbot.waitSignal(view.video_clicked) as video:

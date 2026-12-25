@@ -180,13 +180,13 @@ def test_the_note_action_names_the_time_it_would_add_the_note_at(view: PlayerVie
     assert "1:05" in action.toolTip()
 
 
-def test_the_slider_marks_the_bookmarks_of_the_video_selected(
+def test_the_slider_marks_the_timestamps_of_the_video_selected(
     view: PlayerView, model: RehuDocumentModel, qtbot: QtBot
 ) -> None:
     """**Test steps:**
 
-    * give the first video a bookmark of its own, one for another video and a plain line
-    * play it and verify only its own bookmark is marked
+    * give the first video a timestamp of its own, one for another video and a plain line
+    * play it and verify only its own timestamp is marked
     * let the notes change and verify the marks follow, then stop and verify none remain
     """
     notes = {"01.mp4": "- [0:20](rehuco-video:01.mp4#t=20) a\n- [0:50](rehuco-video:02.mp4#t=50) b\nplain"}

@@ -1,11 +1,11 @@
-"""Tests for a video's note read as lines and bookmarks ([[field-schema#video-notes]], #572)."""
+"""Tests for a video's note read as lines and timestamps ([[field-schema#video-notes]], #572)."""
 
 from typing import Final
 
 from pytest import mark
 from rehuco_core import (
     NoteLine,
-    insert_bookmark,
+    insert_timestamp,
     note_lines,
     parse_video_href,
     seek_seconds,
@@ -13,25 +13,25 @@ from rehuco_core import (
     video_link,
 )
 
-BOOKMARK: Final = "- [12:34](rehuco-video:01%20Basics/03%20Brushes.mp4#t=754) the smudge trick"
+TIMESTAMP: Final = "- [12:34](rehuco-video:01%20Basics/03%20Brushes.mp4#t=754) the smudge trick"
 
 
-def test_a_bookmark_line_reads_as_its_label_and_text_and_carries_its_video_and_time() -> None:
-    """The line the notes panel appends is the bookmark.
+def test_a_timestamp_line_reads_as_its_label_and_text_and_carries_its_video_and_time() -> None:
+    """The line the notes panel appends is the timestamp.
 
     **Test steps:**
 
-    * read one bookmark line
+    * read one timestamp line
     * verify the list marker and the link's target are gone from the text
     * verify the key is URL-decoded and the time parsed
     """
-    assert note_lines(BOOKMARK) == [NoteLine("12:34 the smudge trick", "01 Basics/03 Brushes.mp4", 754.0)]
+    assert note_lines(TIMESTAMP) == [NoteLine("12:34 the smudge trick", "01 Basics/03 Brushes.mp4", 754.0)]
 
 
-def test_a_bookmark_with_no_text_reads_as_its_time() -> None:
+def test_a_timestamp_with_no_text_reads_as_its_time() -> None:
     """**Test steps:**
 
-    * read a bookmark line that is only the link
+    * read a timestamp line that is only the link
     * verify the text is the label
     """
     assert note_lines("- [1:05](rehuco-video:a.mp4#t=65)") == [NoteLine("1:05", "a.mp4", 65.0)]
@@ -164,7 +164,7 @@ def test_video_href_quotes_the_key_and_rounds_the_time_down(key: str, seconds: f
 
 
 def at(seconds: int, text: str = "") -> str:
-    """A bookmark line on one video.
+    """A timestamp line on one video.
 
     :param seconds: its time.
     :param text: what follows its link.
@@ -187,19 +187,19 @@ def at(seconds: int, text: str = "") -> str:
         (f"{at(40)}\n{at(40)}", [at(40), at(40), "NEW"]),
     ],
 )
-def test_insert_bookmark_anchors_on_the_bookmarks_nearest_in_time_whatever_their_order(
+def test_insert_timestamp_anchors_on_the_timestamps_nearest_in_time_whatever_their_order(
     text: str, expected: list[str]
 ) -> None:
-    """A note is the user's to edit, so its bookmarks may be in any order (#573).
+    """A note is the user's to edit, so its timestamps may be in any order (#573).
 
     **Test steps:**
 
-    * insert a bookmark at 40 seconds into a note of some shape
-    * verify it went after the latest bookmark at or before 40 and the lines under it, else before the earliest after
+    * insert a timestamp at 40 seconds into a note of some shape
+    * verify it went after the latest timestamp at or before 40 and the lines under it, else before the earliest after
       it, else at the end, and no other line moved
     * verify the offset returned is where the new line ends
     """
-    joined, end = insert_bookmark(text, "NEW", 40)
+    joined, end = insert_timestamp(text, "NEW", 40)
 
     assert [line for line in joined.split("\n") if line] == expected
     assert joined[end - len("NEW") : end] == "NEW"

@@ -30,7 +30,7 @@ pytestmark = mark.usefixtures("real_path_stat")
 
 KEY: Final = "01 Basics/c.mp4"
 OTHER: Final = "a.mp4"
-BOOKMARK_LINE: Final = "- [1:05](rehuco-video:01%20Basics/c.mp4#t=65) "
+TIMESTAMP_LINE: Final = "- [1:05](rehuco-video:01%20Basics/c.mp4#t=65) "
 EARLY: Final = "- [0:10](rehuco-video:01%20Basics/c.mp4#t=10) early"
 LATE: Final = "- [1:40](rehuco-video:01%20Basics/c.mp4#t=100) late"
 
@@ -372,22 +372,22 @@ def test_a_note_found_by_the_rename_search_replaces_nothing_the_user_typed(
 @mark.parametrize(
     ("existing", "expected"),
     [
-        ("", BOOKMARK_LINE),
-        ("first", f"first\n{BOOKMARK_LINE}"),
-        (f"{LATE}\n{EARLY}\nsaid early", f"{LATE}\n{EARLY}\nsaid early\n{BOOKMARK_LINE}"),
-        (f"{LATE}\nsaid late", f"{BOOKMARK_LINE}\n{LATE}\nsaid late"),
+        ("", TIMESTAMP_LINE),
+        ("first", f"first\n{TIMESTAMP_LINE}"),
+        (f"{LATE}\n{EARLY}\nsaid early", f"{LATE}\n{EARLY}\nsaid early\n{TIMESTAMP_LINE}"),
+        (f"{LATE}\nsaid late", f"{TIMESTAMP_LINE}\n{LATE}\nsaid late"),
     ],
 )
-def test_add_note_puts_the_bookmark_beside_its_neighbors_in_time(
+def test_add_note_puts_the_timestamp_beside_its_neighbors_in_time(
     panel: NotesPanel, existing: str, expected: str
 ) -> None:
-    """The bookmarks already there are anchors, whatever order the user left them in (#573).
+    """The timestamps already there are anchors, whatever order the user left them in (#573).
 
     **Test steps:**
 
     * show a video holding a text, in edit
-    * add a bookmark at 1:05
-    * verify it went after the latest earlier bookmark and its text, else before the earliest later one, else at the
+    * add a timestamp at 1:05
+    * verify it went after the latest earlier timestamp and its text, else before the earliest later one, else at the
       end, and editing is still on
     """
     begin_editing(panel)
@@ -541,7 +541,7 @@ def test_a_note_added_is_recorded_at_once_and_changes_no_mode(
 ) -> None:
     """**Test steps:**
 
-    * record a note on a video and add a bookmark at 1:05 to it, then one at 0:10
+    * record a note on a video and add a timestamp at 1:05 to it, then one at 0:10
     * verify each was recorded at once, the earlier one before the later, nothing is being edited, and the panel shows
       the video
     """
@@ -551,7 +551,7 @@ def test_a_note_added_is_recorded_at_once_and_changes_no_mode(
     panel.add_note(KEY, 65.0)
     panel.add_note(KEY, 10.0)
 
-    assert model.video_notes_of(KEY) == f"first\n- [0:10](rehuco-video:01%20Basics/c.mp4#t=10) \n{BOOKMARK_LINE}"
+    assert model.video_notes_of(KEY) == f"first\n- [0:10](rehuco-video:01%20Basics/c.mp4#t=10) \n{TIMESTAMP_LINE}"
     assert record.call_count == 2
     assert not panel.editing
     assert panel.video_key == KEY
@@ -571,8 +571,8 @@ def test_a_note_added_while_editing_joins_the_editor_and_is_written_at_once(
 
     panel.add_note(KEY, 65.0)
 
-    assert text_of(video_editor(panel)) == f"typed\n{BOOKMARK_LINE}"
-    assert model.video_notes_of(KEY) == f"typed\n{BOOKMARK_LINE}"
+    assert text_of(video_editor(panel)) == f"typed\n{TIMESTAMP_LINE}"
+    assert model.video_notes_of(KEY) == f"typed\n{TIMESTAMP_LINE}"
     assert panel.editing
 
 
@@ -600,14 +600,14 @@ def test_the_editor_is_disabled_while_the_search_is_out_and_usable_once_it_answe
     assert video_editor(panel).isEnabled()
 
 
-def test_a_bookmark_asked_for_during_the_search_is_recorded_once_it_answers(
+def test_a_timestamp_asked_for_during_the_search_is_recorded_once_it_answers(
     panel: NotesPanel, model: RehuDocumentModel, held_writes: HeldWrites
 ) -> None:
     """**Test steps:**
 
-    * ask for a bookmark while the writer holds the search
+    * ask for a timestamp while the writer holds the search
     * verify nothing was recorded and nothing is being edited
-    * let the search answer and verify the bookmark was recorded
+    * let the search answer and verify the timestamp was recorded
     """
     panel.add_note(KEY, 65.4)
 
@@ -616,19 +616,19 @@ def test_a_bookmark_asked_for_during_the_search_is_recorded_once_it_answers(
 
     held_writes.release(("reattach",))
 
-    assert model.video_notes_of(KEY) == BOOKMARK_LINE
+    assert model.video_notes_of(KEY) == TIMESTAMP_LINE
     assert not panel.editing
 
 
-def test_switching_video_during_the_search_drops_the_bookmark_asked_for(
+def test_switching_video_during_the_search_drops_the_timestamp_asked_for(
     panel: NotesPanel, model: RehuDocumentModel, held_writes: HeldWrites
 ) -> None:
-    """A bookmark belongs to the video it was asked on; shown another before the search answers, it is not added
+    """A timestamp belongs to the video it was asked on; shown another before the search answers, it is not added
     to that one.
 
     **Test steps:**
 
-    * ask for a bookmark while the search is out, then show another video with data
+    * ask for a timestamp while the search is out, then show another video with data
     * let the search answer and verify neither video got the line
     """
     panel.add_note(KEY, 65.4)
@@ -657,5 +657,5 @@ def test_a_note_added_while_editing_keeps_the_caret_where_it_was(panel: NotesPan
 
     panel.add_note(KEY, 65.0)
 
-    assert text_of(editor) == f"typed\n{BOOKMARK_LINE}"
+    assert text_of(editor) == f"typed\n{TIMESTAMP_LINE}"
     assert editor.currentPos() == 2

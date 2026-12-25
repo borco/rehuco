@@ -36,7 +36,7 @@ KEY_ROLE: Final = Qt.ItemDataRole.UserRole + 1
 """The content key a row stands for: a video's own, a note line's link's, else its video's; ``None`` for a folder."""
 
 SECONDS_ROLE: Final = Qt.ItemDataRole.UserRole + 2
-"""The time a bookmark line seeks to; ``None`` for every other row."""
+"""The time a timestamp line seeks to; ``None`` for every other row."""
 
 MISSING_ROLE: Final = Qt.ItemDataRole.UserRole + 3
 """Whether the video a row stands for has no file on disk now."""
@@ -102,7 +102,7 @@ class VideoTreeNode:
 
 
 class VideoTreeModel(QAbstractItemModel):
-    """A tutorial's videos in natural path order, under their folders, each with the bookmarks of its notes beneath it.
+    """A tutorial's videos in natural path order, under their folders, each with the timestamps of its notes beneath it.
 
     The rows are the videos on disk (:meth:`set_videos`) and the ones only the user's data remembers -- listed in
     their folder as *missing* ([[field-schema#video-notes]]). The progress words are the Files rows' own
@@ -251,7 +251,7 @@ class VideoTreeModel(QAbstractItemModel):
         return root
 
     def __add_video(self, parent: VideoTreeNode, name: str, key: str, *, missing: bool) -> None:
-        """Put a video under its folder, with a row for each bookmark of its notes beneath it, by time; a line with
+        """Put a video under its folder, with a row for each timestamp of its notes beneath it, by time; a line with
         no time is the notes dock's to show.
 
         :param parent: the folder's row.
@@ -261,8 +261,8 @@ class VideoTreeModel(QAbstractItemModel):
         """
         video = self.__attach(parent, VideoTreeNode(NodeKind.VIDEO, name, key, missing=missing))
         lines = note_lines(self.__model.video_notes_of(key))
-        bookmarks = [(line.seconds, index, line) for index, line in enumerate(lines) if line.seconds is not None]
-        for _, _, line in sorted(bookmarks):
+        timestamps = [(line.seconds, index, line) for index, line in enumerate(lines) if line.seconds is not None]
+        for _, _, line in sorted(timestamps):
             self.__attach(video, VideoTreeNode(NodeKind.NOTE, line.text, line.key, line=line))
 
     @staticmethod
@@ -428,7 +428,7 @@ class VideoTreeModel(QAbstractItemModel):
         progress, path = self.__progress, self.__model.path
         if (
             progress is None or path is None or node.key is None
-        ):  # pragma: no cover  (rows exist only for a listed record, and every folder, video and bookmark has a key)
+        ):  # pragma: no cover  (rows exist only for a listed record, and every folder, video and timestamp has a key)
             return None
         if node.kind is NodeKind.FOLDER:
             return progress.for_folder(path.parent / node.key)

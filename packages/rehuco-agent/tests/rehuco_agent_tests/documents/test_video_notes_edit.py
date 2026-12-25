@@ -105,13 +105,13 @@ def test_each_panel_has_its_own_mode_and_the_text_is_written_when_the_last_leave
     assert model.video_notes_of(KEY) == "typed"
 
 
-def test_a_bookmark_added_while_another_panel_has_unwritten_text_loses_nothing(
+def test_a_timestamp_added_while_another_panel_has_unwritten_text_loses_nothing(
     panels: tuple[NotesPanel, NotesPanel], model: RehuDocumentModel
 ) -> None:
     """**Test steps:**
 
     * edit in the second panel and type; the first is not editing
-    * add a bookmark through the first
+    * add a timestamp through the first
     * verify the text typed and the line are both in the notes and the editor
     """
     first, second = panels

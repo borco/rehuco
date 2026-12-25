@@ -1,4 +1,4 @@
-"""The player's seek slider, with a tick at each bookmark of the video ([[plugins#video-notes-dock]], #573)."""
+"""The player's seek slider, with a tick at each timestamp of the video ([[plugins#video-notes-dock]], #573)."""
 
 from typing import Final, override
 
@@ -16,7 +16,7 @@ TICK_GAP: Final = 2
 """The space between a tick and the groove, in pixels."""
 
 
-class BookmarkSlider(QSlider):
+class TimestampSlider(QSlider):
     """A slider with a tick at each marked position, above and below the groove as Qt draws its own.
 
     Qt's ticks come at a regular interval only, so these are drawn here at the marked values.
