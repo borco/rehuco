@@ -449,6 +449,29 @@ def test_each_change_is_made_on_the_tree_and_in_the_file(
     assert renamed is not None and renamed.name == "Renamed"
 
 
+def test_several_paths_are_one_change(
+    store: BookmarksStore, file: RehucoFile, path: Path, state_files: MemoryStateFiles
+) -> None:
+    """**Test steps:**
+
+    * over a tree of three bookmarks, one in a folder, give new paths to two of them and to a record not bookmarked
+    * verify both are in the file, the third is as it was, and ``changed`` came once
+    * give the same paths again, and verify nothing changed
+    """
+    seed(state_files, path, values(folder("f", bookmark("a")), bookmark("b"), bookmark("c")))
+    store.open_catalog(file)
+    heard: list[str] = []
+    store.changed.connect(lambda: heard.append("changed"))
+    paths = {uid: Path(f"D:/{uid}.rehu") for uid in ("a", "b", "z")}
+
+    assert store.set_paths(paths)
+    assert not store.set_paths(paths)
+
+    saved = [held(state_files, path).find(uid) for uid in "abc"]
+    assert [found.path for found in saved if found is not None] == ["D:/a.rehu", "D:/b.rehu", "T:/c/info.rehu"]
+    assert heard == ["changed"]
+
+
 def test_what_another_machine_took_away_is_not_changed(
     store: BookmarksStore, file: RehucoFile, path: Path, state_files: MemoryStateFiles
 ) -> None:
@@ -841,7 +864,7 @@ def test_each_change_that_fails_says_what_was_not_done(mocker: MockerFixture, st
         "Failed to create the folder G",
         "Failed to add a separator",
         "Failed to rename to Z",
-        "Failed to update a bookmark's path",
+        "Failed to update the bookmarks' paths",
         "Failed to move the bookmarks",
         "Failed to remove the bookmarks",
     ]

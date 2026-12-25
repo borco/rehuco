@@ -207,6 +207,23 @@ def test_a_change_during_a_read_is_read_after_it(
     assert len(catalog.asked) == 4
 
 
+def test_a_refresh_is_the_read_that_is_out_or_a_new_one(
+    qtbot: QtBot, records: BookmarkRecords, catalog: FakeCatalog
+) -> None:
+    """**Test steps:**
+
+    * ask for the records twice in a row
+    * verify each was looked up once, and that they were said to be read
+    """
+    catalog.asked.clear()
+
+    with qtbot.waitSignal(records.changed, timeout=WAIT_MS):
+        records.refresh()
+        records.refresh()
+
+    assert sorted(catalog.asked) == ["a", "b"]
+
+
 def test_a_cache_that_cannot_be_read_leaves_what_is_known(
     qtbot: QtBot, records: BookmarkRecords, catalog: FakeCatalog, caplog: LogCaptureFixture
 ) -> None:

@@ -45,6 +45,7 @@ from pytestqt.qtbot import QtBot
 from rehuco_agent.rehuco import BrowsersDock, RootCatalog, RootsPanel, TableBrowser
 from rehuco_agent.rehuco.add_roots_dialog import AddRootsDialog
 from rehuco_agent.rehuco.browser_presets import browser_presets
+from rehuco_agent.rehuco.catalog_jobs import CatalogJobs
 from rehuco_agent.rehuco.catalog_table_model import CatalogColumn
 from rehuco_agent.rehuco.root_holds import RootHolds
 from rehuco_agent.rehuco.root_properties_editor import RootPropertiesEditor
@@ -72,6 +73,7 @@ from rehuco_core import (
     CatalogSession,
     CatalogSnapshot,
     CatalogUnreadable,
+    ClearCatalogRootJob,
     GenerateChecksumsJob,
     JobControl,
     MappedRoot,
@@ -1048,6 +1050,41 @@ def test_a_scans_end_patches_the_rows_it_touched_in_place(
     assert set_rows.call_count == 0
     touched.assert_called_once()
     assert len(touched.call_args.args[0]) == 1
+
+
+@mark.usefixtures("served")
+def test_a_scans_end_is_said_after_its_rows_and_with_none_touched(
+    mocker: MockerFixture, qtbot: QtBot, dock: CatalogDocks, queue: TaskQueue
+) -> None:
+    """The bookmarks take their paths from the cache at a scan's end, whatever the scan itself changed (#787).
+
+    **Test steps:**
+
+    * open a two-root catalog, and scan a root in which a record is found, then the other, in which none is
+    * verify the first says its rows and then its end, and the second its end alone
+    * have a clear end with no scan beside it, and verify it is no scan's end
+    """
+    scan_finding(mocker, {TUTORIALS: (tutorial_record(),)})
+    dock.catalog.open_rehuco(REHUCO_PATH)
+    wait_for_rows(qtbot, dock)
+    said: list[str] = []
+    dock.catalog.rows_changed.connect(lambda _ids: said.append("rows"))
+    dock.catalog.scanned.connect(lambda: said.append("scanned"))
+    first, other = dock.catalog.mapped_roots()
+
+    with qtbot.waitSignal(dock.catalog.scanned, timeout=WAIT_TIMEOUT_MS):
+        dock.catalog.scan_root(first.root_id)
+    assert said == ["rows", "scanned"]
+
+    with qtbot.waitSignal(dock.catalog.scanned, timeout=WAIT_TIMEOUT_MS):
+        dock.catalog.scan_root(other.root_id)
+    assert said == ["rows", "scanned", "scanned"]
+    wait_for_jobs(qtbot, queue)
+
+    jobs = dock.catalog.findChild(CatalogJobs)
+    assert jobs is not None
+    jobs.ended.emit([ClearCatalogRootJob(Path("cache.rehudb"), other.root_id, root_label="other")])
+    assert said == ["rows", "scanned", "scanned"]
 
 
 @mark.usefixtures("served")
