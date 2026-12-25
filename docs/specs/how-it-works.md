@@ -193,10 +193,10 @@ in the `.rehuco`. The Root Catalog panel lists the roots, which the `Root Catalo
 view: one column per open folder, with the details of the current row beside them — its checksum state where a checksum
 record covers it, and, for a `.rehu` or a folder holding one, its URL and rendered description.
 
-Each catalog also has a tree of **bookmarks**, folders and separators, as a web browser's, kept in a file of its own
-and not in the `.rehuco` or the records. `Ctrl+D` bookmarks the document in front; the **Bookmarks** menu, toolbar and
-dock show the tree, and `bookmark:yes` narrows a table to its records. A bookmark names a record by its id and keeps its
-last known path, which follows the record's moves, renames and scans.
+Each user also has a tree of **bookmarks**, folders and separators, for each catalog, as a web browser's, kept in a file
+of its own and not in the `.rehuco` or the records. `Ctrl+D` bookmarks the document in front; the **Bookmarks** menu,
+toolbar and dock show the tree, and `bookmark:yes` narrows a table to its records. A bookmark names a record by its id
+and keeps its last known path, which follows the record's moves, renames and scans.
 
 **Every root is watched while its catalog is open.** A folder on this machine's own disks is watched through the
 system's change events; a share, on Windows, through a session the app opens with the server itself, which reports

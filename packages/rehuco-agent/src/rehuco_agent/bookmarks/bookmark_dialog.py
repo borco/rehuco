@@ -6,13 +6,13 @@ from typing import Final
 from PySide6.QtCore import QModelIndex, Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QWidget
+from rehuco_core.bookmarks import TOP_LEVEL, Folder, ItemKind
 
 from ..svg_icon_cache import SvgIconCache
 from .bookmark_dialog_ui import Ui_BookmarkDialog
 from .bookmark_name_delegate import GLYPHS, BookmarkNameDelegate
 from .bookmarks_folders_model import BookmarksFoldersModel
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import TOP_LEVEL, Folder, ItemKind
 from .bookmarks_tree_model import TOP_ROW_NAME, BookmarksTreeModel
 
 NEW_FOLDER_NAME: Final = "New Folder"

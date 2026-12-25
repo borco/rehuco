@@ -15,11 +15,11 @@ from uuid import UUID, uuid4
 from borco_core import Presence
 from pytest import fixture, mark, raises
 from pytest_mock import MockerFixture
-from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path
 from rehuco_agent.rehuco.catalog_caches import CacheStatus, CatalogCacheEntry, CatalogCaches
 from rehuco_agent.settings.catalog_state_store import CATALOG_STATE_FOLDER, CatalogStateStore
 from rehuco_core import REHUDB_SUFFIX, SIDECAR_SUFFIXES, CatalogCache, Deleter, rehudb_path
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import REAL_PATH_STAT, MemoryCatalogStateStore
 from rehuco_agent_tests.mapped_roots import mapped_root
 from rehuco_agent_tests.rehuco.test_catalog_copies import write_rehuco
@@ -377,7 +377,7 @@ def test_a_removal_never_takes_the_bookmarks(folders: Folders) -> None:
     * verify the bookmarks file alone is left
     """
     rehuco_id = folders.add_cache(view_state=True, sidecars=True)
-    bookmarks = folders.state / default_bookmarks_path(rehuco_id).name
+    bookmarks = folders.state / user_bookmarks_path(rehuco_id).name
     bookmarks.write_text("{}", encoding="utf-8")
 
     folders.caches.remove(folders.entry(rehuco_id), unlinking_deleter(), None, view_state=True)

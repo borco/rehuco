@@ -104,7 +104,7 @@ from .constants import (
 from .content_digest import digest_content
 from .content_keys import content_key, content_path, is_valid_content_key
 from .content_reading import DEFAULT_CONTENT_CHUNK_SIZE, read_content_chunks
-from .default_username import default_username
+from .default_username import clean_username, default_username, usable_username
 from .external_tools import (
     EXTERNAL_TOOLS,
     FFMPEG_LIBRARIES_TOOL,
@@ -1270,6 +1270,7 @@ __all__ = [
     "checksum_report_summary",
     "clamped_limits",
     "classify_directory",
+    "clean_username",
     "collection_entries",
     "collection_records",
     "compiled_screenshot_name_patterns",
@@ -1496,6 +1497,7 @@ __all__ = [
     "ungoverned_reason",
     "unresolve_buckets",
     "update_checksum_record",
+    "usable_username",
     "user_differences",
     "user_sidecar_path",
     "user_sidecar_paths",

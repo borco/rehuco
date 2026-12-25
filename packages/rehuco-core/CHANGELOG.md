@@ -9,6 +9,22 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+### Added
+
+- **`rehuco_core.bookmarks`**: the bookmarks tree (`BookmarksTree`), the name of a user's file for a catalog
+  (`bookmarks_file_name`) and a read-only reader of it (`BookmarksFile`), which says when a file is missing, damaged or
+  saved by a newer version (#793).
+- `clean_username` and `usable_username`: a username with its white space cleaned, and only if it can name a file
+  (#793).
+
+### Changed
+
+- **`user_slug` transliterates a name** before folding it, as file names are: `Иван 2` is `ivan_2`. A name wholly in
+  Cyrillic or Chinese thus keeps its state in a `.rehuser` sidecar from the next save, not in the record. **A name
+  with a letter the old fold dropped gets another slug** (`Søren`: `soren`, once `sren`), and its old sidecar reads as
+  another user's until it is renamed by hand. A name with accents only (`Ioan Călin`) folds as before (#793).
+- `default_username` cleans the login name's white space, and is `admin` when the login cannot name a file (#793).
+
 ## [0.5.2] - 2026-12-25
 
 ### Added

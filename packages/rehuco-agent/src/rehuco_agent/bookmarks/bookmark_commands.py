@@ -6,6 +6,7 @@ from typing import Final
 from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QPoint
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QAbstractItemView, QMenu
+from rehuco_core.bookmarks import Folder, Item, Separator
 
 from ..commands import (
     BOOKMARKS_ADD_SEPARATOR,
@@ -17,7 +18,6 @@ from ..commands import (
 )
 from .bookmark_operations import BookmarkOperations
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import Folder, Item, Separator
 from .bookmarks_tree_model import NAME_COLUMN
 
 

@@ -12,11 +12,11 @@ from uuid import UUID, uuid4
 
 import pytest
 from pytest import mark
-from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path
 from rehuco_agent.rehuco.catalog_copies import CatalogCopies
 from rehuco_agent.settings.catalog_state_store import CatalogState
 from rehuco_core import CURRENT_REHUCO_VERSION, RehucoChangedError, RehucoFile
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import MemoryCatalogStateStore, MemoryStateFiles
 
 pytestmark = mark.usefixtures("real_path_stat")
@@ -230,13 +230,13 @@ def test_a_copy_split_has_its_originals_bookmarks(tmp_path: Path, state_files: M
         "recent_folders": [],
         "items": [{"type": "bookmark", "uid": "a", "name": "A", "path": ""}],
     }
-    original_file = default_bookmarks_path(REHUCO_ID)
+    original_file = user_bookmarks_path(REHUCO_ID)
     state_files.files[original_file] = json.dumps(bookmarks)
     copy = RehucoFile.load(copy_of(tmp_path / "home.rehuco"))
 
     copies.split_copy(copy)
 
-    assert json.loads(state_files.files[default_bookmarks_path(copy.rehuco_id)]) == bookmarks
+    assert json.loads(state_files.files[user_bookmarks_path(copy.rehuco_id)]) == bookmarks
     assert json.loads(state_files.files[original_file]) == bookmarks
 
 

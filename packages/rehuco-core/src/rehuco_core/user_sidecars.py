@@ -16,12 +16,12 @@ import json
 import logging
 import os
 import re
-import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from anyascii import anyascii
 from borco_core import atomic_write_text
 
 from .constants import USER_SIDECAR_SUFFIX
@@ -80,12 +80,13 @@ def user_slug(username: str) -> str:
     """The name a user's sidecar is filed under: lower-cased ASCII, safe in a file name. Windows and macOS compare names
     without case, so the fold is not optional: ``Ioan`` and ``ioan`` share one sidecar.
 
+    The name is transliterated first, as file names are (#793): ``Иван 2`` is ``ivan_2`` and ``Søren`` is ``soren``.
+
     :param username: a scope of a ``users`` map -- a username, ``public`` or ``unknown``.
     :returns: the slug.
     :raises ValueError: nothing of ``username`` survives the fold.
     """
-    folded = unicodedata.normalize("NFKD", username).encode("ascii", "ignore").decode("ascii").lower()
-    slug = UNSAFE_SLUG_RUN.sub("_", folded).strip(SLUG_TRIMMED)
+    slug = UNSAFE_SLUG_RUN.sub("_", anyascii(username).lower()).strip(SLUG_TRIMMED)
     if not slug:
         raise ValueError(f"{username!r} leaves nothing to name a sidecar by")
     return slug

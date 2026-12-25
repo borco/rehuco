@@ -13,32 +13,43 @@ Read by the document-open and ``.tc``-conversion call sites (`DocumentsDock`), w
 name into core's ``username=`` where UI edits land and the **unknown** name where imports land -- a document
 keeps the username it was **opened** with for its whole life (`RehuDocument`'s ``username`` is fixed at
 construction), so editing these settings affects only documents opened or converted afterward, never ones
-already open. Setting both to the same value is a supported configuration -- there is no uniqueness constraint.
+already open. The open catalog's bookmarks are the **current** user's too, and follow a change of it at once
+([[plugins#bookmarks]], #793). Setting both to the same value is a supported configuration -- there is no uniqueness
+constraint.
 """
 
-from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import cast
 
-from PySide6.QtCore import QSettings
-from rehuco_core import DEFAULT_UNKNOWN_USERNAME, default_username
+from borco_pyside.core import SimpleProperty
+from PySide6.QtCore import QObject, QSettings, Signal
+from rehuco_core import DEFAULT_UNKNOWN_USERNAME, default_username, usable_username
 from rehuco_core.default_username import CURRENT_USERNAME_KEY, IDENTITY_GROUP, UNKNOWN_USERNAME_KEY
 
 from .persistent_settings import persistent_settings
 
 
-@dataclass
-class IdentitySettings:
-    """The two persisted identities: the current user (UI edits) and the unknown user (``.tc`` imports)."""
+class IdentitySettings(QObject):
+    """The two persisted identities. Each is always clean and usable, so it can name a user's files
+    (:func:`~rehuco_core.usable_username`): the settings page refuses any other, and :meth:`load` reads it as unset.
 
-    current_username: str = field(default_factory=default_username)
-    unknown_username: str = DEFAULT_UNKNOWN_USERNAME
+    :param parent: optional Qt parent.
+    """
+
+    current_username_changed = Signal(object)
+    unknown_username_changed = Signal(object)
+
+    current_username = SimpleProperty[str](default_factory=default_username)
+    """Who this install's own edits are filed under, and whose bookmarks are shown."""
+
+    unknown_username = SimpleProperty(DEFAULT_UNKNOWN_USERNAME)
+    """Who per-user state imported from a ``.tc`` is filed under."""
 
     def load(self, settings: QSettings) -> None:
         """Replace both usernames with what's in persistent storage.
 
-        A value that was never saved, or saved blank (nothing but whitespace), falls back to its own
-        default rather than leaving the identity empty -- per-user state must always be filed under
+        A value that was never saved, saved blank (nothing but whitespace), or that can name no file falls back
+        to its own default rather than leaving the identity empty -- per-user state must always be filed under
         *some* name ([[field-schema#per-user-shared]]). The current username falls back to
         :func:`default_username` (the OS login), the unknown one to
         :data:`~rehuco_core.DEFAULT_UNKNOWN_USERNAME`.
@@ -49,8 +60,8 @@ class IdentitySettings:
         current = cast(str, settings.value(CURRENT_USERNAME_KEY, "", type=str))
         unknown = cast(str, settings.value(UNKNOWN_USERNAME_KEY, "", type=str))
         settings.endGroup()
-        self.current_username = current.strip() or default_username()
-        self.unknown_username = unknown.strip() or DEFAULT_UNKNOWN_USERNAME
+        self.current_username = usable_username(current) or default_username()
+        self.unknown_username = usable_username(unknown) or DEFAULT_UNKNOWN_USERNAME
 
     def save(self, settings: QSettings) -> None:
         """Save both usernames to persistent storage.

@@ -6,12 +6,12 @@ from typing import Final
 
 from PySide6.QtCore import QObject
 from rehuco_core.access import KeyRelocation
+from rehuco_core.bookmarks import Bookmark, FileState
 
 from ..rehuco.root_catalog import RootCatalog
 from ..resource_events import ResourceEvents
 from .bookmark_records import BookmarkRecords
-from .bookmarks_store import BookmarksStore, FileState
-from .bookmarks_tree import Bookmark
+from .bookmarks_store import BookmarksStore
 
 
 class BookmarkPaths(QObject):

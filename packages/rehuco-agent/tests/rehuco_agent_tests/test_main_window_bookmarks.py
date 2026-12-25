@@ -7,20 +7,24 @@ from typing import Any
 import PySide6QtAds as QtAds
 from borco_pyside.widgets import MessageBanner, MessageBannerSeverity
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLineEdit
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.bookmarks.bookmark_opener import BookmarkOpener
 from rehuco_agent.bookmarks.bookmarks_dock import BookmarksDock
 from rehuco_agent.bookmarks.bookmarks_menu import BookmarksMenu
-from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path, shared_bookmarks_store
+from rehuco_agent.bookmarks.bookmarks_store import shared_bookmarks_store
 from rehuco_agent.bookmarks.bookmarks_toolbar import BookmarksToolBar
-from rehuco_agent.bookmarks.bookmarks_tree import ItemKind, ItemRef
 from rehuco_agent.main_window import BOOKMARKS_DOCK_OBJECT_NAME, MainWindow
 from rehuco_agent.rehuco import RootCatalog
 from rehuco_agent.rehuco.browsers_dock import BrowsersDock
 from rehuco_agent.settings.main_window_settings import MainWindowSettings
+from rehuco_agent.settings.ui.identity_page import IdentityPage
 from rehuco_core import RehucoFile, Relocation
+from rehuco_core.bookmarks import ItemKind, ItemRef
+
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 
 from .conftest import MemoryCatalogStateStore, MemoryStateFiles
 from .test_main_window import mock_persistent_settings  # noqa: F401  # pylint: disable=unused-import
@@ -112,6 +116,49 @@ def test_the_browsers_are_saved_before_the_bookmarks_are_let_go(
     assert saved and all(saved)
 
 
+def entries(menu: BookmarksMenu) -> list[str]:
+    """What the menu lists as it opens, which is when it is made anew.
+
+    :param menu: the menu.
+    :returns: its entries' texts.
+    """
+    menu.aboutToShow.emit()
+    return [action.text() for action in menu.actions()]
+
+
+def test_another_current_user_changes_the_menu_and_the_browsers_marks(
+    window: MainWindow, mocker: MockerFixture, qtbot: QtBot
+) -> None:
+    """**Test steps:**
+
+    * open a catalog and bookmark a record, then apply another name on the Identity page
+    * verify the menu lost the bookmark and the browsers were told that nothing is bookmarked
+    * apply the first name again, and verify both have it back
+    """
+    catalog = window.findChild(RootCatalog)
+    menu = window.findChild(BookmarksMenu)
+    assert catalog is not None and menu is not None
+    catalog.opened.emit(RehucoFile.new())
+    assert shared_bookmarks_store().add("a", "Sculpting", Path("a/info.rehu"))
+    marked = mocker.patch.object(BrowsersDock, "set_bookmarked")
+    page = IdentityPage()
+    qtbot.addWidget(page)
+    edit = page.findChild(QLineEdit, "current_username_edit")
+    assert edit is not None
+    first = edit.text()
+    assert "Sculpting" in entries(menu)
+
+    edit.setText("someone else")
+    page.save_changes()
+    marked.assert_called_with(frozenset())
+    assert "Sculpting" not in entries(menu)
+
+    edit.setText(first)
+    page.save_changes()
+    marked.assert_called_with(frozenset({"a"}))
+    assert "Sculpting" in entries(menu)
+
+
 def test_a_rename_reaches_the_bookmarks_file(window: MainWindow, state_files: MemoryStateFiles) -> None:
     """**Test steps:**
 
@@ -128,7 +175,7 @@ def test_a_rename_reaches_the_bookmarks_file(window: MainWindow, state_files: Me
 
     coordinator.run(source / "info.rehu", lambda: Relocation(((source, destination),)))
 
-    [item] = json.loads(state_files.files[default_bookmarks_path(file.rehuco_id)])["items"]
+    [item] = json.loads(state_files.files[user_bookmarks_path(file.rehuco_id)])["items"]
     assert item["path"] == (destination / "info.rehu").as_posix()
 
 
@@ -145,7 +192,7 @@ def test_the_banner_says_that_a_newer_version_saved_the_bookmarks(
     banner = window.findChild(MessageBanner, "banner")
     assert banner is not None
     file = RehucoFile.new()
-    state_files.files[default_bookmarks_path(file.rehuco_id)] = json.dumps({"version": 2, "items": []})  # pylint: disable=unsupported-assignment-operation
+    state_files.files[user_bookmarks_path(file.rehuco_id)] = json.dumps({"version": 2, "items": []})  # pylint: disable=unsupported-assignment-operation
 
     catalog.opened.emit(file)
     [(severity, text)] = banner_rows(banner)

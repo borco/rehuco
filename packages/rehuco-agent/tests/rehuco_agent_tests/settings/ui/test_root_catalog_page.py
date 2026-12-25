@@ -6,7 +6,8 @@ from PySide6.QtWidgets import QCheckBox, QFileDialog, QLabel, QLineEdit, QPushBu
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path, shared_bookmarks_store
+from rehuco_agent.bookmarks.bookmarks_store import shared_bookmarks_store
+from rehuco_agent.settings.identity_settings import shared_identity_settings
 from rehuco_agent.settings.root_catalog_settings import shared_root_catalog_settings
 from rehuco_agent.settings.ui import root_catalog_page
 from rehuco_agent.settings.ui.root_catalog_page import BOOKMARKS_FILE_PROBLEM, NO_CATALOG_PLACEHOLDER, RootCatalogPage
@@ -14,6 +15,7 @@ from rehuco_agent.settings.ui.settings_dialog import SettingsDialog
 from rehuco_agent.settings.ui.settings_page import ExternallySavedPage, SaveGatedPage, SettingsPage
 from rehuco_core import DEFAULT_TEMPORARY_FOLDER, RehucoFile, temporary_folder_problem
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import FakeSettings
 
 
@@ -340,17 +342,17 @@ def test_the_open_catalogs_file_is_staged_applied_dropped_and_reset(
     * type another and drop it, then ask for the defaults: verify what the field says each time
     """
     settings = shared_root_catalog_settings()
-    assert bookmarks_edit(page).placeholderText() == str(default_bookmarks_path(catalog.rehuco_id))
+    assert bookmarks_edit(page).placeholderText() == str(user_bookmarks_path(catalog.rehuco_id))
     bookmarks_edit(page).setText(f" {file} ")
     assert page.is_dirty()
-    assert settings.bookmarks_file(catalog.rehuco_id) == ""
+    assert settings.bookmarks_file(catalog.rehuco_id, shared_identity_settings().current_username) == ""
 
     page.save_changes()
 
-    assert settings.bookmarks_file(catalog.rehuco_id) == file
+    assert settings.bookmarks_file(catalog.rehuco_id, shared_identity_settings().current_username) == file
     assert not page.is_dirty()
     stored.beginGroup("root_catalog")
-    assert str(catalog.rehuco_id) in stored.value("bookmarks_files")
+    assert str(catalog.rehuco_id) in stored.value("user_bookmarks_files")
 
     bookmarks_edit(page).setText("other")
     page.drop_changes()
@@ -417,7 +419,7 @@ def test_a_path_staged_for_one_catalog_is_not_saved_for_the_next(
     settings = shared_root_catalog_settings()
     other = RehucoFile.new()
     chosen = f"{file}.other"
-    settings.set_bookmarks_file(other.rehuco_id, chosen)
+    settings.set_bookmarks_file(other.rehuco_id, shared_identity_settings().current_username, chosen)
     dialog = SettingsDialog()
     qtbot.addWidget(dialog)
     dialog.add_page("Roots", "Root Catalog", page)
@@ -429,8 +431,37 @@ def test_a_path_staged_for_one_catalog_is_not_saved_for_the_next(
     assert bookmarks_edit(page).text() == chosen
     assert not box(page).isChecked()
     page.save_changes()
-    assert settings.bookmarks_files == {str(other.rehuco_id): chosen}
-    assert settings.bookmarks_file(catalog.rehuco_id) == ""
+    assert settings.bookmarks_files == {user_bookmarks_path(other.rehuco_id).name: chosen}
+    assert settings.bookmarks_file(catalog.rehuco_id, shared_identity_settings().current_username) == ""
+
+
+def test_a_change_of_the_user_shows_their_file_and_drops_a_path_staged_for_the_one_before(
+    catalog: RehucoFile, page: RootCatalogPage, file: str
+) -> None:
+    """**Test steps:**
+
+    * choose a file, stage another, and change the current user
+    * verify the field is empty over the new user's default file, and applying chooses nothing for them
+    * choose one for them and change back: verify the first user's file is shown
+    """
+    settings, identity = shared_root_catalog_settings(), shared_identity_settings()
+    first = identity.current_username
+    settings.set_bookmarks_file(catalog.rehuco_id, first, file)
+    bookmarks_edit(page).setText(f"{file}.staged")
+
+    identity.current_username = "someone else"
+
+    assert bookmarks_edit(page).text() == ""
+    assert bookmarks_edit(page).placeholderText().endswith(f"{catalog.rehuco_id}.user-someone_else.bookmarks.json")
+    assert not page.is_dirty()
+    page.save_changes()
+    assert settings.bookmarks_file(catalog.rehuco_id, "someone else") == ""
+
+    bookmarks_edit(page).setText(f"{file}.other")
+    page.save_changes()
+    assert settings.bookmarks_file(catalog.rehuco_id, "someone else") == f"{file}.other"
+    identity.current_username = first
+    assert bookmarks_edit(page).text() == file
 
 
 # endregion

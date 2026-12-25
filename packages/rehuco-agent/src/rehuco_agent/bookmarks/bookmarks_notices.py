@@ -5,9 +5,10 @@ from typing import Final
 
 from borco_pyside.widgets import MessageBannerSeverity
 from PySide6.QtCore import QObject, Signal
+from rehuco_core.bookmarks import FileState
 
 from ..logged_banner import Notice
-from .bookmarks_store import BookmarksStore, FileState
+from .bookmarks_store import BookmarksStore
 
 
 class BookmarksNotices(QObject):

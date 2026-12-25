@@ -1076,12 +1076,11 @@ its commands, disabled, and the toolbar and the dock are empty. The tree is a fi
 saved searches are ([[plugins#saved-searches]], [[appendices.settings-pages#bookmarks-file]]), and is shared by export
 and import.
 
-- **A user's tree is their own** (#793; the owner's word, 2026-12-25). Until it lands there is one tree per catalog,
-  whoever the user is. With it:
+- **A user's tree is their own** (#793; the owner's word, 2026-12-25):
   - changing the username while a catalog is open shows that user's tree;
   - a user with no file starts with an empty tree. The one tree per catalog that 0.5.2 kept is never read, renamed or
     deleted: *Import Bookmarks…* brings it in;
-  - the web home page shows the logged-in user's tree, read-only ([[nodes#web-pages]]).
+  - the web home page will show the logged-in user's tree, read-only ([[nodes#web-pages]]): designed, not built.
 - **One tree, three surfaces.** The **Bookmarks** menu shows the whole tree under its own commands; the **Bookmarks
   toolbar** shows its top level, a folder as a button with a drop-down and a separator as a line; the **Bookmarks
   dock**, a fourth top-level dock beside Root Catalog, Browsers and the Tag Browser, hidden until its toggle shows

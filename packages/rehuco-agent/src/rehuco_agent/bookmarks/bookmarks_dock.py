@@ -8,6 +8,7 @@ from borco_pyside.widgets import HeaderSectionsMenu, RowBandDelegate
 from PySide6.QtCore import QAbstractItemModel, QByteArray, QModelIndex, QPersistentModelIndex
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import QLineEdit, QWidget
+from rehuco_core.bookmarks import TOP_LEVEL, Bookmark, Folder, Item, ItemRef
 
 from ..fields.path_field import REVEAL_HINT
 from ..rehuco.catalog_delegates import COLUMN_DELEGATES
@@ -28,7 +29,6 @@ from .bookmarks_dock_ui import Ui_BookmarksDock
 from .bookmarks_folders_model import BookmarksFoldersModel
 from .bookmarks_list_view import BookmarksListView
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import TOP_LEVEL, Bookmark, Folder, Item, ItemRef
 from .bookmarks_tree_model import (
     COLUMN_COUNT,
     FIRST_RECORD_COLUMN,
@@ -118,6 +118,7 @@ class BookmarksDock(QWidget):  # pylint: disable=too-many-instance-attributes
 
         store.changed.connect(self.__follow)
         store.catalog_changed.connect(self.__on_catalog_changed)
+        store.user_changed.connect(self.__on_catalog_changed)
         records.changed.connect(self.__on_records_read)
         self.__on_catalog_changed()
 
@@ -188,13 +189,13 @@ class BookmarksDock(QWidget):  # pylint: disable=too-many-instance-attributes
         return next((folder for folder in found if folder is not None), tree.root)
 
     def __go_to(self, folder: Folder) -> None:
-        """Show a folder, because the reader asked to, and remember it with the catalog.
+        """Show a folder, because the reader asked to, and remember it with the catalog, for the current user.
 
         :param folder: the folder.
         """
         self.__place = self.__place_of(folder)
         if (catalog_id := self.__store.catalog_id) is not None:
-            self.__states.save_bookmarks_folder(catalog_id, folder.folder_id)
+            self.__states.save_bookmarks_folder(catalog_id, self.__store.username, folder.folder_id)
         self.__follow()
 
     @staticmethod
@@ -389,11 +390,13 @@ class BookmarksDock(QWidget):  # pylint: disable=too-many-instance-attributes
     # region the catalog
 
     def __on_catalog_changed(self) -> None:
-        """Show the bookmarks of the catalog opened, at the folder they were left at, or nothing with none open."""
+        """Show the current user's bookmarks of the catalog opened, at the folder they left them at, or nothing with
+        none open. Another user becoming the current one is shown theirs the same way."""
         catalog_id = self.__store.catalog_id
         self.__ui.splitter.setVisible(catalog_id is not None)
         self.__expanded = {TOP_LEVEL}
-        folder_id = self.__states.load(catalog_id).bookmarks_folder if catalog_id is not None else TOP_LEVEL
+        username = self.__store.username
+        folder_id = self.__states.load(catalog_id).bookmarks_folder(username) if catalog_id is not None else TOP_LEVEL
         folder = self.__store.tree.folder(folder_id)
         self.__place = self.__place_of(folder) if folder is not None else (TOP_LEVEL, folder_id)
         self.__end_search()

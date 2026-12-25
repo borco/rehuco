@@ -139,14 +139,15 @@ def test_a_rule_table_saved_empty_stays_empty() -> None:
     assert not profile("[location_replacements]\nconfigured=true\nrules\\size=0\n").replacement_rules
 
 
-def test_a_blank_username_reads_as_the_login_name(mocker: MockerFixture) -> None:
-    """A username saved as spaces alone is no name: the login name stands for it, as in the agent.
+@mark.parametrize(("stored", "expected"), [("   ", "login"), ("???", "login"), (" a   b ", "a b")])
+def test_a_username_is_read_as_the_agent_reads_it(mocker: MockerFixture, stored: str, expected: str) -> None:
+    """A username saved as spaces alone, or that no file can be named by, is no name: the login name stands for it.
 
     **Test steps:**
 
-    * read a profile whose username is blank, the login name patched
-    * verify the login name
+    * read a profile with a username, the login name patched
+    * verify the name, cleaned, or the login name
     """
     mocker.patch("rehuco_core.default_username.getpass.getuser", return_value="login")
 
-    assert profile('[identity]\nusername="   "\n').username == "login"
+    assert profile(f'[identity]\nusername="{stored}"\n').username == expected

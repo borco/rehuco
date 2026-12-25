@@ -3,13 +3,13 @@
 from collections.abc import Iterator
 from typing import Any
 
-from pytest import fixture
+from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.settings import identity_settings
 from rehuco_agent.settings.identity_settings import IdentitySettings, shared_identity_settings
 from rehuco_agent.settings.ui import identity_page
-from rehuco_agent.settings.ui.identity_page import IdentityPage
+from rehuco_agent.settings.ui.identity_page import USERNAME_PROBLEM, IdentityPage
 from rehuco_agent.settings.ui.settings_frame_filter import SettingsFrameFilter
 
 
@@ -272,3 +272,54 @@ def test_frame_filter_discovers_the_pages_frame_and_its_text(qtbot: QtBot) -> No
 
     frame_filter.apply("no-such-term", show_full_on_title_match=False)
     assert ui.identity_frame.isVisibleTo(page) is False
+
+
+@mark.parametrize("field", ["current_username", "unknown_username"])
+def test_a_name_that_names_no_file_says_why_and_is_never_saved(qtbot: QtBot, field: str) -> None:
+    """Such a user would have no sidecar and no bookmarks file (#793).
+
+    **Test steps:**
+
+    * type ``???`` in a field and save
+    * verify the reason is shown under that field alone, the page cannot be saved, and the saved name is as it was
+    * type a name in Cyrillic, one with an accent, and none: verify the reason is gone each time
+    """
+    page = IdentityPage()
+    qtbot.addWidget(page)
+    ui = page._IdentityPage__ui  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    labels = {name: getattr(ui, f"{name}_problem_label") for name in ("current_username", "unknown_username")}
+    assert page.can_save() and all(label.isHidden() for label in labels.values())
+    before = getattr(shared_identity_settings(), field)
+    edit = getattr(ui, f"{field}_edit")
+    edit.setText("???")
+
+    assert labels[field].text() == USERNAME_PROBLEM
+    assert [name for name, label in labels.items() if not label.isHidden()] == [field]
+    assert page.is_dirty() and not page.can_save()
+    page.save_changes()
+    assert getattr(shared_identity_settings(), field) == before
+    assert edit.text() == "???"
+
+    for name in ("\u0418\u0432\u0430\u043d", "Ioan C\u0103lin", " "):
+        edit.setText(name)
+        assert page.can_save() and labels[field].isHidden()
+
+
+def test_a_names_white_space_is_cleaned_as_it_is_saved(qtbot: QtBot) -> None:
+    """**Test steps:**
+
+    * type a name with a tab and runs of spaces, and save
+    * verify it is saved and shown with single spaces and none at the ends
+    * add spaces to it, and verify that is no edit
+    """
+    page = IdentityPage()
+    qtbot.addWidget(page)
+    ui = page._IdentityPage__ui  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    ui.current_username_edit.setText("  Ioan \t  C\u0103lin ")
+
+    page.save_changes()
+
+    assert shared_identity_settings().current_username == "Ioan C\u0103lin"
+    assert ui.current_username_edit.text() == "Ioan C\u0103lin"
+    ui.current_username_edit.setText(" Ioan   C\u0103lin")
+    assert not page.is_dirty()

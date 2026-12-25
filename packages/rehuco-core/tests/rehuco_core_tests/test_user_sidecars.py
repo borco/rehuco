@@ -47,10 +47,16 @@ def write_json(path: Path, payload: Any) -> None:
         ("  a//b  ", "a_b"),
         ("first.last-2", "first.last-2"),
         ("public", "public"),
+        ("Иван", "ivan"),
+        ("Иван 2", "ivan_2"),
+        ("山田", "shantian"),
+        ("Søren", "soren"),
+        ("Straße", "strasse"),
     ],
 )
 def test_a_username_folds_to_a_lower_case_ascii_slug(username: str, slug: str) -> None:
     """A sidecar's user name is lower-cased ASCII, safe in a file name: Windows and macOS compare names without case.
+    The name is transliterated first, so one in another script keeps every part of it.
 
     **Test steps:**
 
@@ -60,7 +66,7 @@ def test_a_username_folds_to_a_lower_case_ascii_slug(username: str, slug: str) -
     assert user_slug(username) == slug
 
 
-@mark.parametrize("username", ["", "???", "日本"])
+@mark.parametrize("username", ["", "???", " . "])
 def test_a_username_with_nothing_left_after_the_fold_is_refused(username: str) -> None:
     """A name that folds to nothing names no file.
 

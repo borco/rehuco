@@ -2,9 +2,21 @@
 package's ``conftest.py``, which is at its line budget."""
 
 from collections.abc import Iterator
+from pathlib import Path
+from uuid import UUID
 
 from pytest import fixture
-from rehuco_agent.bookmarks.bookmarks_store import shared_bookmarks_store
+from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path, shared_bookmarks_store
+from rehuco_agent.settings.identity_settings import shared_identity_settings
+
+
+def user_bookmarks_path(rehuco_id: UUID) -> Path:
+    """Where the current user's bookmarks of a catalog are by default.
+
+    :param rehuco_id: the catalog's id.
+    :returns: the file's path.
+    """
+    return default_bookmarks_path(rehuco_id, shared_identity_settings().current_username)
 
 
 def drop_shared_bookmarks_store() -> None:

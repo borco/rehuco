@@ -4,8 +4,8 @@
 from typing import override
 
 from PySide6.QtCore import QModelIndex, QObject, QPersistentModelIndex, QSortFilterProxyModel
+from rehuco_core.bookmarks import ItemKind
 
-from .bookmarks_tree import ItemKind
 from .bookmarks_tree_model import KIND_ROLE, NAME_COLUMN, BookmarksTreeModel
 
 

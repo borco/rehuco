@@ -15,6 +15,16 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 - **Open Persona Browser** on the main toolbar: opens the scrapers' browser to log in to a site by hand, without going
   to *Settings* > *Scrapers* (#792).
 
+### Changed
+
+- **Bookmarks are per user**: each username has a tree of its own for each catalog, and changing *Current user* on
+  *Settings* > *Identity* shows that user's at once. **The bookmarks are empty after this update**: the tree 0.5.2 kept
+  is left as it is, in `catalogs/<catalog id>.bookmarks.json` in the app's config folder. Bring it in with *Bookmarks* >
+  *Import Bookmarks…*. A *Bookmarks file* chosen on *Settings* > *Roots* > *Root Catalog* has to be chosen again, for
+  each user. The folder the Bookmarks dock opens at is remembered for each user too (#793).
+- **Usernames are cleaned and checked**: runs of spaces and tabs become one space, none is kept at the ends, and a name
+  with no letter or digit, such as `???`, is refused with the reason under the field (#793).
+
 ## [0.5.2] - 2026-12-25
 
 ### Added

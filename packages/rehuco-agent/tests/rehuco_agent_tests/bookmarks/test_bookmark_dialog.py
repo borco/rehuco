@@ -17,10 +17,12 @@ from PySide6.QtWidgets import (
 from pytest import fixture, mark
 from pytestqt.qtbot import QtBot
 from rehuco_agent.bookmarks.bookmark_dialog import BookmarkDialog, BookmarkOutcome
-from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore, default_bookmarks_path
+from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore
+from rehuco_agent.settings.identity_settings import shared_identity_settings
 from rehuco_agent.settings.root_catalog_settings import RootCatalogSettings
 from rehuco_core import RehucoFile
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import MemoryStateFiles
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
@@ -39,8 +41,8 @@ def fixture_store(delete_at_teardown: DeleteAtTeardown, state_files: MemoryState
     """
     file = RehucoFile.new()
     items = values(folder("anatomy", folder("heads")), folder("blender"), recent=("blender", "heads"))
-    state_files.files[default_bookmarks_path(file.rehuco_id)] = json.dumps(items)  # pylint: disable=unsupported-assignment-operation
-    store = delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings())))
+    state_files.files[user_bookmarks_path(file.rehuco_id)] = json.dumps(items)  # pylint: disable=unsupported-assignment-operation
+    store = delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings()), shared_identity_settings()))
     store.open_catalog(file)
     return store
 

@@ -228,7 +228,16 @@ the earlier live-inline-for-now deferral):
   (#622), leaving values at a new record's defaults out, so a `.tc` with none off its defaults writes no sidecar.
   Both are editable on
   the settings identity page, and setting them to the same value (collapsing back to one identity) is
-  supported — no uniqueness constraint. A just-imported resource opened for editing carries its foreign
+  supported — no uniqueness constraint. **A username must be able to name a file** (#793): one with no letter or digit
+  left after the fold ([[data-model#single-file]]), as `???`, is refused with the reason under its field, and one
+  already stored reads as unset. Accents and other scripts are fine, since only the file's name is folded. Its white
+  space is cleaned wherever it comes in: every run, tabs and line ends included, is one space, with none at the ends.
+  *Designed, not built*, for when an install has several users: **a new username that folds to an existing user's is
+  refused**, so `Søren` cannot be taken while a user `Soren` or `soren` exists: usernames are told apart without
+  case, as the fold is lower case, and no two users share their files by accident.
+  It needs a list of the users with their names as spelled, which nothing keeps yet: the files carry the fold alone,
+  and a user who types their own name again, on a second machine or after a reinstall, must not be refused.
+  A just-imported resource opened for editing carries its foreign
   per-user data under `unknown` **verbatim**, preserved untouched on round-trip; reassigning or dropping it is
   deferred to the username mass-rename job (#108; the earlier per-identity reassign/clear primitives #106 / #107 were
   closed not-planned).

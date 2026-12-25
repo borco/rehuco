@@ -1,5 +1,5 @@
 """How the Root Catalog dock behaves while it is browsed (#457), the layouts a new root can start with (#578), the
-default name of a root's temporary folder (#739), and where each catalog's bookmarks are kept (#780)."""
+default name of a root's temporary folder (#739), and where each user's bookmarks of each catalog are kept (#780)."""
 
 import json
 import logging
@@ -12,6 +12,7 @@ from uuid import UUID
 from borco_pyside.core import SimpleProperty
 from PySide6.QtCore import QObject, QSettings, Signal
 from rehuco_core import DEFAULT_LAYOUTS, DEFAULT_TEMPORARY_FOLDER, Layouts, read_layouts, temporary_folder_problem
+from rehuco_core.bookmarks import bookmarks_file_name
 
 from .persistent_settings import persistent_settings
 
@@ -25,7 +26,8 @@ LABEL_KEY: Final = "label"
 LAYOUTS_KEY: Final = "layouts"
 FALLBACKS_KEY: Final = "fallbacks"
 TEMPORARY_FOLDER_KEY: Final = "temporary_folder"
-BOOKMARKS_FILES_KEY: Final = "bookmarks_files"
+BOOKMARKS_FILES_KEY: Final = "user_bookmarks_files"
+"""Not ``bookmarks_files``, which 0.5.2 kept one file per catalog under: that one is left as it is, never read."""
 SHOW_BOOKMARK_EDITOR_KEY: Final = "show_bookmark_editor"
 
 
@@ -80,7 +82,7 @@ class RootCatalogSettings(QObject):
     saves at once.
 
     :attr:`temporary_folder` is the settings page's alone; a root's own name is edited in the Roots view. So is
-    :attr:`bookmarks_files`, which the page edits one catalog at a time.
+    :attr:`bookmarks_files`, which the page edits one catalog and user at a time.
 
     :attr:`show_bookmark_editor` is written, and saved at once, by the Add and Edit Bookmark dialogs.
 
@@ -112,30 +114,33 @@ class RootCatalogSettings(QObject):
     :data:`~rehuco_core.DEFAULT_TEMPORARY_FOLDER_NAMING`."""
 
     bookmarks_files = SimpleProperty[Mapping[str, str]](default_factory=dict)
-    """The file each catalog's bookmarks are kept in on this machine, by the catalog's id; one with no entry keeps them
-    beside its state file ([[appendices.settings-pages#bookmarks-file]], #780)."""
+    """The files chosen for each user's bookmarks of each catalog on this machine, by the name of the file they are in
+    without one, which is beside the catalog's state file ([[appendices.settings-pages#bookmarks-file]], #793)."""
 
     show_bookmark_editor = SimpleProperty(DEFAULT_SHOW_BOOKMARK_EDITOR)
     """Whether ``Ctrl+D`` on a record not yet bookmarked opens **Add Bookmark**, rather than saving it at once
     ([[plugins#bookmarks]], #782)."""
 
-    def bookmarks_file(self, rehuco_id: UUID) -> str:
-        """The file chosen for a catalog's bookmarks.
+    def bookmarks_file(self, rehuco_id: UUID, username: str) -> str:
+        """The file chosen for a user's bookmarks of a catalog.
 
         :param rehuco_id: the catalog's id.
+        :param username: the user.
         :returns: its path; empty when none was chosen.
         """
-        return self.bookmarks_files.get(str(rehuco_id), "")
+        return self.bookmarks_files.get(bookmarks_file_name(rehuco_id, username), "")
 
-    def set_bookmarks_file(self, rehuco_id: UUID, path: str) -> None:
-        """Choose the file of a catalog's bookmarks.
+    def set_bookmarks_file(self, rehuco_id: UUID, username: str, path: str) -> None:
+        """Choose the file of a user's bookmarks of a catalog.
 
         :param rehuco_id: the catalog's id.
+        :param username: the user.
         :param path: the file; empty for the one beside the catalog's state file.
         """
-        files = {key: value for key, value in self.bookmarks_files.items() if key != str(rehuco_id)}
+        name = bookmarks_file_name(rehuco_id, username)
+        files = {key: value for key, value in self.bookmarks_files.items() if key != name}
         if path:
-            files[str(rehuco_id)] = path
+            files[name] = path
         self.bookmarks_files = files
 
     def load(self, settings: QSettings) -> None:
@@ -210,10 +215,10 @@ class RootCatalogSettings(QObject):
 
     @staticmethod
     def __read_bookmarks_files(settings: QSettings) -> dict[str, str]:
-        """The stored files of the catalogs' bookmarks, written as JSON text.
+        """The stored files of the users' bookmarks, written as JSON text.
 
         :param settings: the ``QSettings``, in the section's group.
-        :returns: them, by catalog id; empty, and logged, when they are not an object of strings.
+        :returns: them, by the default file's name; empty, and logged, when they are not an object of strings.
         """
         text = str(settings.value(BOOKMARKS_FILES_KEY, "{}"))
         try:
