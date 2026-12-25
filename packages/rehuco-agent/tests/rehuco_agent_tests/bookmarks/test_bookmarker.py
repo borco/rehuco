@@ -7,6 +7,7 @@ from typing import Any, cast
 
 from borco_pyside.widgets import StringListEditor
 from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QAbstractItemView, QCheckBox, QLineEdit, QPushButton, QWidget
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
@@ -183,7 +184,8 @@ def test_the_menu_entry_names_the_key_and_follows_the_keymap(parts: Parts) -> No
     * verify the key is named in the text, and then is not, and the action carries none
     """
     registry = shared_command_registry()
-    assert parts.bookmarker.action.text() == "&Bookmark This Rehu\tCtrl+D"
+    keys = QKeySequence("Ctrl+D").toString(QKeySequence.SequenceFormat.NativeText)
+    assert parts.bookmarker.action.text() == f"&Bookmark This Rehu\t{keys}"
     assert not parts.bookmarker.action.shortcuts()
 
     keymap = registry.keymap

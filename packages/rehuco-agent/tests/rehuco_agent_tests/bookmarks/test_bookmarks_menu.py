@@ -6,7 +6,7 @@ from typing import Any, cast
 from unittest.mock import Mock
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QAction, QContextMenuEvent
+from PySide6.QtGui import QAction, QContextMenuEvent, QFont
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMenu
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
@@ -382,6 +382,10 @@ def test_a_missing_bookmark_is_painted_over_in_red(parts: Parts) -> None:
     reds = []
     for menu in (parts.menu, parts.submenu("Anatomy")):
         menu.ensurePolished()
+        # subpixel antialiasing, which some Linux machines use, edges plain text with reddish pixels
+        font = menu.font()
+        font.setStyleStrategy(QFont.StyleStrategy.NoSubpixelAntialias)
+        menu.setFont(font)
         menu.resize(menu.sizeHint())
         image = menu.grab().toImage()
         entry = menu.actionGeometry(menu.actions()[-1])
