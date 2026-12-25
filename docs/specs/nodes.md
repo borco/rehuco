@@ -9,15 +9,16 @@
 The node is **what the share cannot do**. Reading, writing, copying and watching the files are the operating system's
 and the SMB server's job ([[architecture-design#why-distributed]]); the node adds, for the user whose agent runs it:
 
-- **Web pages** for a tablet or a browser: the tutorial list, a watch page that plays a video over HTTP with Range,
-  converting it first when the browser cannot play it ([[nodes#web-playback]]), and writes progress into the user's
-  sidecar ([[field-schema#watch-progress]]), the image browser later.
+- **Web pages** for a tablet or a browser ([[nodes#web-pages]]): a home page with the user's bookmarks and the tutorials
+  they viewed last, and a tutorial page that shows the tutorial's files and plays its videos over HTTP with Range,
+  converting one first when the browser cannot play it ([[nodes#web-playback]]), and writes progress into the user's
+  sidecar ([[field-schema#watch-progress]]); the image browser later.
 - **Long jobs** run where the agent would otherwise block: checksum runs, verified copies, and, as an optimization only,
   content hashing for a root whose disk is local to the node's machine ([[nodes#node-status]]).
 - **The borrow store**: the folder borrowed copies live in, with their `.borrow` records ([[borrowing]]).
 - **Discovery and login**: the node advertises itself over mDNS to agents on the LAN; a browser gets a plain URL. A
-  user logs in to the web pages with a one-time password the node's CLI issues for that username, with a role
-  ([[discovery-trust-access#user-auth]]).
+  user logs in to the web pages with a one-time password issued for that username, shown by the agent as a QR code or
+  printed by the node's CLI, with a role ([[discovery-trust-access#user-auth]]).
 
 **What it is today** (#506): a process the agent starts a few seconds after its window is up and stops when it quits,
 running as the agent's user, that writes a heartbeat file and a log under the folder the two share
@@ -25,6 +26,12 @@ running as the agent's user, that writes a heartbeat file and a log under the fo
 the status bar's right end says *Local Node: Running* or *Stopped*. Everything above lands on that lifecycle. The
 package also ships `rehuco-verify-checksums` (`rvc`), a separate command that checks `.checksum` records and writes
 nothing (#732, [[data-model#checksums]]).
+
+**The web runs whenever the node runs** (#515; the owner's word, 2026-12-25): it has no switch of its own. Turning the
+node on or off turns the pages on or off, and *Listen on* says which networks reach them
+([[discovery-trust-access#remote-admin]]). While the node runs, its status, on the System Integration page and in the
+status bar, also counts its **clients**: *Local Node: Running, 0 clients*, *1 client* or *N clients* (#795). A client is
+a device whose session made a request in the last minute; an open page makes one on its own.
 
 **One HTTPS API for the web pages, when they come**: FastAPI, JSON bodies, plain HTTP Range for media, a self-signed
 certificate; the pages are server-rendered with HTMX and Pico ([[nodes#web-pages]]). Both the stack (#418) and playback
@@ -204,6 +211,16 @@ everyone else's does, but for a rename this machine runs, which the rename coord
 
 [[[nodes#node-actions]]]
 
+- [#795: feat(agent): a node toggle on the main toolbar, and the number of clients beside the node's status](https://github.com/borco/rehuco/issues/795)
+- [#796: feat(agent): Connect a Device… — a QR code of a one-time login link, on the toolbar and in the settings, with a QR expiration slider](https://github.com/borco/rehuco/issues/796)
+
+What the agent offers for the nodes it uses:
+
+- **A node toggle** on the main toolbar turns the local node, and so the web, on and off. It is the *Run the local node*
+  checkbox of *Settings* > *System Integration* in another place: either one moves the other.
+- **Connect a Device…**, beside the toggle and on the System Integration page, shows a QR code that logs a tablet or a
+  phone in to the web pages ([[discovery-trust-access#user-auth]]). It is enabled while the node runs with network
+  access on ([[discovery-trust-access#remote-admin]]).
 - **Open local node** is always present: it starts the node if it is not running and opens its URL in the browser.
 - One optional **remote serving node** setting, picked from the mDNS list or typed; **Open remote node** is enabled only
   when it is set. The tablet uses whichever node's URL the user hands it ([[borrowing#vacation-topology]]).
@@ -242,8 +259,9 @@ no agent shares an app folder with it.
 [[[nodes#web-playback]]]
 
 - [#419: spike: video playback and resume on the iPad over the LAN](https://github.com/borco/rehuco/issues/419)
-- [#433: feat(node): media with Range — `/media/<root_id>/<relative>` for `<video>`, VLC and the in-app player](https://github.com/borco/rehuco/issues/433)
-- [#441: feat(web): watch a tutorial in the browser — resume, progress, viewed](https://github.com/borco/rehuco/issues/441)
+- [#433: feat(node): a record's files with Range — `/media/<root_id>/<relative>` for the web pages, VLC and the in-app player](https://github.com/borco/rehuco/issues/433)
+- [#441: feat(web): the tutorial page's video player — fill and full screen, resume, progress, viewed](https://github.com/borco/rehuco/issues/441)
+- [#520: feat(node): convert a video the browser cannot play — remux or transcode on demand into a conversion cache](https://github.com/borco/rehuco/issues/520)
 
 Measured by the playback spike (#419) on an iPad mini 5 (A12, iPadOS 26.6.2) in Safari and Edge, which are the same
 WebKit as every iPadOS browser, and on Firefox for Windows. The agent's in-app player plays every file below that the
@@ -266,15 +284,18 @@ fragment resume to the second. An MP4 whose index sits at the end of the file pl
 Firefox for Windows plays AV1 and MKV and no HEVC, the reverse. **What plays is the client's property, never the
 file's.**
 
-**The client says what it decodes.** The watch page asks `navigator.mediaCapabilities.decodingInfo()` with the file's
+**The client says what it decodes.** The tutorial page asks `navigator.mediaCapabilities.decodingInfo()` with the file's
 MIME type and codec string, which the node reads with MediaInfo; on the iPad its answer matched every playback, AV1
 included. `canPlayType` without a codec string answers "maybe" to anything in an MP4 and is not used. A file the client
 calls unsupported is converted, and so is one that fails with `MEDIA_ERR_SRC_NOT_SUPPORTED` despite the answer.
 
-**Converted on demand, the opened file only.** Nothing is converted in advance or a tutorial at a time: when the watch
-page opens a file its client cannot play, the page shows *Preparing this video for this device* with the converter's
-progress, then plays the result, a finished MP4 with its index first, served with Range like any other file. No stream
-is converted live: HLS, or a transcode restarted at every seek, is not done.
+**Until conversion is built (#520), such a file is not played**: the tutorial page shows *This device cannot play this
+video* in the player's place (#441). The rest of this section but the certificate is #520's.
+
+**Converted on demand, the opened file only.** Nothing is converted in advance or a tutorial at a time: when the
+tutorial page opens a file its client cannot play, the page shows *Preparing this video for this device* with the
+converter's progress, then plays the result, a finished MP4 with its index first, served with Range like any other file.
+No stream is converted live: HLS, or a transcode restarted at every seek, is not done.
 
 - **Remux** when only the wrapping is wrong: MKV or TS into MP4, `hev1` retagged `hvc1`, MP3, MP2 or broadcast
   AAC-LATM audio re-encoded to AAC with the video copied. It reads the whole file, so its cost is the read: a 1 GB
@@ -316,8 +337,32 @@ chosen, since one-time passwords and session cookies would cross the LAN in clea
 [[[nodes#web-pages]]]
 
 - [#418: spike: a FastAPI + HTMX + Pico follow-mode page](https://github.com/borco/rehuco/issues/418)
-- [#440: feat(web): login page and the tutorial list served by a node](https://github.com/borco/rehuco/issues/440)
-- [#441: feat(web): watch a tutorial in the browser — resume, progress, viewed](https://github.com/borco/rehuco/issues/441)
+- [#440: feat(web): the login page and the home page — the user's bookmarks tree and the tutorials viewed last](https://github.com/borco/rehuco/issues/440)
+- [#797: feat(web): the tutorial page — the tree of its files, images shown, Markdown rendered, other files left to the browser](https://github.com/borco/rehuco/issues/797)
+- [#441: feat(web): the tutorial page's video player — fill and full screen, resume, progress, viewed](https://github.com/borco/rehuco/issues/441)
+
+**The home page** (#440) is where a logged-in device lands. It shows, for the session's user and the catalog the agent
+has open:
+
+- **their bookmarks tree** ([[plugins#bookmarks]]), read-only: folders that open and close, separators, bookmarks. A
+  bookmark whose record the catalog does not hold, or whose root is offline, is shown and does not open;
+- **the tutorials viewed last**, bookmarked or not, the most recent first by `last_watched`
+  ([[field-schema#watch-progress]]): title, when, and the share watched.
+
+A bookmark or a row opens the tutorial's page. With no catalog open in the agent, the page says so.
+
+**The tutorial page** (#797) shows the record's title and rendered description, and **the tree of its files** beside the
+player, in natural order, a video with its progress. On a phone-width window the tree goes above or behind the content.
+
+- **Hidden from the tree**: subtitles, and every folder with nothing shown in it, at any depth -- one that holds only
+  subtitles, or only such folders.
+- **A video** plays in the page's player (#441).
+- **An image** is shown in the page.
+- **A Markdown file** is rendered, its output sanitized, its relative images and links resolved against its own folder.
+- **Any other file**, a zip or a PDF, is a plain link the browser handles as it sees fit.
+
+Files come from `/media/<root_id>/<relative>` with Range (#433): only a content file under a root of the open catalog,
+never a `.rehu`, a sidecar or a lock.
 
 The follow-mode spike (#418) built the pages the node needs as a throwaway: a tutorial's file list with per-file
 progress, a watch page whose player posts its position every few seconds, and both following a position another
@@ -331,10 +376,10 @@ node depends on `python-multipart` beside `jinja2`. htmx (51 KB) and Pico (82 KB
 package, never from a CDN: the machine that travels serves its borrowed tutorials with no internet
 ([[borrowing#vacation-topology]]).
 
-**Following another device is polling.** The list polls its rows every 3 s and swaps them whole; a position the agent
-wrote showed within 3 s. A paused watch page polls every 4 s and, when another device has moved this file's position,
-offers *Watched on agent-pc up to 1:10* with a *Jump there* button: it showed 1.8 s after the write. A playing page
-does not poll, and never jumps by itself. A device is told apart by an id the browser keeps in `localStorage`.
+**Following another device is polling.** The spike's list polled its rows every 3 s and swapped them whole; a position
+the agent wrote showed within 3 s. A paused player's page polls every 4 s and, when another device has moved this file's
+position, offers *Watched on agent-pc up to 1:10* with a *Jump there* button: it showed 1.8 s after the write. A playing
+page does not poll, and never jumps by itself. A device is told apart by an id the browser keeps in `localStorage`.
 
 **The player posts through htmx, the page's exit through a beacon.** htmx listens to media events on the `<video>`
 itself: `hx-trigger="every 5s [!this.paused], pause, seeked, ended"` posted every 5 s while playing and once per pause
@@ -347,8 +392,8 @@ htmx's request is canceled when the page goes, so `pagehide` and a hidden `visib
 
 **A page writes only a position it moved.** A page left paused at 0:50 while the agent went on to 1:10 would, on
 leaving, post 0:50 and send the agent back: the exit beacon and a pause post only when this page played or seeked
-since its own last write, and jumping to another device's position is such a seek. The watch page (#441) keeps this
-rule.
+since its own last write, and jumping to another device's position is such a seek. The tutorial page's player (#441)
+keeps this rule.
 
 **Pico needs one rule of the page's own.** The list, its table and `<progress>` bars, the nav, the banner and its
 button, and the dark scheme from `prefers-color-scheme` came out right at phone width with no CSS; `<video>` does not

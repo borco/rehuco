@@ -238,7 +238,7 @@ the earlier live-inline-for-now deferral):
   rewrites files — is a rare, catalog-cache-era task-queue job (mass
   rename), cheap once the cache knows every file naming the user.
 - **The web login adopts it unchanged:** a node's web user ([[discovery-trust-access#user-auth]]) is a username, and
-  what the watch page writes lands in that name's sidecar; per-user `progress` and Daz3D's per-user/per-box
+  what the tutorial page writes lands in that name's sidecar; per-user `progress` and Daz3D's per-user/per-box
   `installed` land there too.
 
 ### §17.2.3 Sources (multi title / publisher / URL)
@@ -591,6 +591,7 @@ Size renders base-1000 (macOS-Finder style) with two decimals, e.g. `1.50 GB`; `
 
 - [#316: feat: per-user watch progress — block data, immediate non-dirtying writes, per-file durations from the Measure, file and folder % in the Files sub-dock](https://github.com/borco/rehuco/issues/316)
 - [#405: docs: spec root caching, borrowing UI, and per-file watch progress](https://github.com/borco/rehuco/issues/405)
+- [#794: feat(core): last_watched per user in the .rehuser, indexed in the .rehudb](https://github.com/borco/rehuco/issues/794)
 
 The per-user `progress` [[field-schema#duration-size]] keeps room for, made concrete. Progress is **per video file**,
 stored in the tutorial block's `users` map ([[field-schema#per-user-shared]]) beside the measured, shared lengths it is
@@ -599,9 +600,14 @@ read against:
 ```json
 "tutorial": {
   "videos": { "01 Basics/03 Brushes.mp4": { "duration": 640.0, "width": 1920, "height": 1080 } },
-  "users": { "admin": { "viewed": false, "last_video": "01 Basics/03 Brushes.mp4", "progress": {
-    "01 Basics/03 Brushes.mp4": { "position": 512.3, "duration": 640.0, "size": 183500800, "viewed": true }
-  } } }
+  "users": { "admin": {
+    "viewed": false,
+    "last_video": "01 Basics/03 Brushes.mp4",
+    "last_watched": "2026-12-25T18:30:00Z",
+    "progress": {
+      "01 Basics/03 Brushes.mp4": { "position": 512.3, "duration": 640.0, "size": 183500800, "viewed": true }
+    }
+  } }
 }
 ```
 
@@ -616,6 +622,13 @@ read against:
   player's own writes set it -- ticking *Viewed* by hand does not -- in the same write as the position, so the player
   opens on it ([[plugins#in-app-player]]). A video renamed or forgotten leaves it naming nothing, which reads as no
   last video: the player opens on the first.
+- **`last_watched` is when the user last watched the tutorial** (#794, *designed, not built*), per user, in UTC to the
+  second as the record's own stamps are ([[field-schema#record-timestamps]]). A player's write sets it, the agent's or
+  the web's, in the same write as the position; ticking *Viewed* by hand does not. A tutorial without it reads as never
+  watched, and nothing fills it in for one watched before it existed. Where two copies of a user's state are merged, the
+  newest wins ([[sync#compare-and-swap]]). The `.rehudb` indexes it per user
+  ([[data-model#cache-schema]]), so the tutorials a user watched last, which the web home page lists
+  ([[nodes#web-pages]]), are one query.
 - **The tutorial's `viewed` is the user's verdict** ([[field-schema#boolean-flags]]) that the tutorial is fully
   watched, which can be true with some files never opened, because the ones that mattered were. Setting it changes
   none of the files' flags. A **second setting** (on by default) checks it automatically **at the moment its last

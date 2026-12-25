@@ -38,7 +38,8 @@ pick. Two installs on one LAN need no separation beyond their own ports and mDNS
 built from its machine and its user, with its port; the agent's node list (the remote serving node and the borrow
 target settings) is read from those announcements, or a node is typed in by address. A browser never browses mDNS:
 Safari on an iPad cannot. It gets a plain URL, which the agent shows beside *Open remote node*, and the node's CLI
-prints — the `.local` name resolves on every platform that has Bonjour.
+prints — the `.local` name resolves on every platform that has Bonjour. For the agent's own node the URL comes as a QR
+code that logs the device in as well ([[discovery-trust-access#user-auth]]).
 
 ## §6.4 Node identity and pairing
 
@@ -55,7 +56,7 @@ self-signed certificate the node makes itself, accepted once per device, which t
 [[[discovery-trust-access#membership-model]]]
 
 Retired. There is no membership: a machine is part of the household's rehuco by mounting the share, and nothing records
-that. Users exist per node, created by that node's CLI ([[discovery-trust-access#user-auth]]).
+that. Users exist per node, by the one-time passwords issued on it ([[discovery-trust-access#user-auth]]).
 
 ## §6.6 Registry home
 
@@ -77,22 +78,40 @@ for everyone ([[nodes#node-status]], [[borrowing#agent-ui]]). It is per node, li
 is admin on the machine at home is whatever the traveling machine's node says they are there. The open question of a
 revocable master identity is void.
 
-## §6.8 User login: a one-time password from the node's CLI
+## §6.8 User login: a one-time password
 
 [[[discovery-trust-access#user-auth]]]
+
+- [#422: feat(node): web login — a one-time password issued to the agent or from the CLI, the login link, device sessions, the admin role](https://github.com/borco/rehuco/issues/422)
+- [#796: feat(agent): Connect a Device… — a QR code of a one-time login link, on the toolbar and in the settings, with a QR expiration slider](https://github.com/borco/rehuco/issues/796)
 
 A browser user logs in to the web pages, and nothing else needs a login:
 
 - **The agent needs none.** It edits files the OS already lets its user read; the username per-user state is filed
   under is the OS login or the Identity page's setting, not a credential ([[field-schema#per-user-shared]]).
-- **The web pages do.** On the node's machine, `rehuco-node otp --user <name> [--admin] --minutes <n>` prints a
-  one-time password for that username, good for `n` minutes. The person types it once into the login page on their
-  device; the node then issues that **device** a long-lived session (a cookie or token), remembered until it is revoked
-  by the CLI or expires. The OTP is per device, once.
-- **The username is the sidecar's name.** What the watch page writes — progress, *viewed*, timestamps — goes into
+- **The web pages do**, by a **one-time password** issued for a username. The node exchanges it, once, for a long-lived
+  session of that **device** (a cookie), remembered until it is revoked by the CLI or ends (below). A password already
+  used, expired or withdrawn is refused. It is issued in one of two ways:
+  - **by the agent, as a QR code.** *Connect a Device…* ([[nodes#node-actions]]) asks the agent's own node for a
+    password for the agent's current username, and shows a **login link** that carries it,
+    `https://<host>:<port>/login?otp=…`, as a QR code. The device that opens the link is logged in as that user, a
+    plain one, never an admin, with nothing typed. The link holds no username, and names the address the node is
+    reached at from the network;
+  - **by the node's CLI**, for any username: `rehuco-node otp --user <name> [--admin] --minutes <n>` prints one good for
+    `n` minutes, typed once into the login page.
+- **The QR code's popup** shows the code, the username, the time left (*Expires in 1:42*, or *Does not expire*) and
+  *Cancel*. It closes when the password is used, when it expires, or on *Cancel*, which withdraws the password. **QR
+  expiration**, on the System Integration page, is a slider from 0 to 5 minutes; at 0 the password never expires, and is
+  good until it is used or canceled.
+- **A device logs in again every few days** (the owner's word, 2026-12-25). **Re-authenticate every**, beside *QR
+  expiration*, is a slider from 1 to 30 days, 15 at first. A device's session ends that many days after it logged in,
+  however much it was used meanwhile; the next page it opens is the login page, and it scans a new code. The node
+  checks a session's age against the setting as it is now, so lowering it logs out the devices past the new limit. The
+  cookie's own lifetime is only a hint to the browser.
+- **The username is the sidecar's name.** What the tutorial page writes — progress, *viewed*, timestamps — goes into
   `<stem>.user-<name>.rehuser` for that name ([[data-model#single-file]]), through the same lock and merge as the
-  agent's
-  own writes ([[sync#overview]]). The username of a per-user write comes from the session, never from the request.
+  agent's own writes ([[sync#overview]]). The username of a per-user write comes from the session, never from the
+  request.
 - **No password store, nothing propagated.** The node keeps only its issued sessions and their roles; there are no
   hashes to protect and no other node to copy them to.
 - **The agent's own node asks nothing of it.** The agent that starts the node hands it a machine-local token for that
@@ -146,18 +165,40 @@ agent through its `.borrow` record, and an admin may return it for everyone the 
 
 [[[discovery-trust-access#remote-admin]]]
 
-- **The local node is two checkboxes.** *Settings* > *System Integration* > *Run the local node while rehuco is
-  running*, on by default; the agent starts and stops it ([[nodes#two-roles]]). *Open local node* is always present.
-  Beneath it, *Allow network access*, off by default: the local node serves this machine, and the node a tablet uses
-  is more likely a headless one ([[nodes#node-status]]); ticking it is what opens the firewall
-  ([[discovery-trust-access#node-port-firewall]]).
+- **The local node is a checkbox and a network choice** on *Settings* > *System Integration*. *Run the local node while
+  rehuco is running*, on by default, is also a toggle on the main toolbar ([[nodes#node-actions]]); the agent starts and
+  stops the node ([[nodes#two-roles]]). *Open local node* is always present. Beneath the checkbox, **Listen on** (the
+  owner's design, 2026-12-25) says where the node listens:
+
+  ```text
+  [x] Run the local node while rehuco is running      Local Node: Running, 2 clients
+      Listen on:
+      (*) Localhost (127.0.0.1)
+      ( ) Local network (192.168.1.103)
+      ( ) All (0.0.0.0)
+      ( ) [ 192.168.1.103, 10.0.0.0/24       ]
+      Firewall:  [Add rule] [Remove rule] [Verify rule]
+      [Connect a Device...]   QR expiration:        0 ----|---- 5 min
+                              Re-authenticate every: 1 ----|---- 30 days
+  ```
+
+  - **Localhost**, the default, serves this machine alone. Any other choice is **network access on**, and is what opens
+    the firewall ([[discovery-trust-access#node-port-firewall]]).
+  - **Local network** is one entry for each network this machine is on, with its address there, read by the agent. The
+    choice is kept as the network, not the address, so an address the router changes does not lose it.
+  - **All** is every address this machine has.
+  - **The last entry is typed**: addresses and subnets, separated by commas. A subnet stands for this machine's
+    addresses in it: the choice says where the node listens, not which clients it answers. Text that is neither an
+    address nor a subnet is refused, with the reason under the field.
+  - **A choice this machine has no address for**, off that network at the moment, leaves the node on localhost, and its
+    status says so.
 - **Another machine's node is configured on that machine**, by the agent running there. There is no remote
   configuration of nodes: anything that names a program or a script to run (the ffprobe path, the VLC path, scraper
   scripts), folder locations, the borrow store, the users and their rules are that machine's own, and configuring them
   from elsewhere would be remote code execution.
-- **Loopback until there is a login.** A node with no user issued listens on loopback only — the default on a fresh
-  install, so turning it on exposes nothing by surprise. It opens to the LAN only with *Allow network access* ticked, a
-  user issued, and the firewall letting it in ([[discovery-trust-access#node-port-firewall]]).
+- **Nothing is exposed by surprise.** A fresh install listens on localhost only. The node listens on the network only
+  once one is chosen and the firewall lets it in ([[discovery-trust-access#node-port-firewall]]), and there it answers a
+  device without a session with nothing but the login page and its status ([[discovery-trust-access#user-auth]]).
 - **The borrow store lives where the node's machine says.** A folder of that machine's choosing, never the app's own
   folder ([[packaging-deployment#app-folders]]), since one borrow can be many gigabytes ([[borrowing#agent-ui]]).
 
@@ -166,7 +207,7 @@ agent through its `.borrow` record, and an admin may return it for everyone the 
 [[[discovery-trust-access#node-port-firewall]]]
 
 - [#418: spike: a FastAPI + HTMX + Pico follow-mode page](https://github.com/borco/rehuco/issues/418)
-- [#515: feat(node): an HTTP skeleton over the mount — FastAPI app, mDNS advert, the agent's local token](https://github.com/borco/rehuco/issues/515)
+- [#515: feat(node): an HTTPS skeleton over the mount — FastAPI app, the agent's local token, the port and firewall rule, the client count](https://github.com/borco/rehuco/issues/515)
 
 **The port is fixed and configurable, never picked.** A browser keys a bookmark, a home-screen web app, its
 `localStorage` and a certificate exception by scheme, host and port ([[nodes#web-pages]]), so a port that moved between
@@ -175,26 +216,27 @@ default; a second user on the box sets another once ([[nodes#two-roles]]). A por
 in its status, never a reason to move to a free one, which would leave the browsers and the firewall rule behind. The
 `.local` name keeps the URL stable across a changed address; the port is what the user keeps stable.
 
-**Opening the firewall takes the administrator once, and the agent asks for it itself.** Measured on Windows (#418):
+**Opening the firewall takes the administrator once, and the agent asks for it itself.** Choosing a network is not
+enough on Windows: listening there only opens the node's own end, and Windows drops every connection from another
+device until an *Allow* rule exists, which a program running as the user cannot write. Measured on Windows (#418):
 every way of adding an inbound rule, by program or by port, through `New-NetFirewallRule` or `netsh`, is refused
 without elevation. The prompt Windows shows when a program first listens is no better: it writes a rule for the program
 on every port, and a canceled prompt leaves a *Block* rule behind that outranks any later *Allow*, with no further
-prompt. So the agent never lets that prompt appear, and the rule follows *Allow network access*
+prompt. So the agent never lets that prompt appear, and the rule follows *Listen on*
 ([[discovery-trust-access#remote-admin]]), not the node:
 
 - **The rule wanted** is an enabled *Allow*, inbound, for the agent's own executable *and* the node's port over TCP, on
   the Private profile, from the local subnet only. A *Block* for that executable on the same profile counts as missing,
   since it would win. Reading the rules needs no elevation.
-- **Ticking *Allow network access* the first time adds it**: the agent's own prompt says what the node is for, the
-  port, and that only private networks and the local subnet are opened; accepting runs the one elevated step, the
-  system's UAC prompt, which writes the rule under one named group. A node with network access off never checks or
-  asks, so the default start of a fresh install opens nothing and shows no prompt.
+- **Choosing a network the first time adds it**: the agent's own prompt says what the node is for, the port, and that
+  only private networks and the local subnet are opened; accepting runs the one elevated step, the system's UAC prompt,
+  which writes the rule under one named group. A node on localhost never checks or asks, so the default start of a fresh
+  install opens nothing and shows no prompt.
 - **A start with network access on verifies it**, and a rule found missing — removed by hand, or never accepted —
-  brings the same prompt back. Declining leaves the node on loopback, serving this machine, its status saying it is
-  not reachable from the network. Loopback until a login still holds on top of this: the node opens to the LAN only
-  once a user is issued *and* the rule is in place.
-- **Three buttons beside the checkbox**: *Add rule* and *Remove rule*, each one elevated step, and *Verify rule*, which
-  needs none and says whether the rule is there, enabled and matching, and whether a *Block* overrides it. A port
+  brings the same prompt back. Declining leaves the node on localhost, serving this machine, its status saying it is
+  not reachable from the network.
+- **Three buttons under the network choice**: *Add rule* and *Remove rule*, each one elevated step, and *Verify rule*,
+  which needs none and says whether the rule is there, enabled and matching, and whether a *Block* overrides it. A port
   change removes the old rule and asks for the new one; an uninstall removes the group.
 - **A Public network stays closed.** On a network Windows calls Public the Private rule does not apply, and the status
   says so rather than widening the rule.

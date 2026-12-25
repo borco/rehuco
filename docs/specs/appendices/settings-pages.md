@@ -133,7 +133,8 @@ that stages there; a root's own name is edited in the Roots view, never here. A 
 name on every platform, starts with a dot, or is one character long, is refused with the reason under the field, as the
 `.rehuroot`'s own is, and Apply keeps the saved one. A change shows at once on every root whose file names none.
 Stored under `root_catalog/temporary_folder`. Its *Bookmarks file* frame (#780) is where this machine keeps the **open
-catalog's** bookmarks ([[appendices.settings-pages#bookmarks-file]]): empty for the default, which the empty field
+catalog's** bookmarks, for the current username once #793 lands ([[appendices.settings-pages#bookmarks-file]]): empty
+for the default, which the empty field
 shows, and disabled with no catalog open. A path that is not whole is refused with the reason under the field, and a
 path staged when another catalog opens is dropped, not saved for that one. Stored under `root_catalog/bookmarks_files`
 as JSON text, a path by catalog id. **Roots › Catalog Caches** (#731) holds no setting and has nothing to apply: its
@@ -160,7 +161,9 @@ and local node blocks every platform has, and takes the platform's own blocks as
 them: `RegistrationFrameWindows` and `CrashDumpsFrameWindows` on Windows, `RegistrationFrameLinux` on
 Linux, none on macOS, which registers nothing because the association comes from the app bundle. macOS
 has the page at all only because the tray block lives on it (#205): a setting deciding what the window's
-close button does has to be reachable wherever there is a window.
+close button does has to be reachable wherever there is a window. *Designed, not built*: the local node block also gets
+*Listen on* and the firewall's three buttons (#515, [[discovery-trust-access#remote-admin]]), and *Connect a Device…*
+with the *QR expiration* and *Re-authenticate every* sliders (#796, [[discovery-trust-access#user-auth]]).
 
 **The order is the registration order**, not a rule the dialog applies: `add_page` appends, and
 `MainWindow.__register_settings_pages` makes its calls alphabetically — platform pages included, each
@@ -858,17 +861,28 @@ the file. `rehuco_path` (#730) is the `.rehuco` the id was last opened from, whi
 ([[data-model#local-file-trio]]). `Tools ▸ Manage Caches…` (#731) removes the file with its catalog's cache when the
 owner ticks its *View state* box, and only then: it holds the browsers and the layout, which a scan does not bring back.
 
-### `catalogs/<rehuco id>.bookmarks.json`
+### `catalogs/<rehuco id>.user-<name>.bookmarks.json`
 
 [[[appendices.settings-pages#bookmarks-file]]]
 
-A catalog's bookmarks tree ([[plugins#bookmarks]]), version `1`, kept as the catalog's saved searches are
+- [#793: feat: bookmarks are per user — `<rehuco id>.user-<name>.bookmarks.json`, its reader in rehuco-core](https://github.com/borco/rehuco/issues/793)
+
+One user's bookmarks tree for one catalog ([[plugins#bookmarks]]), version `1`, kept as the catalog's saved searches are
 ([[plugins#saved-searches]]): by default beside the catalog's state file, and anywhere else the Root Catalog settings
-page's **Bookmarks file** points it — typically one file on the share that every machine names. The setting is per
-machine and per catalog (the owner's word, 2026-12-22): one path for every catalog would give them all one tree. A
-file it names that is not there yet starts an empty tree, and the old file is left as it is. The file is read again
-when the catalog opens, when the Bookmarks dock is shown, and before every change is written (read, apply, write); two
-machines changing it at the same moment means the last write wins.
+page's **Bookmarks file** points it — typically one file on the share that every machine names. `<name>` is the name the
+user's sidecar carries ([[data-model#single-file]]). The setting is per machine, per catalog and per user (the owner's
+word, 2026-12-22 and 2026-12-25): one path for every catalog, or every user, would give them all one tree. A file it
+names that is not there yet starts an empty tree, and the old file is left as it is. The file is read again when the
+catalog opens, when the Bookmarks dock is shown, and before every change is written (read, apply, write); two machines
+changing it at the same moment means the last write wins.
+
+**What is built (0.5.2) is per catalog only**: `catalogs/<rehuco id>.bookmarks.json`, and one path per catalog. #793
+makes both per user and carries neither over: the old file and the path chosen for it are left as they are and never
+read, a user with no file starts empty, and *Import Bookmarks…* brings the old tree in.
+
+**The node reads the file, the agent alone writes it** (#793): the format and a read-only reader are in `rehuco-core`,
+Qt-free, so the web home page ([[nodes#web-pages]]) shows the logged-in user's tree from the file this machine keeps it
+in. Every rule of writing below stays the agent's.
 
 **A change that cannot be written is not made** (the owner's word, 2026-12-22): the tree shown stays what is on disk,
 and an error on the window's banner says what failed and why -- *Failed to add the bookmark …*, *Failed to remove the
@@ -893,7 +907,8 @@ file, not here.
 **Nothing but the owner removes it** (the owner's word, 2026-12-22). `Tools ▸ Manage Caches…` leaves it where it is,
 whatever is ticked: a bookmark names a record by the `id` its own file carries, never by the cache's row, so removing
 the cache and scanning again brings every bookmark back as it was. **A copied `.rehuco` given an id of its own** (#730)
-starts with a copy of its original's bookmarks, in its own default file; the two are apart from then on.
+starts with a copy of its original's bookmarks, in its own default file; the two are apart from then on. With a file per
+user it is the current user's bookmarks that are copied, and no other user's (the owner's word, 2026-12-25).
 
 | Field | Type | Meaning |
 | --- | --- | --- |
