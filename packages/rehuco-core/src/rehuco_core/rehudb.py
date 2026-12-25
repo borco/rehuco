@@ -65,9 +65,10 @@ from .migrations.rehudb import (
 )
 from .migrations.runner import chain_head
 from .path_keys import path_key
-from .plugins import ASSET_FIELD_NAMES, ASSET_PLUGIN, DEFAULT_PLUGIN_REGISTRY, PluginRegistry
+from .plugins import ASSET_FIELD_NAMES, ASSET_PLUGIN, DEFAULT_PLUGIN_REGISTRY, TUTORIAL_PLUGIN, PluginRegistry
 from .root_mappings import MappedRoot
 from .temporary_folders import DEFAULT_TEMPORARY_FOLDER_NAMING
+from .user_sidecars import slug_or_none
 from .value_range import ValueRange
 
 LOG: Final = logging.getLogger(__name__)
@@ -319,12 +320,15 @@ class RecordSignature:
     :param mtime_ns: the record file's modification time at last read; ``0`` once a schema step cleared it.
     :param size: the record file's size at last read.
     :param error: why it could not be read last time, or ``None``.
+    :param sidecars: the signature of the per-user sidecars last read (:class:`LastWatched`, #794); empty for none. It
+        is no part of the record's own, so two signatures differing in it alone are equal.
     """
 
     path: str
     mtime_ns: int
     size: int
     error: str | None = None
+    sidecars: str = dataclasses.field(default="", compare=False)
 
     def matches(self, mtime_ns: int, size: int) -> bool:
         """Whether the file as it is now still is what this row was read from.
@@ -337,6 +341,19 @@ class RecordSignature:
         :returns: whether the row can be trusted without a read.
         """
         return self.error is None and self.mtime_ns != 0 and (self.mtime_ns, self.size) == (mtime_ns, size)
+
+
+@dataclass(frozen=True, slots=True)
+class LastWatched:
+    """When each user last watched one record, as its per-user sidecars say (#794, [[field-schema#watch-progress]]).
+
+    :param sidecars: the signature of the sidecars it was read from; empty for a record with none.
+    :param users: ``(user, time)`` for each user who has watched it: the user as their sidecar is named
+        (:func:`~rehuco_core.user_slug`), the time in UTC to the second.
+    """
+
+    sidecars: str
+    users: tuple[tuple[str, str], ...] = ()
 
 
 # one field per column of the roots table, read back as one row
@@ -449,6 +466,18 @@ class CatalogRow:
     root_label: str
     record: CatalogRecord
     scanned_at: float
+
+
+@dataclass(frozen=True, slots=True)
+class WatchedRow:
+    """One of the tutorials a user watched last (#794).
+
+    :param row: the tutorial.
+    :param last_watched: when the user last watched it, in UTC to the second.
+    """
+
+    row: CatalogRow
+    last_watched: str
 
 
 ACQUIRED_MILLISECOND_LENGTH: Final = 23
@@ -965,13 +994,15 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
 
     # region Resources
 
-    def apply_root_scan(  # pylint: disable=too-many-arguments  # one scan's findings, applied in one transaction
+    # one scan's findings, applied in one transaction
+    def apply_root_scan(  # pylint: disable=too-many-arguments,too-many-locals
         self,
         root_id: UUID,
         records: Sequence[CatalogRecord],
         *,
         unchanged: Sequence[str] = (),
         identities: Mapping[str, str] | None = None,
+        last_watched: Mapping[str, LastWatched] | None = None,
         scanned_at: float | None = None,
         effects: RootScanEffects | None = None,
     ) -> bool:
@@ -990,6 +1021,8 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             when it was last *read* -- but for its spelling, which follows a case-only rename.
         :param identities: the file identity (``file_id``) of each record found, read or unchanged, whose file has more
             than one name, by its root-relative path; one scan's own second names already dropped.
+        :param last_watched: what the per-user sidecars of each record whose sidecars changed hold, by its
+            root-relative path (#794); every other record keeps what its row has.
         :param scanned_at: when the scan ran; now, when omitted.
         :param effects: when given, filled with what the scan changed beyond its rows' content.
         :returns: whether it was applied -- ``False`` when the root was removed while the scan ran, which
@@ -1010,6 +1043,8 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             self.__write_identities(
                 connection, key, {path: file_id for path, file_id in linked.items() if path not in lost}
             )
+            for path, watched in (last_watched or {}).items():  # a lost name has no row left, so nothing is written
+                self.__write_last_watched(connection, key, path, watched)
             connection.execute("UPDATE roots SET reachable = 1, scanned_at = ? WHERE id = ?", (stamp, key))
             effects.touched.update(read, gone)
             self.__prune_values(connection)
@@ -1023,7 +1058,7 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             which is the total the next one reports progress against.
         """
         cursor = self.__connection.execute(
-            "SELECT path_key, path, mtime_ns, size, error FROM resources WHERE root_id = ?", (str(root_id),)
+            "SELECT path_key, path, mtime_ns, size, error, sidecars FROM resources WHERE root_id = ?", (str(root_id),)
         )
         return {key: RecordSignature(*fields) for key, *fields in cursor}
 
@@ -1075,7 +1110,7 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         :returns: the signature, or ``None`` when no row holds that path.
         """
         row = self.__connection.execute(
-            "SELECT path, mtime_ns, size, error FROM resources WHERE root_id = ? AND path_key = ?",
+            "SELECT path, mtime_ns, size, error, sidecars FROM resources WHERE root_id = ? AND path_key = ?",
             (str(root_id), catalog_path_key(relative)),
         ).fetchone()
         return RecordSignature(*row) if row is not None else None
@@ -1127,6 +1162,17 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             self.__upsert(connection, key, record, stamp)
             self.__prune_values(connection)
         return True
+
+    def write_last_watched(self, root_id: UUID, relative: str, watched: LastWatched) -> bool:
+        """Write what one record's per-user sidecars hold, read outside a scan (#794). Its row is otherwise as it was.
+
+        :param root_id: the root it is under.
+        :param relative: the record's root-relative path.
+        :param watched: what its sidecars hold.
+        :returns: whether it was written -- ``False`` when no row holds that path.
+        """
+        with self.__transaction() as connection:
+            return self.__write_last_watched(connection, str(root_id), relative, watched)
 
     def remove(self, path: Path) -> bool:
         """Delete the row of a record that is gone (#373).
@@ -1311,6 +1357,37 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         :returns: the rows, in :meth:`rows`' order; empty when none matches.
         """
         return self.__rows_where("r.uuid = ?", (uuid,)) if uuid else []
+
+    def last_watched(self, username: str, limit: int, root_ids: Collection[UUID] | None = None) -> list[WatchedRow]:
+        """The tutorials a user watched last (#794, [[nodes#web-pages]]): one indexed lookup.
+
+        A record that is no tutorial any more, or could not be read, is left out, whatever its sidecars hold.
+
+        :param username: the user; one whose name can name no sidecar (:func:`~rehuco_core.user_slug`) has none.
+        :param limit: how many at most, counted after everything left out.
+        :param root_ids: when given, only records under these roots.
+        :returns: the tutorials, the most recent first.
+        """
+        user = slug_or_none(username)
+        if user is None:
+            return []
+        types = ", ".join("?" * len(TUTORIAL_PLUGIN.keys))
+        sql = (
+            "SELECT w.resource_id, w.last_watched FROM resource_last_watched w "
+            "JOIN resources r ON r.id = w.resource_id "
+            f"WHERE w.user = ? AND r.error IS NULL AND r.type COLLATE NOCASE IN ({types}) "  # nosec  # B608: fixed
+        )
+        parameters: list[object] = [user, *TUTORIAL_PLUGIN.keys]
+        if root_ids is not None:
+            sql += "AND r.root_id IN (SELECT value FROM json_each(?)) "
+            parameters.append(json.dumps([str(root_id) for root_id in root_ids]))
+        sql += "ORDER BY w.last_watched DESC, r.path_key LIMIT ?"
+        watched = self.__connection.execute(sql, (*parameters, limit)).fetchall()
+        if not watched:
+            return []
+        rows = {row.resource_id: row for row in self.rows(ids=[resource_id for resource_id, _ in watched])}
+        # a write between the two reads may have removed one
+        return [WatchedRow(rows[resource_id], time_) for resource_id, time_ in watched if resource_id in rows]
 
     def library_cursor(self, site: str, root_id: UUID) -> LibraryCursor:
         """How far ``site``'s records in a root reach in its library ([[acquisition-tooling#library-scan-job]]): the
@@ -1657,6 +1734,29 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             "UPDATE resources SET file_id = ? WHERE root_id = ? AND path_key = ?",
             [(file_id, root_id, catalog_path_key(path)) for path, file_id in identities.items()],
         )
+
+    @staticmethod
+    def __write_last_watched(connection: sqlite3.Connection, root_id: str, relative: str, watched: LastWatched) -> bool:
+        """Replace what a row holds of its record's per-user sidecars.
+
+        :param connection: the cache, inside a write transaction.
+        :param root_id: the root.
+        :param relative: the record's root-relative path.
+        :param watched: what its sidecars hold.
+        :returns: whether a row holds that path.
+        """
+        row = connection.execute(
+            "UPDATE resources SET sidecars = ? WHERE root_id = ? AND path_key = ? RETURNING id",
+            (watched.sidecars, root_id, catalog_path_key(relative)),
+        ).fetchone()
+        if row is None:
+            return False
+        connection.execute("DELETE FROM resource_last_watched WHERE resource_id = ?", row)
+        connection.executemany(
+            "INSERT INTO resource_last_watched (resource_id, user, last_watched) VALUES (?, ?, ?)",
+            ((row[0], user, last_watched) for user, last_watched in watched.users),
+        )
+        return True
 
     @staticmethod
     def __lose_hardlinks(

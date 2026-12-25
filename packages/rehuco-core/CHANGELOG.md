@@ -16,6 +16,10 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   saved by a newer version (#793).
 - `clean_username` and `usable_username`: a username with its white space cleaned, and only if it can name a file
   (#793).
+- **`last_watched`**: `record_progress` keeps when a user last watched a tutorial, in their `.rehuser`. Ticking a video
+  viewed by hand does not (#794).
+- `CatalogCache.last_watched` and `Catalog.last_watched`: the tutorials a user watched last, the most recent first, with
+  a limit. The cache is schema v17; its upgrade reads no record again (#794).
 
 ### Changed
 

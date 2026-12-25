@@ -18,9 +18,11 @@ import copy
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from .checksum_record import verified_stamp
 from .constants import EXCLUDED_FILE_PATTERNS, VIDEO_EXTENSIONS
 from .content_keys import content_key, content_path, is_valid_content_key
 from .natural_sort import natural_path_sort_key
@@ -43,6 +45,9 @@ VIEWED_KEY: Final = "viewed"
 
 LAST_VIDEO_KEY: Final = "last_video"
 """A user's key holding the content key of the video they watched last: where the player opens the tutorial."""
+
+LAST_WATCHED_KEY: Final = "last_watched"
+"""A user's key holding when they last watched the tutorial, in UTC to the second (#794)."""
 
 SIZE_KEY: Final = "size"
 """A progress entry's key holding the file's size in bytes when it was last played -- what tells its renamed self
@@ -411,8 +416,8 @@ def record_progress(  # pylint: disable=too-many-arguments
     ([[field-schema#watch-progress]]).
 
     A :func:`~rehuco_core.record_merge.merge_write` replacing ``users.<username>.progress.<relative>`` only, plus
-    the tutorial's own ``viewed`` when the second rule fires, and ``last_video`` when ``viewed`` is left to the
-    rules -- a player's write -- without stamping ``updated``. An explicit ``viewed``
+    the tutorial's own ``viewed`` when the second rule fires, and ``last_video`` and ``last_watched`` when ``viewed``
+    is left to the rules -- a player's write -- without stamping ``updated``. An explicit ``viewed``
     (the checkbox) is stored as given; otherwise the stored flag stands, and is set when ``rules`` say so and the
     position reached the end of the ``videos`` length, else of ``duration``. When the file's flag turns on and
     ``rules`` say so, the tutorial's is set if every video on disk and every missing file with an entry is viewed.
@@ -466,8 +471,9 @@ def record_progress(  # pylint: disable=too-many-arguments
         entry = ProgressEntry(float(position), kept_duration, now_viewed, kept_size)
         set_progress_entry(document, username, relative, entry)
         if viewed is None:
-            # a player's write, not a tick of *Viewed*: this is the video they watched last
+            # a player's write, not a tick of *Viewed*: this is the video they watched last, and when
             document.set_user_field(username, LAST_VIDEO_KEY, relative)
+            document.set_user_field(username, LAST_WATCHED_KEY, verified_stamp(datetime.now(UTC)))
         written.append(entry)
         if now_viewed and not was_viewed and rules.mark_tutorial_viewed_on_last_file:
             if every_file_viewed(document, path, username, video_extensions, excluded_patterns):
