@@ -49,8 +49,8 @@ design was dropped on 2026-10-16 (#509, [[appendices.post-mortem#architecture]])
   ([[sync#lock-file]]): a contender more than the TTL (2 minutes) *ahead* of the holder's clock would break a lock
   still held. The compare then still refuses the lost update; the lock only narrows the window. Not tuned until a
   machine with a drifting clock joins.
-- **Per-user authentication** — a one-time password issued by the node's CLI for a username, exchanged for a per-device
-  session; no password store, nothing propagated; the agent itself needs no login
+- **Per-user authentication** — a one-time password issued for a username, by the agent as a QR code or by the node's
+  CLI, exchanged for a per-device session; no password store, nothing propagated; the agent itself needs no login
   ([[discovery-trust-access#user-auth]]).
 - **Visitors / sharing** — a guest is an ordinary web user; sharing content is a copy stripped of sidecars, locks and
   borrow records ([[discovery-trust-access#cross-swarm-sharing]]).
@@ -223,7 +223,7 @@ design was dropped on 2026-10-16 (#509, [[appendices.post-mortem#architecture]])
   **locked** views made by double-clicking the current one's title, which outlive the document and are restored; one
   `RehuDocumentModel` per record held by every view through `DocumentRegistry` (#375) and freed when the last view
   lets go; and a per-kind setting, *the document* or *the top dock*, exclusive, the controls following it, applied at
-  once by rebuilding the type docks. Also parked with it: the web watch page (#441) carrying the tree, notes,
+  once by rebuilding the type docks. Also parked with it: the web tutorial page (#797) carrying the tree, notes,
   favorites and timestamp links over the same core functions. Why parked: the per-document sub-docks plus a
   maximizable player with overlays answer the space problem first; revisit when a workflow needs two tutorials'
   videos side by side.

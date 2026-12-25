@@ -1067,13 +1067,21 @@ is kept as typed.
 - [#786: feat: `bookmark:yes` and `bookmark:no` on a browser's search line, and the Bookmarks dock's search line](https://github.com/borco/rehuco/issues/786)
 - [#787: feat(agent): a bookmark's path follows rehuco's moves, renames and scans](https://github.com/borco/rehuco/issues/787)
 - [#788: refactor: the video notes' bookmarks are timestamps](https://github.com/borco/rehuco/issues/788)
+- [#793: feat: bookmarks are per user — `<rehuco id>.user-<name>.bookmarks.json`, its reader in rehuco-core](https://github.com/borco/rehuco/issues/793)
 
-**Bookmarks** are a tree of records, folders and separators **per catalog**, as a web browser's are (Firefox is the
-guideline; the owner's design, 2026-12-21, revised 2026-12-22). The open catalog's tree is the one shown; with no
-catalog open the Bookmarks menu holds only its commands, disabled, and the toolbar and the dock are empty. The tree is a
-file of the catalog's own, kept as its saved searches are ([[plugins#saved-searches]],
-[[appendices.settings-pages#bookmarks-file]]), and is shared by export and import.
+**Bookmarks** are a tree of records, folders and separators **per catalog and user**, as a web browser's are (Firefox is
+the guideline; the owner's design, 2026-12-21, revised 2026-12-22 and 2026-12-25). The tree shown is the open catalog's,
+for the agent's current username ([[field-schema#per-user-shared]]); with no catalog open the Bookmarks menu holds only
+its commands, disabled, and the toolbar and the dock are empty. The tree is a file of its own, kept as the catalog's
+saved searches are ([[plugins#saved-searches]], [[appendices.settings-pages#bookmarks-file]]), and is shared by export
+and import.
 
+- **A user's tree is their own** (#793; the owner's word, 2026-12-25). Until it lands there is one tree per catalog,
+  whoever the user is. With it:
+  - changing the username while a catalog is open shows that user's tree;
+  - a user with no file starts with an empty tree. The one tree per catalog that 0.5.2 kept is never read, renamed or
+    deleted: *Import Bookmarks…* brings it in;
+  - the web home page shows the logged-in user's tree, read-only ([[nodes#web-pages]]).
 - **One tree, three surfaces.** The **Bookmarks** menu shows the whole tree under its own commands; the **Bookmarks
   toolbar** shows its top level, a folder as a button with a drop-down and a separator as a line; the **Bookmarks
   dock**, a fourth top-level dock beside Root Catalog, Browsers and the Tag Browser, hidden until its toggle shows

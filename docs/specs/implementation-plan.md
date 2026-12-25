@@ -20,7 +20,7 @@ priorities:
 1. View/edit local `.rehu` for tutorials and reference images — **done** (`rehuco-agent` 0.1.0–0.3.0).
 2. Scan folders into a cached catalog and search it — close to the original tutcatalog — **done** (0.3.0).
 3. Watch a tutorial from the agent — **done** (0.4.0, the in-app player) — and from a tablet's browser — **ahead**:
-   the node's watch page ("Node" below).
+   the node's web pages ("Node" below).
 4. Borrow a local copy for offline viewing on leave — **ahead** ("Borrowing" below).
 
 ## Methodology: agile cadence, tracer-bullet spines
@@ -186,11 +186,12 @@ elsewhere produces no conflict.
 indicator (#506).
 
 Then, in order: the in-app player and external VLC (#315–#319) over watch progress in core (#410, #411); the web node —
-login by OTP (#422 rewritten), the tutorial list and the watch page writing the user's sidecar (#440, #441, on the stack
-the FastAPI + HTMX + Pico spike proved, #418, [[nodes#web-pages]]), media with Range (#433), the conversion cache that
-remuxes or transcodes the file a browser cannot play ([[nodes#web-playback]], measured by the iPad playback
-spike, #419), *Open local node* and the remote serving node (#437 rewritten); the Nodes view with jobs by user, CPU
-and memory (#435 rewritten); the system-service opt-in only if ever wanted (#439, the recipe on #504).
+the HTTPS server (#515), login by a one-time password shown as a QR code (#422, #796), files with Range (#433), the home
+page over per-user bookmarks and `last_watched` (#440, #793, #794), the tutorial page and its player writing the user's
+sidecar (#797, #441), on the stack the FastAPI + HTMX + Pico spike proved (#418, [[nodes#web-pages]]); the conversion
+cache that remuxes or transcodes the file a browser cannot play ([[nodes#web-playback]], measured by the iPad playback
+spike, #419), *Open local node* and the remote serving node (#437 rewritten); the Nodes view with jobs by user, CPU and
+memory (#435 rewritten); the system-service opt-in only if ever wanted (#439, the recipe on #504).
 
 **Exit criteria:** watch 10 minutes in the agent, 15 on the tablet through a node, and resume in the agent at 25.
 

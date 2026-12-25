@@ -80,7 +80,10 @@ but that user's other device.
   [[field-schema#video-notes]]). `<name>` is the username, lower-cased, ASCII, filesystem-safe; Windows and macOS
   compare names case-insensitively, so the fold is not optional. The fold is NFKD to ASCII, lower case, every run of
   characters outside `a-z 0-9 . _ -` one `_`, the ends trimmed of `._-` (`Ioan Călin` → `ioan_calin`); two names that
-  fold alike share one sidecar, and a name that folds to nothing keeps its state in the record. The reserved scopes are
+  fold alike share one sidecar, and a name that folds to nothing keeps its state in the record. *Designed, not built*
+  (#793): a name that folds to nothing, one wholly in Cyrillic or Chinese, is transliterated by `anyascii` first, as
+  file names are, so it names a sidecar and a bookmarks file ([[appendices.settings-pages#bookmarks-file]]) too; its
+  state leaves the record at the next save, and every other name folds as before. The reserved scopes are
   sidecars too: `info.user-public.rehuser`, `info.user-unknown.rehuser`. A scope holding nothing has none. The
   extension matches the family: `.rehu`, `.rehuco`, `.rehudb`, `.rehuser`.
 - **It has its own `format_version` and migration chain**, like the record and like a plugin block
@@ -862,7 +865,8 @@ browsers, and drop and rescan each other's roots on every switch. Each open reme
 path that is still there and still holds it is a copy, and the agent asks, before the cache is opened, whether to give
 it an id of its own. Yes saves the new id into the copy as any save of a `.rehuco` goes (under its lock, refusing
 another machine's change; if that fails the file is not opened), copies the original's remembered browsers and its
-bookmarks ([[appendices.settings-pages#bookmarks-file]], #780) to the new id, and starts an empty cache, so its roots
+bookmarks -- the current user's, once each user has their own (#793) --
+([[appendices.settings-pages#bookmarks-file]], #780) to the new id, and starts an empty cache, so its roots
 are scanned once. No opens it as before, and asks again at the next open. A remembered path that is gone, or holds
 another id now, is a move or a rename and is followed without a question.
 
@@ -898,6 +902,7 @@ The cache is the stdlib `sqlite3` module in rehuco-core, Qt-free, one connection
 | `formats` | An asset's file formats, kept as the three above are, with their join table and folded names (schema v10, #676); the `formats` token reads them, a free-text term never ([[assets#block]]) |
 | `licenses` | An asset's license ids, kept as `formats` is, with their join table (`resource_licenses`, in the record's order) and folded names (schema v12, #705, which dropped the `license` column); the `licenses` token reads them ([[assets#licenses]]) |
 | `collections`, `learning_paths` | *Designed, not built* ([[plugins#tag-browser]]): the same shape for membership titles, so the Tag Browser counts them and a filter or a rename finds their records through an index — a record's `collections[]` titles, and the title of every **owned** learning-path entry with the **scope** it sits in on the join row (an identity, or `public`), since which paths a user sees depends on who they are and the cache does not know |
+| a user's last watched (named by #794) | *Designed, not built*: one row per record and user whose sidecar holds a `last_watched` ([[field-schema#watch-progress]]), kept by the scan and the notifier, indexed so that the records a user watched last are one query, the most recent first, with a limit |
 | `cache_meta` | Facts about the cache itself, one `key`/`value` row each (schema v6, #475). Today one: what a fixed probe string folds to under the `fold` that last wrote the folded columns, compared on open so a changed `fold` rewrites them |
 
 - **A `.tc` gets a row only where no `.rehu` covers it** ([[data-model#resource-scoping]]) — a `.rehu` of the same
