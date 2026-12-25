@@ -113,7 +113,8 @@ Two consequences worth knowing before tagging:
 word, 2026-12-25): a release `X.Y.Z` bumps, tags and publishes every one of them, and a package with no changes gets a
 changelog section saying so. One number then names the whole set, and nobody has to look up which versions go together.
 So steps 1 and 2 are done for each package, in one commit, and step 4 pushes five tags. Up to 0.5.1 a package with no
-changes was skipped, which is why the numbers before 0.5.2 have gaps.
+changes was skipped, which is why the numbers before 0.5.2 have gaps. A package whose number is behind the others is
+brought level by an empty release, as `borco-pyside` was: its 0.5.1 went out on the day of 0.5.2, so it has both.
 
 The steps are the same for any of the five packages; `rehuco-agent` is used throughout as the example.
 

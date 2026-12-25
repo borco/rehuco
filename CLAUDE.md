@@ -68,6 +68,14 @@ audit runs (`X1`/`X2` in their earlier form). The naming convention is retired e
 GitHub — `implementation-plan.md` no longer uses it either, organizing remaining work by category label
 instead.
 
+### Releases
+
+**All five packages are released together, under one number**, until a package leaves this repository: a release `X.Y.Z`
+bumps, tags and publishes every one of them as `X.Y.Z`, changed or not. A package with nothing new gets an empty
+release, its changelog section saying so; one that fell behind or got a number of its own is brought to the common one
+the same way. Never skip a package or number it separately. The steps are in
+[[appendices.release-runbook#cut-the-release]].
+
 ## Monorepo layout
 
 ```text
