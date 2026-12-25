@@ -8,7 +8,7 @@ window is shown to ask the dialog about the open catalog and to queue what it an
 from pathlib import Path
 from threading import Event
 from typing import Final, override
-from unittest.mock import Mock, PropertyMock
+from unittest.mock import Mock, PropertyMock, call
 from uuid import uuid4
 
 from PySide6.QtWidgets import QComboBox
@@ -21,7 +21,7 @@ from rehuco_agent.rehuco import RootCatalog
 from rehuco_agent.scraping.library_scan_job import LibraryScanTarget
 from rehuco_agent.scraping.scraper_wizard import ScraperWizard
 from rehuco_agent.settings.library_wizard_settings import LibraryWizardSettings
-from rehuco_core import JobControl, MappedRoot, TaskJobBase
+from rehuco_core import FINISHED_JOB_STATES, JobControl, MappedRoot, TaskJobBase
 
 from .test_main_window import mock_persistent_settings  # noqa: F401  # pylint: disable=unused-import
 
@@ -30,6 +30,9 @@ pytestmark = mark.usefixtures("stub_settings_pages", "stub_sub_docks")
 
 GATE_TIMEOUT: Final = 120.0
 """How long a held scan waits before giving up, in seconds -- a deadlock detector, not a measurement."""
+
+WAIT_MS: Final = 5000
+"""How long a released scan has to end, in milliseconds."""
 
 
 class HeldJob(TaskJobBase):
@@ -56,6 +59,17 @@ def ask(window: MainWindow) -> object:
     :returns: what it answers.
     """
     return window.ask_library_scan()
+
+
+def wait_for_the_scans_to_end(qtbot: QtBot, window: MainWindow) -> None:
+    """Wait for the queue to have nothing left to do: a window closed over a running task asks how to quit (#770),
+    which nothing here would answer.
+
+    :param qtbot: pytest-qt fixture.
+    :param window: the window.
+    """
+    queue = window._MainWindow__task_queue  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    qtbot.waitUntil(lambda: all(status.state in FINISHED_JOB_STATES for status in queue.jobs()), timeout=WAIT_MS)
 
 
 @fixture(name="window")
@@ -244,8 +258,8 @@ def test_a_dialog_accepted_with_nothing_chosen_answers_nothing(
     assert ask(window) is None
 
 
-def test_the_action_queues_the_scan_the_wizard_makes_in_the_roots_log_scope(
-    mocker: MockerFixture, window: MainWindow, root: MappedRoot, wizard: Mock, tmp_path: Path
+def test_the_action_queues_the_scan_the_wizard_makes_in_the_roots_log_scope(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    mocker: MockerFixture, qtbot: QtBot, window: MainWindow, root: MappedRoot, wizard: Mock, tmp_path: Path
 ) -> None:
     """Start puts the wizard's scan on the task queue, its log lines filed under the root's folder.
 
@@ -268,15 +282,17 @@ def test_the_action_queues_the_scan_the_wizard_makes_in_the_roots_log_scope(
         window._MainWindow__ui.scan_library_action.trigger()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     finally:
         job.release.set()
+        wait_for_the_scans_to_end(qtbot, window)
 
     wizard.create_job.assert_called_once_with(target)
-    scope.assert_called_once_with(root.path)
+    # the first scope opened: the worker opens the task's own as it starts it
+    assert scope.call_args_list[0] == call(root.path)
     queue = window._MainWindow__task_queue  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     assert [status.label for status in queue.jobs()] == ["Scan the Fab library into Assets"]
 
 
-def test_a_scan_already_queued_is_not_queued_again(
-    mocker: MockerFixture, window: MainWindow, root: MappedRoot, wizard: Mock, tmp_path: Path
+def test_a_scan_already_queued_is_not_queued_again(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+    mocker: MockerFixture, qtbot: QtBot, window: MainWindow, root: MappedRoot, wizard: Mock, tmp_path: Path
 ) -> None:
     """Asking twice for the same scan is not asking again.
 
@@ -299,6 +315,7 @@ def test_a_scan_already_queued_is_not_queued_again(
     finally:
         for job in jobs:
             job.release.set()
+        wait_for_the_scans_to_end(qtbot, window)
 
     queue = window._MainWindow__task_queue  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     assert len(queue.jobs()) == 1

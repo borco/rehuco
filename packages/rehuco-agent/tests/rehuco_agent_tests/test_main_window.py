@@ -110,6 +110,7 @@ from rehuco_agent.tray_icon import TrayIcon
 from rehuco_core import (
     DEFAULT_DELETER_PROVIDER,
     DEFAULT_PLUGIN_REGISTRY,
+    FINISHED_JOB_STATES,
     INFO_REHU_FILENAME,
     SAVE_RECORD_KIND,
     AppFolders,
@@ -1724,6 +1725,10 @@ def test_sweeping_the_same_folder_twice_does_not_queue_it_twice(mocker: MockerFi
 
     queue = window._MainWindow__task_queue  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     assert len(queue.jobs()) == 1
+    # a window closed over a running task asks how to quit (#770), which nothing here would answer
+    qtbot.waitUntil(
+        lambda: all(status.state in FINISHED_JOB_STATES for status in queue.jobs()), timeout=WAIT_TIMEOUT_MS
+    )
 
 
 def test_import_legacy_catalog_action_opens_the_wizard_over_the_current_identity(
