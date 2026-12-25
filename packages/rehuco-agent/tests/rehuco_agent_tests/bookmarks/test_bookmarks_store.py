@@ -14,16 +14,16 @@ from rehuco_agent.bookmarks.bookmarks_store import (
     NO_CATALOG_PROBLEM,
     READ_ONLY_REASONS,
     BookmarksStore,
-    FileState,
     copy_bookmarks,
-    default_bookmarks_path,
     shared_bookmarks_store,
 )
-from rehuco_agent.bookmarks.bookmarks_tree import BookmarksTree, ItemKind, ItemRef
 from rehuco_agent.settings import state_file
+from rehuco_agent.settings.identity_settings import shared_identity_settings
 from rehuco_agent.settings.root_catalog_settings import RootCatalogSettings, shared_root_catalog_settings
 from rehuco_core import RehucoFile
+from rehuco_core.bookmarks import BookmarksTree, FileState, ItemKind, ItemRef
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import MemoryStateFiles
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
@@ -77,7 +77,7 @@ def path_fixture(file: RehucoFile) -> Path:
     :param file: the catalog.
     :returns: the path.
     """
-    return default_bookmarks_path(file.rehuco_id)
+    return user_bookmarks_path(file.rehuco_id)
 
 
 @fixture(name="settings")
@@ -101,7 +101,7 @@ def store_fixture(
     :param file: the catalog.
     :returns: the store.
     """
-    store = delete_at_teardown(BookmarksStore(settings))
+    store = delete_at_teardown(BookmarksStore(settings, shared_identity_settings()))
     store.open_catalog(file)
     return store
 
@@ -116,15 +116,6 @@ def ref(uid: str) -> ItemRef:
 
 
 # region one tree per catalog
-
-
-def test_the_default_file_is_beside_the_catalogs_state(file: RehucoFile, path: Path) -> None:
-    """**Test steps:**
-
-    * ask for a catalog's default file
-    * verify its folder and name
-    """
-    assert (path.parent.name, path.name) == ("catalogs", f"{file.rehuco_id}.bookmarks.json")
 
 
 def test_what_is_bookmarked_is_there_when_the_catalog_opens_again(store: BookmarksStore, file: RehucoFile) -> None:
@@ -180,7 +171,7 @@ def test_with_no_catalog_every_change_is_refused(
     * ask a store that never opened a catalog for each change, an export and an import
     * verify each is refused, the tree is empty and no file was written
     """
-    store = delete_at_teardown(BookmarksStore(settings))
+    store = delete_at_teardown(BookmarksStore(settings, shared_identity_settings()))
 
     assert store.catalog_id is None
     assert not store.add("a", "A", Path("T:/a.rehu"))
@@ -202,7 +193,8 @@ def test_the_shared_store_is_one_and_follows_the_shared_settings() -> None:
     """
     store, opened = shared_bookmarks_store(), catalog()
     store.open_catalog(opened)
-    shared_root_catalog_settings().set_bookmarks_file(opened.rehuco_id, str(SHARED))
+    username = shared_identity_settings().current_username
+    shared_root_catalog_settings().set_bookmarks_file(opened.rehuco_id, username, str(SHARED))
 
     store.add("a", "A", Path("T:/a.rehu"))
 
@@ -228,16 +220,16 @@ def test_a_chosen_file_is_read_as_it_is_chosen_and_the_old_one_is_left(
     """
     store.add("a", "A", Path("T:/a.rehu"))
     seed(state_files, SHARED, values(bookmark("b")))
-    settings.set_bookmarks_file(uuid4(), str(SHARED))
+    settings.set_bookmarks_file(uuid4(), shared_identity_settings().current_username, str(SHARED))
     assert outline(store.tree) == ["a"]
 
-    settings.set_bookmarks_file(file.rehuco_id, str(SHARED))
+    settings.set_bookmarks_file(file.rehuco_id, shared_identity_settings().current_username, str(SHARED))
     assert outline(store.tree) == ["b"]
     store.add("c", "C", Path("T:/c.rehu"))
     assert outline(held(state_files, SHARED)) == ["b", "c"]
     assert outline(held(state_files, path)) == ["a"]
 
-    settings.set_bookmarks_file(file.rehuco_id, "")
+    settings.set_bookmarks_file(file.rehuco_id, shared_identity_settings().current_username, "")
     assert outline(store.tree) == ["a"]
 
 
@@ -250,11 +242,11 @@ def test_a_chosen_file_that_is_not_there_starts_empty_and_a_closed_catalog_ignor
     * close the catalog, choose none, and verify the store still shows nothing
     """
     store.add("a", "A", Path("T:/a.rehu"))
-    settings.set_bookmarks_file(file.rehuco_id, str(SHARED))
+    settings.set_bookmarks_file(file.rehuco_id, shared_identity_settings().current_username, str(SHARED))
     assert not outline(store.tree)
 
     store.close_catalog()
-    settings.set_bookmarks_file(file.rehuco_id, "")
+    settings.set_bookmarks_file(file.rehuco_id, shared_identity_settings().current_username, "")
     assert not outline(store.tree)
 
 
@@ -272,8 +264,8 @@ def test_two_stores_on_one_file_read_each_others_changes_before_writing(
     stores: list[BookmarksStore] = []
     for _ in range(2):
         settings = delete_at_teardown(RootCatalogSettings())
-        settings.set_bookmarks_file(file.rehuco_id, str(SHARED))
-        stores.append(delete_at_teardown(BookmarksStore(settings)))
+        settings.set_bookmarks_file(file.rehuco_id, shared_identity_settings().current_username, str(SHARED))
+        stores.append(delete_at_teardown(BookmarksStore(settings, shared_identity_settings())))
         stores[-1].open_catalog(file)
     first, second = stores[0], stores[1]
 
@@ -879,11 +871,11 @@ def test_a_copied_catalog_gets_a_newer_file_as_it_is(state_files: MemoryStateFil
     * verify the copy's file holds the same, its version and what this one does not know included
     """
     source, target = uuid4(), uuid4()
-    seed(state_files, default_bookmarks_path(source), content)
+    seed(state_files, user_bookmarks_path(source), content)
 
     copy_bookmarks(source, target)
 
-    assert json.loads(state_files.files[default_bookmarks_path(target)]) == content
+    assert json.loads(state_files.files[user_bookmarks_path(target)]) == content
 
 
 # endregion
@@ -901,18 +893,18 @@ def test_a_copied_catalog_gets_the_bookmarks_in_its_own_default_file(state_files
     * copy those of a catalog with none, and verify no file is made
     """
     source, target, empty = uuid4(), uuid4(), UUID(int=7)
-    shared_root_catalog_settings().set_bookmarks_file(source, str(SHARED))
+    shared_root_catalog_settings().set_bookmarks_file(source, shared_identity_settings().current_username, str(SHARED))
     seed(state_files, SHARED, values(folder("f", bookmark("a")), recent=("f",)))
     before = state_files.files[SHARED]
 
     copy_bookmarks(source, target)
     copy_bookmarks(empty, empty)
 
-    copied = held(state_files, default_bookmarks_path(target))
+    copied = held(state_files, user_bookmarks_path(target))
     assert outline(copied) == [["f", "a"]]
     assert copied.recent_folder == "f"
     assert state_files.files[SHARED] == before
-    assert default_bookmarks_path(empty) not in state_files.files
+    assert user_bookmarks_path(empty) not in state_files.files
 
 
 # endregion

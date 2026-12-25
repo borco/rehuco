@@ -1961,7 +1961,8 @@ def configure_identity(mocker: MockerFixture, *, current: str = "admin", unknown
     :param current: the current username ``shared_identity_settings()`` should report.
     :param unknown: the unknown username ``shared_identity_settings()`` should report.
     """
-    settings = IdentitySettings(current_username=current, unknown_username=unknown)
+    settings = IdentitySettings()
+    settings.current_username, settings.unknown_username = current, unknown
     mocker.patch.object(document_registry, "shared_identity_settings", return_value=settings)
     mocker.patch.object(record_reader, "shared_identity_settings", return_value=settings)
 

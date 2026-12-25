@@ -6,6 +6,7 @@ from borco_pyside.shortcuts import BindingRole, keys_text
 from PySide6.QtCore import QObject, Qt
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
+from rehuco_core.bookmarks import TOP_LEVEL, Bookmark, ItemKind, ItemRef
 
 from ..commands import BOOKMARKS_ADD, shared_command_registry
 from ..documents.document_widget import DocumentWidget
@@ -15,7 +16,6 @@ from ..settings.persistent_settings import persistent_settings
 from ..settings.root_catalog_settings import RootCatalogSettings
 from .bookmark_dialog import BookmarkDialog, BookmarkOutcome
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import TOP_LEVEL, Bookmark, ItemKind, ItemRef
 
 
 class Bookmarker(QObject):

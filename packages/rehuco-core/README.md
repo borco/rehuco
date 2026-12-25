@@ -29,6 +29,7 @@ It provides:
   file written by a newer version
 - **Per-user state** — one user's ratings, flags, learning paths and watch progress for a resource, in a
   `.rehuser` sidecar of its own beside the `.rehu`
+- **Bookmarks** — a user's tree of records, folders and separators for a catalog, and a read-only reader of its file
 - **Content checksums** — a `.checksum` record beside the `.rehu` holding, per content file, its hash,
   when it was last verified and what the answer was; generate and verify read it, and can re-check just
   one file or skip whatever was checked recently

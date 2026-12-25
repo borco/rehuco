@@ -59,6 +59,18 @@ class FakeThread:
         self.target(*self.args)
 
 
+def identity_of(current: str, unknown: str) -> IdentitySettings:
+    """Identity settings holding two names.
+
+    :param current: the current username.
+    :param unknown: the unknown username.
+    :returns: the settings.
+    """
+    settings = IdentitySettings()
+    settings.current_username, settings.unknown_username = current, unknown
+    return settings
+
+
 @fixture(name="threads")
 def fixture_threads(mocker: MockerFixture) -> list[FakeThread]:
     """The reader's threads, each a :class:`FakeThread`.
@@ -154,7 +166,7 @@ def test_a_read_runs_on_a_daemon_thread_and_answers_on_the_gui_thread(
     mocker.patch.object(
         record_reader,
         "shared_identity_settings",
-        return_value=IdentitySettings(current_username="alice", unknown_username="strangers"),
+        return_value=identity_of("alice", "strangers"),
     )
     answer = mocker.Mock()
 
@@ -346,7 +358,7 @@ def test_the_identity_read_under_is_the_one_set_now(mocker: MockerFixture) -> No
     mocker.patch.object(
         record_reader,
         "shared_identity_settings",
-        return_value=IdentitySettings(current_username="alice", unknown_username="strangers"),
+        return_value=identity_of("alice", "strangers"),
     )
 
     assert RecordReader.identity() == ("alice", "strangers")

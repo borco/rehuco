@@ -7,6 +7,7 @@ import PySide6QtAds as QtAds
 from PySide6.QtCore import QPoint, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFileDialog, QMenu, QWidget
+from rehuco_core.bookmarks import ItemRef, TreeChange
 
 from .bookmark_drag import BookmarkDrag
 from .bookmark_entries import BookmarkEntries, BookmarkEntriesMenu
@@ -14,7 +15,6 @@ from .bookmark_opener import BookmarkOpener
 from .bookmark_operations import BookmarkOperations
 from .bookmark_records import BookmarkRecords
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import ItemRef, TreeChange
 
 FILE_FILTER: Final = "Bookmarks (*.json);;All files (*)"
 

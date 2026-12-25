@@ -4,8 +4,8 @@ from collections.abc import Sequence
 from typing import Any, Final, override
 
 from PySide6.QtCore import QAbstractProxyModel, QModelIndex, QObject, Qt
+from rehuco_core.bookmarks import Bookmark, BookmarksTree, Folder
 
-from .bookmarks_tree import Bookmark, BookmarksTree, Folder
 from .bookmarks_tree_model import BookmarksTreeModel, ModelIndex
 
 

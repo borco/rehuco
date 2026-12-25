@@ -52,8 +52,9 @@ the rules that keep it trustworthy, the app's panels, and what isn't built.
 - **Catalogs your folders.** A `.rehuco` file names the folders to catalog; a scan records every `.rehu` under them in
   a rebuildable cache, and filterable tables list the result. A column view of the folders shows each record's
   details and checksum state, and selecting anything previews it beside the table.
-- **Bookmarks records.** Each catalog has a tree of bookmarks, folders and separators, as a web browser's: in a menu, on
-  a toolbar and in a dock, arranged by dragging, searched, and exported to a file or imported from one.
+- **Bookmarks records.** Each user has a tree of bookmarks, folders and separators for each catalog, as a web
+  browser's: in a menu, on a toolbar and in a dock, arranged by dragging, searched, and exported to a file or imported
+  from one.
 - **Follows the disk.** Each cataloged folder is watched while its catalog is open: a record saved, renamed or deleted
   anywhere — in the app, on another machine, in a text editor — reaches its row and an open document a moment later,
   with no Scan.

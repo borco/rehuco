@@ -8,11 +8,11 @@ from typing import Final
 from PySide6.QtCore import QObject, Signal
 from rehuco_core import CatalogUnreadable, LockReasonKind
 from rehuco_core.access import LoadedRecord, ResourceKey
+from rehuco_core.bookmarks import Bookmark
 
 from ..documents.record_reader import RecordReader
 from ..rehuco.root_catalog import RootCatalog
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import Bookmark
 
 LOG: Final = logging.getLogger(__name__)
 

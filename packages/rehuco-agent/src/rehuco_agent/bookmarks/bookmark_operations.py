@@ -7,9 +7,9 @@ from typing import Final
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox, QWidget
+from rehuco_core.bookmarks import APPEND, Bookmark, Folder, Item, ItemRef, Separator
 
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import APPEND, Bookmark, Folder, Item, ItemRef, Separator
 
 
 class BookmarkOperations(QObject):

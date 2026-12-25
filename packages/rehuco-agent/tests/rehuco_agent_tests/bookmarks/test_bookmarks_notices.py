@@ -8,11 +8,13 @@ from borco_pyside.widgets import MessageBannerSeverity
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from rehuco_agent.bookmarks.bookmarks_notices import BookmarksNotices
-from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore, default_bookmarks_path
+from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore
 from rehuco_agent.settings import state_file
+from rehuco_agent.settings.identity_settings import shared_identity_settings
 from rehuco_agent.settings.root_catalog_settings import RootCatalogSettings
 from rehuco_core import RehucoFile
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import MemoryStateFiles
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
@@ -39,7 +41,7 @@ def path_fixture(file: RehucoFile) -> Path:
     :param file: the catalog.
     :returns: the path.
     """
-    return default_bookmarks_path(file.rehuco_id)
+    return user_bookmarks_path(file.rehuco_id)
 
 
 @fixture(name="store")
@@ -49,7 +51,7 @@ def store_fixture(delete_at_teardown: DeleteAtTeardown) -> BookmarksStore:
     :param delete_at_teardown: deletes it and its settings.
     :returns: the store.
     """
-    return delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings())))
+    return delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings()), shared_identity_settings()))
 
 
 @fixture(name="notices")

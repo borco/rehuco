@@ -8,7 +8,7 @@ ran in reads as a fresh install's.
 from dataclasses import dataclass
 from typing import Self
 
-from .. import AppFolders, ReplacementRule, default_username
+from .. import AppFolders, ReplacementRule, default_username, usable_username
 from ..agent_settings_file import AGENT_SETTINGS_FILE_NAME, AgentSettingsFile
 from ..default_username import CURRENT_USERNAME_KEY, IDENTITY_GROUP
 from ..replacement_rule import (
@@ -69,7 +69,7 @@ class ProfileSettings:
         return cls(
             scrapers=cls.scrapers_of(file, folders),
             replacement_rules=cls.rules_of(file),
-            username=file.string(f"{IDENTITY_GROUP}/{CURRENT_USERNAME_KEY}").strip() or default_username(),
+            username=usable_username(file.string(f"{IDENTITY_GROUP}/{CURRENT_USERNAME_KEY}")) or default_username(),
         )
 
     @staticmethod

@@ -9,11 +9,11 @@ from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.bookmarks import bookmark_commands
-from rehuco_agent.bookmarks.bookmarks_tree import ItemKind, ItemRef
 from rehuco_agent.bookmarks.bookmarks_tree_model import FIRST_RECORD_COLUMN
 from rehuco_agent.rehuco.catalog_table_model import CatalogColumn
 from rehuco_agent.rehuco.search_line import GRAMMAR_HELP, PROBLEMS_ACTION_NAME
 from rehuco_core import RehucoFile
+from rehuco_core.bookmarks import ItemKind, ItemRef
 
 from .dock_parts import WAIT_MS, DockParts, fixture_parts  # noqa: F401  # pylint: disable=unused-import
 from .fake_catalog import catalog_row

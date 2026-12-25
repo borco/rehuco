@@ -1,5 +1,5 @@
 """Roots › Root Catalog settings page: how the Roots view drives the Documents preview (#457), the default name of a
-root's temporary folder (#739), and the file of the open catalog's bookmarks (#780)."""
+root's temporary folder (#739), and the file of the current user's bookmarks of the open catalog (#780)."""
 
 from pathlib import Path
 from typing import Final
@@ -10,6 +10,7 @@ from rehuco_core import DEFAULT_TEMPORARY_FOLDER, temporary_folder_problem
 
 from ...bookmarks.bookmarks_store import default_bookmarks_path, shared_bookmarks_store
 from ...fields.colors import ERROR_COLOR
+from ..identity_settings import shared_identity_settings
 from ..persistent_settings import persistent_settings
 from ..root_catalog_settings import DEFAULT_AUTO_PREVIEW, shared_root_catalog_settings
 from .root_catalog_page_ui import Ui_RootCatalogPage
@@ -20,7 +21,8 @@ NO_CATALOG_PLACEHOLDER: Final = "No catalog is open"
 
 class RootCatalogPage(QWidget):
     """Configure whether the Roots view previews the record of the row it stands on, what a root's temporary folder is
-    called when its file names none, and which file holds the open catalog's bookmarks on this machine.
+    called when its file names none, and which file holds the current user's bookmarks of the open catalog on this
+    machine.
 
     The choices are staged until :meth:`save_changes` writes them, like every settings page here. **The preview can
     also be saved behind the page's back**, by the Root Catalog menu, which applies it as it is clicked. The page says
@@ -31,14 +33,15 @@ class RootCatalogPage(QWidget):
     applied until it is fixed or reset (:meth:`can_save`). A bookmarks file not named by its whole path is refused the
     same way.
 
-    **The bookmarks file is the open catalog's**: with none open its field is empty and disabled, and opening another
-    catalog drops a path staged for the one before.
+    **The bookmarks file is the current user's for the open catalog**: with none open its field is empty and disabled,
+    and opening another catalog, or changing the user, drops a path staged for the one before.
 
     :param parent: optional Qt parent.
     """
 
     saved_changed = Signal()
-    """Emitted whenever a saved value changes -- by this page's Apply, the menu's toggle or another catalog opened."""
+    """Emitted whenever a saved value changes -- by this page's Apply, the menu's toggle, another catalog opened or
+    another current user."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -55,21 +58,25 @@ class RootCatalogPage(QWidget):
         settings.auto_preview_changed.connect(lambda _value: self.saved_changed.emit())
         settings.temporary_folder_changed.connect(lambda _value: self.saved_changed.emit())
         settings.bookmarks_files_changed.connect(lambda _value: self.saved_changed.emit())
-        shared_bookmarks_store().catalog_changed.connect(self.__on_catalog_changed)
+        shared_bookmarks_store().catalog_changed.connect(self.__on_bookmarks_owner_changed)
+        shared_identity_settings().current_username_changed.connect(self.__on_bookmarks_owner_changed)
 
     def __temporary_folder(self) -> str:
         """The staged name of the temporary folder."""
         return self.__ui.temporary_folder_edit.text().strip()
 
     def __bookmarks_file(self) -> str:
-        """The staged path of the open catalog's bookmarks."""
+        """The staged path of the current user's bookmarks of the open catalog."""
         return self.__ui.bookmarks_file_edit.text().strip()
 
     @staticmethod
     def __saved_bookmarks_file() -> str:
-        """The saved path of the open catalog's bookmarks; empty when it has none, or no catalog is open."""
+        """The saved path of the current user's bookmarks of the open catalog; empty when there is none, or no catalog
+        is open."""
         catalog_id = shared_bookmarks_store().catalog_id
-        return "" if catalog_id is None else shared_root_catalog_settings().bookmarks_file(catalog_id)
+        if catalog_id is None:
+            return ""
+        return shared_root_catalog_settings().bookmarks_file(catalog_id, shared_identity_settings().current_username)
 
     def __bookmarks_file_problem(self) -> str:
         """Why the staged path cannot be the bookmarks'; empty when it can."""
@@ -86,18 +93,21 @@ class RootCatalogPage(QWidget):
             label.setVisible(bool(problem))
 
     def __show_bookmarks_file(self) -> None:
-        """Show the saved path of the open catalog's bookmarks, over the one used without it."""
+        """Show the saved path of the current user's bookmarks of the open catalog, over the one used without it."""
         catalog_id = shared_bookmarks_store().catalog_id
         edit = self.__ui.bookmarks_file_edit
         edit.setText(self.__saved_bookmarks_file())
         edit.setPlaceholderText(
-            NO_CATALOG_PLACEHOLDER if catalog_id is None else str(default_bookmarks_path(catalog_id))
+            NO_CATALOG_PLACEHOLDER
+            if catalog_id is None
+            else str(default_bookmarks_path(catalog_id, shared_identity_settings().current_username))
         )
         edit.setEnabled(catalog_id is not None)
         self.__ui.bookmarks_file_browse_button.setEnabled(catalog_id is not None)
 
-    def __on_catalog_changed(self) -> None:
-        """Show the catalog now open; a path staged for the one before is dropped, or it would be saved for this one."""
+    def __on_bookmarks_owner_changed(self) -> None:
+        """Show the catalog now open, or the user now current; a path staged for the one before is dropped, or it would
+        be saved for this one."""
         self.__show_bookmarks_file()
         self.saved_changed.emit()
 
@@ -140,7 +150,7 @@ class RootCatalogPage(QWidget):
         settings.auto_preview = preview
         settings.temporary_folder = name
         if catalog_id is not None:
-            settings.set_bookmarks_file(catalog_id, bookmarks_file)
+            settings.set_bookmarks_file(catalog_id, shared_identity_settings().current_username, bookmarks_file)
         settings.save(persistent_settings())
 
     def drop_changes(self) -> None:

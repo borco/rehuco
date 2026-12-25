@@ -14,12 +14,14 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.bookmarks.bookmark_dialog import BookmarkDialog
 from rehuco_agent.bookmarks.bookmarker import Bookmarker
-from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore, default_bookmarks_path
-from rehuco_agent.bookmarks.bookmarks_tree import ItemKind, ItemRef
+from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore
 from rehuco_agent.commands import BOOKMARKS_ADD, shared_command_registry
+from rehuco_agent.settings.identity_settings import shared_identity_settings
 from rehuco_agent.settings.root_catalog_settings import RootCatalogSettings
 from rehuco_core import RehucoFile
+from rehuco_core.bookmarks import ItemKind, ItemRef
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import MemoryStateFiles
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
@@ -110,9 +112,9 @@ def fixture_parts(qtbot: QtBot, delete_at_teardown: DeleteAtTeardown, state_file
     """
     file = RehucoFile.new()
     items = values(folder("f", bookmark("b")), recent=("f",))
-    state_files.files[default_bookmarks_path(file.rehuco_id)] = json.dumps(items)  # pylint: disable=unsupported-assignment-operation
+    state_files.files[user_bookmarks_path(file.rehuco_id)] = json.dumps(items)  # pylint: disable=unsupported-assignment-operation
     settings = delete_at_teardown(RootCatalogSettings())
-    store = delete_at_teardown(BookmarksStore(settings))
+    store = delete_at_teardown(BookmarksStore(settings, shared_identity_settings()))
     store.open_catalog(file)
     documents = delete_at_teardown(Documents())
     window = QWidget()

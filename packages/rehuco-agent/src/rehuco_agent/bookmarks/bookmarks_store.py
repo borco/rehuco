@@ -1,44 +1,40 @@
-"""The open catalog's bookmarks and the file they are kept in ([[plugins#bookmarks]],
-[[appendices.settings-pages#bookmarks-file]], #780)."""
+"""The current user's bookmarks of the open catalog, and the writing of the file they are kept in
+([[plugins#bookmarks]], [[appendices.settings-pages#bookmarks-file]], #780, #793)."""
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from enum import Enum, auto
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 from uuid import UUID, uuid4
 
 from PySide6.QtCore import QObject, Signal
 from rehuco_core import RehucoFile
+from rehuco_core.bookmarks import (
+    APPEND,
+    BOOKMARKS_VERSION,
+    TOP_LEVEL,
+    Bookmark,
+    BookmarksFile,
+    BookmarksTree,
+    FileState,
+    Folder,
+    Item,
+    ItemRef,
+    Separator,
+    TreeChange,
+    bookmarks_file_name,
+)
 
 from ..settings import state_file
 from ..settings.catalog_state_store import CATALOG_STATE_FOLDER
+from ..settings.identity_settings import IdentitySettings, shared_identity_settings
 from ..settings.persistent_settings import config_folder
 from ..settings.root_catalog_settings import RootCatalogSettings, shared_root_catalog_settings
-from .bookmarks_tree import APPEND, TOP_LEVEL, Bookmark, BookmarksTree, Folder, Item, ItemRef, Separator, TreeChange
 
 LOG: Final = logging.getLogger(__name__)
 
-BOOKMARKS_VERSION: Final = 1
-"""Schema version of the file."""
-
 NO_CATALOG_PROBLEM: Final = "No catalog is open."
-
-
-class FileState(Enum):
-    """What the open catalog's bookmarks file is to this build: only one it reads whole is ever written."""
-
-    WRITABLE = auto()
-    """This build's, or not there yet: it is read and written."""
-
-    NEWER = auto()
-    """A newer build's, shown as far as this one can read it, and never written."""
-
-    UNREADABLE = auto()
-    """There, and not read: damaged, locked, of a version this build does not know, or a newer build's in a shape it
-    cannot read. Never written."""
-
 
 READ_ONLY_REASONS: Final = {
     FileState.NEWER: "The bookmarks were saved by a newer version of rehuco, which this one never writes over.",
@@ -47,75 +43,52 @@ READ_ONLY_REASONS: Final = {
 """Why a file is not written, by what it is."""
 
 
-def default_bookmarks_path(rehuco_id: UUID) -> Path:
-    """Where a catalog's bookmarks are unless its **Bookmarks file** says otherwise: beside its state file.
+def default_bookmarks_path(rehuco_id: UUID, username: str) -> Path:
+    """Where a user's bookmarks of a catalog are unless their **Bookmarks file** says otherwise: beside the catalog's
+    state file.
 
     :param rehuco_id: the catalog's id.
+    :param username: the user.
     :returns: the file's path, whether or not it exists.
     """
-    return config_folder() / CATALOG_STATE_FOLDER / f"{rehuco_id}.bookmarks.json"
+    return config_folder() / CATALOG_STATE_FOLDER / bookmarks_file_name(rehuco_id, username)
 
 
-def bookmarks_path(rehuco_id: UUID, settings: RootCatalogSettings) -> Path:
-    """Where a catalog's bookmarks are on this machine.
+def bookmarks_path(rehuco_id: UUID, username: str, settings: RootCatalogSettings) -> Path:
+    """Where a user's bookmarks of a catalog are on this machine.
 
     :param rehuco_id: the catalog's id.
-    :param settings: what holds its **Bookmarks file**.
+    :param username: the user.
+    :param settings: what holds their **Bookmarks file**.
     :returns: the file's path, whether or not it exists.
     """
-    chosen = settings.bookmarks_file(rehuco_id)
-    return Path(chosen) if chosen else default_bookmarks_path(rehuco_id)
-
-
-def read_bookmarks(path: Path) -> tuple[dict[str, Any] | None, bool]:
-    """Read a file of bookmarks. A newer build's file is answered as it is, whatever it holds (:func:`is_newer`).
-
-    **No file is ever set aside as** ``.bak``: one that is there and was not read is said to be, and is left out of
-    :data:`~rehuco_agent.settings.state_file.UNREAD`, since what cannot be read is not written over.
-
-    :param path: the file.
-    :returns: its values, ``None`` when there is none that can be read, and whether a file is there that was not read.
-    """
-    state_file.UNREAD.discard(path)
-    values = state_file.read_state_file(path, BOOKMARKS_VERSION, allow_newer=True)
-    unreadable = path in state_file.UNREAD
-    state_file.UNREAD.discard(path)
-    if values is not None and not is_newer(values) and not isinstance(values.get("items"), list):
-        LOG.warning("The file %s holds no bookmarks.", path)
-        return None, True
-    return values, unreadable
-
-
-def is_newer(values: dict[str, Any]) -> bool:
-    """Whether a newer build wrote a file, which this one must never write over.
-
-    :param values: what :func:`read_bookmarks` answered.
-    :returns: whether its version is a later one.
-    """
-    return values["version"] > BOOKMARKS_VERSION
+    chosen = settings.bookmarks_file(rehuco_id, username)
+    return Path(chosen) if chosen else default_bookmarks_path(rehuco_id, username)
 
 
 def copy_bookmarks(source: UUID, target: UUID) -> None:
-    """Give a copied catalog its original's bookmarks, in its own default file, as it is given the original's browsers
-    (#730). The two are apart from then on. A newer build's file is copied as it is, never respelled as this one's.
+    """Give a copied catalog its original's bookmarks, the current user's and no other's, in their own default file, as
+    it is given the original's browsers (#730). The two are apart from then on. A newer build's file is copied as it
+    is, never respelled as this one's.
 
     :param source: the original's id.
     :param target: the copy's new id.
     """
-    values, _unreadable = read_bookmarks(bookmarks_path(source, shared_root_catalog_settings()))
-    if values is None:
+    username = shared_identity_settings().current_username
+    file = BookmarksFile.read(bookmarks_path(source, username, shared_root_catalog_settings()))
+    if file.values is None:
         return
-    kept = values if is_newer(values) else BookmarksTree.from_values(values).to_values()
-    state_file.write_state_file(default_bookmarks_path(target), values["version"], kept)
+    kept = file.values if file.is_newer else file.tree().to_values()
+    state_file.write_state_file(default_bookmarks_path(target, username), file.values["version"], kept)
 
 
 class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
-    """The open catalog's bookmarks tree, kept in the catalog's own file.
+    """The current user's bookmarks tree of the open catalog, kept in a file of its own.
 
     **Every change is read, applied and written at once**: the file is read again first, since another machine may
     share it, the change is made on a copy of what it holds and written, and only then on :attr:`tree`. So a change
     that cannot be written is not made, and what is shown is what is on disk. An item is named by an
-    :class:`~.bookmarks_tree.ItemRef`, which finds it again in the tree just read.
+    :class:`~rehuco_core.bookmarks.ItemRef`, which finds it again in the tree just read.
 
     **Only a file this build reads whole is written** (:attr:`file_state`): a newer build's is shown as far as this
     one can read it, one that cannot be read shows nothing, and every change to either is refused, with the reason
@@ -123,16 +96,20 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
 
     With no catalog open the tree is empty and every change is refused.
 
-    :param settings: where each catalog's **Bookmarks file** is chosen; the store moves to another file as it changes.
+    :param settings: where each user's **Bookmarks file** is chosen; the store moves to another file as it changes.
+    :param identity: whose bookmarks are shown: the current user's, another's as soon as that changes.
     :param parent: optional Qt parent.
     """
 
     changed = Signal()
-    """Emitted once after each change to what the tree holds, whoever made it: another catalog, another file, a read
-    that found it changed, or one of the changes here."""
+    """Emitted once after each change to what the tree holds, whoever made it: another catalog, another user, another
+    file, a read that found it changed, or one of the changes here."""
 
     catalog_changed = Signal()
     """Emitted when a catalog was opened or closed, after its tree was read."""
+
+    user_changed = Signal()
+    """Emitted when the current user became another, after their tree was read."""
 
     file_state_changed = Signal()
     """Emitted when :attr:`file_state` changed, and whenever another file is shown."""
@@ -147,19 +124,23 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
     """Emitted once it was."""
 
     step_starting = Signal(object)
-    """Emitted with each :class:`~.bookmarks_tree.TreeChange` about to be made to :attr:`tree`."""
+    """Emitted with each :class:`~rehuco_core.bookmarks.TreeChange` about to be made to :attr:`tree`."""
 
     step_done = Signal(object)
-    """Emitted with each :class:`~.bookmarks_tree.TreeChange` made."""
+    """Emitted with each :class:`~rehuco_core.bookmarks.TreeChange` made."""
 
-    def __init__(self, settings: RootCatalogSettings, parent: QObject | None = None) -> None:
+    def __init__(
+        self, settings: RootCatalogSettings, identity: IdentitySettings, parent: QObject | None = None
+    ) -> None:
         super().__init__(parent)
         self.__settings: Final = settings
+        self.__identity: Final = identity
         self.__catalog_id: UUID | None = None
         self.__path: Path | None = None
         self.__tree = BookmarksTree(self)
         self.__file_state = FileState.WRITABLE
-        settings.bookmarks_files_changed.connect(self.__on_bookmarks_files_changed)
+        settings.bookmarks_files_changed.connect(self.__follow_path)
+        identity.current_username_changed.connect(self.__on_current_username_changed)
 
     # region The catalog and its file
 
@@ -169,8 +150,13 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
         return self.__catalog_id
 
     @property
+    def username(self) -> str:
+        """Whose bookmarks are shown: the current user."""
+        return self.__identity.current_username
+
+    @property
     def path(self) -> Path | None:
-        """The open catalog's file; ``None`` with none open."""
+        """The current user's file for the open catalog; ``None`` with none open."""
         return self.__path
 
     @property
@@ -184,12 +170,12 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
         return self.__tree
 
     def open_catalog(self, file: RehucoFile) -> None:
-        """Show a catalog's bookmarks.
+        """Show the current user's bookmarks of a catalog.
 
         :param file: the catalog just opened.
         """
         self.__catalog_id = file.rehuco_id
-        self.__switch(bookmarks_path(file.rehuco_id, self.__settings))
+        self.__switch(bookmarks_path(file.rehuco_id, self.__identity.current_username, self.__settings))
         self.catalog_changed.emit()
 
     def close_catalog(self) -> None:
@@ -204,22 +190,27 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
         path = self.__path
         if path is None:
             return
-        values, unreadable = read_bookmarks(path)
+        file = BookmarksFile.read(path)
         before = self.__file_state
-        if unreadable:
-            self.__file_state = FileState.UNREADABLE
-        elif values is None and not path.parent.is_dir():
+        if file.state is FileState.WRITABLE and file.values is None and not path.parent.is_dir():
             return
-        else:
-            self.__take(values)
+        self.__file_state = file.state
+        if file.state is not FileState.UNREADABLE:
+            self.__show(file.tree(self))
         if self.__file_state is not before:
             self.file_state_changed.emit()
 
-    def __on_bookmarks_files_changed(self, _files: object) -> None:
-        """Move to the file the open catalog's setting names now."""
+    def __on_current_username_changed(self, username: object) -> None:
+        """Show the bookmarks of the user now current, and say so."""
+        self.__follow_path(username)
+        self.user_changed.emit()
+
+    def __follow_path(self, _value: object) -> None:
+        """Move to the open catalog's file as it is now, once its setting or the current user changed. Two usernames
+        that fold alike have one file, and nothing is read again."""
         if self.__catalog_id is None:
             return
-        path = bookmarks_path(self.__catalog_id, self.__settings)
+        path = bookmarks_path(self.__catalog_id, self.__identity.current_username, self.__settings)
         if path != self.__path:
             self.__switch(path)
 
@@ -229,30 +220,10 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
         :param path: the file; ``None`` for none.
         """
         self.__path = path
-        values, unreadable = read_bookmarks(path) if path is not None else (None, False)
-        if unreadable:
-            self.__file_state = FileState.UNREADABLE
-        else:
-            self.__take(values)
-        if self.__file_state is FileState.UNREADABLE:
-            self.__show(BookmarksTree(self))
+        file = BookmarksFile.read(path) if path is not None else BookmarksFile()
+        self.__file_state = file.state
+        self.__show(BookmarksTree(self) if file.state is FileState.UNREADABLE else file.tree(self))
         self.file_state_changed.emit()
-
-    def __take(self, values: dict[str, Any] | None) -> None:
-        """Show what was read, unless it is a newer build's that this one cannot read, and note which it is. Such a
-        file holds no list of items, or items of which none could be read.
-
-        :param values: what the file holds; ``None`` for nothing.
-        """
-        tree = BookmarksTree.from_values(values or {}, self)
-        if values is None or not is_newer(values):
-            self.__file_state = FileState.WRITABLE
-        elif tree.root.children or values.get("items") == []:
-            self.__file_state = FileState.NEWER
-        else:
-            self.__file_state = FileState.UNREADABLE
-            return
-        self.__show(tree)
 
     def __show(self, tree: BookmarksTree) -> None:
         """Replace the tree, unless it holds what is shown already.
@@ -568,15 +539,15 @@ class BookmarksStore(QObject):  # pylint: disable=too-many-public-methods
         """
         if self.__path is None:
             return NO_CATALOG_PROBLEM
-        values, _unreadable = read_bookmarks(path)
-        if values is None:
+        file = BookmarksFile.read(path)
+        if file.values is None:
             return f"{path} could not be read as bookmarks."
-        if is_newer(values):
+        if file.is_newer:
             return f"{path} was saved by a newer version of rehuco, and cannot be imported by this one."
         self.reload()
         if self.__file_state is not FileState.WRITABLE:
             return READ_ONLY_REASONS[self.__file_state]
-        source = BookmarksTree.from_values(values)
+        source = file.tree()
         taken = {folder_id for folder_id, _names in self.__tree.folders()}
         held = self.__tree.uids()
         for item in list(source.walk(source.root)):
@@ -609,4 +580,4 @@ def shared_bookmarks_store() -> BookmarksStore:
 
     :returns: the shared instance.
     """
-    return BookmarksStore(shared_root_catalog_settings())
+    return BookmarksStore(shared_root_catalog_settings(), shared_identity_settings())

@@ -166,7 +166,7 @@
         <item>
          <widget class="QLineEdit" name="bookmarks_file_edit">
           <property name="toolTip">
-           <string>The file this machine keeps the open catalog's bookmarks in. Empty keeps them in the app's own folder. Name one file on a share from every machine to use the same bookmarks on all of them. A file that is not there yet starts with no bookmarks; the old file is left as it is.</string>
+           <string>The file this machine keeps the current user's bookmarks of the open catalog in. Empty keeps them in the app's own folder. Name one file on a share from every machine to use the same bookmarks on all of them. A file that is not there yet starts with no bookmarks; the old file is left as it is.</string>
           </property>
          </widget>
         </item>
