@@ -9,6 +9,10 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-25
+
+No changes: every package is released under the monorepo's one number.
+
 ## [0.5.1] - 2026-12-25
 
 ### Added

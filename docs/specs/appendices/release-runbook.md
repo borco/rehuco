@@ -109,6 +109,12 @@ Two consequences worth knowing before tagging:
 
 [[[appendices.release-runbook#cut-the-release]]]
 
+**All five packages are released together, under one number**, for as long as they live in this repository (the owner's
+word, 2026-12-25): a release `X.Y.Z` bumps, tags and publishes every one of them, and a package with no changes gets a
+changelog section saying so. One number then names the whole set, and nobody has to look up which versions go together.
+So steps 1 and 2 are done for each package, in one commit, and step 4 pushes five tags. Up to 0.5.1 a package with no
+changes was skipped, which is why the numbers before 0.5.2 have gaps.
+
 The steps are the same for any of the five packages; `rehuco-agent` is used throughout as the example.
 
 1. In `packages/rehuco-agent/CHANGELOG.md`, turn the `## [Unreleased]` entries into a dated section for
@@ -128,8 +134,9 @@ package name out of the tag, so that one form covers all five; `release-agent.ym
 `rehuco-agent-*.*.*`, which is why an agent tag fires both workflows and any other package's fires only the
 publish.
 
-**Libraries publish before the app**: tag `borco-core`, `borco-pyside` and `rehuco-core` first, so the agent's
-release resolves the versions it was built against. And **a tag runs the workflow files as of the tagged commit**, so
+**Libraries publish before the app**: tag `borco-core`, `borco-pyside`, `rehuco-core` and `rehuco-node` first, so the
+agent's release resolves the versions it was built against. The installers take them from PyPI, so a dry run of an agent
+that requires a library version not published yet fails on Windows and macOS. And **a tag runs the workflow files as of the tagged commit**, so
 a fix to a workflow reaches only tags cut after it — why the first agent release on PyPI is `0.1.1`.
 
 ## 5. What the tagged run does, and how to redo it
