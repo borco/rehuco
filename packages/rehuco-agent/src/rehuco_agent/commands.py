@@ -116,6 +116,54 @@ LICENSE_EDIT: Final = Command(
     # armed on the License dock's subtree (#688), a group of its own so its F2 and the player's notes' share the key
     "license",
 )
+BOOKMARKS_ADD: Final = Command(
+    "bookmarks.add",
+    "Bookmark this rehu",
+    "Bookmark the focused document, or edit its bookmark",
+    ("Ctrl+D",),
+    # app-wide first, as the image previews' key is: a torn-out document is a window of its own, and one action
+    # carries this key
+    (CommandScope.APP_WIDE, CommandScope.WINDOW),
+    # a list editor's own Ctrl+D (duplicate) keeps the key while its list has focus
+    yields_to=LIST_EDITOR_FOCUS_GROUP,
+)
+BOOKMARKS_FOCUS_GROUP: Final = "bookmarks"
+"""The Bookmarks dock's own keys (#781): armed on its two lists alone, so a name being typed keeps its Delete."""
+BOOKMARKS_OPEN: Final = Command(
+    "bookmarks.open",
+    "Open bookmarks",
+    "Open the selected bookmarks, and those directly in a selected folder",
+    (),
+    WIDGET,
+    BOOKMARKS_FOCUS_GROUP,
+)
+BOOKMARKS_RENAME: Final = Command(
+    "bookmarks.rename", "Rename bookmark", "Rename a bookmark or a folder", ("F2",), WIDGET, BOOKMARKS_FOCUS_GROUP
+)
+BOOKMARKS_DELETE: Final = Command(
+    "bookmarks.delete",
+    "Delete bookmarks",
+    "Delete the selected bookmarks, folders and separators",
+    ("Del",),
+    WIDGET,
+    BOOKMARKS_FOCUS_GROUP,
+)
+BOOKMARKS_CREATE_FOLDER: Final = Command(
+    "bookmarks.create_folder",
+    "Create bookmarks folder",
+    "Create a folder in the selected one, or beside the selected bookmark",
+    (),
+    WIDGET,
+    BOOKMARKS_FOCUS_GROUP,
+)
+BOOKMARKS_ADD_SEPARATOR: Final = Command(
+    "bookmarks.add_separator",
+    "Add bookmarks separator",
+    "Add a separator after the selected bookmark or folder",
+    (),
+    WIDGET,
+    BOOKMARKS_FOCUS_GROUP,
+)
 COMPLETE_IMAGES: Final = Command(
     "document.description.complete_images",
     "Complete image names",
@@ -329,6 +377,12 @@ COMMANDS: Final = (
     PLAYER_SUBTITLE_PREVIOUS,
     PLAYER_SUBTITLE_TOGGLE,
     LICENSE_EDIT,
+    BOOKMARKS_ADD,
+    BOOKMARKS_OPEN,
+    BOOKMARKS_RENAME,
+    BOOKMARKS_DELETE,
+    BOOKMARKS_CREATE_FOLDER,
+    BOOKMARKS_ADD_SEPARATOR,
     COMPLETE_IMAGES,
     CONVERT_SCREENSHOT,
     TOGGLE_SCREENSHOT_VISIBILITY,

@@ -52,6 +52,7 @@ from rehuco_agent.documents.pending_saves import PendingSaves
 from rehuco_agent.documents.storage_wait import StorageWait
 from rehuco_agent.glyphs import TAB_CLOSE_GLYPH
 from rehuco_agent.main_window import (
+    BOOKMARKS_DOCK_OBJECT_NAME,
     BROWSERS_DOCK_OBJECT_NAME,
     DOCK_PIN_SIDES_GROUP,
     DOCUMENTS_DOCK_OBJECT_NAME,
@@ -4337,6 +4338,7 @@ def test_installs_a_documents_dock_and_no_central_widget(qtbot: QtBot) -> None:
         DOCUMENTS_DOCK_OBJECT_NAME,
         REHUCO_DOCK_OBJECT_NAME,
         BROWSERS_DOCK_OBJECT_NAME,
+        BOOKMARKS_DOCK_OBJECT_NAME,
         LOG_DOCK_OBJECT_NAME,
         TASK_QUEUE_DOCK_OBJECT_NAME,
         SETTINGS_DIALOG_OBJECT_NAME,
@@ -7341,14 +7343,16 @@ def test_the_root_catalog_toggle_leads_the_action_bar(qtbot: QtBot) -> None:
 
     assert actions.index(rehuco_toggle) == 0
     assert actions.index(browsers_toggle) == 1
-    assert actions.index(documents_toggle) == 2
+    assert actions[2].text() == "Bookmarks"
+    assert actions.index(documents_toggle) == 3
     assert actions.index(documents_toggle) < actions.index(log_dock(window).toggleViewAction())
     assert not rehuco_toggle.icon().isNull()
     assert not browsers_toggle.icon().isNull()
 
 
 def test_the_root_catalog_companion_leads_the_dock_entries_in_the_view_menu(qtbot: QtBot) -> None:
-    """``View`` lists ``rehuco_action``, then ``browsers_action``, right before ``documents_action`` (#377, #461).
+    """``View`` lists ``rehuco_action``, ``browsers_action`` and ``bookmarks_action`` right before ``documents_action``
+    (#377, #461, #781).
 
     **Test steps:**
 
@@ -7361,7 +7365,8 @@ def test_the_root_catalog_companion_leads_the_dock_entries_in_the_view_menu(qtbo
     actions = ui.view_menu.actions()
 
     assert actions.index(ui.rehuco_action) + 1 == actions.index(ui.browsers_action)
-    assert actions.index(ui.browsers_action) + 1 == actions.index(ui.documents_action)
+    assert actions.index(ui.browsers_action) + 1 == actions.index(ui.bookmarks_action)
+    assert actions.index(ui.bookmarks_action) + 1 == actions.index(ui.documents_action)
 
 
 def test_new_rehuco_creates_the_chosen_file_and_reveals_the_dock(mocker: MockerFixture, qtbot: QtBot) -> None:
@@ -8084,21 +8089,22 @@ def menu_titles(window: MainWindow) -> list[str]:
     return [action.text() for action in window._MainWindow__ui.menu_bar.actions()]  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
 
 
-def test_the_menu_bar_has_five_menus_in_order(qtbot: QtBot) -> None:
-    """The bar is File / Root Catalog / Browsers / View / Tools, each with its own mnemonic (#402, #465).
+def test_the_menu_bar_has_six_menus_in_order(qtbot: QtBot) -> None:
+    """The bar is File / Root Catalog / Browsers / Bookmarks / View / Tools, each with its own mnemonic
+    (#402, #465, #782).
 
     **Test steps:**
 
     * construct a real ``MainWindow``
-    * verify the five titles in order, and that no two mnemonics collide
+    * verify the six titles in order, and that no two mnemonics collide
     """
     window = MainWindow()
     qtbot.addWidget(window)
 
     titles = menu_titles(window)
 
-    assert titles == ["&File", "&Root Catalog", "&Browsers", "&View", "&Tools"]
-    assert len({title[title.index("&") + 1].lower() for title in titles}) == 5
+    assert titles == ["&File", "&Root Catalog", "&Browsers", "Book&marks", "&View", "&Tools"]
+    assert len({title[title.index("&") + 1].lower() for title in titles}) == 6
 
 
 def test_file_holds_the_verbs_the_open_list_and_settings_and_quit(qtbot: QtBot) -> None:
@@ -8264,14 +8270,14 @@ def test_triggering_a_browsers_entry_focuses_it_and_shows_the_browsers_dock(qtbo
 def test_view_no_longer_lists_documents_and_tools_holds_the_library_scan_and_the_maintenance_operations(
     qtbot: QtBot,
 ) -> None:
-    """``View`` ends on its last dock toggle, however many documents are open, and ``Tools`` holds the library scan
-    (#685), the balance of buckets (#681), the sweep, the legacy import, the conversion backups (#402) and the catalog
-    caches' manager (#731).
+    """``View`` ends on the Bookmarks toolbar's toggle, however many documents are open, and ``Tools`` holds the
+    library scan (#685), the balance of buckets (#681), the sweep, the legacy import, the conversion backups (#402) and
+    the catalog caches' manager (#731).
 
     **Test steps:**
 
     * construct a real ``MainWindow`` and show ``View``
-    * verify its last entry is the image previews toggle
+    * verify its last two entries are the image previews toggle and the Bookmarks toolbar's
     * verify ``Tools``'s six actions in order
     """
     window = MainWindow()
@@ -8280,7 +8286,8 @@ def test_view_no_longer_lists_documents_and_tools_holds_the_library_scan_and_the
 
     ui.view_menu.aboutToShow.emit()
 
-    assert ui.view_menu.actions()[-1] is ui.image_previews_action
+    assert ui.view_menu.actions()[-2] is ui.image_previews_action
+    assert ui.view_menu.actions()[-1].text() == "Bookmarks Toolbar"
     assert ui.tools_menu.actions() == [
         ui.scan_library_action,
         ui.balance_buckets_action,

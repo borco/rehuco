@@ -5,7 +5,7 @@ from typing import Final
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QWidget
-from rehuco_core import insert_bookmark, video_href
+from rehuco_core import insert_timestamp, video_href
 
 from ..fields.widgets.markdown_edit import MarkdownEdit
 from ..settings.description_editor_settings import shared_description_editor_settings
@@ -23,7 +23,8 @@ class VideoNotesEdit(QObject):  # pylint: disable=too-many-instance-attributes
     leaving edit, an editor losing focus, the video changing, :meth:`flush` -- through the document's ``record_notes``
     and never a Save ([[field-schema#video-notes]]). Only a part the user changed is written. **A video with no data yet
     is looked for among the renamed ones first**, and until that search answers its notes are not safe to edit: the
-    editors are disabled, and a bookmark asked for meanwhile is added once the search answers, so nothing typed or added
+    editors are disabled, and a timestamp asked for meanwhile is added once the search answers, so nothing typed or
+    added
     over an empty note replaces the one the search then finds.
 
     :param model: the document, whose notes this records.
@@ -43,7 +44,7 @@ class VideoNotesEdit(QObject):  # pylint: disable=too-many-instance-attributes
         """What each document was last given -- by whether it is the video's -- so a changed one is the user's."""
         self.__searching = False
         self.__pending_note: float | None = None
-        """The time of a bookmark asked for while the search was out, added once it answers."""
+        """The time of a timestamp asked for while the search was out, added once it answers."""
         self.__restored_key: str | None = None
         """The video a session restored the notes of, until the player has loaded its own (:meth:`follow_player`)."""
         self.__video_edit: Final = self.__make_editor(parent)
@@ -158,13 +159,13 @@ class VideoNotesEdit(QObject):  # pylint: disable=too-many-instance-attributes
         self.set_video(restored if restored is not None and key is not None else key)
 
     def add_note(self, key: str, seconds: float) -> None:
-        """Add a bookmark to a video's notes at a time, among its other bookmarks in time order.
+        """Add a timestamp to a video's notes at a time, among its other timestamps in time order.
 
         The line is only recorded -- into the video's document, written at once, while the notes are being edited,
         else straight into the video's notes -- with no change of mode and no focus taken (#574).
 
         :param key: the video's content key.
-        :param seconds: the time the bookmark is at.
+        :param seconds: the time the timestamp is at.
         """
         if key != self.__key:
             self.set_video(key)
@@ -177,14 +178,14 @@ class VideoNotesEdit(QObject):  # pylint: disable=too-many-instance-attributes
             # inserted, not set whole: the caret, the selection and the undo history of the edit in progress stay
             editor = self.__video_edit
             before = self.text_of(editor)
-            text, _ = insert_bookmark(before, line, seconds)
+            text, _ = insert_timestamp(before, line, seconds)
             # one chunk went in -- the line, with a newline before or after it -- where the two first differ
             start = next((at for at, (old, new) in enumerate(zip(before, text)) if old != new), len(before))
             # Scintilla's positions count bytes, not characters
             editor.insertText(len(text[:start].encode("utf-8")), text[start : start + len(text) - len(before)])
             self.flush()
             return
-        text, _ = insert_bookmark(self.__model.video_notes_of(key), line, seconds)
+        text, _ = insert_timestamp(self.__model.video_notes_of(key), line, seconds)
         self.__model.record_notes(video_notes={key: text})
 
     def flush(self) -> None:
@@ -229,7 +230,7 @@ class VideoNotesEdit(QObject):  # pylint: disable=too-many-instance-attributes
 
     def __on_search_finished(self) -> None:
         """Let the video's notes be edited, now the search for them among the renamed videos has answered, and add
-        the bookmark asked for meanwhile."""
+        the timestamp asked for meanwhile."""
         if not self.__searching:
             return
         self.__searching = False

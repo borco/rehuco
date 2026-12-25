@@ -71,6 +71,15 @@ from .app_logging import (
     shared_window_log,
 )
 from .archives import ARCHIVE_EXTENSIONS
+from .bookmarks.bookmark_opener import BookmarkOpener
+from .bookmarks.bookmark_paths import BookmarkPaths
+from .bookmarks.bookmark_records import BookmarkRecords
+from .bookmarks.bookmarker import Bookmarker
+from .bookmarks.bookmarks_dock import BookmarksDock
+from .bookmarks.bookmarks_menu import BookmarksMenu
+from .bookmarks.bookmarks_notices import BookmarksNotices
+from .bookmarks.bookmarks_store import shared_bookmarks_store
+from .bookmarks.bookmarks_toolbar import BookmarksToolBar
 from .commands import (
     CLOSE_ALL,
     CLOSE_DOCUMENT,
@@ -261,6 +270,13 @@ BROWSERS_DOCK_OBJECT_NAME: Final = "browsers_dock"
 BROWSERS_DOCK_TITLE: Final = "Browsers"
 
 BROWSERS_VIEW_ICON_RESOURCE: Final = ":/icons/rehuco_view.svg"
+
+BOOKMARKS_DOCK_OBJECT_NAME: Final = "bookmarks_dock"
+"""The Bookmarks dock's ``objectName`` (#781), a fixed literal for the reason :data:`REHUCO_DOCK_OBJECT_NAME` is."""
+
+BOOKMARKS_DOCK_TITLE: Final = "Bookmarks"
+
+BOOKMARKS_VIEW_ICON_RESOURCE: Final = ":/icons/bookmarks.svg"
 
 REHUCO_FILE_FILTER: Final = "Root Catalog Files (*.rehuco);;All Files (*)"
 
@@ -482,6 +498,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
                 copy, original
             ),
         )
+        # the bookmarks are the open catalog's, in a file of their own (#780)
+        self.__root_catalog.opened.connect(shared_bookmarks_store().open_catalog)
 
         # one view-model per open document whoever shows it (#375): every holder acquires through this,
         # so a resource open in two places is one model, edited live in both
@@ -550,7 +568,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             records=self.__records,
             holds=RootHolds(self.__document_registry, self.__move_host),
         )
-        self.__browsers_dock: Final = BrowsersDock(self.__root_catalog, self, stylesheet_host=self.__dock_manager)
+        self.__browsers_dock: Final = self.__make_browsers_dock()
+        # after the browsers' own: one filtered by its bookmarks is saved with the rows and the selection it has (#786)
+        self.__root_catalog.closing.connect(shared_bookmarks_store().close_catalog)
         self.__browsers_dock.open_refused.connect(
             lambda reason: self.statusBar().showMessage(reason, STATUS_MESSAGE_TIMEOUT_MS)
         )
@@ -576,6 +596,24 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         )
         self.__browsers_dock.refresh_license_requested.connect(self.__license_refresh.refresh)
         self.__license_refresh.notices_changed.connect(self.__show_window_banners)
+        self.__bookmarks_notices: Final = BookmarksNotices(shared_bookmarks_store(), self)
+        self.__bookmarks_notices.notices_changed.connect(self.__show_window_banners)
+        # what the Bookmarks dock and menu both read and open through (#781, #782)
+        self.__bookmark_records: Final = BookmarkRecords(shared_bookmarks_store(), self.__root_catalog, self)
+        # nothing holds onto it: it parents itself to this window and only listens (#787)
+        BookmarkPaths(
+            shared_bookmarks_store(), self.__bookmark_records, self.__root_catalog, self.__resource_events, self
+        )
+        # the documents' reader, which is stopped with the documents before the window goes
+        self.__bookmark_opener: Final = BookmarkOpener(
+            shared_bookmarks_store(), self.__root_catalog, self.__document_registry.reader, self
+        )
+        self.__bookmark_opener.open_requested.connect(self.open_path)
+        self.__bookmark_opener.preview_requested.connect(self.show_in_preview)
+        self.__bookmark_opener.refused.connect(
+            lambda reason: self.statusBar().showMessage(reason, STATUS_MESSAGE_TIMEOUT_MS)
+        )
+        self.__bookmarks_dock: Final = self.__make_bookmarks_dock()
         # the rows a license job wrote are read again as a scan's are
         self.__license_refresh.rows_touched.connect(self.__root_catalog.rows_changed)
         self.__license_update: Final = LicenseUpdate(
@@ -603,6 +641,11 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__ui.browsers_menu.aboutToShow.connect(lambda: self.__add_open_browsers(self.__ui.browsers_menu))
         self.__setup_file_menu()
         self.__setup_root_catalog_menu()
+        # before the toolbars' state is restored, which places only the toolbars there are
+        self.__bookmarks_toolbar: Final = BookmarksToolBar(
+            shared_bookmarks_store(), self.__bookmark_records, self.__bookmark_opener, self
+        )
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.__bookmarks_toolbar)
 
         self.__window_settings: Final = MainWindowSettings()
         self.__window_settings.load()
@@ -647,6 +690,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__remembered.start()
 
         self.__setup_view_menu()
+        self.__setup_bookmarks_menu()
 
         # must be called after restoring the geometry and the session (open documents) so
         # the outer dock layout can be restored to the right place, and any floating
@@ -697,10 +741,12 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
     def __show_window_banners(self) -> None:
         """Say on the window's banner which roots of the open ``.rehuco`` overlap, and which records a scan found
         under two names -- whether or not the Root Catalog dock is showing (#498) -- then what the last *Refresh
-        License* found changed at the store (#724); nothing once all is clean."""
+        License* found changed at the store (#724), and that a newer version saved the bookmarks (#780); nothing once
+        all is clean."""
         self.__logged_banner.show(
             [Notice(MessageBannerSeverity.WARNING, line) for line in self.__root_catalog.overlaps.messages]
             + self.__license_refresh.notices
+            + self.__bookmarks_notices.notices
         )
 
     def __on_status_message(self, text: str) -> None:
@@ -892,10 +938,12 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__ui.view_menu.addSeparator()  # between the static theme entries above and the app docks below
         self.__ui.view_menu.addAction(self.__ui.rehuco_action)
         self.__ui.view_menu.addAction(self.__ui.browsers_action)
+        self.__ui.view_menu.addAction(self.__ui.bookmarks_action)
         self.__ui.view_menu.addAction(self.__ui.documents_action)
         self.__ui.view_menu.addAction(self.__ui.log_action)
         self.__ui.view_menu.addAction(self.__ui.tasks_action)
         self.__ui.view_menu.addAction(self.__ui.image_previews_action)
+        self.__ui.view_menu.addAction(self.__bookmarks_toolbar.toggleViewAction())
 
     def __bind_ui_actions(self) -> None:
         """Bind the `.ui`'s actions to their commands (#343): the catalog, not the `.ui`, holds their keys.
@@ -1659,6 +1707,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__task_queue_dock = self.__add_task_queue_dock()
         self.__rehuco_dock_widget = self.__add_rehuco_dock()
         self.__browsers_dock_widget = self.__add_browsers_dock()
+        self.__bookmarks_dock_widget = self.__add_bookmarks_dock()
         # a local rather than an attribute, unlike the three above: nothing outside this method needs
         # the dock itself, and __main_docks below is what carries it for the rest of the window's life
         settings_dock = self.__add_settings_dock()
@@ -1691,6 +1740,12 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             BROWSERS_VIEW_ICON_RESOURCE,
             companion=self.__ui.browsers_action,
         )
+        self.__bookmarks_view_icon_handler = ActionIconThemeHandler(
+            self.__bookmarks_dock_widget.toggleViewAction(),
+            BOOKMARKS_VIEW_ICON_RESOURCE,
+            companion=self.__ui.bookmarks_action,
+        )
+        self.__ui.view_menu.aboutToShow.connect(self.__bookmarks_view_icon_handler.resync_companion_checked_state)
         self.__ui.view_menu.aboutToShow.connect(self.__rehuco_view_icon_handler.resync_companion_checked_state)
         self.__ui.view_menu.aboutToShow.connect(self.__browsers_view_icon_handler.resync_companion_checked_state)
         self.__ui.view_menu.aboutToShow.connect(self.__documents_view_icon_handler.resync_companion_checked_state)
@@ -1732,6 +1787,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             self.__documents_dock_widget,
             self.__rehuco_dock_widget,
             self.__browsers_dock_widget,
+            self.__bookmarks_dock_widget,
             self.__log_dock,
             self.__task_queue_dock,
             settings_dock,
@@ -1769,10 +1825,11 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # the dock toggles lead the vertical action_bar, so the surfaces of the current work are the
         # first thing on it (#311). Settings is a dock too (#307) but reads as the app's preferences
         # rather than a surface of the current work, so it stays with the bottom group. The Root Catalog and the
-        # Browsers lead the group: they are where a resource is found, ahead of Documents, where it is then worked on
-        # (#377, #461).
+        # Browsers lead the group, with the Bookmarks: they are where a resource is found, ahead of Documents, where it
+        # is then worked on (#377, #461, #781).
         self.__ui.action_bar.addAction(self.__rehuco_dock_widget.toggleViewAction())
         self.__ui.action_bar.addAction(self.__browsers_dock_widget.toggleViewAction())
+        self.__ui.action_bar.addAction(self.__bookmarks_dock_widget.toggleViewAction())
         self.__ui.action_bar.addAction(self.__documents_dock_widget.toggleViewAction())
         self.__ui.action_bar.addAction(self.__log_dock.toggleViewAction())
         self.__ui.action_bar.addAction(self.__task_queue_dock.toggleViewAction())
@@ -2066,6 +2123,66 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         )
         dock.setWidget(self.__browsers_dock)
         dock.setTitleBarActions(self.__browsers_dock.title_bar_actions)
+        self.__dock_manager.addDockWidget(
+            QtAds.CenterDockWidgetArea, dock, self.__documents_dock_widget.dockAreaWidget()
+        )
+        dock.toggleView(False)
+        return dock
+
+    def __setup_bookmarks_menu(self) -> None:
+        """Put ``Bookmarks`` between ``Browsers`` and ``View`` (#782): its commands, then the open catalog's tree, a
+        click on a bookmark showing its record in the preview."""
+        store = shared_bookmarks_store()
+        bookmarker = Bookmarker(store, self.__documents_dock, shared_root_catalog_settings(), self)
+        menu = BookmarksMenu(
+            store,
+            self.__bookmark_records,
+            self.__bookmark_opener,
+            bookmarker.action,
+            self.__bookmarks_dock_widget,
+            self,
+        )
+        menu.failed.connect(self.__bookmarks_notices.report)
+        self.__ui.menu_bar.insertMenu(self.__ui.view_menu.menuAction(), menu)
+
+    def __make_browsers_dock(self) -> BrowsersDock:
+        """Build what the Browsers dock shows, over the open catalog, its bookmarked records marked (#785).
+
+        :returns: the dock's content.
+        """
+        shared_bookmarks_store().changed.connect(self.__on_bookmarks_changed)
+        return BrowsersDock(self.__root_catalog, self, stylesheet_host=self.__dock_manager)
+
+    def __on_bookmarks_changed(self) -> None:
+        """Mark in the browsers the records bookmarked now, and filter by them."""
+        self.__browsers_dock.set_bookmarked(shared_bookmarks_store().uids())
+
+    def __make_bookmarks_dock(self) -> BookmarksDock:
+        """Build what the Bookmarks dock shows, over the open catalog's bookmarks (#781): a bookmark opens through the
+        ordinary route, and one that opens nothing says why on the status bar.
+
+        :returns: the dock's content.
+        """
+        store = shared_bookmarks_store()
+        return BookmarksDock(store, self.__bookmark_records, self.__bookmark_opener, self)
+
+    def __add_bookmarks_dock(self) -> QtAds.CDockWidget:
+        """Build the Bookmarks dock on the outer manager (#781): tabbed into the Documents area and closed, as the
+        Browsers dock is (:meth:`__add_browsers_dock`), but revealed by its toggle alone.
+
+        :returns: the dock, closed.
+        """
+        dock = QtAds.CDockWidget(self.__dock_manager, BOOKMARKS_DOCK_TITLE)
+        dock.setObjectName(BOOKMARKS_DOCK_OBJECT_NAME)
+        features = QtAds.CDockWidget.DockWidgetFeature
+        dock.setFeatures(
+            features.DockWidgetClosable
+            | features.DockWidgetMovable
+            | features.DockWidgetFloatable
+            | features.DockWidgetFocusable
+            | features.DockWidgetPinnable
+        )
+        dock.setWidget(self.__bookmarks_dock)
         self.__dock_manager.addDockWidget(
             QtAds.CenterDockWidgetArea, dock, self.__documents_dock_widget.dockAreaWidget()
         )
@@ -2408,8 +2525,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__window_settings.save()
 
     def __outer_dock_state(self, dock: QtAds.CDockWidget) -> bytes | None:
-        """The content state an outer dock's layout entry carries (#102): the Log dock's filters and the Tasks dock's
-        nested layout. The other docks restore their content at moments of their own -- the session, a catalog.
+        """The content state an outer dock's layout entry carries (#102): the Log dock's filters, the Tasks dock's
+        nested layout, and the Bookmarks dock's split and columns (#781). The other docks restore their content at
+        moments of their own -- the session, a catalog.
 
         :param dock: an outer dock.
         :returns: its content's state, or ``None``.
@@ -2418,6 +2536,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             return self.__log_widget.save_state()
         if dock is self.__task_queue_dock:
             return self.__task_queue_widget.save_state()
+        if dock is self.__bookmarks_dock_widget:
+            return self.__bookmarks_dock.save_state()
         return None
 
     def __restore_outer_dock_state(self, dock: QtAds.CDockWidget, state: bytes) -> None:
@@ -2430,6 +2550,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             self.__log_widget.restore_state(state)
         elif dock is self.__task_queue_dock:
             self.__task_queue_widget.restore_state(state)
+        elif dock is self.__bookmarks_dock_widget:
+            self.__bookmarks_dock.restore_state(state)
 
     def __place_unnamed_outer_dock(self, dock: QtAds.CDockWidget) -> None:
         """Leave an outer dock the saved layout does not name where the window built it (#102) -- Log and Tasks in

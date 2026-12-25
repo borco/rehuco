@@ -202,6 +202,13 @@ that") without looking at the bug. So the reproducer reads like a small, well-be
   palette's `Text` follows the switch. Without a style sheet, windows11 fills a line edit from its scheme's tables,
   not the palette's `Base`, which only shows when `Base` is set by hand; rehuco themes by scheme, and the app
   showed neither. Known as QTBUG-125110, on 6.11.3 and 6.12.0 (#672, no report).
+- **A drag from a menu inside a menu never starts on Windows.** `startDoDragDrop` waits in `GetMessage` for a mouse
+  move to one window: the one under the mouse if it has the capture, else the one with the focus. The first menu has
+  the capture, so over a submenu it waits on the main window, which gets none. A `WM_MOUSEMOVE` posted to `GetFocus()`
+  ends the wait, on 6.11.1 to 6.12.1 (#784, #789, QTBUG-154109).
+- **A closed window keeps its `QWindow` and loses its `handle()`.** On Windows, `QueryContinueDrag` sends the release
+  that ends a drag to the window it started from and checks only the first, so the drop crashes. `QWindow.create()`
+  gives the handle back, still hidden, on 6.11.3 to 6.12.1 (#784, #790, QTBUG-154110).
 - **One `uv run` of a script at a time.** Parallel runs of the same PEP 723 script race on its cached environment
   and fail to install.
 - **The cyclic collector runs on whichever thread allocates.** Ordinary Python work on a pool thread can free a
@@ -235,6 +242,8 @@ the item clicked beside the item accessibility reports, marked OK or WRONG.
 - **The Description is plain Markdown**, written unfenced in the `.md`: the owner opens VS Code's Markdown preview
   and drags the rendered text into Jira's Description field, which takes no raw wiki text. Real `###` subheadings,
   bold labels (Expected, Actual, Workaround, Suggested fix), stacks in a code block.
+  **Commands go in code blocks too**: the spaces of an inline one arrive in Jira as non-breaking spaces, which a
+  terminal may refuse (QTBUG-154109).
 - The one-line fields go in fenced blocks, copied as plain text. The file disables MD013 with a comment, since those
   blocks stay unwrapped.
 

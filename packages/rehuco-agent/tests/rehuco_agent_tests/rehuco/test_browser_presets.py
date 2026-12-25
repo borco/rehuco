@@ -13,7 +13,7 @@ DURATIONS = frozenset(
     }
 )
 COUNTS = frozenset({CatalogColumn.ADVERTISED_COUNT, CatalogColumn.CURRENT_COUNT})
-ASSETS = frozenset(list(CatalogColumn)[-13:])
+ASSETS = frozenset(list(CatalogColumn)[-14:-1])
 
 
 def preset_labeled(label: str, presets: tuple[BrowserPreset, ...]) -> BrowserPreset:
@@ -63,7 +63,8 @@ def test_the_default_preset_is_a_plain_browser() -> None:
 
 
 def test_a_typed_preset_shows_its_types_columns_hides_the_others_and_filters_by_type() -> None:
-    """Tutorial shows the durations and level, Reference Images the counts; each hides the other's, and the URL.
+    """Tutorial shows the durations and level, Reference Images the counts; each hides the other's, and what a plain
+    browser hides.
 
     **Test steps:**
 
@@ -74,9 +75,10 @@ def test_a_typed_preset_shows_its_types_columns_hides_the_others_and_filters_by_
     tutorial = preset_labeled("Tutorial Columns", presets)
     reference = preset_labeled("Reference Images Columns", presets)
 
-    assert tutorial.hidden == COUNTS | ASSETS | {CatalogColumn.URL, CatalogColumn.ROOT}
+    always = {CatalogColumn.URL, CatalogColumn.ROOT, CatalogColumn.BOOKMARK}
+    assert tutorial.hidden == COUNTS | ASSETS | always
     assert tutorial.filter == "type:tutorial"
-    assert reference.hidden == DURATIONS | ASSETS | {CatalogColumn.URL, CatalogColumn.ROOT}
+    assert reference.hidden == DURATIONS | ASSETS | always
     assert reference.filter == "type:reference_images"
 
 

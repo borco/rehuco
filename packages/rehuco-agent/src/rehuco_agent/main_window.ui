@@ -275,6 +275,14 @@
     <string>&amp;Browsers</string>
    </property>
   </action>
+  <action name="bookmarks_action">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Book&amp;marks</string>
+   </property>
+  </action>
   <action name="new_rehuco_action">
    <property name="text">
     <string>&amp;New...</string>

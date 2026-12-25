@@ -2525,7 +2525,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         """Play a video double-clicked in the Files or Tree sub-dock, in this document's one player (#317, #572).
 
         It jumps to that video of the whole tutorial, whichever folder the browser is in, and plays it from where it
-        was left -- or from ``position``, a bookmark's time in the Tree. Told first, so the dock that shows next
+        was left -- or from ``position``, the time of a timestamp in the Tree. Told first, so the dock that shows next
         finds the player already asked and does not load another; the dock is then shown and made current, so a
         video started from the browser is seen playing. A second double-click while one plays points the same player
         at the other video rather than opening another.
@@ -2572,11 +2572,11 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         self.__on_video_clicked(key)
 
     def __on_note_requested(self, key: str, position: float) -> None:
-        """Add a bookmark to a video's notes, as the player's *Add note at* asks (#573): recorded, with the notes dock,
+        """Add a timestamp to a video's notes, as the player's *Add note at* asks (#573): recorded, with the notes dock,
         its mode and the focus left as they are (#574).
 
         :param key: the content key of the video.
-        :param position: the time in seconds the bookmark is at.
+        :param position: the time in seconds the timestamp is at.
         """
         if self.__notes_panel is not None:  # pragma: no branch -- the player and the notes come and go together
             self.__notes_panel.add_note(key, position)
@@ -3276,7 +3276,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
     def __add_tree_dock(self, view: VideoTreeView) -> QtAds.CDockWidget:
         """Build a tutorial's tree dock, stacked with the inspection docks and hidden (#572), and follow the player.
 
-        Its row actions sit on the dock's title bar, and a video or bookmark double-clicked in it plays in the
+        Its row actions sit on the dock's title bar, and a video or timestamp double-clicked in it plays in the
         document's one player, as one double-clicked in the Files sub-dock does.
 
         :param view: the tree.

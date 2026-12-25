@@ -143,6 +143,8 @@ when qa runs on macOS/Linux:
   bind to a local or unpack (`(mime,) = call.args`, never `call.args[0].urls()`). The same misreading makes item
   assignment on a dict attribute E1137 — build a local dict and rebind (#568, #505) — and a widget read out of one
   memberless, which `cast` does not cure: read its state through a typed helper instead (#505).
+- **It also takes `caplog.records[-1]`, a mock's `return_value[0]` and `waitSignal(...).args`**, once `QCoreApplication`
+  is imported (#635, #731): use `caplog.messages` or `qapp.sendPostedEvents()`, or unpack.
 - **`duplicate-code` trips on a contiguous re-export run, two identical tests** (#413, #506) **and a second copy of a
   ctypes binding** — import the first (#505).
 - **Pyright's PySide stubs lack some members**: `QKeySequence.__getitem__`, `QObject.staticMetaObject`,
@@ -164,6 +166,9 @@ when qa runs on macOS/Linux:
 - **Astroid cannot type some values** (#649): `E1101`, `E1102` or `W0632` on a `Mock`'s recorded call, a signal
   blocker's or a dict of docks' value, a property read as its signal, an unpacked tuple, a `QLabel.pixmap()` read off
   a mangled attribute. Take `next(iter(...))`, an index or an annotated local; else a per-line disable.
+- **Where a disable goes**: attributes assigned from a helper's tuple and read only by tests, through `private(...)`,
+  take a scoped `unused-private-member` (#633); a dataclass's `too-many-instance-attributes` goes between its decorator
+  and its `class` line (#736).
 - **Pyright drops an `is not None` narrowing inside a nested function** (#620): bind locals first. A test's `**state`
   splat into a dataclass wants `dict[str, Any]` (#649).
 
@@ -361,6 +366,8 @@ macOS/Linux uic couldn't resolve a `.ui`'s `.qrc` to its package and emitted a b
   `QImage`). `QIcon.paint` never reaches a Python `drawPixmap`: read pixels. Skip ink-dependent tests where text draws
   nothing (#465).
 - **Text does not scale linearly** (#462): enlarge until the part overflows, and assert that.
+- **Once an icon font has loaded, letters also measure almost nothing** (#742): a test of eliding patches
+  `QFontMetrics.elidedText` and checks the call.
 - **Key presses** (#344, #345): a `MainWindow` test window never activates, so assert on `shortcuts()`; a bare host
   `QMainWindow` that is shown, activated and waited on takes a real `ApplicationShortcut` press.
 - **A PySide signal is cached on the instance after first access** (#462): patch the instance, not the class. Make
@@ -391,6 +398,9 @@ macOS/Linux uic couldn't resolve a `.ui`'s `.qrc` to its package and emitted a b
   `window.windowHandle()` exercise parent routing. A synthetic `DragMove` after an ignored enter never reaches any event
   filter (dropped in `QApplication.notify`, the application's included): hand it to the installed filter's
   `eventFilter` directly.
+- **A view in `InternalMove` refuses a synthetic drop** (#780), probably for want of a source widget: `DragDrop` with a
+  move default takes it.
+- **`QAbstractItemModelTester` in `Warning` mode only logs** (#780): the test reads `qtlog` for `FAIL!`.
 
 ## 11. The suite's own fixtures and patches
 

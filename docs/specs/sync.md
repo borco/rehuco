@@ -89,11 +89,11 @@ ten seconds. Then:
 
 - **Unchanged** → write the merged payload with an atomic replace ([[data-model#write-integrity]]), release.
 - **Changed in per-user fields only** → merge **field by field** and write. The rules, kept from the earlier design:
-  watched segments are a union; bookmarks a union by position; a video's and the tutorial's *viewed* flags a logical OR
+  watched segments are a union; timestamps a union by position; a video's and the tutorial's *viewed* flags a logical OR
   (*watched to the end at least once* only becomes true), except a *viewed* the user cleared by hand, which is a
   deliberate action and wins over an older true; a resume position takes the later action
-  ([[field-schema#watch-progress]]); free-text notes that genuinely collide keep both and say so — and a bookmark is
-  a timestamped line in those notes ([[field-schema#video-notes]]), so the two rules are one. Data is never
+  ([[field-schema#watch-progress]]); free-text notes that genuinely collide keep both and say so — and a timestamp is
+  a line of those notes that carries a time ([[field-schema#video-notes]]), so the two rules are one. Data is never
   silently lost.
 - **Changed in a Measure's lengths only** → no conflict: the tutorial's `videos` map is written by the duration Measure
   on its own, never by a save, so the save takes the file's map as it is and writes ([[field-schema#watch-progress]]).

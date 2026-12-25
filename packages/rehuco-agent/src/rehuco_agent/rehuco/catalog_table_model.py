@@ -72,6 +72,7 @@ class CatalogColumn(IntEnum):
     TRIANGLES = 29
     TEXTURE_SIZE = 30
     ACQUIRED = 31
+    BOOKMARK = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,12 +254,14 @@ COLUMNS: Final[Mapping[CatalogColumn, ColumnSpec]] = {
         preset_visible=False,
     ),
     CatalogColumn.ACQUIRED: ColumnSpec("Acquired", lambda entry: entry.record.acquired, default_visible=False),
+    # nor does a row know whether it is bookmarked, which the model fills in too (#785)
+    CatalogColumn.BOOKMARK: ColumnSpec("Bookmark", lambda _entry: None, default_visible=False),
 }
 """Every column, in :class:`CatalogColumn` order."""
 
 DEFAULT_HIDDEN: Final = frozenset(column for column, spec in COLUMNS.items() if not spec.default_visible)
-"""The columns a plain browser starts with hidden: the URL, the root's label, and the type-specific ones a preset
-shows (#400)."""
+"""The columns a plain browser starts with hidden: the URL, the root's label, the bookmark's mark, and the type-specific
+ones a preset shows (#400)."""
 
 HIDDEN_WHEN_ADDED_LATER: Final = frozenset({CatalogColumn.SERVER})
 """The columns a new browser shows but one saved before they existed hides -- on top of :data:`DEFAULT_HIDDEN`, which
@@ -390,13 +393,16 @@ class CatalogTableModel(QAbstractTableModel):  # pylint: disable=too-many-instan
         self.__column_keys: dict[int, tuple[CatalogRow, tuple[int, Any]]] = {}
         """Each row's key in the sorted column, by resource id, with the row it was worked out for. A key depends on
         the record and the root's label alone -- the Server's, though, goes when the roots' servers change
-        (:meth:`set_servers`) -- so a read that found a row unchanged keeps its key."""
+        (:meth:`set_servers`), and the Bookmark's when the bookmarks do (:meth:`set_bookmarked`) -- so a read
+        that found a row unchanged keeps its key."""
         self.__declares_count: dict[str, bool] = {}
         self.__tally = _Tally()
         self.__offline: dict[UUID, str] = {}
         """Why each root that cannot be reached cannot, by its id: its rows are grayed and say so (#511)."""
         self.__servers: dict[UUID, str] = {}
         """The server each root's files are on, by its id: what the Server column shows (#627)."""
+        self.__bookmarked: frozenset[str] = frozenset()
+        """The records bookmarked in the open catalog, by their ids: what the Bookmark column marks (#785)."""
 
     @property
     def totals(self) -> CatalogTotals:
@@ -480,15 +486,31 @@ class CatalogTableModel(QAbstractTableModel):  # pylint: disable=too-many-instan
         if dict(servers) == self.__servers:
             return
         self.__servers = dict(servers)
-        if self.__sort_column == CatalogColumn.SERVER:
-            # the keys held are the Server column's, worked out from the old map
+        self.__refresh_column(CatalogColumn.SERVER)
+
+    def set_bookmarked(self, uids: frozenset[str]) -> None:
+        """Say which records are bookmarked, for the Bookmark column ([[plugins#bookmarks]], #785).
+
+        :param uids: their ids. A legacy ``.tc`` has none, so it is never one of them.
+        """
+        if uids == self.__bookmarked:
+            return
+        self.__bookmarked = uids
+        self.__refresh_column(CatalogColumn.BOOKMARK)
+
+    def __refresh_column(self, column: CatalogColumn) -> None:
+        """Show a column whose values come from outside the rows, now that they changed, in the order they now
+        give if it is the sorted one.
+
+        :param column: the column.
+        """
+        if self.__sort_column == column:
+            # the keys held are this column's, worked out from its old values
             self.__column_keys.clear()
             self.sort(self.__sort_column, self.__sort_order)
         if self.__rows:
             self.dataChanged.emit(
-                self.index(0, CatalogColumn.SERVER),
-                self.index(len(self.__rows) - 1, CatalogColumn.SERVER),
-                [Qt.ItemDataRole.DisplayRole],
+                self.index(0, column), self.index(len(self.__rows) - 1, column), [Qt.ItemDataRole.DisplayRole]
             )
 
     def offline_reason(self, root_id: UUID) -> str | None:
@@ -598,9 +620,12 @@ class CatalogTableModel(QAbstractTableModel):  # pylint: disable=too-many-instan
         return key, self.__cache_key(entry)
 
     def __value(self, entry: CatalogRow, column: CatalogColumn) -> object:
-        """What a row's cell in ``column`` holds: the column's own value, but for the Server, which is its root's."""
+        """What a row's cell in ``column`` holds: the column's own value, but for the Server, which is its root's,
+        and the Bookmark, which is ``True`` or nothing."""
         if column is CatalogColumn.SERVER:
             return self.__servers.get(entry.root_id, "")
+        if column is CatalogColumn.BOOKMARK:
+            return True if entry.record.uuid in self.__bookmarked else None
         return COLUMNS[column].value(entry)
 
     def __column_key(self, entry: CatalogRow) -> tuple[int, Any]:

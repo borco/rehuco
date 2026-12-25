@@ -75,8 +75,8 @@ Inside the record that is a conflict machine; beside it, in a file with one writ
 but that user's other device.
 
 - **`<stem>.user-<name>.rehuser`** holds one user's state for one record: ratings, favorites, *viewed* flags,
-  progress, bookmarks, notes, learning-path memberships — what the plugin blocks' `users` maps hold today
-  ([[field-schema#per-user-shared]]; notes, favorites and bookmarks as timestamped notes are
+  progress, timestamps, notes, learning-path memberships — what the plugin blocks' `users` maps hold today
+  ([[field-schema#per-user-shared]]; notes, video favorites and the notes' timestamps are
   [[field-schema#video-notes]]). `<name>` is the username, lower-cased, ASCII, filesystem-safe; Windows and macOS
   compare names case-insensitively, so the fold is not optional. The fold is NFKD to ASCII, lower case, every run of
   characters outside `a-z 0-9 . _ -` one `_`, the ends trimmed of `._-` (`Ioan Călin` → `ioan_calin`); two names that
@@ -861,9 +861,10 @@ browsers, and drop and rescan each other's roots on every switch. Each open reme
 ([[appendices.settings-pages#catalog-state]]), the path the id was opened from. A file whose id is remembered at another
 path that is still there and still holds it is a copy, and the agent asks, before the cache is opened, whether to give
 it an id of its own. Yes saves the new id into the copy as any save of a `.rehuco` goes (under its lock, refusing
-another machine's change; if that fails the file is not opened), copies the original's remembered browsers to the new
-id, and starts an empty cache, so its roots are scanned once. No opens it as before, and asks again at the next open.
-A remembered path that is gone, or holds another id now, is a move or a rename and is followed without a question.
+another machine's change; if that fails the file is not opened), copies the original's remembered browsers and its
+bookmarks ([[appendices.settings-pages#bookmarks-file]], #780) to the new id, and starts an empty cache, so its roots
+are scanned once. No opens it as before, and asks again at the next open. A remembered path that is gone, or holds
+another id now, is a move or a rename and is followed without a question.
 
 **A cache outlives the `.rehuco` it was built for** (#731): the file deleted, or given another id, leaves its `.rehudb`
 in the cache folder with nothing to say so. `Roots › Catalog Caches` lists every cache with its size, its last use and

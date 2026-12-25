@@ -77,29 +77,33 @@ def set_aside_unread(path: Path) -> None:
         LOG.warning("The unreadable state %s was kept as %s before being replaced.", path, backup)
 
 
-def read_state_file(path: Path, version: int) -> dict[str, Any] | None:
+def read_state_file(path: Path, version: int, *, allow_newer: bool = False) -> dict[str, Any] | None:
     """Read one state file.
 
     :param path: the file.
     :param version: the schema version this build reads; a file of another one reads as absent.
+    :param allow_newer: answer a file of a later version too, for a caller that tells it by its ``version`` and
+        never writes over it.
     :returns: the file's values (``version`` included), or ``None`` when there is none that can be read.
     """
     values = read_json_file(path)
     if values is None:
         return None
-    if not isinstance(values, dict) or values.get("version") != version:
+    found = values.get("version") if isinstance(values, dict) else None
+    if found != version and not (allow_newer and isinstance(found, int) and found > version):
         LOG.warning("The saved state %s is not in a shape this build reads; it is ignored.", path)
         UNREAD.add(path)
         return None
     return values
 
 
-def write_state_file(path: Path, version: int, values: dict[str, Any]) -> None:
+def write_state_file(path: Path, version: int, values: dict[str, Any]) -> bool:
     """Write one state file atomically.
 
     :param path: the file; its folder is made if it is missing.
     :param version: the schema version to stamp it with.
     :param values: what to keep, JSON-ready (see :func:`encode_bytes`).
+    :returns: whether it was written; a failure is logged.
     """
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -107,6 +111,8 @@ def write_state_file(path: Path, version: int, values: dict[str, Any]) -> None:
         atomic_write_text(path, json.dumps({"version": version, **values}, indent=2) + "\n")
     except OSError:
         LOG.exception("The state could not be saved to %s.", path)
+        return False
+    return True
 
 
 def encode_bytes(value: bytes) -> str:

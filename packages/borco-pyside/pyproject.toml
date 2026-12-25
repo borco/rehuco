@@ -21,6 +21,9 @@ classifiers = [
 requires-python = ">=3.14"
 dependencies = [
     "borco-core>=0.5.0",
+    # the log widget's saved state (`LogWidget.save_state`). MIT. Its 6.x has no x86_64 macOS wheel, which a
+    # project needing that platform has to pin around.
+    "cbor2>=6.1.3",
     # Essentials, not the `PySide6` meta-package: that one exists only to require Essentials *and*
     # Addons, so naming it pulls ~440-490 MB of QtWebEngine/Qt3D/QuickThreeD nothing here imports
     # ([[packaging-deployment#channels]]). Essentials ships the same `PySide6` package directory.

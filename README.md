@@ -69,7 +69,7 @@ the rules that keep it trustworthy, the app's panels, and what isn't built.
 - **Tracks where you are.** Your place in each video is saved as you watch, with no Save asked for, and the player
   opens there next time. The Files panel shows how much of each video and folder you have watched, and the video tree
   each folder's length and the time watched and remaining.
-- **Takes notes.** Markdown notes per video with timestamp bookmarks that seek the player, and favorite videos.
+- **Takes notes.** Markdown notes per video with timestamps that seek the player, and favorite videos.
 
 ### Reference images
 

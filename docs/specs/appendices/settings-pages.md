@@ -118,7 +118,7 @@ only selected languages* (`subtitles_show_all`), and a reorderable list of langu
 spelled as libvlc spells it, with *Unknown* for the tracks that name none; a name libvlc does not know is dropped on
 save and an empty list is `English` ([[plugins#in-app-player]]). The *Notes* frame #573 added, with its *Adding a note
 pauses the video and opens the notes for editing* box (`add_note_edits`), is gone (owner, #574): the player's `B` only
-adds its bookmark, docked or maximized ([[plugins#video-notes-dock]]), and a stored value is ignored. **Roots › New Root
+adds its timestamp, docked or maximized ([[plugins#video-notes-dock]]), and a stored value is ignored. **Roots › New Root
 Presets** (#578, moved here by #637; it was a frame of Root Catalog) is the *New root presets* frame — a list of named
 entries, each a per-type layout map (one row per template, a type or `*` repeating) and a fallback map, edited below the
 list for the entry selected with the same two tables the Roots view's edit mode uses, seeded with *Keep folder names*
@@ -132,7 +132,11 @@ the *Roots view* frame, the *Automatically preview the current rehu* checkbox, a
 that stages there; a root's own name is edited in the Roots view, never here. A name that is not one legal folder
 name on every platform, starts with a dot, or is one character long, is refused with the reason under the field, as the
 `.rehuroot`'s own is, and Apply keeps the saved one. A change shows at once on every root whose file names none.
-Stored under `root_catalog/temporary_folder`. **Roots › Catalog Caches** (#731) holds no setting and has nothing to apply: its
+Stored under `root_catalog/temporary_folder`. Its *Bookmarks file* frame (#780) is where this machine keeps the **open
+catalog's** bookmarks ([[appendices.settings-pages#bookmarks-file]]): empty for the default, which the empty field
+shows, and disabled with no catalog open. A path that is not whole is refused with the reason under the field, and a
+path staged when another catalog opens is dropped, not saved for that one. Stored under `root_catalog/bookmarks_files`
+as JSON text, a path by catalog id. **Roots › Catalog Caches** (#731) holds no setting and has nothing to apply: its
 *Catalog caches* frame is the cache folder as a link, a table of every `.rehudb` in it -- the catalog, size, last use,
 the `.rehuco` it was last opened from and what became of that file -- and a *Manage Caches…* button, the one
 `Tools ▸ Manage Caches…` opens, where the caches are ticked and removed. The table is read on a daemon thread each
@@ -778,7 +782,8 @@ not — `isolate_shared_image_viewer_settings` is the second reactive one, and
 What is large or grows with use does not live in the `.ini`: the document session, the window's geometry and dock
 layout, and the default dock layouts are JSON files under the app's own config folder (`config_folder()`, the
 `rehuco-agent/` folder beside the `.ini`), next to `task-queue.json` ([[appendices.task-queue#lifetime]]).
-`settings/state_file.py` reads and writes all three.
+`settings/state_file.py` reads and writes them all, the bookmarks included -- which alone are never replaced or set
+aside when they cannot be read ([[appendices.settings-pages#bookmarks-file]]).
 
 **Common shape.** One JSON object per file, `"version"` first, then the fields below. A blob (Qt's `saveGeometry()`
 and `saveState()`, a document's dock-layout state) is spelled **base64** so JSON can hold it; a layout *tree*
@@ -823,7 +828,7 @@ Files sub-dock's folder and the tables' sort.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `geometry` | base64 | `QMainWindow.saveGeometry()`; empty restores nothing |
-| `outer_layout` | object | the outer dock manager's layout tree (Documents, Log, Tasks, Settings and the rest), with the Log dock's filters and the Tasks dock's nested layout folded into their entries; anything but an object reads as none |
+| `outer_layout` | object | the outer dock manager's layout tree (Documents, Log, Tasks, Settings and the rest), with the Log dock's filters, the Tasks dock's nested layout and the Bookmarks dock's split and columns folded into their entries; anything but an object reads as none |
 | `toolbars_state` | base64 | `QMainWindow.saveState()` for the toolbar area; Qt checks its own version (`TOOLBARS_STATE_VERSION`) and keeps the default on a mismatch |
 | `maximized_dock` | string | the outer dock filling the window, re-applied after `outer_layout` restores; `""` for none |
 
@@ -845,9 +850,78 @@ A type with no entry has no default: layouts are never inherited across types.
 
 The per-catalog, per-machine file the Browsers dock keeps ([[plugins#browsers]]): each browser's name, filter, header
 state and saved search, and where the browsers' sub-docks sit. [[plugins#session-restore]] (#576) adds each browser's
-`selection`, its rows' keys; `maximized_dock`, the browser's sub-dock filling the dock; and `roots_current`, the Root
+`selection`, its rows' keys; `maximized_dock`, the browser's sub-dock filling the dock; `bookmarks_folder`, the id of
+the folder the Bookmarks dock shows, empty for the top level ([[plugins#bookmarks]]); and `roots_current`, the Root
 Catalog's current row as its `root` and the `path` of names down from it — re-selected once the rows and listings load,
-and written back unchanged until they have. The Browsers dock and the Root Catalog each write their own half of the
-file. `rehuco_path` (#730) is the `.rehuco` the id was last opened from, which tells a copy of the file from a move
+and written back unchanged until they have. The Browsers dock, the Root Catalog and the Bookmarks dock each write their own part of
+the file. `rehuco_path` (#730) is the `.rehuco` the id was last opened from, which tells a copy of the file from a move
 ([[data-model#local-file-trio]]). `Tools ▸ Manage Caches…` (#731) removes the file with its catalog's cache when the
 owner ticks its *View state* box, and only then: it holds the browsers and the layout, which a scan does not bring back.
+
+### `catalogs/<rehuco id>.bookmarks.json`
+
+[[[appendices.settings-pages#bookmarks-file]]]
+
+A catalog's bookmarks tree ([[plugins#bookmarks]]), version `1`, kept as the catalog's saved searches are
+([[plugins#saved-searches]]): by default beside the catalog's state file, and anywhere else the Root Catalog settings
+page's **Bookmarks file** points it — typically one file on the share that every machine names. The setting is per
+machine and per catalog (the owner's word, 2026-12-22): one path for every catalog would give them all one tree. A
+file it names that is not there yet starts an empty tree, and the old file is left as it is. The file is read again
+when the catalog opens, when the Bookmarks dock is shown, and before every change is written (read, apply, write); two
+machines changing it at the same moment means the last write wins.
+
+**A change that cannot be written is not made** (the owner's word, 2026-12-22): the tree shown stays what is on disk,
+and an error on the window's banner says what failed and why -- *Failed to add the bookmark …*, *Failed to remove the
+bookmarks …* -- until a change is made or it is dismissed; the log has it too. A read that fails while the catalog is
+open, its share off, keeps the tree last read; when the catalog opens it reads as empty until a read works.
+
+**Only a file this version reads whole is written** (the owner's word, 2026-12-22), on whichever machine it is found.
+A file a newer version saved is shown as far as this one can read it; a file that cannot be read -- damaged, locked, of
+a version this one does not know, a number or not -- shows nothing, or the tree last read when it stopped reading while
+the catalog was open. Every change to either is refused, and **no file is ever set aside as `.bak`**. The window's
+banner says so: a warning for the newer file, an error for the unreadable one, each dismissable until the catalog opens
+again; and each refused change is an error of its own, as a failed write's is. Neither tree is exported, since part of
+it may be missing, and a newer version's file is not imported. A copied `.rehuco` gets its original's newer file as it
+is, and nothing of one that cannot be read. **Export replaces the file chosen**, whatever it held: the dialog that
+chose it asked.
+
+Unlike the files above, it is written **on every change** to the tree, never held until close: a tree arranged by hand
+is not something a crash may take. A scan that moves several bookmarks' paths writes it once, when it ends. The dock's
+split and columns go with the window's layout in `main-window.json`, and the folder it shows with the catalog's state
+file, not here.
+
+**Nothing but the owner removes it** (the owner's word, 2026-12-22). `Tools ▸ Manage Caches…` leaves it where it is,
+whatever is ticked: a bookmark names a record by the `id` its own file carries, never by the cache's row, so removing
+the cache and scanning again brings every bookmark back as it was. **A copied `.rehuco` given an id of its own** (#730)
+starts with a copy of its original's bookmarks, in its own default file; the two are apart from then on.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `recent_folders` | list of strings | up to ten folder ids, the most recent first, `""` the top level; an id no folder has is skipped. `Ctrl+D` adds to the first |
+| `items` | list of objects | the top level, in order; each item one of the three shapes below |
+
+| Item | Shape |
+| --- | --- |
+| folder | `{"type": "folder", "id": <uuid4>, "name": string, "children": [items]}` |
+| bookmark | `{"type": "bookmark", "uid": <record uid>, "name": string, "path": string}`, the path POSIX-style as saved |
+| separator | `{"type": "separator"}` |
+
+```json
+{
+  "version": 1,
+  "recent_folders": ["<folder id>", ""],
+  "items": [
+    {"type": "folder", "id": "<uuid4>", "name": "Anatomy", "children": [
+      {"type": "bookmark", "uid": "<record uid>", "name": "Figure Drawing", "path": "T:/TUTORIALS_DRAWING/Figure Drawing/info.rehu"}
+    ]},
+    {"type": "separator"},
+    {"type": "bookmark", "uid": "<record uid>", "name": "Sculpting a Head", "path": "D:/SCULPTING/Head/info.rehu"}
+  ]
+}
+```
+
+A file with no `recent_folders` but a `last_folder`, the one folder an earlier build kept, reads it as a list of one.
+A malformed item costs only itself, and a folder's malformed child only that child. A second bookmark of one record is
+dropped. A folder with no `id`, or one another folder has, is given another and keeps its children. A bookmark with no
+`path` has no fallback until the next open, move or scan gives it one. An export has the same shape, so a file written
+by **Export Bookmarks…** is one **Import Bookmarks…** reads; a folder imported under an id the tree has gets another.

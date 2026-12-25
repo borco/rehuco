@@ -131,10 +131,10 @@ class NotesPanel(QWidget):
         self.__notes.follow_player(key)
 
     def add_note(self, key: str, seconds: float) -> None:
-        """Add a bookmark to a video's notes at a time, among its other bookmarks in time order.
+        """Add a timestamp to a video's notes at a time, among its other timestamps in time order.
 
         :param key: the video's content key.
-        :param seconds: the time the bookmark is at.
+        :param seconds: the time the timestamp is at.
         """
         self.__notes.add_note(key, seconds)
 

@@ -149,6 +149,19 @@ class CatalogComparison:
         return f"{self.field.value}_{OPERATOR_BOUNDS[self.operator]}"
 
 
+@dataclass(frozen=True, slots=True)
+class CatalogUidCondition:
+    """Whether a record's uid must be one of a set (#786): how a caller narrows a query to records it knows by their
+    ids, or to all the others.
+
+    :param uids: the ids, matched exactly, none of them empty. A legacy record has no id, so it is never one of them.
+    :param is_member: whether the uid must be in the set, or must not.
+    """
+
+    uids: frozenset[str]
+    is_member: bool
+
+
 class CatalogTextField(StrEnum):
     """Where a free-text term can be looked for ([[plugins#rehuco-dock]], #647); its value is the ``in:`` spelling."""
 
@@ -498,12 +511,14 @@ class CatalogQuery:
     :param scope: where a term is looked for (#647); every place by default, and none when empty, which matches no row
         once there is a term.
     :param comparisons: what a range field is compared to; each must hold (#678).
+    :param uid_conditions: the sets of uids a record's must be in, or out of; each must hold (#786).
     """
 
     terms: tuple[str, ...] = ()
     tokens: tuple[tuple[CatalogField, str], ...] = ()
     scope: frozenset[CatalogTextField] = frozenset(CatalogTextField)
     comparisons: tuple[CatalogComparison, ...] = ()
+    uid_conditions: tuple[CatalogUidCondition, ...] = ()
 
 
 JOINS: Final = (
@@ -545,6 +560,13 @@ table's, as it is for ``type``, whose ``NOCASE`` folds ASCII only."""
 
 UNFOLDED_FIELDS: Final = frozenset({CatalogField.TYPE})
 """The token fields whose value is compared as the cache's ``NOCASE`` does, not folded as a name is."""
+
+UID_CLAUSES: Final = {
+    True: "r.uuid IN (SELECT value FROM json_each(?))",
+    False: "r.uuid NOT IN (SELECT value FROM json_each(?))",
+}
+"""The clause of a :class:`CatalogUidCondition`, by whether the uid must be in the set. The set is one parameter, a JSON
+list, however many uids it holds."""
 
 UNKNOWN_KIND: Final = "unknown"
 """The kind a scan writes for an item it cannot classify; ``kind:unknown`` finds an asset with no kind too (#678)."""
@@ -1281,6 +1303,15 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             return self.__rows_where(SITE_ID_CLAUSE, (site, site_id))
         return self.__rows_where(f"{SITE_ID_CLAUSE} AND r.root_id = ?", (site, site_id, str(root_id)))
 
+    def find_by_uuid(self, uuid: str) -> list[CatalogRow]:
+        """The records carrying ``uuid``, which is how a bookmark finds its record's place ([[plugins#bookmarks]]): one
+        indexed lookup. Copies of one record share its id, so there may be several.
+
+        :param uuid: the record's id, matched exactly; an empty one, as a legacy record has, finds nothing.
+        :returns: the rows, in :meth:`rows`' order; empty when none matches.
+        """
+        return self.__rows_where("r.uuid = ?", (uuid,)) if uuid else []
+
     def library_cursor(self, site: str, root_id: UUID) -> LibraryCursor:
         """How far ``site``'s records in a root reach in its library ([[acquisition-tooling#library-scan-job]]): the
         records are the scan's cursor, so nothing has to be written per item for a scan to know where it stands.
@@ -1915,6 +1946,9 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             # a bound is NULL for text that is no range, and NULL compares to nothing
             clauses.append(f"r.{comparison.column} {comparison.operator.value} ?")  # nosec  # B608: fixed names
             parameters.append(comparison.number)
+        for condition in query.uid_conditions:
+            clauses.append(UID_CLAUSES[condition.is_member])
+            parameters.append(json.dumps(sorted(condition.uids)))
         return " AND ".join(clauses), tuple(parameters)
 
     @staticmethod

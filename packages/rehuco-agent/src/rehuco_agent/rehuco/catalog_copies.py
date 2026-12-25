@@ -9,11 +9,20 @@ which it is, so each open remembers the path its id came from, in the catalog's 
 
 import logging
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
-from rehuco_core import RehucoFile, RehucoFileError, path_key
+from rehuco_core import (
+    RecordLockedError,
+    RehucoChangedError,
+    RehucoFile,
+    RehucoFileError,
+    RehurootChangedError,
+    path_key,
+)
 
+from ..bookmarks.bookmarks_store import copy_bookmarks
 from ..settings.catalog_state_store import CatalogStateStore
 
 LOG: Final = logging.getLogger(__name__)
@@ -63,10 +72,27 @@ class CatalogCopies:
         if file.path is not None:
             self.__store.remember_path(file.rehuco_id, file.path)
 
+    def offer_split(self, file: RehucoFile, ask: Callable[[Path, Path], bool] | None) -> str:
+        """Offer ``file`` an id of its own if it is a copy of another ``.rehuco``, and give it one if that is accepted.
+
+        :param file: the file just read.
+        :param ask: asked with the file and its original whether to split; ``None`` never asks.
+        :returns: why the new id could not be saved; ``""`` otherwise, also when the offer was declined or none was
+            made.
+        """
+        original = self.original_of(file)
+        if original is None or ask is None or file.path is None or not ask(file.path, original):
+            return ""
+        try:
+            self.split_copy(file)
+        except (RehucoChangedError, RehurootChangedError, RecordLockedError, OSError, ValueError) as error:
+            return f"Could not give {file.path} an id of its own: {error}"
+        return ""
+
     def split_copy(self, file: RehucoFile) -> None:
         """Give a copy an id of its own: the new id is saved into it, under its lock and refusing another machine's
-        change as any save does, and then the original's browsers and Roots row become the copy's, its cache starting
-        empty. The original's state and cache are left as they were.
+        change as any save does, and then the original's browsers, Roots row and bookmarks (#780) become the copy's,
+        its cache starting empty. The original's state, bookmarks and cache are left as they were.
 
         :param file: the copy, as :meth:`original_of` found it.
         :raises ValueError: the file is read-only.
@@ -79,6 +105,7 @@ class CatalogCopies:
         file.split_copy()
         file.save()
         self.__store.copy_state(original, file.rehuco_id)
+        copy_bookmarks(original, file.rehuco_id)
         self.remember(file)
 
     @staticmethod

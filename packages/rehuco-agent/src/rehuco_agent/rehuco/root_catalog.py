@@ -19,7 +19,6 @@ from rehuco_core import (
     ClearCatalogRootJob,
     MappedRoot,
     RebalanceBucketsJob,
-    RecordLockedError,
     RehucoChangedError,
     RehucoFile,
     RehucoFileError,
@@ -129,6 +128,9 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
     rows_changed: Signal = Signal(object)
     """Emitted with the ``set`` of cache row ids a change may have touched -- a rename, a file changed, a scan's
     end; only those are to be read again (#379, #511)."""
+
+    scanned: Signal = Signal()
+    """Emitted when scans ended, after :attr:`rows_changed`, whether or not they changed a row (#787)."""
 
     root_reachable: Signal = Signal(object, bool)
     """Emitted with a root's :class:`~uuid.UUID` and whether its folder can be reached, once the cache holds it
@@ -252,8 +254,8 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
             file = RehucoFile.load(path)
         except (OSError, RehucoFileError) as error:
             return self.__fail(f"Could not open {path}: {error}")
-        if not self.__split_if_copy(file):
-            return False
+        if error := self.__copies.offer_split(file, self.__ask_split_copy):
+            return self.__fail(error)
         mappings = self.__load_mappings()
         if mappings is None:
             return False
@@ -295,24 +297,6 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         LOG.error(message)
         self.__load_error = message
         return False
-
-    def __split_if_copy(self, file: RehucoFile) -> bool:
-        """Offer ``file`` an id of its own if it is a copy of another ``.rehuco``, and give it one if that is accepted.
-
-        :param file: the file just read.
-        :returns: ``False`` with :attr:`load_error` saying why when the new id could not be saved; ``True`` otherwise,
-            also when the offer was declined or none was made.
-        """
-        original = self.__copies.original_of(file)
-        if original is None or self.__ask_split_copy is None or file.path is None:
-            return True
-        if not self.__ask_split_copy(file.path, original):
-            return True
-        try:
-            self.__copies.split_copy(file)
-        except (RehucoChangedError, RehurootChangedError, RecordLockedError, OSError, ValueError) as error:
-            return self.__fail(f"Could not give {file.path} an id of its own: {error}")
-        return True
 
     def __load_mappings(self) -> RootMappings | None:
         """Read this machine's mappings of every catalog's roots.
@@ -506,6 +490,15 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
             return self.__catalog.row(ResourceKey(record))
         except ValueError:  # a relative path is no record of any root
             return None
+
+    def find_by_uuid(self, uuid: str) -> list[CatalogRow]:
+        """The cache's rows carrying ``uuid`` under the roots the file lists, each reached by :meth:`resource_key`.
+
+        :param uuid: the record's id; an empty one finds nothing.
+        :returns: the rows, in the cache's order; none while no catalog is open.
+        :raises CatalogUnreadable: when the cache cannot be read.
+        """
+        return self.__catalog.find_by_uuid(uuid)
 
     def resource_count(self, root: MappedRoot) -> int:
         """How many resources the cache lists under ``root``; ``0`` when that cannot be read.
@@ -948,6 +941,8 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
             self.roots_changed.emit()
         if touched:
             self.rows_changed.emit(touched)
+        if any(isinstance(job, ScanCatalogRootJob) for job in jobs):
+            self.scanned.emit()
 
     # endregion
 

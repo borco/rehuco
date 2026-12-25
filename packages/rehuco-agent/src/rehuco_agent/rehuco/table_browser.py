@@ -7,15 +7,12 @@ from uuid import UUID, uuid4
 
 import humanize
 from borco_core import fold
-from borco_pyside.theming import GlyphActionIconThemeHandler
 from borco_pyside.widgets import HeaderSectionsMenu, RowBandDelegate
-from PySide6.QtCore import QByteArray, QItemSelection, QItemSelectionModel, QModelIndex, QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QStandardItemModel
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, QModelIndex, QPoint, Qt, Signal
 from PySide6.QtWidgets import QLineEdit, QMenu, QTableView, QWidget
-from rehuco_core import CatalogField, CatalogQuery, CatalogRangeField, CatalogRow, CatalogTextField
+from rehuco_core import CatalogQuery, CatalogRow
 
 from ..copied_paths import CopyFormat, json_paths, quoted_paths
-from ..glyphs import FILTER_PROBLEM_GLYPH
 from ..settings.catalog_state_store import TABLE_BROWSER_KIND, BrowserState
 from .browser_presets import DEFAULT_BROWSER_NAME, DEFAULT_PRESET, BrowserPreset
 from .catalog_delegates import COLUMN_DELEGATES
@@ -28,28 +25,19 @@ from .catalog_table_model import (
     RowKey,
 )
 from .file_reveals import OPEN_IN_FILE_BROWSER_TEXT
-from .filter_line import SCOPE_SEPARATOR, SCOPE_TOKEN, parse_filter, with_token, without_retired_tokens
+from .filter_line import (
+    BOOKMARK_TOKEN,
+    BOOKMARKED,
+    NOT_BOOKMARKED,
+    parse_filter,
+    with_token,
+    without_retired_tokens,
+)
 from .rehuco_browser_panel_ui import Ui_RehucoBrowserPanel
+from .saved_columns import saved_column_count
+from .search_line import SearchLine
 from .status_line_label import StatusLineLabel
 from .web_pages import is_web_page, open_web_pages
-
-FILTER_SETTLE_MS: Final = 250
-"""How long the filter line waits after the last keystroke before its rows are read again; Enter does not wait."""
-
-PROBLEMS_ACTION_NAME: Final = "filter_problems_action"
-"""The object name of the filter line's problem marker, which is how it is found again: no Python reference to it is
-kept, because the wrapper of a C++-owned action has been seen invalidated while the action lived on (#459)."""
-
-FILTER_HELP: Final = (
-    'Words, each found in a title, path, author, publisher or tag; "quoted words" as one phrase; case and accents '
-    f"ignored. {SCOPE_TOKEN}: keeps the words to some of those places: "
-    f"{SCOPE_TOKEN}:{SCOPE_SEPARATOR.join(place.value for place in CatalogTextField)}. "
-    'Then field:value or field:"quoted value" tokens, each matching a whole value: '
-    f'{", ".join(field.value for field in CatalogField)}; kind:"" finds an asset with no kind. A range compares '
-    f"with <, <=, > or >=, as {CatalogRangeField.ADVERTISED_TRIANGLES.value}<15, and matches when any value of it "
-    f"does: {', '.join(field.value for field in CatalogRangeField)}."
-)
-"""The filter line's tooltip: its grammar, under whatever it could not apply."""
 
 COPY_PATHS_ENTRIES: Final = (
     CopyFormat("Copy paths", quoted_paths),
@@ -60,6 +48,14 @@ names each asset's license text (#688)."""
 
 REFRESH_LICENSE_TEXT: Final = "Refresh License"
 """The menu's entry that reads the selected assets' licenses again and compares them with the texts saved (#688)."""
+
+BOOKMARK_ENTRIES: Final = (
+    ("Show only bookmarked", BOOKMARKED),
+    ("Show only unbookmarked", NOT_BOOKMARKED),
+    ("Show all", None),
+)
+"""The Bookmark column's entries (#786), in menu order: each one's text and the ``bookmark:`` value it puts on the
+filter line, ``None`` to take any off."""
 
 OPEN_PAGES_TEXT: Final = "Open in Web Browser"
 """The menu's entry that opens the selected records' pages (#679)."""
@@ -74,7 +70,11 @@ class TableBrowser(QWidget):  # pylint: disable=too-many-instance-attributes
     **The filter line picks the rows by query, not by proxy** ([[plugins#rehuco-dock]]): as its text settles it is
     read into a :class:`~rehuco_core.CatalogQuery` and :attr:`query_changed` asks the shell for the rows that match,
     so the model only ever holds what the table shows -- and the status line, which follows the view's model,
-    counts exactly that. What the line could not apply is reported on it, never dropped.
+    counts exactly that. What the line could not apply is reported on it, never dropped
+    (:class:`~.search_line.SearchLine`).
+
+    **Which records are bookmarked is the shell's to say** (:meth:`set_bookmarked`, #786): a line holding
+    ``bookmark:yes`` or ``bookmark:no`` picks other rows when it changes.
 
     **Which columns show is the header's alone** (#379): its context menu toggles them, and the header state keeps the
     choice with the widths, order and sort; the filter line never names a column. A plain browser starts with
@@ -140,8 +140,8 @@ class TableBrowser(QWidget):  # pylint: disable=too-many-instance-attributes
         self.__browser_id: Final = state.browser_id if state is not None else uuid4()
         self.__name = state.name if state is not None else preset.name
         # a word an older build wrote and this one no longer reads is not this reader's mistake to be told about
-        self.__filter_text = without_retired_tokens(state.filter) if state is not None else preset.filter
-        self.__parsed = parse_filter(self.__filter_text)
+        filter_text = without_retired_tokens(state.filter) if state is not None else preset.filter
+        self.__bookmarked: frozenset[str] = frozenset()
         self.__current: RowKey | None = None
         self.__held_selection: tuple[RowKey, ...] = state.selection if state is not None else ()
         self.__restoring_selection = False
@@ -175,23 +175,12 @@ class TableBrowser(QWidget):  # pylint: disable=too-many-instance-attributes
             signal.connect(self.__update_current)
         self.__update_status()
 
-        line = self.__ui.filter_edit
-        problems_action = line.addAction(QIcon(), QLineEdit.ActionPosition.TrailingPosition)
-        problems_action.setObjectName(PROBLEMS_ACTION_NAME)
-        GlyphActionIconThemeHandler(problems_action, FILTER_PROBLEM_GLYPH.codepoint, FILTER_PROBLEM_GLYPH.family)
-        self.__settle_timer: Final = QTimer(self)
-        self.__settle_timer.setSingleShot(True)
-        self.__settle_timer.setInterval(FILTER_SETTLE_MS)
-        self.__settle_timer.timeout.connect(self.__apply_typed)
-        line.setText(self.filter_text)
-        # any change of text settles, a clear button's included; a programmatic one is applied at once, which
-        # stops the timer this starts
-        line.textChanged.connect(self.__settle_timer.start)
-        line.returnPressed.connect(self.__apply_typed)
+        self.__search_line: Final = SearchLine(self.__ui.filter_edit, filter_text)
+        self.__query = self.__search_line.parsed.query_for(self.__bookmarked)
+        self.__search_line.applied.connect(self.__on_filter_applied)
 
         if state is not None:
             self.restore_columns(state.columns)
-        self.__show_problems()
 
     @property
     def browser_id(self) -> UUID:
@@ -215,17 +204,17 @@ class TableBrowser(QWidget):  # pylint: disable=too-many-instance-attributes
     @property
     def filter_text(self) -> str:
         """The filter line's text as last applied -- what :attr:`query` was read from."""
-        return self.__filter_text
+        return self.__search_line.text
 
     @property
     def query(self) -> CatalogQuery:
-        """What the rows are read with: the filter line's free text and field tokens."""
-        return self.__parsed.query
+        """What the rows are read with: the filter line's free text and tokens."""
+        return self.__query
 
     @property
     def filter_problems(self) -> tuple[str, ...]:
         """What the filter line could not apply, one sentence each; empty while it applied whole."""
-        return self.__parsed.problems
+        return self.__search_line.problems
 
     @property
     def current_resource(self) -> RowKey | None:
@@ -284,8 +273,18 @@ class TableBrowser(QWidget):  # pylint: disable=too-many-instance-attributes
 
         :param text: the new line.
         """
-        self.__ui.filter_edit.setText(text)
-        self.__apply(text)
+        self.__search_line.set_text(text)
+
+    def set_bookmarked(self, uids: frozenset[str]) -> bool:
+        """Say which records are bookmarked ([[plugins#bookmarks]]): the Bookmark column marks them, and a ``bookmark:``
+        token on the filter line picks by them.
+
+        :param uids: their ids.
+        :returns: whether :attr:`query` picks other rows now, which the caller brings: nothing is emitted.
+        """
+        self.__bookmarked = uids
+        self.__model.set_bookmarked(uids)
+        return self.__requery()
 
     def set_token(self, name: str, value: str | None) -> None:
         """Set one token on the filter line and apply it now: any word naming ``name`` is replaced, the rest kept.
@@ -327,30 +326,13 @@ class TableBrowser(QWidget):  # pylint: disable=too-many-instance-attributes
         """
         header = self.__ui.catalog_view.horizontalHeader()
         if header_state:
-            covered = self.saved_column_count(header_state) if self.__sections_menu.restore_state(header_state) else 0
+            covered = saved_column_count(header_state) if self.__sections_menu.restore_state(header_state) else 0
             # a state the header refuses is back to the defaults, a new browser's: the later columns shown
             later = HIDDEN_WHEN_ADDED_LATER if covered else frozenset()
             for column in DEFAULT_HIDDEN | later:
                 if column >= covered:
                     header.setSectionHidden(column, True)
         self.__model.sort(header.sortIndicatorSection(), header.sortIndicatorOrder())
-
-    @staticmethod
-    def saved_column_count(header_state: bytes) -> int:
-        """How many columns a saved header state describes.
-
-        Read by restoring it onto a scratch one-column table, whose header grows to the state's count -- Qt keeps no
-        other public account of it, and parsing its bytes would tie this to its private format.
-
-        :param header_state: bytes from :meth:`state`.
-        :returns: the count; ``0`` for bytes the header refuses.
-        """
-        scratch = QTableView()
-        scratch.setModel(QStandardItemModel(0, 1, scratch))
-        header = scratch.horizontalHeader()
-        count = header.count() if header.restoreState(QByteArray(header_state)) else 0
-        scratch.deleteLater()
-        return count
 
     def __selected_keys(self) -> tuple[RowKey, ...]:
         """Which resources the selected rows are.
@@ -424,35 +406,19 @@ class TableBrowser(QWidget):  # pylint: disable=too-many-instance-attributes
         if not self.__restoring_selection:
             self.__held_selection = ()
 
-    def __apply_typed(self) -> None:
-        """Apply what has been typed, now."""
-        self.__apply(self.__ui.filter_edit.text())
+    def __on_filter_applied(self) -> None:
+        """Ask for other rows, if the filter line as it was just applied picks other ones."""
+        if self.__requery():
+            self.query_changed.emit(self.__query)
 
-    def __apply(self, text: str) -> None:
-        """Read ``text`` and show what it says, asking for other rows if it picks other ones.
+    def __requery(self) -> bool:
+        """Read :attr:`query` off the filter line again.
 
-        :param text: the filter line's text.
+        :returns: whether it picks other rows now.
         """
-        self.__settle_timer.stop()
-        previous = self.__parsed.query
-        self.__filter_text = text
-        self.__parsed = parse_filter(text)
-        # the rows come first: the marker is only decoration, and a failure showing it must not leave the old rows
-        # on screen under a cleared line (#459)
-        if self.__parsed.query != previous:
-            self.query_changed.emit(self.__parsed.query)
-        self.__show_problems()
-
-    def __show_problems(self) -> None:
-        """Show on the line what it could not apply."""
-        problems = self.__parsed.problems
-        tooltip = "\n".join(problems)
-        edit = self.__ui.filter_edit
-        marker = next((action for action in edit.actions() if action.objectName() == PROBLEMS_ACTION_NAME), None)
-        if marker is not None:
-            marker.setVisible(bool(problems))
-            marker.setToolTip(tooltip)
-        self.__ui.filter_edit.setToolTip(f"{tooltip}\n\n{FILTER_HELP}" if problems else FILTER_HELP)
+        previous = self.__query
+        self.__query = self.__search_line.parsed.query_for(self.__bookmarked)
+        return self.__query != previous
 
     def __update_current(self) -> None:
         """Say which resource is current now, if that changed: the one selected row's, else none."""
@@ -465,9 +431,10 @@ class TableBrowser(QWidget):  # pylint: disable=too-many-instance-attributes
 
     def __on_context_menu(self, position: QPoint) -> None:
         """Open the table's menu, if it has anything to offer: an Authors cell offers to filter by each of its authors
-        (#460), and a selection to open its rows in the file browser (#720) or their pages (#679), refresh their
-        licenses (#688) or copy their paths (#646), after a separator when both do. A cell with no authors and
-        nothing selected opens nothing.
+        (#460), the Bookmark column to show only the bookmarked records, or only the others (#786), and a selection to
+        open its rows in the file browser (#720) or their pages (#679), refresh their licenses (#688) or copy their
+        paths (#646), after a separator when both do. A cell with no authors and nothing selected opens nothing. The
+        Bookmark column answers under the last row too, since its own filter may leave none.
 
         :param position: where it was asked for, in the table's viewport coordinates.
         """
@@ -475,13 +442,16 @@ class TableBrowser(QWidget):  # pylint: disable=too-many-instance-attributes
         index = view.indexAt(position)
         authors = self.__model.authors_of(index.row()) if index.column() == CatalogColumn.AUTHORS else ()
         selected = self.__selected_keys()
-        if not authors and not selected:
+        on_bookmarks = view.columnAt(position.x()) == CatalogColumn.BOOKMARK
+        if not authors and not on_bookmarks and not selected:
             return
         # a child of this widget, so a failed ``exec`` must not leave it behind for the browser's life (#459)
         menu = QMenu(self)
         try:
             self.__add_author_entries(menu, authors)
-            if authors and selected:
+            if on_bookmarks:
+                self.__add_bookmark_entries(menu)
+            if not menu.isEmpty() and selected:
                 menu.addSeparator()
             if selected:
                 reveal = menu.addAction(OPEN_IN_FILE_BROWSER_TEXT)
@@ -518,6 +488,16 @@ class TableBrowser(QWidget):  # pylint: disable=too-many-instance-attributes
             action = menu.addAction(text)
             action.triggered.connect(
                 lambda _checked=False, name=author, clear=clearing: self.__toggle_author(name, clear)
+            )
+
+    def __add_bookmark_entries(self, menu: QMenu) -> None:
+        """Add the entries that show only the bookmarked records, only the others, or both (#786).
+
+        :param menu: the menu being built.
+        """
+        for text, value in BOOKMARK_ENTRIES:
+            menu.addAction(text).triggered.connect(
+                lambda _checked=False, value=value: self.set_token(BOOKMARK_TOKEN, value)
             )
 
     def __toggle_author(self, name: str, clear: bool) -> None:

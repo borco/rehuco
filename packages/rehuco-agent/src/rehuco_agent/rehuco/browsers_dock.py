@@ -25,6 +25,7 @@ from rehuco_core import (
     CatalogField,
     CatalogQuery,
     CatalogRow,
+    CatalogUidCondition,
     RehucoFile,
     license_terms_path,
     resource_path,
@@ -125,8 +126,11 @@ class BrowsersDock(QMainWindow):  # pylint: disable=too-many-instance-attributes
         """What looks for the license texts a *Copy paths as JSON* names, off the GUI thread (#688)."""
         self.__license_lookup.written.connect(self.__put_on_clipboard)
         self.__offline: dict[UUID, str] = {}
-        self.__servers: dict[UUID, str] = {}
         """Why each root that cannot be reached cannot, by its id."""
+        self.__servers: dict[UUID, str] = {}
+        """The server each root's files are on, by its id."""
+        self.__bookmarked: frozenset[str] = frozenset()
+        """The ids of the records bookmarked in the open catalog (:meth:`set_bookmarked`)."""
 
         self.__dock_manager: Final = QtAds.CDockManager(self)
         self.__focus_tracker: Final = QtAdsFocusTracker(
@@ -339,15 +343,37 @@ class BrowsersDock(QMainWindow):  # pylint: disable=too-many-instance-attributes
             root_id: ROOT_STORAGE_OFFLINE_TOOLTIPS[storages[root_id]] for root_id in root_ids if root_id in storages
         }
         for browser in self.__browsers.values():
-            self.__show_roots_state(browser)
+            self.__show_rows_state(browser)
 
-    def __show_roots_state(self, browser: TableBrowser) -> None:
-        """Tell a browser's model which roots cannot be reached and which server each is on.
+    def set_bookmarked(self, uids: frozenset[str]) -> None:
+        """Mark the bookmarked records in every browser, those opened later included ([[plugins#bookmarks]], #785), and
+        bring those filtered by it up to date (#786): only the rows whose record was bookmarked or let go change, where
+        they stand, so a selection survives.
+
+        :param uids: the ids of every record in the open catalog's bookmarks.
+        """
+        changed = CatalogUidCondition(self.__bookmarked ^ uids, True)
+        self.__bookmarked = uids
+        outdated = [browser for browser in self.__browsers.values() if browser.set_bookmarked(uids)]
+        if not outdated:
+            return
+        snapshot = self.__loader.snapshot
+        affected = {row.resource_id for row in snapshot.select(CatalogQuery(uid_conditions=(changed,)))}
+        for browser in outdated:
+            if len(affected) > IN_PLACE_LIMIT:
+                self.__fill(browser)
+            else:
+                browser.update_rows(affected, snapshot.select(browser.query, affected))
+
+    def __show_rows_state(self, browser: TableBrowser) -> None:
+        """Tell a browser's model what its rows alone do not say: which roots cannot be reached, which server each is on
+        and which records are bookmarked.
 
         :param browser: the browser.
         """
         browser.model.set_offline_roots(self.__offline)
         browser.model.set_servers(self.__servers)
+        browser.set_bookmarked(self.__bookmarked)
 
     def __on_loaded(self, load: CatalogRowsLoad) -> None:
         """Show what a read brought in every browser: all its rows anew after a read of every row; after a read of a
@@ -359,7 +385,7 @@ class BrowsersDock(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # one pick per distinct query, browsers filtering alike sharing it
         matching: dict[CatalogQuery, list[CatalogRow]] = {}
         for browser in self.__browsers.values():
-            self.__show_roots_state(browser)
+            self.__show_rows_state(browser)
             if browser.query not in matching:
                 matching[browser.query] = snapshot.select(browser.query, affected)
             if affected is None:
@@ -374,7 +400,7 @@ class BrowsersDock(QMainWindow):  # pylint: disable=too-many-instance-attributes
         :param browser: the browser.
         """
         snapshot = self.__loader.snapshot
-        self.__show_roots_state(browser)
+        self.__show_rows_state(browser)
         browser.set_rows(snapshot.select(browser.query), snapshot.root_ids)
 
     # endregion

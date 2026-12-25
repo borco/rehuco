@@ -35,7 +35,7 @@ from .video_tree_support import KEYS, fixture_model  # noqa: F401  # pylint: dis
 
 pytestmark = mark.usefixtures("real_path_stat")
 
-BOOKMARK: Final = "- [1:05](rehuco-video:a.mp4#t=65) the first trick"
+TIMESTAMP: Final = "- [1:05](rehuco-video:a.mp4#t=65) the first trick"
 
 
 def tree_of(model: RehuDocumentModel) -> VideoTreeModel:
@@ -123,8 +123,8 @@ def test_a_video_with_only_data_is_listed_in_its_folder_as_missing(model: RehuDo
 def test_a_video_with_a_note_and_no_progress_is_listed_missing_too(model: RehuDocumentModel) -> None:
     """**Test steps:**
 
-    * write a bookmark for a video that is not on disk
-    * verify the video is listed, missing, with its bookmark beneath it
+    * write a timestamp for a video that is not on disk
+    * verify the video is listed, missing, with its timestamp beneath it
     """
     model.record_notes(video_notes={"gone.mp4": "- [0:01](rehuco-video:gone.mp4#t=1) kept"})
     tree = tree_of(model)
@@ -133,16 +133,16 @@ def test_a_video_with_a_note_and_no_progress_is_listed_missing_too(model: RehuDo
     assert cell(tree, "gone.mp4", NAME_COLUMN, MISSING_ROLE) is True
 
 
-def test_a_videos_bookmarks_are_its_children_sorted_by_time(model: RehuDocumentModel) -> None:
+def test_a_videos_timestamps_are_its_children_sorted_by_time(model: RehuDocumentModel) -> None:
     """The notes may be in any order -- the user edits them -- so the tree sorts them; a line with no time is not a row.
 
     **Test steps:**
 
-    * write a note of a later bookmark, a plain line, a blank line and an earlier bookmark
-    * verify a child per bookmark, earliest first, each reading its time and text, and none for the plain line
-    * verify a bookmark row answers its link's video and time
+    * write a note of a later timestamp, a plain line, a blank line and an earlier timestamp
+    * verify a child per timestamp, earliest first, each reading its time and text, and none for the plain line
+    * verify a timestamp row answers its link's video and time
     """
-    model.record_notes(video_notes={"a.mp4": f"- [0:09](rehuco-video:a.mp4#t=9) later\nplain\n\n{BOOKMARK}"})
+    model.record_notes(video_notes={"a.mp4": f"- [0:09](rehuco-video:a.mp4#t=9) later\nplain\n\n{TIMESTAMP}"})
     tree = tree_of(model)
 
     assert rows(tree)[-3:] == ["a", "  0:09 later", "  1:05 the first trick"]
@@ -156,7 +156,7 @@ def test_a_videos_bookmarks_are_its_children_sorted_by_time(model: RehuDocumentM
 def test_a_note_line_for_a_video_not_in_the_tutorial_reads_missing(model: RehuDocumentModel) -> None:
     """**Test steps:**
 
-    * write a bookmark whose link names a video the tutorial does not have
+    * write a timestamp whose link names a video the tutorial does not have
     * verify the line is a missing target, so nothing plays from it
     """
     model.record_notes(video_notes={"a.mp4": "- [0:01](rehuco-video:nowhere.mp4#t=1) x"})

@@ -1,17 +1,17 @@
-"""Tests for the seek slider that ticks its bookmarks (#573)."""
+"""Tests for the seek slider that ticks its timestamps (#573)."""
 
 from PySide6.QtWidgets import QStyle, QStyleOptionSlider
 from pytestqt.qtbot import QtBot
-from rehuco_agent.documents.bookmark_slider import BookmarkSlider
+from rehuco_agent.documents.timestamp_slider import TimestampSlider
 
 
-def make_slider(qtbot: QtBot) -> BookmarkSlider:
+def make_slider(qtbot: QtBot) -> TimestampSlider:
     """A shown horizontal slider over 0 to 100 000.
 
     :param qtbot: pytest-qt fixture.
     :returns: the slider.
     """
-    slider = BookmarkSlider()
+    slider = TimestampSlider()
     slider.setOrientation(slider.orientation().Horizontal)
     qtbot.addWidget(slider)
     slider.setRange(0, 100_000)

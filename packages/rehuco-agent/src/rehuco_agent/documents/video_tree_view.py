@@ -51,7 +51,7 @@ class VideoTreeView(QWidget):  # pylint: disable=too-many-instance-attributes
     It lists the tutorial's videos the way the player's playlist does, so the two agree on the order, and shows them
     through a :class:`~rehuco_agent.documents.video_tree_model.VideoTreeModel`. **A hidden dock reads nothing**: a
     listing asked for while hidden only flags the tree stale, and :meth:`showEvent` catches it up. A double-click
-    reports the video to play and, on a bookmark line, the time to start it at; a missing video reports nothing.
+    reports the video to play and, on a timestamp line, the time to start it at; a missing video reports nothing.
 
     :param model: the document.
     :param parent: optional Qt parent.
@@ -67,7 +67,7 @@ class VideoTreeView(QWidget):  # pylint: disable=too-many-instance-attributes
     to play and where to start it, ``None`` for where it was left. The document decides what plays it."""
 
     video_clicked = Signal(str)
-    """Emitted with the content key of the video a click landed on -- its row, or a bookmark of its notes -- present
+    """Emitted with the content key of the video a click landed on -- its row, or a timestamp of its notes -- present
     or missing (#573): the notes dock shows that video's notes, without the player loading it."""
 
     def __init__(
@@ -548,7 +548,7 @@ class VideoTreeView(QWidget):  # pylint: disable=too-many-instance-attributes
             menu.deleteLater()
 
     def __on_clicked(self, index: QModelIndex) -> None:
-        """Report the video of the row the reader clicked, for its notes: a bookmark's is the video whose notes hold
+        """Report the video of the row the reader clicked, for its notes: a timestamp's is the video whose notes hold
         it, whichever video its link names; a folder names none.
 
         :param index: the clicked row.
@@ -559,7 +559,7 @@ class VideoTreeView(QWidget):  # pylint: disable=too-many-instance-attributes
             self.video_clicked.emit(key)
 
     def __on_double_clicked(self, index: QModelIndex) -> None:
-        """Play the video of the row the reader double-clicked, from the bookmark's time on a bookmark line.
+        """Play the video of the row the reader double-clicked, from its time on a timestamp line.
 
         :param index: the activated row.
         """

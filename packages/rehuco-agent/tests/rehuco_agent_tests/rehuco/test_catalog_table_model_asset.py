@@ -8,7 +8,7 @@ from rehuco_core import TYPE_FIELD_NAMES, CatalogRecord
 
 from rehuco_agent_tests.rehuco.test_catalog_table_model import cell, column_of, model_of, rehu, row
 
-ASSET_COLUMNS = list(CatalogColumn)[-13:]
+ASSET_COLUMNS = list(CatalogColumn)[-14:-1]
 
 
 def asset(path: str, **fields: object) -> CatalogRecord:

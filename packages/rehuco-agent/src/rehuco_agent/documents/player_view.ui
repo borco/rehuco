@@ -157,7 +157,7 @@
        </widget>
       </item>
       <item>
-       <widget class="BookmarkSlider" name="position_slider">
+       <widget class="TimestampSlider" name="position_slider">
         <property name="focusPolicy">
          <enum>Qt::FocusPolicy::NoFocus</enum>
         </property>
@@ -399,9 +399,9 @@
  </widget>
  <customwidgets>
   <customwidget>
-   <class>BookmarkSlider</class>
+   <class>TimestampSlider</class>
    <extends>QSlider</extends>
-   <header>rehuco_agent.documents.bookmark_slider</header>
+   <header>rehuco_agent.documents.timestamp_slider</header>
   </customwidget>
   <customwidget>
    <class>MessageBanner</class>

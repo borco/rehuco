@@ -123,7 +123,7 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
     tutorial's tree marks as the current video (#572)."""
 
     note_requested = Signal(str, float)
-    """The reader asked for a bookmark: the content key of the video selected, and the time it is at in seconds (#573).
+    """The reader asked for a timestamp: the content key of the video selected, and the time it is at in seconds (#573).
     The notes dock takes it from here."""
 
     surface_clicked = Signal()
@@ -176,7 +176,7 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
         self.__bar.seek_requested.connect(self.__seek_to)
         self.__bar.scrub_moved.connect(self.__on_scrub_moved)
         self.__bar.scrub_finished.connect(self.__on_scrub_finished)
-        model.notes_changed.connect(self.__show_bookmarks)
+        model.notes_changed.connect(self.__show_timestamps)
         self.__sink: Final = QVideoSink(self)
         self.__sink.setObjectName("frame_sink")
         self.__engine: Final = PlayerEngine(self, self.__ui.video_widget, self.__ui.vlc_surface, self.__sink)
@@ -248,7 +248,7 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
 
     def jump(self, key: str, position: float | None = None) -> None:
         """Play a video of the tutorial and take the keyboard -- what a double-click in the Files dock does, and one on
-        a bookmark in the tree.
+        a timestamp in the tree.
 
         :param key: the video's content key.
         :param position: where to start it, in seconds; ``None`` for where it was left.
@@ -506,7 +506,7 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
         if self.__engine.fallback_reason is not None:
             self.__notices.add(VLC_FALLBACK_TEMPLATE.format(reason=self.__engine.fallback_reason))
         self.__update_actions()
-        self.__show_bookmarks()
+        self.__show_timestamps()
         self.video_changed.emit(video.key)
 
     def __step(self, delta: int, *, play: bool = False) -> bool:
@@ -537,7 +537,7 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
         self.__notices.clear()
         self.__bar.show_playing(False)
         self.__update_actions()
-        self.__show_bookmarks()
+        self.__show_timestamps()
         self.video_changed.emit(None)
 
     # endregion
@@ -979,11 +979,11 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
             has_next=playlist is not None and playlist.has_next,
         )
 
-    def __show_bookmarks(self) -> None:
-        """Mark the bookmarks in the selected video's notes on the slider: the lines whose link names this video."""
+    def __show_timestamps(self) -> None:
+        """Mark the timestamps in the selected video's notes on the slider: the lines whose link names this video."""
         key = self.__key
         lines = note_lines(self.__model.video_notes_of(key)) if key is not None else []
-        self.__bar.show_bookmarks([line.seconds for line in lines if line.key == key and line.seconds is not None])
+        self.__bar.show_timestamps([line.seconds for line in lines if line.key == key and line.seconds is not None])
 
     def __add_note_at(self) -> None:
         """Ask for a note at the time the video is at. Playback and the focus stay as they are, docked or maximized:

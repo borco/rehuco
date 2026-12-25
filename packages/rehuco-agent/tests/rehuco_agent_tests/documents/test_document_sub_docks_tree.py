@@ -157,9 +157,9 @@ def test_a_video_double_clicked_in_the_tree_is_played_with_its_position_and_the_
 ) -> None:
     """**Test steps:**
 
-    * have the tree report a video, then a bookmark with a time
+    * have the tree report a video, then a timestamp with a time
     * verify the player dock was shown and made current
-    * verify the player was told to jump to each, the bookmark with its time
+    * verify the player was told to jump to each, the timestamp with its time
     """
     jump = mocker.patch.object(PlayerView, "jump")
     dock = player_dock(widget)
