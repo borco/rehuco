@@ -1,4 +1,4 @@
-"""A video's note read as lines, and the bookmark a line may carry ([[field-schema#video-notes]], #572).
+"""A video's note read as lines, and the timestamp a line may carry ([[field-schema#video-notes]], #572).
 
 Qt-free: the agent's video tree lists a note's lines under its video, and the notes panel's link dispatch (#573) reads
 the same ``rehuco-video:`` links.
@@ -55,16 +55,16 @@ def note_lines(text: str) -> list[NoteLine]:
     return lines
 
 
-def insert_bookmark(text: str, line: str, seconds: float) -> tuple[str, int]:
-    """Put a bookmark line beside the bookmarks nearest it in time, whatever order a note's lines are in.
+def insert_timestamp(text: str, line: str, seconds: float) -> tuple[str, int]:
+    """Put a timestamp line beside the timestamps nearest it in time, whatever order a note's lines are in.
 
-    A note is the user's to edit, and its bookmarks may be in any order, so the ones already there are anchors rather
-    than a sorted list: the line goes after the latest bookmark at or before its time -- and after the lines that follow
-    that bookmark up to the next one, which belong to it -- else just before the earliest bookmark after it, else at the
-    end. No other line moves.
+    A note is the user's to edit, and its timestamps may be in any order, so the ones already there are anchors rather
+    than a sorted list: the line goes after the latest timestamp at or before its time -- and after the lines that
+    follow that timestamp up to the next one, which belong to it -- else just before the earliest timestamp after it,
+    else at the end. No other line moves.
 
     :param text: the note.
-    :param line: the bookmark line, without its newline.
+    :param line: the timestamp line, without its newline.
     :param seconds: the time it seeks to.
     :returns: the note with the line in it, and where the line ends in it, as a character offset.
     """

@@ -181,7 +181,7 @@ def test_a_note_asked_for_at_the_player_is_recorded_with_the_dock_and_the_focus_
     **Test steps:**
 
     * have the player ask for a note at a time
-    * verify the notes dock stays hidden, nothing is being edited, the notes show that video and hold the bookmark
+    * verify the notes dock stays hidden, nothing is being edited, the notes show that video and hold the timestamp
     """
     player_of(widget).note_requested.emit("02.mp4", 65.0)
 

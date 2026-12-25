@@ -726,7 +726,7 @@ from .video_format import VideoFormat, read_video_format
 from .video_note_lines import (
     VIDEO_LINK_SCHEME,
     NoteLine,
-    insert_bookmark,
+    insert_timestamp,
     note_lines,
     parse_video_href,
     seek_seconds,
@@ -1308,7 +1308,7 @@ __all__ = [
     "hand_over_claims",
     "has_bucketed_layout",
     "held_for_removal",
-    "insert_bookmark",
+    "insert_timestamp",
     "inspect_checksums",
     "is_bucket_chain",
     "is_bucketed_template",

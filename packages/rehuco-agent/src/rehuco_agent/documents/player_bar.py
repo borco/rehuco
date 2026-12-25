@@ -169,10 +169,10 @@ class PlayerBar(QObject):
         self.__duration_ms = duration_ms
         self.__ui.position_slider.setRange(0, duration_ms)
 
-    def show_bookmarks(self, seconds: list[float]) -> None:
-        """Mark the video's bookmarks on the slider.
+    def show_timestamps(self, seconds: list[float]) -> None:
+        """Mark the video's timestamps on the slider.
 
-        :param seconds: the time of each bookmark.
+        :param seconds: the time of each timestamp.
         """
         self.__ui.position_slider.set_marks([round(second * 1000) for second in seconds])
 
