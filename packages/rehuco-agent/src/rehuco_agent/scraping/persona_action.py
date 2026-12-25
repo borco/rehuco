@@ -1,12 +1,15 @@
-"""The persona browser's actions run off the GUI thread, for the Scrapers settings page and the library wizard
-([[acquisition-tooling#browser-persona]])."""
+"""The persona browser's actions run off the GUI thread, for the Scrapers settings page, the library wizard and the
+main toolbar ([[acquisition-tooling#browser-persona]])."""
 
 from collections.abc import Callable
 
 from PySide6.QtCore import QObject, QThreadPool, Signal
+from rehuco_core.scraping.browser_fetcher import shared_persona_browser
 from rehuco_core.scraping.protocols import FetchError
+from rehuco_core.scraping.scrapers_settings import Browser
 
 from ..pool_relay import PoolRelay
+from ..settings.scrapers_settings import shared_scrapers_settings
 
 
 class PersonaAction(QObject):
@@ -34,6 +37,26 @@ class PersonaAction(QObject):
         """
         relay = PoolRelay.instance()
         QThreadPool.globalInstance().start(lambda: self.__run(relay, action))
+
+    def open_for_login(self, browser: Browser, url: str | None = None) -> None:
+        """Open ``browser``'s persona for the user to log in by hand, off the calling thread -- what every **Open the
+        browser** of the app does.
+
+        :param browser: which browser's persona to open.
+        :param url: a page to open in it, or `None` for none in particular.
+        """
+        folder = shared_scrapers_settings().persona_folder(browser)
+        persona = shared_persona_browser()
+        self.start(lambda: persona.open_for_login(browser, folder, url))
+
+    def reset(self, browser: Browser) -> None:
+        """Delete ``browser``'s persona, logging it out of every site, off the calling thread.
+
+        :param browser: which browser's persona to delete.
+        """
+        folder = shared_scrapers_settings().persona_folder(browser)
+        persona = shared_persona_browser()
+        self.start(lambda: persona.reset(browser, folder))
 
     def __run(self, relay: PoolRelay, action: Callable[[], None]) -> None:
         """Do the work -- runs on the pool thread `start` handed it to -- and answer through ``relay``.

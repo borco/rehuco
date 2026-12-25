@@ -129,6 +129,14 @@
     <string>Cycle theme: follow system, light, dark</string>
    </property>
   </action>
+  <action name="open_persona_browser_action">
+   <property name="text">
+    <string>Open Persona Browser</string>
+   </property>
+   <property name="toolTip">
+    <string>Open the scrapers' browser, to log in to a site by hand</string>
+   </property>
+  </action>
   <action name="open_rehu_action">
    <property name="text">
     <string>Open &amp;rehu...</string>

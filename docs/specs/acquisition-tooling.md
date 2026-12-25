@@ -575,9 +575,9 @@ Controls on the Scrapers page:
 - **Open the browser** — launches (or, if one is already open, brings forward) a plain, un-automated window on the
   persona, so the user can log in to any number of sites by hand and leave the window open or close it; either way
   the logins persist in the profile. This is also the remedy when a session has expired, so it stays one click away
-  rather than buried in a first-run flow. *Designed, not built* (#792): **Open Persona Browser** on the main toolbar is
-  the same action, on the same browser and profile, with no trip to the settings; it is disabled while it runs, and a
-  failure is an error on the window's banner.
+  rather than buried in a first-run flow. **Open Persona Browser** on the main toolbar (#792) is the same action, on
+  the saved browser and its profile, with no trip to the settings; it is disabled while it runs, and a failure is an
+  error on the window's banner, which can be dismissed and goes with the next try.
 - **Reset persona…** — closes any open login window and deletes the persona folder, for a clean, logged-out profile
   the next use recreates from scratch. Confirmed first, since it logs the persona out of every site at once.
 - **Use browser**, one checkbox per row of the Scrapers table ([[acquisition-tooling#scraper-registry]]) — the

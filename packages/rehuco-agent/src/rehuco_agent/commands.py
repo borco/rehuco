@@ -59,6 +59,13 @@ IMPORT_LEGACY_CATALOG: Final = Command(
     (),
     WINDOW,
 )
+OPEN_PERSONA_BROWSER: Final = Command(
+    "app.open_persona_browser",
+    "Open Persona Browser",
+    "Open the scrapers' browser, to log in to a site by hand",
+    (),
+    WINDOW,
+)
 QUIT: Final = Command("app.quit", "Quit", "Quit the app", ("Ctrl+Q",), WINDOW)
 CYCLE_THEME: Final = Command("view.cycle_theme", "Cycle theme", "Cycle theme: follow system, light, dark", (), WINDOW)
 IMAGE_PREVIEWS: Final = Command(
@@ -349,6 +356,7 @@ COMMANDS: Final = (
     CLOSE_ALL,
     SAVE_ALL,
     IMPORT_LEGACY_CATALOG,
+    OPEN_PERSONA_BROWSER,
     QUIT,
     CYCLE_THEME,
     IMAGE_PREVIEWS,
