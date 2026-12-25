@@ -631,13 +631,12 @@ read against:
   player's own writes set it -- ticking *Viewed* by hand does not -- in the same write as the position, so the player
   opens on it ([[plugins#in-app-player]]). A video renamed or forgotten leaves it naming nothing, which reads as no
   last video: the player opens on the first.
-- **`last_watched` is when the user last watched the tutorial** (#794, *designed, not built*), per user, in UTC to the
-  second as the record's own stamps are ([[field-schema#record-timestamps]]). A player's write sets it, the agent's or
-  the web's, in the same write as the position; ticking *Viewed* by hand does not. A tutorial without it reads as never
-  watched, and nothing fills it in for one watched before it existed. Where two copies of a user's state are merged, the
-  newest wins ([[sync#compare-and-swap]]). The `.rehudb` indexes it per user
-  ([[data-model#cache-schema]]), so the tutorials a user watched last, which the web home page lists
-  ([[nodes#web-pages]]), are one query.
+- **`last_watched` is when the user last watched the tutorial** (#794), per user, in UTC to the second as the record's own
+  stamps are ([[field-schema#record-timestamps]]). A player's write sets it, the agent's or the web's, in the same write
+  as the position; ticking *Viewed* by hand does not. A tutorial without it reads as never watched, and
+  nothing fills it in for one watched before it existed. Where two copies of a user's state are merged, the newest wins
+  ([[sync#compare-and-swap]]). The `.rehudb` indexes it per user ([[data-model#cache-schema]]), so the tutorials a user
+  watched last, which the web home page lists ([[nodes#web-pages]]), are one query.
 - **The tutorial's `viewed` is the user's verdict** ([[field-schema#boolean-flags]]) that the tutorial is fully
   watched, which can be true with some files never opened, because the ones that mattered were. Setting it changes
   none of the files' flags. A **second setting** (on by default) checks it automatically **at the moment its last

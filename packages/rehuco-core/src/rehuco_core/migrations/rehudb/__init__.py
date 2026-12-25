@@ -477,6 +477,35 @@ def add_alternate_titles_v16(connection: sqlite3.Connection) -> None:
         connection.execute(statement)
 
 
+V17_STATEMENTS: Final = (
+    """
+    CREATE TABLE resource_last_watched (
+        resource_id INTEGER NOT NULL REFERENCES resources (id) ON DELETE CASCADE,
+        user TEXT NOT NULL,
+        last_watched TEXT NOT NULL,
+        PRIMARY KEY (resource_id, user)
+    )
+    """,
+    "CREATE INDEX resource_last_watched_user ON resource_last_watched (user, last_watched)",
+    "ALTER TABLE resources ADD COLUMN sidecars TEXT NOT NULL DEFAULT ''",
+)
+"""Version 17's statements -- frozen, like :data:`V1_STATEMENTS`."""
+
+
+def add_last_watched_v17(connection: sqlite3.Connection) -> None:
+    """16 -> 17: when each user last watched each tutorial (#794, [[field-schema#watch-progress]]), so the ones a user
+    watched last are one indexed query; and ``sidecars``, the signature of the per-user sidecars that was read from,
+    since a player's write changes a sidecar and never the record.
+
+    No stat signature is cleared: a row written before this step has an empty ``sidecars``, which already differs from
+    that of any record with a sidecar, so the next scan reads those sidecars and no record.
+
+    :param connection: the cache, inside the transaction the caller opened.
+    """
+    for statement in V17_STATEMENTS:
+        connection.execute(statement)
+
+
 CHAIN: Final[SchemaChain] = (
     (1, create_schema_v1),
     (2, add_join_spellings_v2),
@@ -494,6 +523,7 @@ CHAIN: Final[SchemaChain] = (
     (14, mirror_every_license_v14),
     (15, add_root_temporary_folder_v15),
     (16, add_alternate_titles_v16),
+    (17, add_last_watched_v17),
 )
 """This target's ordered ``(target, step)`` chain."""
 

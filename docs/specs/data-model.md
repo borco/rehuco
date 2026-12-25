@@ -902,7 +902,7 @@ The cache is the stdlib `sqlite3` module in rehuco-core, Qt-free, one connection
 | `formats` | An asset's file formats, kept as the three above are, with their join table and folded names (schema v10, #676); the `formats` token reads them, a free-text term never ([[assets#block]]) |
 | `licenses` | An asset's license ids, kept as `formats` is, with their join table (`resource_licenses`, in the record's order) and folded names (schema v12, #705, which dropped the `license` column); the `licenses` token reads them ([[assets#licenses]]) |
 | `collections`, `learning_paths` | *Designed, not built* ([[plugins#tag-browser]]): the same shape for membership titles, so the Tag Browser counts them and a filter or a rename finds their records through an index — a record's `collections[]` titles, and the title of every **owned** learning-path entry with the **scope** it sits in on the join row (an identity, or `public`), since which paths a user sees depends on who they are and the cache does not know |
-| a user's last watched (named by #794) | *Designed, not built*: one row per record and user whose sidecar holds a `last_watched` ([[field-schema#watch-progress]]), kept by the scan and the notifier, indexed so that the records a user watched last are one query, the most recent first, with a limit |
+| `resource_last_watched` | One row per record and user whose sidecar holds a `last_watched` ([[field-schema#watch-progress]]): the user as the sidecar is named and the time in UTC, owned by its record's row with `ON DELETE CASCADE`, kept by the scan and the notifier, indexed on the pair so that the tutorials a user watched last are one query, the most recent first, with a limit (schema v17, #794). `resources` keeps the signature of the sidecars it was read from (`sidecars`: each one's user, modification time and size); the upgrade leaves it empty and every stat signature as it was, so the next scan reads the sidecars there are and no record |
 | `cache_meta` | Facts about the cache itself, one `key`/`value` row each (schema v6, #475). Today one: what a fixed probe string folds to under the `fold` that last wrote the folded columns, compared on open so a changed `fold` rewrites them |
 
 - **A `.tc` gets a row only where no `.rehu` covers it** ([[data-model#resource-scoping]]) — a `.rehu` of the same
@@ -944,6 +944,12 @@ The cache is the stdlib `sqlite3` module in rehuco-core, Qt-free, one connection
   be read, or whose signature a schema step cleared, is always read again. Progress counts against the previous
   scan's row total; a first scan, with no rows, shows a running count. A full rescan is no separate mode — it is a
   scan with nothing to compare against, which a discarded cache already is.
+- **A record's per-user sidecars are compared apart from it** (#794). A player writes to the user's `.rehuser` every few
+  seconds and never to the `.rehu` ([[data-model#single-file]]), so the row holds a signature of the sidecars beside the
+  record's own. When only that one differs, a scan or a check of a single record opens the sidecars and not the record,
+  and no view is told a row changed. A sidecar that cannot be read is left out of the signature, so it is tried again
+  the next time. A root watched by comparing its records at intervals ([[mounts-and-storage#out-of-band]]) compares the
+  `.rehu` files only, so there a sidecar's change waits for the next scan, or for the record to be looked at.
 - **Between scans, one record at a time** (#373). A save or a conversion re-reads its record into its row (`upsert`); a
   deleted one loses its row (`remove`); opening, browsing to or serving one compares its row's signature with the file
   and re-reads it on a mismatch (verify-on-access, [[data-model#scan-and-staleness]]). A record missing under an online

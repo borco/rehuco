@@ -48,11 +48,13 @@ from .rehudb import (
     CatalogLicenseCheck,
     CatalogRecord,
     CatalogRoot,
+    LastWatched,
     RecordKind,
     RecordSignature,
     catalog_path_key,
     catalog_type_fields,
 )
+from .rehudb_last_watched import LastWatchedReader
 from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator, ResourceLocation
 from .resource_scoping import is_legacy_record_name
 from .root_fence import RootFence
@@ -93,6 +95,8 @@ class RootScanResult:  # pylint: disable=too-many-instance-attributes
         its root-relative path (#498).
     :param hardlinked: ``(kept, dropped)`` root-relative paths, for each second name of a file the scan dropped.
     :param met_roots: the other roots found inside this one, and not entered (#498).
+    :param last_watched: what the per-user sidecars of each record kept whose sidecars are not the ones its row was read
+        from hold, the record itself read or unchanged, by its root-relative path (#794).
     """
 
     root: Path
@@ -103,6 +107,7 @@ class RootScanResult:  # pylint: disable=too-many-instance-attributes
     identities: Mapping[str, str] = field(default_factory=dict)
     hardlinked: tuple[tuple[str, str], ...] = ()
     met_roots: frozenset[UUID] = frozenset()
+    last_watched: Mapping[str, LastWatched] = field(default_factory=dict)
 
     @property
     def applicable(self) -> bool:
@@ -125,7 +130,9 @@ class CatalogRootScan:  # pylint: disable=too-few-public-methods
 
     **Incremental, given what the cache knows** ([[data-model#scan-and-staleness]]): a record whose stat
     signature still matches its row is not opened at all -- it is reported unchanged, and its row stays as it is.
-    Without ``known`` every record is read, which is what a first scan is.
+    Without ``known`` every record is read, which is what a first scan is. A record's per-user sidecars are judged by a
+    signature of their own (:class:`~rehuco_core.rehudb_last_watched.LastWatchedReader`, #794): a user's progress
+    changes them and never the record, so they are read whether or not it is.
 
     **It descends everywhere**, whatever a record's type ([[data-model#scan-and-staleness]], #373): a record nested
     inside a tutorial is a resource of its own, as the content walk already treats it (#254), so a scan that stopped
@@ -162,7 +169,7 @@ class CatalogRootScan:  # pylint: disable=too-few-public-methods
         self.__others: Final = tuple(others)
         self.__temporary_folder: Final = temporary_folder
 
-    def scan(self) -> RootScanResult:
+    def scan(self) -> RootScanResult:  # pylint: disable=too-many-locals  # one walk, with a list per kind of finding
         """Walk the root and read each record found that changed.
 
         :returns: what was found, and how the scan ended.
@@ -182,6 +189,7 @@ class CatalogRootScan:  # pylint: disable=too-few-public-methods
             passed_over=PassedOverFolders.at(self.__root.path, self.__temporary_folder),
         )
         found: list[tuple[ResourceLocation, CatalogRecord | None, str | None]] = []
+        watched: list[tuple[ResourceLocation, LastWatched]] = []
         unreadable: list[Path] = []
         for listed, directory in enumerate(scanner.walk()):
             if not directory.listed:
@@ -191,12 +199,15 @@ class CatalogRootScan:  # pylint: disable=too-few-public-methods
                 LOG.warning("%s did not list; whatever the cache held under it is dropped.", directory.path)
                 unreadable.append(directory.path)
                 continue
-            for location in directory.record_locations:
+            for location, sidecars in zip(directory.record_locations, directory.user_sidecars, strict=True):
                 if self.__checkpoint is not None:
                     self.__checkpoint()
                 with self.__coordinator.holding():
                     record, file_id = self.__visit(location.path)
+                    last_watched = self.__visit_sidecars(location.path, sidecars)
                 found.append((location, record, file_id))
+                if last_watched is not None:
+                    watched.append((location, last_watched))
                 if self.__progress is not None:
                     self.__progress(len(found))
         # one hold around the probe and the relative paths: the root and the records are rewritten together
@@ -207,7 +218,9 @@ class CatalogRootScan:  # pylint: disable=too-few-public-methods
                 LOG.warning("The root %s went away during its scan; the scan is discarded.", root)
                 return RootScanResult(root, RootScanOutcome.WENT_OFFLINE, unreadable_branches=tuple(unreadable))
             relative = [(self.__relative(root, location.path), record, file_id) for location, record, file_id in found]
+            watched_by_path = {self.__relative(root, location.path): last_watched for location, last_watched in watched}
         kept, hardlinked = self.__one_name_per_file(relative)
+        kept_paths = {path for path, _, _ in kept}
         return RootScanResult(
             root,
             RootScanOutcome.SCANNED,
@@ -217,7 +230,18 @@ class CatalogRootScan:  # pylint: disable=too-few-public-methods
             {path: file_id for path, _, file_id in kept if file_id is not None},
             hardlinked,
             scanner.met_roots | ({same} if same is not None else frozenset()),
+            {path: last_watched for path, last_watched in watched_by_path.items() if path in kept_paths},
         )
+
+    def __visit_sidecars(self, path: Path, names: Mapping[str, str]) -> LastWatched | None:
+        """Read one record's per-user sidecars, unless its row was read from them as they are.
+
+        :param path: the record, as it is now; called under the hold.
+        :param names: their file names, by their user's slug.
+        :returns: what they hold; ``None`` when there is nothing to write.
+        """
+        known = self.__known.get(catalog_path_key(self.__relative(self.__root.path, path)))
+        return LastWatchedReader.read(path.parent, names, known.sidecars if known is not None else "")
 
     def __visit(self, path: Path) -> tuple[CatalogRecord | None, str | None]:
         """Read one record, unless its row says it has not changed, and say which file it is when it has several names.

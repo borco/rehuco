@@ -416,10 +416,12 @@ from .rehudb import (
     CatalogUidCondition,
     ChangedLicenseGroup,
     HardlinkedRecord,
+    LastWatched,
     LibraryCursor,
     RecordKind,
     RecordSignature,
     RootScanEffects,
+    WatchedRow,
     catalog_path_key,
     catalog_type_fields,
     count_unreachable_roots,
@@ -435,7 +437,14 @@ from .rehudb_jobs import (
     ScanCatalogRootJob,
 )
 from .rehudb_scan import CatalogRecordReader, CatalogRootScan, RootScanOutcome, RootScanResult, ScanProgress
-from .rehudb_updates import CatalogRecordUpdater, RecordCheck, RecordFinding, RecordsChecked, check_records
+from .rehudb_updates import (
+    CatalogRecordUpdater,
+    LastWatchedFinding,
+    RecordCheck,
+    RecordFinding,
+    RecordsChecked,
+    check_records,
+)
 from .rehumove_file import (
     REHUMOVE_SUFFIX,
     RehumoveFileError,
@@ -736,6 +745,7 @@ from .video_note_lines import (
 from .watch_progress import (
     END_TOLERANCE_SECONDS,
     LAST_VIDEO_KEY,
+    LAST_WATCHED_KEY,
     NOTES_KEY,
     VIDEO_FAVORITES_KEY,
     VIDEO_NOTES_KEY,
@@ -979,6 +989,7 @@ __all__ = [
     "KeyRelocation",
     "LANGUAGES",
     "LAST_VIDEO_KEY",
+    "LAST_WATCHED_KEY",
     "LEADING_DOT_PROBLEM",
     "LEGACY_MANIFEST_ALGORITHMS",
     "LEGACY_MANIFEST_RETIRE_KIND",
@@ -990,6 +1001,8 @@ __all__ = [
     "LICENSE_TERMS_KEY",
     "LOCAL_SERVER",
     "LOCK_SUFFIX",
+    "LastWatched",
+    "LastWatchedFinding",
     "LayoutLevels",
     "LayoutProblem",
     "Layouts",
@@ -1246,6 +1259,7 @@ __all__ = [
     "VlcTool",
     "WatchRules",
     "WatchTotals",
+    "WatchedRow",
     "__version__",
     "app_folders",
     "apply_location_replacements",

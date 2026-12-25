@@ -117,6 +117,7 @@ def test_a_detached_catalog_answers_nothing_and_changes_nothing(cache: MagicMock
     assert catalog.cache_path is None
     assert not catalog.roots()
     assert not catalog.query(CatalogQuery())
+    assert not catalog.last_watched("bob", 10)
     assert catalog.row(key) is None
     assert catalog.count(LIBRARY_ID) == 0
     assert catalog.follow(KeyRelocation(((key, key.with_name("moved.rehu")),))) == set()
@@ -364,6 +365,33 @@ def test_a_uuid_lookup_that_cannot_read_the_cache_raises(cache: MagicMock) -> No
 
     with raises(CatalogUnreadable, match="Could not read the catalog .*locked"):
         catalog.find_by_uuid("abc")
+
+
+def test_a_users_last_watched_are_the_caches_under_the_views_roots(cache: MagicMock) -> None:
+    """The user and the limit go to the cache with the view's roots, so a root it hides takes no place in the limit
+    (#794).
+
+    **Test steps:**
+
+    * attach over two roots and hide one
+    * ask for a user's last watched, and verify the cache was asked for the other root's alone
+    """
+    catalog = attached(LIBRARY, PACKS)
+    catalog.hide(PACKS_ID)
+
+    assert catalog.last_watched("bob", 10) is cache.last_watched.return_value
+
+    (username, limit, root_ids), _ = cache.last_watched.call_args
+    assert (username, limit, list(root_ids)) == ("bob", 10, [LIBRARY_ID])
+
+
+def test_a_last_watched_lookup_that_cannot_read_the_cache_raises(cache: MagicMock) -> None:
+    """A user who watched nothing and a cache that cannot be read are told apart (#794)."""
+    catalog = attached(LIBRARY)
+    cache.last_watched.side_effect = sqlite3.OperationalError("locked")
+
+    with raises(CatalogUnreadable):
+        catalog.last_watched("bob", 10)
 
 
 def test_the_changed_licenses_are_the_caches_groups_under_the_views_roots(cache: MagicMock) -> None:
@@ -710,6 +738,26 @@ def test_verify_on_access_plans_from_the_cache_and_applies_what_the_disk_showed(
     updater.apply.assert_called_once_with([finding])
     assert affected == {1, 2}
     assert changed == {key.path}
+
+
+def test_what_a_check_found_in_sidecars_alone_is_written_and_changes_no_row(
+    mocker: MockerFixture, cache: MagicMock
+) -> None:
+    """A player's write changes nothing a row shows (#794).
+
+    **Test steps:**
+
+    * mock the updater and apply a finding about a record's sidecars, with none about a record
+    * verify the updater was given it, and the answer names no row and no path
+    """
+    updater = mocker.patch("rehuco_core.access.catalog.CatalogRecordUpdater").return_value
+    updater.apply.return_value = set()
+    cache.resource_ids.return_value = set()
+    finding = MagicMock()
+
+    assert attached(LIBRARY).apply_verify([], [finding]) == (set(), set())
+
+    updater.apply_last_watched.assert_called_once_with([finding])
 
 
 def test_records_a_job_wrote_are_read_into_their_rows(mocker: MockerFixture, cache: MagicMock) -> None:

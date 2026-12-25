@@ -2541,7 +2541,7 @@ def verified(
         "rehuco_agent.rehuco.record_verify.check_records", return_value=RecordsChecked([MagicMock()], {})
     )
 
-    def apply(_findings: object) -> tuple[set[int], set[Path]]:
+    def apply(_findings: object, _last_watched: object) -> tuple[set[int], set[Path]]:
         if record is None:
             cached_rows.clear()
         else:
