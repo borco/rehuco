@@ -94,6 +94,7 @@ from rehuco_agent.settings.ui.files_page import FilesPage
 from rehuco_agent.settings.ui.identity_page import IdentityPage
 from rehuco_agent.settings.ui.images_display_page import ImagesDisplayPage
 from rehuco_agent.settings.ui.images_files_page import ImagesFilesPage
+from rehuco_agent.settings.ui.local_node_page import LocalNodePage
 from rehuco_agent.settings.ui.location_templates_page import LocationTemplatesPage
 from rehuco_agent.settings.ui.logs_page import LogsPage
 from rehuco_agent.settings.ui.screenshot_patterns_page import ScreenshotPatternsPage
@@ -469,18 +470,27 @@ def test_settings_dock_toggle_action_is_added_to_the_action_bar(qtbot: QtBot) ->
     assert settings_dock.toggleViewAction() in ui.action_bar.actions()
 
 
-def system_integration_page(window: MainWindow) -> QWidget:
-    """The one System Integration page a window registered.
+def registered_pages(window: MainWindow, page_class: type[QWidget]) -> list[QWidget]:
+    """The pages of one class a window registered.
 
     :param window: the main window.
-    :returns: the page widget, read back out of the scroll area the dialog shows it through (#229).
+    :param page_class: the page's class.
+    :returns: the page widgets, read back out of the scroll areas the dialog shows them through (#229).
     """
     settings_dialog = window._MainWindow__settings_dialog  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     dialog_ui = settings_dialog._SettingsDialog__ui  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     stacked = [dialog_ui.page_stack.widget(index) for index in range(dialog_ui.page_stack.count())]
     pages = [area.widget() for area in stacked if isinstance(area, QScrollArea)]
-    found = [page for page in pages if isinstance(page, SystemIntegrationPage)]
-    assert len(found) == 1, "every platform registers exactly one System Integration page"
+    return [page for page in pages if isinstance(page, page_class)]
+
+
+def system_integration_page(window: MainWindow) -> QWidget:
+    """The one System Integration page a window registered.
+
+    :param window: the main window.
+    """
+    found = registered_pages(window, SystemIntegrationPage)
+    assert len(found) == 1, "this platform registers exactly one System Integration page"
     return found[0]
 
 
@@ -501,7 +511,7 @@ def test_registers_the_windows_frames_on_windows(qtbot: QtBot) -> None:
     **Test steps:**
 
     * construct a real ``MainWindow``
-    * verify the System Integration page's blocks are the two Windows frames, then Tray and Local node
+    * verify the System Integration page's blocks are the two Windows frames
     """
     window = MainWindow()
     qtbot.addWidget(window)
@@ -509,8 +519,6 @@ def test_registers_the_windows_frames_on_windows(qtbot: QtBot) -> None:
     assert platform_frame_names(system_integration_page(window)) == [
         "RegistrationFrameWindows",
         "CrashDumpsFrameWindows",
-        "tray_frame",
-        "node_frame",
     ]
 
 
@@ -524,23 +532,19 @@ def test_registers_the_linux_frame_on_linux(qtbot: QtBot, mocker: MockerFixture)
     **Test steps:**
 
     * force ``sys.platform`` to Linux, then construct a real ``MainWindow``
-    * verify the System Integration page's blocks are the Linux frame, then Tray and Local node
+    * verify the System Integration page's one block is the Linux frame
     """
     mocker.patch("rehuco_agent.main_window.sys.platform", "linux")
     window = MainWindow()
     qtbot.addWidget(window)
 
-    assert platform_frame_names(system_integration_page(window)) == [
-        "RegistrationFrameLinux",
-        "tray_frame",
-        "node_frame",
-    ]
+    assert platform_frame_names(system_integration_page(window)) == ["RegistrationFrameLinux"]
 
 
 @mark.usefixtures("real_settings_pages")
 def test_registers_no_platform_frames_on_other_platforms(qtbot: QtBot, mocker: MockerFixture) -> None:
-    """Everywhere else the page is still registered, with only the blocks every platform has: neither platform's
-    frames stand in for the other, since each is about a desktop the platform does not have (#508).
+    """Everywhere else there is no System Integration page: neither platform's frames stand in for the other, since
+    each is about a desktop the platform does not have (#508).
 
     Faked rather than skipped, like its Linux sibling above, so the assertion runs the same on every CI
     leg -- and it is the only test that builds the window on a platform that is neither, which is what
@@ -549,13 +553,14 @@ def test_registers_no_platform_frames_on_other_platforms(qtbot: QtBot, mocker: M
     **Test steps:**
 
     * force ``sys.platform`` to macOS, then construct a real ``MainWindow``
-    * verify the System Integration page's blocks are Tray and Local node only
+    * verify no System Integration page is registered, and the Local Node page is
     """
     mocker.patch("rehuco_agent.main_window.sys.platform", "darwin")
     window = MainWindow()
     qtbot.addWidget(window)
 
-    assert platform_frame_names(system_integration_page(window)) == ["tray_frame", "node_frame"]
+    assert not registered_pages(window, SystemIntegrationPage)
+    assert len(registered_pages(window, LocalNodePage)) == 1
 
 
 def test_a_window_built_on_a_faked_platform_builds_no_real_platform_frame(qtbot: QtBot, mocker: MockerFixture) -> None:
@@ -2869,20 +2874,17 @@ def test_close_to_tray_hides_a_floating_dock_too(mocker: MockerFixture, qtbot: Q
 
 
 @mark.usefixtures("real_settings_pages")
-def test_the_tray_setting_lives_on_the_system_integration_page(qtbot: QtBot) -> None:
-    """The tray checkbox is a block on the System Integration page rather than a category of its
-    own (#205) -- what the window's close button does is system integration, and the page exists on
-    every platform, so the setting is reachable from all of them.
+def test_the_tray_setting_lives_on_the_local_node_page(qtbot: QtBot) -> None:
+    """The tray checkbox is a block on the Local Node page rather than a category of its own (#205), and the page
+    exists on every platform, so the setting is reachable from all of them.
 
-    Asserted by title and by the checkbox's object name: the page is one class on every platform
-    (`SystemIntegrationPage`, #508), but its platform frames differ, and what matters here is that
-    whichever this platform built carries the tray block. The title is read off the tree row, since a
-    page no longer carries one of its own (#277).
+    Asserted by title and by the checkbox's object name. The title is read off the tree row, since a page carries
+    none of its own (#277).
 
     **Test steps:**
 
     * construct a real ``MainWindow``
-    * find the page registered under the title "System Integration"
+    * find the page registered under the title "Local Node"
     * verify it holds the tray checkbox
     """
     window = MainWindow()
@@ -2891,10 +2893,10 @@ def test_the_tray_setting_lives_on_the_system_integration_page(qtbot: QtBot) -> 
     settings_dialog = window._MainWindow__settings_dialog  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     model = settings_dialog._SettingsDialog__model  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     rows = [model.item(row) for row in range(model.rowCount())]
-    system_integration = [item.data(PAGE_ROLE) for item in rows if item.data(TITLE_ROLE) == "System Integration"]
+    local_node = [item.data(PAGE_ROLE) for item in rows if item.data(TITLE_ROLE) == "Local Node"]
 
-    assert len(system_integration) == 1, "every platform registers exactly one System Integration page"
-    assert system_integration[0].findChild(QCheckBox, "enabled_check_box") is not None
+    assert len(local_node) == 1, "every platform registers exactly one Local Node page"
+    assert local_node[0].findChild(QCheckBox, "enabled_check_box") is not None
 
 
 # endregion

@@ -82,7 +82,7 @@ mime_type = "application/x-rehuco"         # also what #209's Linux MIME package
 [tool.briefcase.app.rehuco-agent.windows]
 system_installer = false                   # per-user: no UAC, matching the app's own HKCU registration
 post_install_script  = "installer/post_install.bat"    # calls Rehuco.exe --register
-pre_uninstall_script = "installer/pre_uninstall.bat"   # calls Rehuco.exe --unregister
+pre_uninstall_script = "installer/pre_uninstall.bat"   # asks about the firewall rule, then --unregister
 ```
 
 From the `document_type` table Briefcase generates **both** halves of a macOS document-type
@@ -244,6 +244,11 @@ So `document_type` is declared under the **macOS** block only (verified: Windows
 `Rehuco.exe --register`, `pre_uninstall_script` runs `--unregister` while the exe still exists. One
 identity, `.tc` and the shell verbs included, and an uninstall that strands nothing. macOS keeps the
 declarative route because it has no `--register` equivalent: only the bundle can claim a UTI.
+
+Before it unregisters, `pre_uninstall_script` asks about the node's firewall rule
+([[discovery-trust-access#node-port-firewall]]) with `Rehuco.exe --ask-remove-firewall-rule`: a Yes/No question, *No*
+by default, shown only when there is a rule. The script skips it when `INSTALLER_UNATTENDED` is `1`, which the generated
+`run_pre_uninstall.bat` sets from the installer. An update runs the same script, so it asks there too.
 
 Two contract details the scripts must respect, both from the generated `.wxs`: the custom actions are
 `Return="check"`, so **a non-zero exit rolls the whole install back** — the scripts end in `exit /b 0`

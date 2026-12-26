@@ -9,6 +9,12 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+### Added
+
+- **The node serves HTTPS**, on port 8348 and on this computer only unless told otherwise: `--listen`, `--port` and
+  `--no-web`. It makes a self-signed certificate of its own, answers `/status` to anyone and everything else only to the
+  token in `REHUCO_NODE_TOKEN`, and writes where it listens into its heartbeat. There are no pages yet (#515).
+
 ## [0.5.2] - 2026-12-25
 
 No changes: every package is released under the monorepo's one number.

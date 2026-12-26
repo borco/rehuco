@@ -20,16 +20,21 @@ and the SMB server's job ([[architecture-design#why-distributed]]); the node add
   user logs in to the web pages with a one-time password issued for that username, shown by the agent as a QR code or
   printed by the node's CLI, with a role ([[discovery-trust-access#user-auth]]).
 
-**What it is today** (#506): a process the agent starts a few seconds after its window is up and stops when it quits,
-running as the agent's user, that writes a heartbeat file and a log under the folder the two share
-([[packaging-deployment#app-folders]]). *Settings* > *System Integration* turns it on and off and shows whether it runs;
-the status bar's right end says *Local Node: Running* or *Stopped*. Everything above lands on that lifecycle. The
+**What it is today** (#506, #515): a process the agent starts a few seconds after its window is up and stops when it
+quits, running as the agent's user, that writes a heartbeat file and a log under the folder the two share
+([[packaging-deployment#app-folders]]) and serves HTTPS with a certificate of its own. It answers `/status` to anyone
+(its version, how long it has run, the open catalog's roots by label and whether each is reachable, and the client
+count) and everything else only to a request carrying the token the agent started it with; there are no pages and no
+login yet. *Settings* > *Local Node* turns it on and off, says where it listens and manages its certificate and
+Windows' firewall rule; the status bar's right end says *Local Node: Running* or *Stopped*. Everything above lands on
+that lifecycle. The
 package also ships `rehuco-verify-checksums` (`rvc`), a separate command that checks `.checksum` records and writes
 nothing (#732, [[data-model#checksums]]).
 
-**The web runs whenever the node runs** (#515; the owner's word, 2026-12-25): it has no switch of its own. Turning the
-node on or off turns the pages on or off, and *Listen on* says which networks reach them
-([[discovery-trust-access#remote-admin]]). While the node runs, its status, on the System Integration page and in the
+**The web has a switch of its own, on by default** (#515; the owner's word, 2026-12-25): *Serve web pages*, under the
+node's. Off, the node runs and opens no port. On, the pages come and go with the node, and *Listen on* says which
+networks reach them ([[discovery-trust-access#remote-admin]]). While the node runs, its status, on the System
+Integration page and in the
 status bar, also counts its **clients**: *Local Node: Running, 0 clients*, *1 client* or *N clients* (#795). A client is
 a device whose session made a request in the last minute; an open page makes one on its own.
 
@@ -217,10 +222,11 @@ everyone else's does, but for a rename this machine runs, which the rename coord
 What the agent offers for the nodes it uses:
 
 - **A node toggle** on the main toolbar turns the local node, and so the web, on and off. It is the *Run the local node*
-  checkbox of *Settings* > *System Integration* in another place: either one moves the other.
-- **Connect a Device…**, beside the toggle and on the System Integration page, shows a QR code that logs a tablet or a
+  checkbox of *Settings* > *Local Node* in another place: either one moves the other.
+- **Connect a Device…**, beside the toggle and on the Local Node page, shows a QR code that logs a tablet or a
   phone in to the web pages ([[discovery-trust-access#user-auth]]). It is enabled while the node runs with network
-  access on ([[discovery-trust-access#remote-admin]]).
+  access on ([[discovery-trust-access#remote-admin]]). On a machine reachable at several addresses it shows one code for
+  each, side by side, each labeled with its interface and address.
 - **Open local node** is always present: it starts the node if it is not running and opens its URL in the browser.
 - One optional **remote serving node** setting, picked from the mDNS list or typed; **Open remote node** is enabled only
   when it is set. The tablet uses whichever node's URL the user hands it ([[borrowing#vacation-topology]]).

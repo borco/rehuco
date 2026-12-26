@@ -11,15 +11,25 @@ same user, for as long as it runs.*
 
 ## What it does today
 
-`rehuco-node [--settings-dir DIR]` runs until stopped. While it runs it writes a heartbeat file,
-`node/node.json` (its pid, version, start time and last beat), every two seconds, and a log,
+`rehuco-node [--settings-dir DIR] [--listen CHOICE] [--port N] [--no-web]` runs until stopped. While it runs it writes a
+heartbeat file, `node/node.json` (its pid, version, start time, last beat and where it listens), every two seconds, and
+a log,
 `node/rehuco-node.log`, both under the folder it shares with [rehuco-agent](https://pypi.org/project/rehuco-agent/)
 (`%LOCALAPPDATA%\rehuco` on Windows, `~/Library/Application Support/rehuco` on macOS, the XDG data folder
 on Linux). It stops on SIGINT or SIGTERM, and when its standard input reaches end of file: the agent starts it with a
 pipe and holds that pipe, so an agent that quits, or crashes, takes the node down with it.
 
+It also serves HTTPS on port 8348, with a self-signed certificate it makes and keeps in the same folder. `--listen`
+takes `localhost` (the default), `all`, `network:192.168.1.0/24` or `typed:192.168.1.103, 10.0.0.0/24`; localhost is
+always among the addresses, and only IPv4 is supported. `/status` answers anyone who reaches it: the version, how long
+the node has run, the open catalog's roots by name and whether each is reachable, and the number of devices using it.
+Every other request needs the token in the `REHUCO_NODE_TOKEN` environment variable, and there are no pages yet.
+`--no-web` opens no port. The node does not touch the firewall: on Windows, listening beyond localhost without a rule
+brings up Windows' own prompt.
+
 The agent starts the node a few seconds after its window is up and stops it when it quits. *Settings* > *System
-Integration* has the switch and shows whether the node runs. `rehuco-agent --node` runs the same program, so the
+Integration* has the switches, where the node listens, the certificate and, on Windows, the firewall rule, which the
+agent asks for before it lets the node onto a network. `rehuco-agent --node` runs the same program, so the
 packaged app needs no second executable.
 
 `rehuco-verify-checksums PATH [PATH ...]` checks `.checksum` records and only reads: no verification date, no lock, no

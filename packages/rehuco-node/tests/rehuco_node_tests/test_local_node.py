@@ -8,7 +8,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from pytest import raises
+from pytest import mark, raises
 from pytest_mock import MockerFixture
 from rehuco_core import AppFolders
 from rehuco_node import __version__
@@ -17,8 +17,10 @@ from rehuco_node.local_node import (
     LOG_FILE_NAME,
     NODE_FOLDER_NAME,
     STALE_AFTER_SECONDS,
+    ListenedAddress,
     LocalNode,
     NodeHeartbeat,
+    WebState,
     install_signal_handlers,
     node_folder,
     read_heartbeat,
@@ -56,14 +58,14 @@ def test_heartbeat_round_trips_through_json() -> None:
     **Test steps:**
 
     * serialize a heartbeat and parse the text
-    * verify equality and that the text is a JSON object with the four keys
+    * verify equality and that the text is a JSON object with the five keys
     """
     original = heartbeat()
 
     text = original.to_json()
 
     assert NodeHeartbeat.from_json(text) == original
-    assert set(json.loads(text)) == {"pid", "version", "started", "beat"}
+    assert set(json.loads(text)) == {"pid", "version", "started", "beat", "web"}
 
 
 def test_heartbeat_rejects_text_that_is_not_one() -> None:
@@ -242,3 +244,51 @@ def test_run_logs_and_goes_on_when_a_beat_or_the_removal_fails(tmp_path: Path, m
 
     assert "could not write the heartbeat" in caplog.text
     assert "could not remove the heartbeat" in caplog.text
+
+
+def test_a_heartbeat_carries_what_the_web_server_does() -> None:
+    """The web state round-trips with the heartbeat, and one written without it reads as serving nothing.
+
+    **Test steps:**
+
+    * serialize a heartbeat with a web state and parse it
+    * parse a heartbeat with no web key
+    """
+    web = WebState(8348, (ListenedAddress("Ethernet", "192.168.1.103"),), "no", 2)
+    original = NodeHeartbeat(pid=1, version="v", started="s", beat="b", web=web)
+
+    assert NodeHeartbeat.from_json(original.to_json()) == original
+    old = NodeHeartbeat.from_json('{"pid": 1, "version": "v", "started": "s", "beat": "b"}')
+    assert old.web == WebState()
+
+
+@mark.parametrize("web", ["1", '{"addresses": [{}]}', '{"port": "x"}'])
+def test_a_heartbeat_with_a_broken_web_state_is_refused(web: str) -> None:
+    """A web value of the wrong shape makes the whole text no heartbeat.
+
+    **Test steps:**
+
+    * parse a heartbeat with a bad ``web``
+    """
+    with raises(ValueError):
+        NodeHeartbeat.from_json(f'{{"pid": 1, "version": "v", "started": "s", "beat": "b", "web": {web}}}')
+
+
+def test_run_drives_the_web_server_and_stops_it(tmp_path: Path, mocker: MockerFixture) -> None:
+    """The web part is brought up to date before each heartbeat, its state written, and stopped with the node.
+
+    **Test steps:**
+
+    * run a node over a fake web part with the stop event already set
+    * verify the state in the heartbeat written and that stop was called
+    """
+    web = mocker.Mock()
+    web.tick.return_value = WebState(port=1)
+    write = mocker.patch("rehuco_node.local_node.atomic_write_text")
+    stop = threading.Event()
+    stop.set()
+
+    LocalNode(AppFolders.single(tmp_path), web=web).run(stop)
+
+    assert NodeHeartbeat.from_json(write.call_args.args[1]).web == WebState(port=1)
+    web.stop.assert_called_once()

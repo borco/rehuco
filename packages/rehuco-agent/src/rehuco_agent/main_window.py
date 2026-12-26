@@ -122,6 +122,7 @@ from .glyphs import TAB_CLOSE_GLYPH
 from .logged_banner import LoggedBanner, Notice
 from .main_window_ui import Ui_MainWindow
 from .node_host import NodeHost
+from .node_network_access import NodeNetworkAccess
 from .node_status_indicator import NodeStatusIndicator
 from .recycle_bin_deleter import configured_deleter
 from .rehuco import BrowsersDock, RootCatalog, RootsPanel
@@ -168,6 +169,7 @@ from .settings.ui.files_page import FilesPage
 from .settings.ui.identity_page import IdentityPage
 from .settings.ui.images_display_page import ImagesDisplayPage
 from .settings.ui.images_files_page import ImagesFilesPage
+from .settings.ui.local_node_page import LocalNodePage
 from .settings.ui.location_replacements_page import LocationReplacementsPage
 from .settings.ui.location_templates_page import LocationTemplatesPage
 from .settings.ui.logs_page import LogsPage
@@ -391,6 +393,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # document never wait for it; stopped first thing in closeEvent once the guards have passed
         self.__node_host: Final = NodeHost(shared_node_settings(), parent=self)
         self.__node_host.start_later()
+        self.__node_network_access: Final = self.__make_node_network_access()
 
         # under the window's banner rather than the window's own central widget, so what concerns the whole window
         # -- roots that overlap (#498) -- shows whichever docks are open, floating or pinned
@@ -1416,6 +1419,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__ui.scan_library_action.setEnabled(path is not None)
         self.__ui.balance_buckets_action.setEnabled(path is not None)
         self.__catalog_caches_page.on_catalog_changed()
+        # saved now rather than at close: the node reads which catalog is open from the settings file (#515)
+        self.__rehuco_settings.current_path = path
+        self.__rehuco_settings.save(persistent_settings())
 
     def ask_library_scan(self) -> tuple[ScraperWizard, LibraryScanTarget] | None:
         """Ask which store to scan into which root of the open catalog (#685).
@@ -1628,14 +1634,15 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         on the page, alongside the excluded-file-patterns editor (formerly the standalone "Excluded
         Files", #226) it shares that top-level subject with.
 
-        The "System Integration" page is one `SystemIntegrationPage` on **every** platform (#508): the tray
-        block (#205) and the local node block (#506) every platform has, behind the platform's own frames.
-        Windows adds `RegistrationFrameWindows` (``winreg``-backed HKCU registration, #47) and
-        `CrashDumpsFrameWindows` (HKLM-backed crash-dump retention, #363), Linux adds
-        `RegistrationFrameLinux` (the XDG desktop entry / MIME type / icon, #209), and macOS adds nothing,
-        since there the association comes from the app bundle itself ([[packaging-deployment#app-identity]]).
-        macOS has the page at all because the tray block lives on it, and a setting that decides what the
-        window's close button does must be reachable wherever there is a window.
+        "Local Node" (`LocalNodePage`) holds the tray block (#205), which decides what the window's close
+        button does and so must be reachable wherever there is a window, and the local node block (#506).
+
+        The "System Integration" page is one `SystemIntegrationPage` (#508) of the platform's own frames:
+        Windows has `RegistrationFrameWindows` (``winreg``-backed HKCU registration, #47) and
+        `CrashDumpsFrameWindows` (HKLM-backed crash-dump retention, #363), Linux has
+        `RegistrationFrameLinux` (the XDG desktop entry / MIME type / icon, #209), and macOS has none,
+        since there the association comes from the app bundle itself ([[packaging-deployment#app-identity]]),
+        and so no such page.
 
         The platform frames are imported lazily, only here: the Windows ones *must* be, mirroring the gate
         ``rehuco_agent.registration_windows`` (and the ``borco_core.platforms.windows.*`` modules
@@ -1652,6 +1659,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__settings_dialog.add_page("Images", "Display", ImagesDisplayPage())
         self.__settings_dialog.add_page("Images", "Content Extensions", ImagesFilesPage())
         self.__settings_dialog.add_page("Images", "Sidecar Names", ScreenshotPatternsPage())
+        self.__settings_dialog.add_page(
+            "Local Node", LocalNodePage(self.__node_host, network_access=self.__node_network_access)
+        )
         self.__settings_dialog.add_page("Location Replacements", LocationReplacementsPage())
         # one page per *installed* plugin main key, not a fixed enumeration (#322): a plugin declared
         # later needs no edit here, unlike every other group above. The group holds pages, so each
@@ -1675,8 +1685,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__settings_dialog.add_page("Session", SessionPage())
         self.__settings_dialog.add_page("Shortcuts", ShortcutsPage(self.__command_registry))
 
-        # the System Integration page, registered here, between Session and Tasks, where its title sorts; the
-        # platform's own blocks go in ahead of the ones every platform has
+        # the System Integration page, registered here, between Session and Tasks, where its title sorts
         platform_frames: list[QFrame] = []
         if sys.platform == "win32":
             # pylint: disable-next=import-outside-toplevel
@@ -1694,7 +1703,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
 
             platform_frames.append(RegistrationFrameLinux().frame)
 
-        self.__settings_dialog.add_page("System Integration", SystemIntegrationPage(self.__node_host, platform_frames))
+        if platform_frames:
+            self.__settings_dialog.add_page("System Integration", SystemIntegrationPage(platform_frames))
         self.__settings_dialog.add_page("Tasks", TasksPage())
         self.__settings_dialog.add_page("Tools", ToolsPage())
         # a group's pages keep the order they are added in: the probe first, the page with the most on it last
@@ -1768,7 +1778,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         ) = self.__add_task_queue_indicators()
         # pylint: enable=unused-private-member
         # the local node's word, rightmost (#506): "Local Node: Running", or "Local Node: Stopped" grayed out
-        self.__node_status_indicator = NodeStatusIndicator(self.__node_host)
+        self.__node_status_indicator = NodeStatusIndicator(self.__node_host, self.__node_network_access)
         self.statusBar().addPermanentWidget(self.__node_status_indicator)
 
         # image_previews_toggle_action/image_previews_action follow the same primary/companion split
@@ -2152,6 +2162,12 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         )
         menu.failed.connect(self.__bookmarks_notices.report)
         self.__ui.menu_bar.insertMenu(self.__ui.view_menu.menuAction(), menu)
+
+    def __make_node_network_access(self) -> NodeNetworkAccess:
+        """The firewall side of the local node (#515), with a first check of what the settings ask for."""
+        access = NodeNetworkAccess(shared_node_settings(), self.__node_host, self, parent=self)
+        access.check_later()
+        return access
 
     def __make_browsers_dock(self) -> BrowsersDock:
         """Build what the Browsers dock shows, over the open catalog, its bookmarked records marked (#785).

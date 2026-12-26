@@ -101,8 +101,25 @@ A browser user logs in to the web pages, and nothing else needs a login:
     `n` minutes, typed once into the login page.
 - **The QR code's popup** shows the code, the username, the time left (*Expires in 1:42*, or *Does not expire*) and
   *Cancel*. It closes when the password is used, when it expires, or on *Cancel*, which withdraws the password. **QR
-  expiration**, on the System Integration page, is a slider from 0 to 5 minutes; at 0 the password never expires, and is
+  expiration**, on the Local Node page, is a slider from 0 to 5 minutes; at 0 the password never expires, and is
   good until it is used or canceled.
+  - **A machine reachable at several addresses gets one code for each** (the owner's design, 2026-12-26), side by side
+    and spaced widely enough that a camera reads one at a time, each with its interface's name, address and port under
+    it; the user picks which to scan. Localhost gets none, nor does an address the node does not listen on. It stays one
+    popup with one username, one time left and one *Cancel*: the codes carry the same one-time password and differ only
+    in the address, so scanning one spends them all.
+
+    ```text
+    Connect a Device: ioan                          Expires in 1:42
+
+    ▓▓▓▓▓▓▓▓▓▓▓▓                       ▓▓▓▓▓▓▓▓▓▓▓▓
+    ▓▓  QR 1  ▓▓                       ▓▓  QR 2  ▓▓
+    ▓▓▓▓▓▓▓▓▓▓▓▓                       ▓▓▓▓▓▓▓▓▓▓▓▓
+    Ethernet                           Wi-Fi
+    192.168.1.103:8348                 10.0.0.12:8348
+                                                           [Cancel]
+    ```
+
 - **A device logs in again every few days** (the owner's word, 2026-12-25). **Re-authenticate every**, beside *QR
   expiration*, is a slider from 1 to 30 days, 15 at first. A device's session ends that many days after it logged in,
   however much it was used meanwhile; the next page it opens is the login page, and it scans a new code. The node
@@ -165,33 +182,53 @@ agent through its `.borrow` record, and an admin may return it for everyone the 
 
 [[[discovery-trust-access#remote-admin]]]
 
-- **The local node is a checkbox and a network choice** on *Settings* > *System Integration*. *Run the local node while
+- **The local node is a checkbox and a network choice** on *Settings* > *Local Node*. *Run the local node while
   rehuco is running*, on by default, is also a toggle on the main toolbar ([[nodes#node-actions]]); the agent starts and
-  stops the node ([[nodes#two-roles]]). *Open local node* is always present. Beneath the checkbox, **Listen on** (the
-  owner's design, 2026-12-25) says where the node listens:
+  stops the node ([[nodes#two-roles]]). *Open local node* is always present. Beneath the checkbox, **Serve web pages**,
+  on by default, says whether the node opens a port at all: off, it runs and listens nowhere, and nothing about the
+  firewall is checked or asked. Under it, **Listen on** (the owner's design, 2026-12-25) says where the node listens:
 
   ```text
   [x] Run the local node while rehuco is running      Local Node: Running, 2 clients
+  [x] Serve web pages
       Listen on:
       (*) Localhost (127.0.0.1)
-      ( ) Local network (192.168.1.103)
-      ( ) All (0.0.0.0)
+      ( ) Ethernet (192.168.1.103)
+      ( ) All (every address of this machine)
       ( ) [ 192.168.1.103, 10.0.0.0/24       ]
+      Port:      [ 8348 ]
       Firewall:  [Add rule] [Remove rule] [Verify rule]
+      Certificate: created 2026-12-25 14:02, expires 2028-12-24 (in 2 years)
+                   [Inspect...] [Recreate...] [Delete]
       [Connect a Device...]   QR expiration:        0 ----|---- 5 min
                               Re-authenticate every: 1 ----|---- 30 days
+  The local node is running (pid 1234), at https://192.168.1.103:8348
+  [Open in browser]
   ```
+
+  *Open in browser* opens this computer's own address, at the port the node is listening on, in the default browser.
+  Until there are pages it opens `/status`. A browser refuses a few ports outright, 6000 among them, though the node can
+  listen on them.
 
   - **Localhost**, the default, serves this machine alone. Any other choice is **network access on**, and is what opens
     the firewall ([[discovery-trust-access#node-port-firewall]]).
-  - **Local network** is one entry for each network this machine is on, with its address there, read by the agent. The
-    choice is kept as the network, not the address, so an address the router changes does not lose it.
-  - **All** is every address this machine has.
+  - **One entry for each network this machine is on**, named by its interface, with its address there, read by the
+    agent. The choice is kept as the network, not the address, so an address the router changes does not lose it.
+  - **All** is every address this machine has. Whatever is chosen, the node listens on localhost and on each chosen
+    address one by one, never on `0.0.0.0`; only IPv4 is supported. On Windows an address on a network that is not
+    Private is left out, and the status says so.
   - **The last entry is typed**: addresses and subnets, separated by commas. A subnet stands for this machine's
     addresses in it: the choice says where the node listens, not which clients it answers. Text that is neither an
     address nor a subnet is refused, with the reason under the field.
   - **A choice this machine has no address for**, off that network at the moment, leaves the node on localhost, and its
     status says so.
+- **The certificate is shown and managed here**: when it was made, when it ends and how long that is from now.
+  *Inspect…* shows whom it is issued to, the names and addresses it is good for, its SHA-256 fingerprint and its file.
+  *Recreate…* asks how long the new one lasts: 90 days, 1 year, 2 years (the default) or 825 days, the most Apple's rule
+  for TLS server certificates allows. *Delete* is offered only while the node is not running; its next start makes a new
+  one. Both say first that every device will warn again. The node makes the first one by itself, for 2 years, and
+  replaces one by itself only when it is near its end or does not name an address the node listens on, the new one
+  lasting as long as the old.
 - **Another machine's node is configured on that machine**, by the agent running there. There is no remote
   configuration of nodes: anything that names a program or a script to run (the ffprobe path, the VLC path, scraper
   scripts), folder locations, the borrow store, the users and their rules are that machine's own, and configuring them
@@ -211,7 +248,7 @@ agent through its `.borrow` record, and an admin may return it for everyone the 
 
 **The port is fixed and configurable, never picked.** A browser keys a bookmark, a home-screen web app, its
 `localStorage` and a certificate exception by scheme, host and port ([[nodes#web-pages]]), so a port that moved between
-runs would break each of them without a word. The node's port is a setting of the user's on that machine, with one
+runs would break each of them without a word. The node's port is a setting of the user's on that machine, 8348 by
 default; a second user on the box sets another once ([[nodes#two-roles]]). A port in use is an error the node reports
 in its status, never a reason to move to a free one, which would leave the browsers and the firewall rule behind. The
 `.local` name keeps the URL stable across a changed address; the port is what the user keeps stable.
@@ -227,7 +264,9 @@ prompt. So the agent never lets that prompt appear, and the rule follows *Listen
 
 - **The rule wanted** is an enabled *Allow*, inbound, for the agent's own executable *and* the node's port over TCP, on
   the Private profile, from the local subnet only. A *Block* for that executable on the same profile counts as missing,
-  since it would win. Reading the rules needs no elevation.
+  since it would win; adding the rule removes it, in the same elevated step, and the agent's prompt says so first.
+  Reading the rules needs no elevation. A device reaching the machine through a VPN is outside the local subnet, and is
+  kept out.
 - **Choosing a network the first time adds it**: the agent's own prompt says what the node is for, the port, and that
   only private networks and the local subnet are opened; accepting runs the one elevated step, the system's UAC prompt,
   which writes the rule under one named group. A node on localhost never checks or asks, so the default start of a fresh
@@ -237,7 +276,12 @@ prompt. So the agent never lets that prompt appear, and the rule follows *Listen
   not reachable from the network.
 - **Three buttons under the network choice**: *Add rule* and *Remove rule*, each one elevated step, and *Verify rule*,
   which needs none and says whether the rule is there, enabled and matching, and whether a *Block* overrides it. A port
-  change removes the old rule and asks for the new one; an uninstall removes the group.
+  change asks for the new rule, which replaces the old one.
+- **Windows' permission prompt shows what will run.** The elevated PowerShell is given the commands as readable text,
+  never encoded, so the prompt's details hold the rule itself. The uninstaller's question also has them under
+  *Show Details…*.
+- **The uninstaller asks** whether to remove the rule, *No* by default, since the same script runs for an update. It
+  asks only when there is a rule, and never in a silent uninstall.
 - **A Public network stays closed.** On a network Windows calls Public the Private rule does not apply, and the status
   says so rather than widening the rule.
 
