@@ -1,7 +1,7 @@
 """Which devices are using the web pages: those whose session made a request in the last minute (#515).
 
-An open page pings, so a device reading it stays counted. The sessions that name a device come with the login (#422);
-until then nothing is seen and the count is zero.
+A device is named by its session (#422). An open page will ping, so a device reading it stays counted; until there are
+pages, a device counts for a minute after each request.
 """
 
 import threading

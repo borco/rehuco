@@ -62,7 +62,7 @@ def test_status_answers_anyone(mocker: MockerFixture) -> None:
     clients = ClientPresence()
     clients.seen("ipad")
 
-    code, body = get(create_app(catalog, clients, "secret"), "/status")
+    code, body = get(create_app(catalog, clients, mocker.Mock(), "secret", 8348), "/status")
 
     assert code == 200
     assert body["version"] == __version__
@@ -80,7 +80,7 @@ def test_everything_else_is_refused_without_the_token(mocker: MockerFixture, aut
 
     * ask for an unknown path with no or a wrong header
     """
-    app = create_app(mocker.Mock(state=CatalogState()), ClientPresence(), "secret")
+    app = create_app(mocker.Mock(state=CatalogState()), ClientPresence(), mocker.Mock(), "secret", 8348)
 
     assert get(app, "/anything", authorization)[0] == 401
     assert get(app, "/docs", authorization)[0] == 401
@@ -93,7 +93,7 @@ def test_the_token_lets_a_request_through(mocker: MockerFixture) -> None:
 
     * ask for ``/docs`` with the token
     """
-    app = create_app(mocker.Mock(state=CatalogState()), ClientPresence(), "secret")
+    app = create_app(mocker.Mock(state=CatalogState()), ClientPresence(), mocker.Mock(), "secret", 8348)
 
     assert get(app, "/docs", "Bearer secret")[0] == 404
 

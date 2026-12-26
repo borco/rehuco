@@ -20,15 +20,17 @@ and the SMB server's job ([[architecture-design#why-distributed]]); the node add
   user logs in to the web pages with a one-time password issued for that username, shown by the agent as a QR code or
   printed by the node's CLI, with a role ([[discovery-trust-access#user-auth]]).
 
-**What it is today** (#506, #515): a process the agent starts a few seconds after its window is up and stops when it
+**What it is today** (#506, #515, #422): a process the agent starts a few seconds after its window is up and stops when it
 quits, running as the agent's user, that writes a heartbeat file and a log under the folder the two share
 ([[packaging-deployment#app-folders]]) and serves HTTPS with a certificate of its own. It answers `/status` to anyone
 (its version, how long it has run, the open catalog's roots by label and whether each is reachable, and the client
-count) and everything else only to a request carrying the token the agent started it with; there are no pages and no
-login yet. *Settings* > *Local Node* turns it on and off, says where it listens and manages its certificate and
-Windows' firewall rule, and buttons on the main toolbar turn it and its web server on and off too; the status bar's right end says
-*Local Node: Running* with the client count, or *Stopped*. Everything above lands on that lifecycle. The package also ships `rehuco-verify-checksums` (`rvc`), a separate command that checks `.checksum` records and writes
-nothing (#732, [[data-model#checksums]]).
+count) and everything else only to a request carrying the token the agent started it with, or to a device logged in
+with a one-time password from its CLI ([[discovery-trust-access#user-auth]]); there are no pages yet but the line saying
+who is logged in, and the agent shows no QR code yet. *Settings* > *Local Node* turns it on and off, says where it
+listens and manages its certificate and Windows' firewall rule, and buttons on the main toolbar turn it and its web
+server on and off too; the status bar's right end says *Local Node: Running* with the client count, or *Stopped*.
+Everything above lands on that lifecycle. The package also ships `rehuco-verify-checksums` (`rvc`), a separate command
+that checks `.checksum` records and writes nothing (#732, [[data-model#checksums]]).
 
 **The web has a switch of its own, on by default** (#515; the owner's word, 2026-12-25): *Serve web pages*, under the
 node's. Off, the node runs and opens no port. On, the pages come and go with the node, and *Listen on* says which
@@ -226,8 +228,8 @@ What the agent offers for the nodes it uses:
   server's, which is *Serve web pages* in another place. Each acts at once; a checkbox moves its button when applied,
   and the page follows the buttons without dropping its other unapplied edits. While the node is off, the web server's
   button, *Serve web pages* and everything under it are disabled and keep their values; the status line links the web
-  pages' addresses, and shows none while nothing is served. The count comes from the node's heartbeat, so a change shows within a few seconds; it is 0 until a login makes
-  sessions (#422).
+  pages' addresses, and shows none while nothing is served. The count comes from the node's heartbeat, so a change shows
+  within a few seconds.
 - **Connect a Device…**, beside the toggle and on the Local Node page, shows a QR code that logs a tablet or a
   phone in to the web pages ([[discovery-trust-access#user-auth]]). It is enabled while the node runs with network
   access on ([[discovery-trust-access#remote-admin]]). On a machine reachable at several addresses it shows one code for

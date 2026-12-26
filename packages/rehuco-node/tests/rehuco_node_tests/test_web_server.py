@@ -59,7 +59,7 @@ def certificate(tmp_path: Path) -> Path:
 def server(certificate: Path, mocker: MockerFixture) -> Iterator[tuple[WebServer, int]]:
     """A server over the app, on a free port; stopped after the test."""
     port = free_port()
-    app = create_app(mocker.Mock(state=CatalogState()), ClientPresence(), None)
+    app = create_app(mocker.Mock(state=CatalogState()), ClientPresence(), mocker.Mock(), None, port)
     web = WebServer(app, certificate, port)
     yield web, port
     web.stop()
@@ -236,7 +236,9 @@ def test_a_thread_that_will_not_end_keeps_its_loop(certificate: Path, mocker: Mo
 
     * make the thread read as alive after the join and stop
     """
-    web = WebServer(create_app(mocker.Mock(state=CatalogState()), ClientPresence(), None), certificate, free_port())
+    port = free_port()
+    app = create_app(mocker.Mock(state=CatalogState()), ClientPresence(), mocker.Mock(), None, port)
+    web = WebServer(app, certificate, port)
     loop = web._WebServer__loop  # type: ignore[attr-defined]  # pylint: disable=protected-access
     alive = mocker.patch.object(threading.Thread, "is_alive", return_value=True)
 

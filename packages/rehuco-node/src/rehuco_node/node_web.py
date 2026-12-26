@@ -16,6 +16,7 @@ from .certificate import CERTIFICATE_FILE_NAME, ensure_certificate
 from .client_presence import ClientPresence
 from .listening import LOCALHOST_ADDRESS, ListenChoice, ListenKind, NetworkAddress, machine_addresses
 from .local_node import ListenedAddress, WebState, node_folder
+from .logins import LoginStore, LoginStoreError
 from .served_catalog import ServedCatalog
 from .web_app import create_app
 from .web_server import WebServer
@@ -49,7 +50,7 @@ def private_only(chosen: Sequence[NetworkAddress]) -> tuple[tuple[NetworkAddress
     return (), f"Not reachable from the network: {names} is not a private network."
 
 
-class NodeWeb:
+class NodeWeb:  # pylint: disable=too-many-instance-attributes
     """Serves the web pages as long as the node runs, as :class:`~rehuco_node.local_node.WebPart`.
 
     :param folders: the app folders the agent and the node share.
@@ -64,8 +65,12 @@ class NodeWeb:
         self.__certificate: Final = node_folder(folders) / CERTIFICATE_FILE_NAME
         self.__catalog: Final = ServedCatalog(folders)
         self.__clients: Final = ClientPresence()
-        self.__server: Final = WebServer(create_app(self.__catalog, self.__clients, token), self.__certificate, port)
+        self.__logins: Final = LoginStore(folders)
+        app = create_app(self.__catalog, self.__clients, self.__logins, token, port)
+        self.__server: Final = WebServer(app, self.__certificate, port)
         self.__loaded: tuple[int, int] | None = None
+        # a node that was killed withdrew nothing
+        self.__withdraw_links()
 
     def tick(self) -> WebState:
         """Bring the servers to what is wanted now.
@@ -80,8 +85,16 @@ class NodeWeb:
             return WebState(self.__port, self.__listened({}), FAILED_PROBLEM, self.__clients.count())
 
     def stop(self) -> None:
-        """Stop serving."""
+        """Stop serving, and withdraw the login links nobody used."""
         self.__server.stop()
+        self.__withdraw_links()
+
+    def __withdraw_links(self) -> None:
+        """Withdraw the login links' passwords: one ends with the run of the node that issued it."""
+        try:
+            self.__logins.withdraw_links()
+        except LoginStoreError:
+            LOG.warning("could not withdraw the unused login links", exc_info=True)
 
     def __apply(self) -> WebState:
         """Work out the addresses, ready the certificate and serve them.

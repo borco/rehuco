@@ -11,6 +11,9 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ### Added
 
+- **A browser can log in to the node** with a one-time password: `rehuco-node otp --user NAME [--admin] --minutes N`
+  prints one, good once as `https://ADDRESS:8348/login?otp=…`. `rehuco-node sessions` lists the browsers logged in and
+  `rehuco-node logout` ends their sessions. Logging in leads to a single line for now: there are no pages yet (#422).
 - **The node serves HTTPS**, on port 8348 and on this computer only unless told otherwise: `--listen`, `--port` and
   `--no-web`. It makes a self-signed certificate of its own, answers `/status` to anyone and everything else only to the
   token in `REHUCO_NODE_TOKEN`, and writes where it listens into its heartbeat. There are no pages yet (#515).
