@@ -202,11 +202,10 @@ agent through its `.borrow` record, and an admin may return it for everyone the 
                    [Inspect...] [Recreate...] [Delete]
       [Connect a Device...]   QR expiration:        0 ----|---- 5 min
                               Re-authenticate every: 1 ----|---- 30 days
-  The local node is running (pid 1234), at https://192.168.1.103:8348
-  [Open in browser]
+  Local Node: Running, 2 clients (pid 1234), at https://192.168.1.103:8348
   ```
 
-  *Open in browser* opens this computer's own address, at the port the node is listening on, in the default browser.
+  Each address on the status line is a link that opens in the default browser; a node that serves nothing shows none.
   Until there are pages it opens `/status`. A browser refuses a few ports outright, 6000 among them, though the node can
   listen on them.
 

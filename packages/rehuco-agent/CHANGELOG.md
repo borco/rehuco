@@ -14,11 +14,14 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 
 - **Open Persona Browser** on the main toolbar: opens the scrapers' browser to log in to a site by hand, without going
   to *Settings* > *Scrapers* (#792).
+- **Local node and web server buttons** on the main toolbar turn each on and off, with no trip to *Settings* >
+  *Local Node*. The web server can be changed only while the node is on. While the node runs, the status bar and that
+  page say how many clients are using it (#795).
 - **The local node serves HTTPS**, on this computer only unless a network is chosen. *Settings* > *Local Node*
   has **Serve web pages**, **Listen on**, the **port**, the certificate with *Inspect*, *Recreate* and *Delete*,
-  **Open in browser**, and on Windows **Add**, **Remove** and **Verify** for the firewall rule. Choosing a network asks
-  to add the rule, which needs permission once, Windows' prompt showing the commands; the uninstaller asks whether to
-  remove it. There are no web pages to open yet (#515).
+  links to its addresses, and on Windows **Add**, **Remove** and **Verify** for the firewall rule. Choosing a network
+  asks to add the rule, which needs permission once, Windows' prompt showing the commands; the uninstaller asks whether
+  to remove it. There are no web pages to open yet (#515).
 
 ### Changed
 
