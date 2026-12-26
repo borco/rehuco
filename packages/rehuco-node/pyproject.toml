@@ -1,7 +1,7 @@
 [project]
 name = "rehuco-node"
 dynamic = ["version"]
-description = "rehuco local node: a heartbeat process the rehuco-agent runs beside itself, rehuco-verify-checksums, a read-only .checksum check, and rehuco-scrape, which scrapes web pages into resource folders"
+description = "rehuco local node: a process the rehuco-agent runs beside itself that answers a status request over HTTPS, rehuco-verify-checksums, a read-only .checksum check, and rehuco-scrape, which scrapes web pages into resource folders"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -19,12 +19,18 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 requires-python = ">=3.14"
-# only what the heartbeat process and the two commands import (rehuco-scrape's scrapers and browser come with
-# rehuco-core); the web stack (FastAPI, uvicorn, jinja2, python-multipart, zeroconf) joins this list the day the first
-# endpoint is written, not before
+# only what the node process and the two commands import (rehuco-scrape's scrapers and browser come with
+# rehuco-core); jinja2, python-multipart and zeroconf join this list the day the first page or advert is written
 dependencies = [
     "rehuco-core>=0.5.1",
     "borco-core>=0.5.0",
+    # the web server (#515): FastAPI is MIT, uvicorn BSD-3-Clause
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    # the node's self-signed certificate: Apache-2.0 or BSD-3-Clause
+    "cryptography>=44",
+    # this machine's network addresses: MIT
+    "ifaddr>=0.2",
 ]
 
 [project.scripts]

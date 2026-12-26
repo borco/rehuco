@@ -1,4 +1,4 @@
-"""The Tray block's wiring, for the System Integration page (#205)."""
+"""The Tray block's wiring, for the Local Node page (#205)."""
 
 from typing import Final
 
@@ -9,7 +9,7 @@ from ..tray_settings import TraySettings, shared_tray_settings
 
 
 class TrayBlock:
-    """Binds the System Integration page's tray checkbox to the shared `TraySettings` (#205).
+    """Binds the Local Node page's tray checkbox to the shared `TraySettings` (#205).
 
     **Not a widget.** The block itself is a plain ``QFrame`` declared in the page's ``.ui``,
     because that is the only thing `SettingsFrameFilter` counts as a settings block: it takes the

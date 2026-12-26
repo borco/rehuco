@@ -270,13 +270,14 @@ record change or go but finds a new one only at the next scan, which re-reads ju
 or size changed. The other recursive walks — the checksum sweep and the legacy import, over a folder you hand them — act
 as they go and remember nothing about what they found.
 
-**No network beyond the stores.** The app fetches a page you drop, a Fab library you scan and a license's terms.
-The **local node** runs: the agent starts `rehuco-node` a few seconds after its window is up, as the same user,
+**Nothing to browse over the network yet.** The app fetches a page you drop, a Fab library you scan and a license's
+terms. The **local node** runs: the agent starts `rehuco-node` a few seconds after its window is up, as the same user,
 keeps it running for as long as it runs itself — in the tray included — and stops it when it quits; the node writes a
-heartbeat file and a log in the folder the two share, *Settings* > *System Integration* turns it on or off, and the
-status bar's right end says whether it runs. That is all the process does (the checksum and scrape commands it ships
-beside it are separate programs): no REST API, no discovery,
-no sync between machines, no accounts or access rules, no web or tablet interface.
+heartbeat file and a log in the folder the two share, and serves HTTPS on this computer, or on a network chosen under
+*Settings* > *Local Node* once Windows' firewall has a rule for it. It answers one thing to anyone, `/status`:
+its version, how long it has run, the open catalog's roots by name and whether each is reachable, and how many devices
+are using it. That is all the process does (the checksum and scrape commands it ships beside it are separate programs):
+no pages, no discovery, no sync between machines, no accounts or access rules, no web or tablet interface.
 
 **One player, two engines.** A tutorial's videos play in the app's own player dock: with Qt Multimedia, or, chosen on
 the Videos › Player page, with the user's own VLC loaded into that same dock through its library. VLC's own window is

@@ -110,7 +110,7 @@ formal_name = "Rehuco"
 # `make icons` from the single PNG master, [[packaging-deployment#design-resources]]).
 icon = "../../design/icons/rehuco-agent"
 sources = ["src/rehuco_agent"]
-# Briefcase pip-installs `requires` into the bundle and cannot see the uv workspace, so the three
+# Briefcase pip-installs `requires` into the bundle and cannot see the uv workspace, so the four
 # workspace packages -- which arrive from [project].dependencies as bare names -- need a direct
 # reference each. pip resolves a name that has a direct reference to that reference, so the bare
 # names never reach PyPI (where `borco-*` do not exist and `rehuco-core` is a 0.0.0 stub).
@@ -119,6 +119,7 @@ requires = [
     "../rehuco-core",
     "../borco-core",
     "../borco-pyside",
+    "../rehuco-node",
 ]
 
 [tool.briefcase.app.rehuco-agent.macOS]

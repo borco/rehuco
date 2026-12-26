@@ -4,13 +4,22 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QProcess
-from pytest import fixture
+from pytest import CaptureFixture, LogCaptureFixture, fixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent import node_host
 from rehuco_agent.node_host import NodeHost, NodeState, node_command
 from rehuco_agent.own_program import own_program
 from rehuco_agent.settings.node_settings import NodeSettings
+from rehuco_agent.settings.persistent_settings import folders
+from rehuco_node.local_node import (
+    HEARTBEAT_FILE_NAME,
+    ListenedAddress,
+    NodeHeartbeat,
+    WebState,
+    node_folder,
+    now_iso,
+)
 
 # captured at import, before the autouse conftest fixture replaces it on the class for every test
 REAL_START_LATER = NodeHost.start_later
@@ -304,6 +313,28 @@ def test_start_later_starts_only_if_still_enabled(qtbot: QtBot, settings: NodeSe
     host.stop()
 
 
+def test_the_delayed_start_waits_for_the_network_answer(qtbot: QtBot, settings: NodeSettings) -> None:
+    """A start by the timer is held while the firewall is asked, so the node starts once, with the answer.
+
+    **Test steps:**
+
+    * announce an answer, then arm the real ``start_later`` with no delay
+    * verify nothing started; give the answer and verify the node starts for the network
+    """
+    settings.listen_on = "all"
+    host = NodeHost(settings, WAITS_FOR_STDIN)
+    host.await_network()
+    REAL_START_LATER(host, 0)
+    qtbot.wait(50)
+    assert host.state == NodeState.STOPPED
+
+    host.allow_network(settings.port)
+    wait_for(qtbot, host, NodeState.RUNNING)
+
+    assert host._NodeHost__served[-1] == "all"  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    host.stop()
+
+
 def test_own_program_is_what_node_command_runs(mocker: MockerFixture) -> None:
     """The probe child and the node are run the same way as this agent was (#580).
 
@@ -317,3 +348,234 @@ def test_own_program_is_what_node_command_runs(mocker: MockerFixture) -> None:
 
     mocker.patch.object(sys, "argv", ["C:\\src\\rehuco_agent\\__main__.py"])
     assert own_program() == [sys.executable, "-m", "rehuco_agent"]
+
+
+# region what the node serves
+
+REPORTS_ITS_ARGUMENTS = [
+    sys.executable,
+    "-c",
+    "import os, sys; print(sys.argv[1:], os.environ['REHUCO_NODE_TOKEN']); sys.stdin.read()",
+]
+"""A child that says what it was given, then waits as the node does."""
+
+
+def arguments_of(host: NodeHost) -> list[str]:
+    """What the host appended to the command for the node now running.
+
+    :param host: the host.
+    """
+    return host._NodeHost__served  # type: ignore[attr-defined]  # pylint: disable=protected-access
+
+
+def test_the_node_is_told_the_port_and_localhost(settings: NodeSettings) -> None:
+    """A choice beyond localhost reaches the node only for the port the network was allowed at.
+
+    **Test steps:**
+
+    * set a network choice; start and read the arguments; verify localhost
+    * allow the port; start again and verify the choice
+    """
+    settings.listen_on = "all"
+    host = NodeHost(settings, WAITS_FOR_STDIN)
+    host.start()
+    assert arguments_of(host) == ["--port", "8348", "--listen", "localhost"]
+    host.stop()
+
+    host.allow_network(8348)
+    host.start()
+
+    assert arguments_of(host) == ["--port", "8348", "--listen", "all"]
+    host.stop()
+
+
+def test_a_network_allowed_for_another_port_is_not_used(settings: NodeSettings) -> None:
+    """The rule lets in one port: after the port changes, the node is for this machine alone again.
+
+    **Test steps:**
+
+    * allow the old port, change the port, start
+    * verify localhost
+    """
+    settings.listen_on = "all"
+    host = NodeHost(settings, WAITS_FOR_STDIN)
+    host.allow_network(8348)
+    settings.port = 9000
+
+    host.start()
+
+    assert arguments_of(host) == ["--port", "9000", "--listen", "localhost"]
+    host.stop()
+
+
+def test_with_no_web_pages_the_node_is_told_so(settings: NodeSettings) -> None:
+    """With the web switch off the node gets ``--no-web`` and no port.
+
+    **Test steps:**
+
+    * turn serving off and start
+    * verify the arguments
+    """
+    settings.serve_web = False
+    host = NodeHost(settings, WAITS_FOR_STDIN)
+
+    host.start()
+
+    assert arguments_of(host) == ["--no-web"]
+    host.stop()
+
+
+def test_the_token_reaches_the_node_by_its_environment_alone(
+    qtbot: QtBot, settings: NodeSettings, caplog: LogCaptureFixture, capfd: CaptureFixture[str]
+) -> None:
+    """The node finds the token in its environment; it is on no command line and in no log.
+
+    **Test steps:**
+
+    * start a child that prints its arguments and the token
+    * verify the printed token is the host's, and that the log and the arguments lack it
+    """
+    caplog.set_level("DEBUG")
+    host = NodeHost(settings, REPORTS_ITS_ARGUMENTS)
+    host.start()
+    wait_for(qtbot, host, NodeState.RUNNING)
+    host.stop()
+
+    output = capfd.readouterr().out
+    assert output.strip().endswith(host.token)
+    assert output.count(host.token) == 1
+    assert host.token not in caplog.text
+
+
+def test_changing_what_it_serves_restarts_the_node(qtbot: QtBot, settings: NodeSettings) -> None:
+    """Several settings changed together restart the node once, without anything waiting.
+
+    **Test steps:**
+
+    * start and wait for running
+    * change the port and turn serving off
+    * wait for a node with another pid, and verify what it was told
+    """
+    host = NodeHost(settings, WAITS_FOR_STDIN)
+    states: list[NodeState] = []
+    host.start()
+    wait_for(qtbot, host, NodeState.RUNNING)
+    first = host.pid
+    host.state_changed.connect(states.append)
+
+    settings.port = 9000
+    settings.serve_web = False
+    qtbot.waitUntil(lambda: host.state == NodeState.RUNNING and host.pid != first, timeout=15000)
+
+    assert arguments_of(host) == ["--no-web"]
+    assert states.count(NodeState.STARTING) == 1
+    host.stop()
+
+
+def test_a_change_that_changes_nothing_served_does_not_restart(qtbot: QtBot, settings: NodeSettings) -> None:
+    """A network choice not yet allowed leaves the node as it is.
+
+    **Test steps:**
+
+    * start, then pick all without allowing the network
+    * verify the same node runs
+    """
+    host = NodeHost(settings, WAITS_FOR_STDIN)
+    host.start()
+    wait_for(qtbot, host, NodeState.RUNNING)
+    first = host.pid
+
+    settings.listen_on = "all"
+    qtbot.wait(100)
+
+    assert host.pid == first
+    host.stop()
+
+
+def test_a_node_that_will_not_leave_for_a_restart_is_killed(
+    qtbot: QtBot, settings: NodeSettings, mocker: MockerFixture
+) -> None:
+    """A node ignoring its closed stdin is killed after the grace, and the next one starts.
+
+    **Test steps:**
+
+    * start a child that never reads stdin; make the grace tiny
+    * change the port and wait for another node
+    """
+    mocker.patch.object(node_host, "STOP_GRACE_MS", 50)
+    host = NodeHost(settings, [sys.executable, "-c", "import time; time.sleep(60)"])
+    host.start()
+    wait_for(qtbot, host, NodeState.RUNNING)
+    first = host.pid
+
+    settings.port = 9000
+    qtbot.waitUntil(lambda: host.state == NodeState.RUNNING and host.pid != first, timeout=15000)
+
+    assert arguments_of(host) == ["--port", "9000", "--listen", "localhost"]
+    host.stop()
+
+
+def test_a_node_already_gone_is_not_killed_for_a_restart(settings: NodeSettings, mocker: MockerFixture) -> None:
+    """The grace running out after the old node left does nothing to the new one.
+
+    **Test steps:**
+
+    * run the grace's end with no restart pending
+    """
+    host = NodeHost(settings, WAITS_FOR_STDIN)
+    kill = mocker.spy(host._NodeHost__process, "kill")  # type: ignore[attr-defined]  # pylint: disable=protected-access
+
+    host._NodeHost__kill_if_still("")  # type: ignore[attr-defined]  # pylint: disable=protected-access
+
+    kill.assert_not_called()
+
+
+def test_the_heartbeat_says_what_the_node_serves(qtbot: QtBot, settings: NodeSettings) -> None:
+    """A heartbeat written while the node runs is taken up as the folder changes; an older node's is not.
+
+    **Test steps:**
+
+    * start and wait for running
+    * write a heartbeat from before this node, then one from now
+    * verify only the second is taken, and that it is forgotten once the node stops
+    """
+    host = NodeHost(settings, WAITS_FOR_STDIN)
+    host.start()
+    wait_for(qtbot, host, NodeState.RUNNING)
+    folder = node_folder(folders())
+    web = WebState(8348, (ListenedAddress("localhost", "127.0.0.1"),))
+    old = NodeHeartbeat(1, "0", "2000-01-01T00:00:00+00:00", now_iso(), web)
+    (folder / HEARTBEAT_FILE_NAME).write_text(old.to_json(), encoding="utf-8")
+    qtbot.wait(100)
+    assert host.web_state is None
+
+    new = NodeHeartbeat(1, "0", now_iso(), now_iso(), web)
+    (folder / HEARTBEAT_FILE_NAME).write_text(new.to_json(), encoding="utf-8")
+    qtbot.waitUntil(lambda: host.web_state == web, timeout=15000)
+    host.stop()
+
+    assert host.web_state is None
+    (folder / HEARTBEAT_FILE_NAME).unlink()
+
+
+def test_a_node_folder_that_cannot_be_made_is_logged(
+    qtbot: QtBot, settings: NodeSettings, mocker: MockerFixture, caplog: LogCaptureFixture
+) -> None:
+    """With no folder to watch the node still runs, and the log says why nothing is heard from it.
+
+    **Test steps:**
+
+    * make creating folders fail, then start
+    * verify the warning
+    """
+    host = NodeHost(settings, WAITS_FOR_STDIN)
+    mocker.patch.object(Path, "mkdir", side_effect=OSError("denied"))
+
+    host.start()
+    wait_for(qtbot, host, NodeState.RUNNING)
+
+    assert "cannot watch the node's folder" in caplog.text
+    host.stop()
+
+
+# endregion

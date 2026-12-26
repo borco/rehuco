@@ -5,18 +5,25 @@ allowed to slow the agent down**: it starts on a timer a few seconds after the w
 pays nothing for it, and a quit that arrives while it is still starting kills it outright rather than waiting.
 A running node is asked to stop by closing its stdin (the pipe the node watches, see ``rehuco_node``), with a
 short grace before it is killed.
+
+The node takes what it serves from its command line, so changing it restarts the node. What the node says back is
+its heartbeat, read as the node's folder changes.
 """
 
 import logging
+import secrets
 from collections.abc import Sequence
 from enum import StrEnum
 from typing import Final
 
-from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from PySide6.QtCore import QFileSystemWatcher, QObject, QProcess, QProcessEnvironment, QTimer, Signal
+from rehuco_node.__main__ import TOKEN_VARIABLE
+from rehuco_node.listening import ListenChoice
+from rehuco_node.local_node import WebState, node_folder, now_iso, read_heartbeat
 
 from .own_program import own_program
 from .settings.node_settings import NodeSettings
-from .settings.persistent_settings import settings_dir
+from .settings.persistent_settings import folders, settings_dir
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -32,7 +39,7 @@ KILL_WAIT_MS: Final = 500
 
 
 class NodeState(StrEnum):
-    """Where the hosted node is in its life, as the System Integration page shows it."""
+    """Where the hosted node is in its life, as the Local Node page shows it."""
 
     DISABLED = "disabled"
     STOPPED = "stopped"
@@ -58,16 +65,23 @@ def node_command() -> list[str]:
     return command
 
 
-class NodeHost(QObject):
-    """Starts, watches and stops the local node process, following `NodeSettings.enabled` live.
+class NodeHost(QObject):  # pylint: disable=too-many-instance-attributes
+    """Starts, watches and stops the local node process, following the `NodeSettings` live.
 
-    :param settings: the shared node settings; ``enabled`` is followed as it changes.
-    :param command: the program and arguments that run the node; :func:`node_command` by default.
+    A choice beyond localhost reaches the node only for the port :meth:`allow_network` was given; until then the node
+    is started for this machine alone.
+
+    :param settings: the shared node settings, followed as they change.
+    :param command: the program and arguments that run the node; :func:`node_command` by default. What the node
+        serves is appended to them.
     :param parent: optional Qt parent.
     """
 
     state_changed = Signal(object)
     """Emitted with the new :class:`NodeState` whenever it changes."""
+
+    status_changed = Signal(object)
+    """Emitted with :attr:`web_state` whenever it changes."""
 
     def __init__(
         self, settings: NodeSettings, command: Sequence[str] | None = None, parent: QObject | None = None
@@ -83,7 +97,24 @@ class NodeHost(QObject):
         self.__state: NodeState = NodeState.DISABLED if not settings.enabled else NodeState.STOPPED
         # a start requested while the node is already leaving (enabled toggled off and on quickly) waits for the exit
         self.__restart_pending = False
+        self.__token: Final = secrets.token_urlsafe(32)
+        environment = QProcessEnvironment.systemEnvironment()
+        environment.insert(TOKEN_VARIABLE, self.__token)
+        self.__process.setProcessEnvironment(environment)
+        self.__network_port: int | None = None
+        # the delayed start waits for an answer about the network that is on its way
+        self.__awaiting_network = False
+        self.__start_held = False
+        self.__served: list[str] = []
+        self.__started_at = ""
+        self.__web_state: WebState | None = None
+        self.__folder: Final = node_folder(folders())
+        self.__watcher: Final = QFileSystemWatcher(self)
+        self.__watcher.directoryChanged.connect(self.__read_status)
         settings.enabled_changed.connect(self.__on_enabled_changed)  # type: ignore[attr-defined]
+        settings.serve_web_changed.connect(self.__restart_soon)  # type: ignore[attr-defined]
+        settings.port_changed.connect(self.__restart_soon)  # type: ignore[attr-defined]
+        settings.listen_on_changed.connect(self.__restart_soon)  # type: ignore[attr-defined]
 
     @property
     def state(self) -> NodeState:
@@ -94,6 +125,34 @@ class NodeHost(QObject):
     def pid(self) -> int:
         """The node's process id while it runs, ``0`` otherwise."""
         return int(self.__process.processId()) if self.__state == NodeState.RUNNING else 0
+
+    @property
+    def token(self) -> str:
+        """What the node asks of a request for anything but its status; one per session."""
+        return self.__token
+
+    @property
+    def web_state(self) -> WebState | None:
+        """What the running node says its web server does; ``None`` until it has said so."""
+        return self.__web_state
+
+    def allow_network(self, port: int | None) -> None:
+        """Say which port the node may be reached at from the network, restarting it when that changes what it serves.
+
+        :param port: the port the firewall lets in; ``None`` for this machine alone.
+        """
+        self.__network_port = port
+        self.__awaiting_network = False
+        if self.__start_held:
+            self.__start_held = False
+            self.__start_if_enabled()
+        else:
+            self.__restart_soon()
+
+    def await_network(self) -> None:
+        """Hold the delayed start until :meth:`allow_network` is called: the firewall is being asked, and a node
+        started before its answer would be started for this machine alone, then restarted a moment later."""
+        self.__awaiting_network = True
 
     def start_later(self, delay_ms: int = START_DELAY_MS) -> None:
         """Start the node after ``delay_ms``, if it is enabled then.
@@ -107,9 +166,12 @@ class NodeHost(QObject):
         if self.__process.state() != QProcess.ProcessState.NotRunning:
             return
         self.__restart_pending = False
-        LOG.info("starting the local node: %s", " ".join(self.__command))
+        self.__served = self.__web_arguments()
+        self.__started_at = now_iso()
+        command = [*self.__command, *self.__served]
+        LOG.info("starting the local node: %s", " ".join(command))
         self.__set_state(NodeState.STARTING)
-        self.__process.start(self.__command[0], self.__command[1:])
+        self.__process.start(command[0], command[1:])
 
     def stop(self) -> None:
         """Stop the node, fast: a node still starting is killed at once, a running one gets :data:`STOP_GRACE_MS`
@@ -130,9 +192,79 @@ class NodeHost(QObject):
             self.__process.kill()
             self.__process.waitForFinished(KILL_WAIT_MS)
 
+    def __web_arguments(self) -> list[str]:
+        """What the settings, and what the network was allowed, ask the node to serve."""
+        if not self.__settings.serve_web:
+            return ["--no-web"]
+        choice = ListenChoice.parse(self.__settings.listen_on)
+        if choice.network_access and self.__network_port != self.__settings.port:
+            choice = ListenChoice()
+        return ["--port", str(self.__settings.port), "--listen", choice.text]
+
+    def __restart_soon(self) -> None:
+        """Restart once control is back in the event loop, so several settings applied together restart once."""
+        QTimer.singleShot(0, self, self.__restart_if_changed)
+
+    def __restart_if_changed(self) -> None:
+        """Ask a running node serving something else to leave; :meth:`__on_finished` starts the next one.
+
+        Nothing waits here: the node is killed later if it has not left.
+        """
+        if (
+            self.__state != NodeState.RUNNING
+            or self.__restart_pending
+            or not self.__settings.enabled
+            or self.__web_arguments() == self.__served
+        ):
+            return
+        LOG.info("restarting the local node: what it serves changed")
+        self.__restart_pending = True
+        leaving = self.__started_at
+        self.__process.closeWriteChannel()
+        QTimer.singleShot(STOP_GRACE_MS, self, lambda: self.__kill_if_still(leaving))
+
+    def __kill_if_still(self, started_at: str) -> None:
+        """Kill the node asked to leave for a restart, if it is still the one running.
+
+        :param started_at: when that node was started.
+        """
+        if self.__restart_pending and self.__started_at == started_at:
+            self.__process.kill()
+
+    def __read_status(self) -> None:
+        """Take the web state from the heartbeat of the node now running; an earlier node's is left alone."""
+        heartbeat = read_heartbeat(self.__folder)
+        if self.__state != NodeState.RUNNING or heartbeat is None or heartbeat.started < self.__started_at:
+            return
+        self.__set_web_state(heartbeat.web)
+
+    def __set_web_state(self, web_state: WebState | None) -> None:
+        """Record and announce what the web server does, once per change.
+
+        :param web_state: the new one.
+        """
+        if web_state == self.__web_state:
+            return
+        self.__web_state = web_state
+        self.status_changed.emit(web_state)
+
+    def __watch(self) -> None:
+        """Watch the node's folder, where its heartbeat is replaced, making the folder if the node has not yet."""
+        try:
+            self.__folder.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            LOG.warning("cannot watch the node's folder %s: %s", self.__folder, error)
+            return
+        if not self.__watcher.directories():
+            self.__watcher.addPath(str(self.__folder))
+        self.__read_status()
+
     def __start_if_enabled(self) -> None:
-        """The timer's target: start only if the setting is still on by the time it fires."""
-        if self.__settings.enabled:
+        """The timer's target: start only if the setting is still on by the time it fires, and once the network's
+        answer is in."""
+        if self.__awaiting_network:
+            self.__start_held = True
+        elif self.__settings.enabled:
             self.start()
 
     def __on_enabled_changed(self, enabled: bool) -> None:
@@ -154,6 +286,9 @@ class NodeHost(QObject):
         """The process is up."""
         LOG.info("the local node runs, pid %d", self.__process.processId())
         self.__set_state(NodeState.RUNNING)
+        self.__watch()
+        # what it serves may have changed while it was starting
+        self.__restart_soon()
 
     def __on_finished(self, exit_code: int, exit_status: QProcess.ExitStatus) -> None:
         """The process is gone, however it went.
@@ -188,4 +323,6 @@ class NodeHost(QObject):
         if state == self.__state:
             return
         self.__state = state
+        if state != NodeState.RUNNING:
+            self.__set_web_state(None)
         self.state_changed.emit(state)

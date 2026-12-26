@@ -9,13 +9,12 @@ Windows-only: imports ``winreg`` at module scope, like ``rehuco_agent.registrati
 only ever imported inside an ``if sys.platform == "win32":`` branch.
 """
 
-import base64
 import logging
-import subprocess  # nosec B404  # only ever runs an unelevated PowerShell that self-elevates via Start-Process
 import winreg
 from pathlib import Path
 from typing import Final
 
+from .elevated_powershell_windows import run_elevated
 from .settings.persistent_settings import config_folder
 
 LOG: Final = logging.getLogger(__name__)
@@ -28,9 +27,6 @@ DUMP_COUNT: Final = 10
 
 DUMP_TYPE_MINI: Final = 1
 """``DumpType`` written by :func:`enable`: a minidump of a few MB. Never 2, a full dump of hundreds of MB."""
-
-CREATE_NO_WINDOW: Final = 0x08000000
-"""Windows process-creation flag so the outer, unelevated PowerShell never flashes a console."""
 
 
 def dumps_folder() -> Path:
@@ -117,29 +113,3 @@ def is_enabled(exe_name: str) -> tuple[bool, Path | None]:
             return True, Path(winreg.ExpandEnvironmentStrings(str(folder)))
     except OSError:
         return False, None
-
-
-def run_elevated(script: str) -> None:
-    """Run ``script`` under one elevated PowerShell, prompting UAC once for the inner process only.
-
-    The outer, unelevated PowerShell relaunches itself elevated through ``Start-Process -Verb RunAs
-    -Wait``, handing the real work across as ``-EncodedCommand`` (base64 of UTF-16LE) rather than a
-    nested quoted string -- the encoded blob has no spaces or quotes of its own, so the spaces in
-    "Windows Error Reporting" never have to survive two levels of shell quoting. Neither process shows
-    a window: the outer gets ``CREATE_NO_WINDOW`` and the inner ``-WindowStyle Hidden``.
-
-    :param script: the PowerShell script to run elevated.
-    """
-    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
-    outer_script = (
-        "Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden "
-        f"-ArgumentList '-NoProfile','-WindowStyle','Hidden','-EncodedCommand','{encoded}'"
-    )
-    try:
-        subprocess.run(  # nosec B603 B607  # "powershell" resolved off PATH, fixed arguments, never a shell
-            ["powershell", "-NoProfile", "-Command", outer_script],
-            check=False,
-            creationflags=CREATE_NO_WINDOW,
-        )
-    except OSError:
-        LOG.warning("Could not run elevated PowerShell for crash-dump registration", exc_info=True)

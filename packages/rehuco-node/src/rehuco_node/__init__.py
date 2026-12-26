@@ -1,8 +1,10 @@
 """rehuco-node: the local node, a process the agent runs beside itself for as long as it runs (#506).
 
-Today the node keeps a heartbeat file and a log under the folder it shares with the agent, and stops when the
-agent does. The agent's System Integration page turns it on and off and shows whether it runs. What the node will
-serve on top of that lifecycle is design, not code ([[nodes]]).
+The node keeps a heartbeat file and a log under the folder it shares with the agent, and stops when the agent does.
+It serves HTTPS with a certificate of its own, on this computer and on the addresses it was told to listen on: its
+``/status`` answers anyone, and everything else asks for the agent's token (#515). The agent's Local Node page turns
+it on and off, says where it listens and shows whether it runs. The web pages themselves are design, not code
+([[nodes]]).
 """
 
 __version__ = "0.5.2"

@@ -89,7 +89,7 @@ and Tasks docks get.
 
 **Today the tree is a flat list, in alphabetical order, with four groups** (#277, #294, #298, #322, #637, #692):
 "Checksums" (`ChecksumsPage`, #242), "Descriptions" (`DescriptionsPage`), "Files" (`FilesPage`, #226, #291, #298),
-"Identity" (`IdentityPage`, #99), "Images" (a group, below), "Logs" (`LogsPage`, #200, with *Banner lines*, #709),
+"Identity" (`IdentityPage`, #99), "Images" (a group, below), "Local Node" (`LocalNodePage`, #205, #506), "Logs" (`LogsPage`, #200, with *Banner lines*, #709),
 "Roots" (a group, below),
 "Session" (`SessionPage`, #65), "Shortcuts" (`ShortcutsPage`, #344), "System Integration", "Tasks" (`TasksPage`, #202),
 "Tools" (`ToolsPage`, #521) and "Videos" (a group, below). "Images" nests three children: "Display"
@@ -156,14 +156,19 @@ would offer no place (an empty placeholder with no fallback, a level that render
 `root_layout_templates/templates` and the sample, a key per field, under `root_layout_try_it`. A root keeps the template
 text it was given: editing the library changes no root.
 
-"System Integration" is one page, `SystemIntegrationPage`, on every platform (#508). It declares the tray
-and local node blocks every platform has, and takes the platform's own blocks as frames inserted ahead of
-them: `RegistrationFrameWindows` and `CrashDumpsFrameWindows` on Windows, `RegistrationFrameLinux` on
-Linux, none on macOS, which registers nothing because the association comes from the app bundle. macOS
-has the page at all only because the tray block lives on it (#205): a setting deciding what the window's
-close button does has to be reachable wherever there is a window. *Designed, not built*: the local node block also gets
-*Listen on* and the firewall's three buttons (#515, [[discovery-trust-access#remote-admin]]), and *Connect a Device…*
-with the *QR expiration* and *Re-authenticate every* sliders (#796, [[discovery-trust-access#user-auth]]).
+"System Integration" is one page, `SystemIntegrationPage` (#508), of the platform's own blocks:
+`RegistrationFrameWindows` and `CrashDumpsFrameWindows` on Windows, `RegistrationFrameLinux` on Linux. macOS
+registers nothing, because the association comes from the app bundle, and so has no such page.
+
+"Local Node" (`LocalNodePage`) is on every platform and holds the tray block (#205), since a setting deciding what
+the window's close button does has to be reachable wherever there is a window, and the local node block.
+
+The local node block (#506, #515, [[discovery-trust-access#remote-admin]]) holds four staged values: the two checkboxes
+(*Run the local node*, *Serve web pages*), the port, and *Listen on*, which is one value of one widget,
+`ListenOnEditor`. Text in its typed entry that names no address keeps the page from saving (`SaveGatedPage`). The
+firewall row, on Windows only, the certificate row and *Open in browser* act at once and hold no settings value. *Designed, not built*:
+*Connect a Device…* with the *QR expiration* and *Re-authenticate every* sliders (#796,
+[[discovery-trust-access#user-auth]]).
 
 **The order is the registration order**, not a rule the dialog applies: `add_page` appends, and
 `MainWindow.__register_settings_pages` makes its calls alphabetically — platform pages included, each
@@ -371,11 +376,10 @@ What "saved" or "dropped" actually *means* is entirely up to each page. Two shap
   looking, and each of those documents then remembers the applied value as if its toggle had been
   clicked by hand. A document with no viewer open resolves the setting afresh whenever it opens one,
   so it is never seeded with a stale default from whenever it happened to be constructed.
-- **Mixed pages** ("System Integration") — its registration buttons (Register/Unregister) already took
-  effect on the OS the moment they were clicked, so nothing of *theirs* is ever staged; the tray checkbox
-  beside them (#205) is staged like any other control. `is_dirty()`/`save_changes()`/`drop_changes()`
-  therefore answer for the tray block alone. The page was purely immediate-effect until #205 merged Tray
-  into it, which is what turned a page that could never be dirty into one that can.
+- **Mixed pages** ("Local Node") — its firewall and certificate buttons take effect the moment they are
+  clicked, so nothing of *theirs* is ever staged; the checkboxes and choices beside them are staged like any
+  other control. `is_dirty()`/`save_changes()`/`drop_changes()` answer for those alone. "System Integration"
+  is wholly immediate-effect, and so is never dirty.
 
 `is_dirty()` is what drives all of the dialog's dirty-state UI — the tree badges, the Apply/Reset
 enablement, and auto-apply ([[appendices.settings-pages#dirty-state-ui]]).
@@ -468,10 +472,9 @@ Videos pages follow a tool changing. The radios and the path text are inside one
 string -- so they are not values of their own, and Apply writes the detections with the paths.
 
 The "System Integration" page has no local settings dataclass of its own: Register/Unregister and the crash
-dump buttons write straight to the OS when clicked (`rehuco_agent.registration_windows` on Windows), so the
-platform frames leave `save_changes()` nothing to do. What it does save is the tray and local node
-checkboxes, through `TrayBlock` (`settings/ui/tray_block.py`, #205) and `NodeBlock` (#506) into their shared
-settings.
+dump buttons write straight to the OS when clicked (`rehuco_agent.registration_windows` on Windows), so its
+`save_changes()` has nothing to do. The "Local Node" page saves the tray and local node choices, through
+`TrayBlock` (`settings/ui/tray_block.py`, #205) and `NodeBlock` (#506) into their shared settings.
 
 `TrayBlock` and `NodeBlock` are **not widgets**, which is the part worth knowing: each block is a plain
 `QFrame` declared once in the page's `.ui`, because `SettingsFrameFilter` counts only exact-`QFrame` direct

@@ -175,7 +175,7 @@ def run_node(arguments: list[str]) -> int:
     return node_main([argument for argument in arguments if argument != NODE_FLAG])
 
 
-# pylint: disable-next=too-many-return-statements,too-many-branches,too-many-statements
+# pylint: disable-next=too-many-return-statements,too-many-branches,too-many-statements,too-many-locals
 def main() -> int:
     """Print version/registration info, register/unregister this app as the ``.rehu`` handler, or
     launch the GUI.
@@ -256,6 +256,9 @@ def main() -> int:
             action="store_true",
             help="remove this app's .rehu/.tc handler registration (Windows: plus the context menus)",
         )
+    if sys.platform == "win32":
+        # not in --help: the uninstall script's own question (#515)
+        parser.add_argument("--ask-remove-firewall-rule", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("paths", nargs="*", help=".rehu files, resource directories, or archives to open")
     parser.add_argument(
         "--settings-dir",
@@ -288,6 +291,12 @@ def main() -> int:
     if sys.platform == "win32":
         # pylint: disable-next=import-outside-toplevel
         from rehuco_agent import registration_windows
+
+        if args.ask_remove_firewall_rule:
+            # pylint: disable-next=import-outside-toplevel
+            from rehuco_agent.firewall_uninstall_windows import ask_remove_firewall_rule
+
+            return ask_remove_firewall_rule()
 
         if args.register or args.unregister:
             if not registration_windows.is_running_from_exe(exe_path):

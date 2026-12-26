@@ -1,74 +1,141 @@
-"""The Local node block's wiring, for the System Integration page (#506)."""
+"""The Local node block's wiring, for the Local Node page (#506, #515)."""
 
-from typing import Final
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
 
-from PySide6.QtWidgets import QCheckBox, QLabel
+from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
+from rehuco_node.listening import LOCALHOST_ADDRESS, ListenChoice, machine_addresses
+from rehuco_node.local_node import node_folder
 
 from ...node_host import NodeHost, NodeState
+from ...node_network_access import NodeNetworkAccess
+from ...node_status_text import status_text
 from ..node_settings import NodeSettings, shared_node_settings
-from ..persistent_settings import persistent_settings
+from ..persistent_settings import folders, persistent_settings
 
-STATUS_TEXTS: Final = {
-    NodeState.DISABLED: "The local node is off.",
-    NodeState.STOPPED: "The local node is not running.",
-    NodeState.STARTING: "The local node is starting…",
-    NodeState.RUNNING: "The local node is running (pid {pid}).",
-    NodeState.FAILED: "The local node could not run; the Log has the reason.",
-}
-"""What the status line says in each `NodeState`."""
+if TYPE_CHECKING:
+    from .local_node_page_ui import Ui_LocalNodePage
 
 NO_HOST_STATUS: Final = "The local node is managed by the main window."
 """Shown when the page was built without a `NodeHost` to ask -- a test, or a page shown on its own."""
 
+CERTIFICATE_NAME: Final = "certificate.pem"
+"""The node's certificate in its folder, as :data:`rehuco_node.certificate.CERTIFICATE_FILE_NAME` has it: importing
+that module loads ``cryptography``, which the agent's start is spared."""
+
+
+def certificate_path() -> Path:
+    """The node's certificate file."""
+    return node_folder(folders()) / CERTIFICATE_NAME
+
+
+def certificate_addresses() -> list[str]:
+    """The addresses a new certificate is to name, beside localhost's: those the saved choice stands for."""
+    choice = ListenChoice.parse(shared_node_settings().listen_on)
+    return [entry.address for entry in choice.chosen(machine_addresses())]
+
 
 class NodeBlock:
-    """Binds the System Integration page's node checkbox and status line to the shared `NodeSettings` and the
-    `NodeHost` the main window owns (#506).
+    """Binds the Local Node page's controls to the shared `NodeSettings`, the `NodeHost` the main
+    window owns, and its `NodeNetworkAccess` (#506, #515).
 
     **Not a widget**, for the reason `TrayBlock` gives: the block itself is a plain ``QFrame`` declared in the
     page's ``.ui``, and what lives here is the behavior -- the half that reads and writes storage.
 
-    Staged in the checkbox until :meth:`save_changes` pushes it into the shared `NodeSettings`, whose
-    ``enabled_changed`` the host follows to start or stop the node at once.
+    The two checkboxes, *Listen on* and the port are staged until :meth:`save_changes` pushes them into the shared
+    `NodeSettings`, which the host and the network access follow. The firewall and certificate rows act at once.
 
-    :param enabled_check_box: the block's checkbox.
-    :param status_label: the line saying whether the node runs.
+    :param ui: the page's widgets.
     :param host: the node host to read the state from; ``None`` leaves the line static.
+    :param access: what asks the firewall; ``None`` leaves its row out.
     """
 
-    def __init__(self, enabled_check_box: QCheckBox, status_label: QLabel, host: NodeHost | None) -> None:
-        self.__enabled_check_box: Final = enabled_check_box
-        self.__status_label: Final = status_label
+    def __init__(self, ui: Ui_LocalNodePage, host: NodeHost | None, access: NodeNetworkAccess | None = None) -> None:
+        self.__ui: Final = ui
         self.__host: Final = host
+        self.__access: Final = access
+        ui.serve_web_check_box.toggled.connect(ui.web_widget.setEnabled)
+        ui.firewall_row.bind(access, ui.port_spin_box.value)
+        ui.open_web_button.clicked.connect(self.__on_open_clicked)
         if host is None:
-            status_label.setText(NO_HOST_STATUS)
+            ui.node_status_label.setText(NO_HOST_STATUS)
         else:
-            host.state_changed.connect(self.__show_state)
-            self.__show_state(host.state)
+            ui.certificate_row.bind(certificate_path(), host, certificate_addresses)
+            host.state_changed.connect(self.__show_status)
+            host.status_changed.connect(self.__show_status)
+            if access is not None:
+                access.rule_state_changed.connect(self.__show_status)
+            self.__show_status()
         self.drop_changes()
 
     def is_dirty(self) -> bool:
-        """Whether the staged checkbox differs from the shared settings' current value."""
-        return self.__enabled_check_box.isChecked() != shared_node_settings().enabled
+        """Whether a staged control differs from the shared settings' current value."""
+        settings = shared_node_settings()
+        return (
+            self.__ui.node_enabled_check_box.isChecked() != settings.enabled
+            or self.__ui.serve_web_check_box.isChecked() != settings.serve_web
+            or self.__ui.port_spin_box.value() != settings.port
+            or self.__ui.listen_on_editor.settings_value() != settings.listen_on
+        )
+
+    def can_save(self) -> bool:
+        """Whether the staged *Listen on* choice can be used."""
+        return not self.__ui.listen_on_editor.problem
 
     def save_changes(self) -> None:
-        """Push the staged choice into the shared settings object (starting or stopping the node) and persist it."""
+        """Push the staged choices into the shared settings object and persist them; a *Listen on* choice that cannot
+        be used is left as saved."""
         settings = shared_node_settings()
-        settings.enabled = self.__enabled_check_box.isChecked()
+        settings.serve_web = self.__ui.serve_web_check_box.isChecked()
+        settings.port = self.__ui.port_spin_box.value()
+        if self.can_save():
+            settings.listen_on = ListenChoice.parse(self.__ui.listen_on_editor.settings_value()).text
+        settings.enabled = self.__ui.node_enabled_check_box.isChecked()
         settings.save(persistent_settings())
 
     def drop_changes(self) -> None:
-        """Discard the staged edit, reverting the checkbox to the shared settings' current value."""
-        self.__enabled_check_box.setChecked(shared_node_settings().enabled)
+        """Discard the staged edits, reverting the controls to the shared settings' current values."""
+        self.__show(shared_node_settings())
 
     def seed_defaults(self) -> None:
-        """Stage the factory value: what an unloaded `NodeSettings` holds (#342)."""
-        self.__enabled_check_box.setChecked(NodeSettings().enabled)
+        """Stage the factory values: what an unloaded `NodeSettings` holds (#342)."""
+        self.__show(NodeSettings())
 
-    def __show_state(self, state: NodeState) -> None:
-        """Say where the node is.
+    def __show(self, settings: NodeSettings) -> None:
+        """Put ``settings``' values in the controls.
 
-        :param state: the host's state.
+        :param settings: the values to show.
         """
-        pid = self.__host.pid if self.__host is not None else 0
-        self.__status_label.setText(STATUS_TEXTS[state].format(pid=pid))
+        self.__ui.node_enabled_check_box.setChecked(settings.enabled)
+        self.__ui.serve_web_check_box.setChecked(settings.serve_web)
+        self.__ui.web_widget.setEnabled(settings.serve_web)
+        self.__ui.port_spin_box.setValue(settings.port)
+        self.__ui.listen_on_editor.set_settings_value(settings.listen_on)
+
+    def __show_status(self) -> None:
+        """Say where the node is."""
+        assert self.__host is not None  # nosec B101  # connected only when there is a host
+        refusal = None if self.__access is None else self.__access.refusal
+        self.__ui.node_status_label.setText(
+            status_text(self.__host.state, self.__host.pid, self.__host.web_state, refusal)
+        )
+        self.__ui.open_web_button.setEnabled(self.__local_url() is not None)
+
+    def __local_url(self) -> str | None:
+        """Where this computer reaches the running node, or ``None`` while it serves nothing here.
+
+        The port is the one the node listens on, not one only staged. ``/status`` is the one page there is.
+        """
+        if self.__host is None or self.__host.state != NodeState.RUNNING:
+            return None
+        web = self.__host.web_state
+        if web is None or web.port is None or all(entry.address != LOCALHOST_ADDRESS for entry in web.addresses):
+            return None
+        return f"https://localhost:{web.port}/status"
+
+    def __on_open_clicked(self) -> None:
+        """Open the node in the default browser."""
+        url = self.__local_url()
+        if url is not None:
+            QDesktopServices.openUrl(QUrl(url))

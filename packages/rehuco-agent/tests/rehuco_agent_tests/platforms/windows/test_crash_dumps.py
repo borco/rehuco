@@ -1,6 +1,5 @@
 """Tests for crash_dumps: HKLM ``LocalDumps`` enable/disable/check, and the dumps folder (#363)."""
 
-import base64
 import os
 from pathlib import Path
 from typing import Final
@@ -11,22 +10,24 @@ from pytest import mark
 winreg = pytest.importorskip("winreg")  # module doesn't exist off Windows -- skip the whole file there
 
 from pytest_mock import MockerFixture  # noqa: E402  # pylint: disable=wrong-import-position
-from rehuco_agent import crash_dumps  # noqa: E402  # pylint: disable=wrong-import-position
+from rehuco_agent import (  # noqa: E402  # pylint: disable=wrong-import-position
+    crash_dumps,
+    elevated_powershell_windows,
+)
 
 EXE_NAME: Final = "Rehuco.exe"
 FAKE_DUMPS_FOLDER: Final = Path("/fake/borco/rehuco-agent/crashdumps")
 
 
 def _decode_script(outer_argv: list[str]) -> str:
-    """Decode the ``-EncodedCommand`` payload out of the outer ``Start-Process`` invocation
-    :func:`crash_dumps.run_elevated` builds.
+    """Take the script out of the outer ``Start-Process`` invocation
+    :func:`elevated_powershell_windows.run_elevated` builds, undoing its two levels of quoting.
 
     :param outer_argv: the full ``subprocess.run`` argv, as captured from the mock.
-    :returns: the inner PowerShell script, decoded from base64 UTF-16LE.
+    :returns: the inner PowerShell script.
     """
-    outer_script = outer_argv[-1]
-    encoded = outer_script.split("-EncodedCommand','")[1].rstrip("'")
-    return base64.b64decode(encoded).decode("utf-16-le")
+    literal = outer_argv[-1].split("'-Command',")[1][1:-1].replace("''", "'")
+    return literal[1:-1].replace('\\"', '"')
 
 
 @mark.windows
@@ -160,7 +161,7 @@ def test_enable_writes_the_expected_local_dumps_key_through_an_elevated_powershe
       script's registry writes
     """
     mocker.patch(f"{crash_dumps.__name__}.dumps_folder", return_value=FAKE_DUMPS_FOLDER)
-    run = mocker.patch(f"{crash_dumps.__name__}.subprocess.run")
+    run = mocker.patch(f"{elevated_powershell_windows.__name__}.subprocess.run")
 
     crash_dumps.enable(EXE_NAME)
 
@@ -171,7 +172,7 @@ def test_enable_writes_the_expected_local_dumps_key_through_an_elevated_powershe
     outer_script = outer_argv[-1]
     assert "-Verb RunAs" in outer_script
     assert "-WindowStyle Hidden" in outer_script
-    assert kwargs["creationflags"] == crash_dumps.CREATE_NO_WINDOW
+    assert kwargs["creationflags"] == elevated_powershell_windows.CREATE_NO_WINDOW
 
     script = _decode_script(outer_argv)
     key_path = rf"HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\{EXE_NAME}"
@@ -193,7 +194,7 @@ def test_disable_removes_the_local_dumps_key_through_an_elevated_powershell(mock
     * disable crash dumps for a fake exe name
     * verify the outer invocation and the decoded inner script's ``Remove-Item``
     """
-    run = mocker.patch(f"{crash_dumps.__name__}.subprocess.run")
+    run = mocker.patch(f"{elevated_powershell_windows.__name__}.subprocess.run")
 
     crash_dumps.disable(EXE_NAME)
 
@@ -205,26 +206,6 @@ def test_disable_removes_the_local_dumps_key_through_an_elevated_powershell(mock
     script = _decode_script(outer_argv)
     key_path = rf"HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\{EXE_NAME}"
     assert f'Remove-Item -Path "{key_path}"' in script
-
-
-@mark.windows
-def test_run_elevated_logs_but_does_not_raise_when_powershell_cannot_be_launched(
-    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
-) -> None:
-    """``run_elevated`` logs a warning rather than propagating when the outer, unelevated
-    ``subprocess.run`` itself fails to launch (e.g. PowerShell missing from ``PATH``).
-
-    **Test steps:**
-
-    * mock ``subprocess.run`` to raise ``OSError``
-    * enable crash dumps
-    * verify no exception propagates and a warning was logged
-    """
-    mocker.patch(f"{crash_dumps.__name__}.subprocess.run", side_effect=OSError("not found"))
-
-    crash_dumps.enable(EXE_NAME)  # must not raise
-
-    assert "Could not run elevated PowerShell" in caplog.text
 
 
 @mark.windows

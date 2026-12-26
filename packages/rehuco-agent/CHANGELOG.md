@@ -14,6 +14,11 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 
 - **Open Persona Browser** on the main toolbar: opens the scrapers' browser to log in to a site by hand, without going
   to *Settings* > *Scrapers* (#792).
+- **The local node serves HTTPS**, on this computer only unless a network is chosen. *Settings* > *Local Node*
+  has **Serve web pages**, **Listen on**, the **port**, the certificate with *Inspect*, *Recreate* and *Delete*,
+  **Open in browser**, and on Windows **Add**, **Remove** and **Verify** for the firewall rule. Choosing a network asks
+  to add the rule, which needs permission once, Windows' prompt showing the commands; the uninstaller asks whether to
+  remove it. There are no web pages to open yet (#515).
 
 ### Changed
 
@@ -22,6 +27,10 @@ released becomes the body of the GitHub Release, so each entry is written to be 
   is left as it is, in `catalogs/<catalog id>.bookmarks.json` in the app's config folder. Bring it in with *Bookmarks* >
   *Import Bookmarks…*. A *Bookmarks file* chosen on *Settings* > *Roots* > *Root Catalog* has to be chosen again, for
   each user. The folder the Bookmarks dock opens at is remembered for each user too (#793).
+- **The tray icon and the local node have their own settings page**, *Settings* > *Local Node*. *System Integration*
+  keeps the file association and crash dump blocks, and macOS, which has neither, no longer shows it (#515).
+- **The crash dump commands run as administrator can be read**: Windows' permission prompt is given them as text, no
+  longer encoded (#515).
 - **Usernames are cleaned and checked**: runs of spaces and tabs become one space, none is kept at the ends, and a name
   with no letter or digit, such as `???`, is refused with the reason under the field (#793).
 
