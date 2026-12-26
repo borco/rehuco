@@ -5,6 +5,9 @@ The node serves HTTPS on localhost unless ``--listen`` names more, or ``--no-web
 that lets its host's requests in comes by the environment (:data:`TOKEN_VARIABLE`), never the command line, which other
 processes can read.
 
+``rehuco-node otp``, ``sessions`` and ``logout`` run no node: they issue a one-time password for the web pages, list the
+devices logged in and end their sessions (:mod:`~rehuco_node.login_commands`, #422).
+
 Stopped by SIGINT/SIGTERM, or by its stdin reaching EOF when a host that started it with a pipe goes away.
 ``rehuco-agent --node`` reaches this same :func:`main`, so a packaged agent needs no second executable to host
 its node.
@@ -22,6 +25,7 @@ from rehuco_core import AppFolders, app_folders
 
 from . import __version__
 from .local_node import LocalNode, WebPart, install_signal_handlers, node_folder, setup_logging, watch_stdin
+from .login_commands import add_login_commands, run_login_command
 
 TOKEN_VARIABLE: Final = "REHUCO_NODE_TOKEN"
 """The environment variable the host passes the node's token in."""
@@ -62,7 +66,7 @@ def make_web(folders: AppFolders, port: int | None, listen: str, token: str | No
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the node until stopped.
+    """Run the node until stopped, or the login command named.
 
     :param argv: the arguments after the program name; the process's own when ``None``.
     :returns: the exit code.
@@ -83,12 +87,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="localhost",
         help="localhost (the default), all, network:192.168.1.0/24, or typed:ADDRESS,SUBNET,...",
     )
+    add_login_commands(parser)
     args = parser.parse_args(sys.argv[1:] if argv is None else list(argv))
     if args.version:
         print(f"version: {__version__}")
         return 0
 
     folders = folders_for(args.settings_dir)
+    if args.command is not None:
+        return run_login_command(args, folders)
     # taken out of the environment at once, so nothing this process starts inherits it
     token = os.environ.pop(TOKEN_VARIABLE, None)
     handler = setup_logging(node_folder(folders))

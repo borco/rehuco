@@ -23,12 +23,19 @@ It also serves HTTPS on port 8348, with a self-signed certificate it makes and k
 takes `localhost` (the default), `all`, `network:192.168.1.0/24` or `typed:192.168.1.103, 10.0.0.0/24`; localhost is
 always among the addresses, and only IPv4 is supported. `/status` answers anyone who reaches it: the version, how long
 the node has run, the open catalog's roots by name and whether each is reachable, and the number of devices using it.
-Every other request needs the token in the `REHUCO_NODE_TOKEN` environment variable, and there are no pages yet.
+Every other request needs the token in the `REHUCO_NODE_TOKEN` environment variable, or a browser that logged in, and
+there is nothing to browse yet: logging in leads to one line that says who is logged in.
 `--no-web` opens no port. The node does not touch the firewall: on Windows, listening beyond localhost without a rule
 brings up Windows' own prompt.
 
-The agent starts the node a few seconds after its window is up and stops it when it quits. *Settings* > *System
-Integration* has the switches, where the node listens, the certificate and, on Windows, the firewall rule, which the
+`rehuco-node otp --user NAME [--admin] --minutes N` prints a one-time password, such as `K7QF-3M9T`. Opened as
+`https://ADDRESS:8348/login?otp=K7QF-3M9T` within those minutes, it logs that browser in as the user, once, for 15 days.
+`rehuco-node sessions` lists the browsers logged in, and `rehuco-node logout ID`, `--user NAME` or `--all` ends their
+sessions at once. All three work whether the node runs or not, on the folder `--settings-dir` names. Passwords and
+sessions are kept, as hashes, in `node/logins.db`.
+
+The agent starts the node a few seconds after its window is up and stops it when it quits. *Settings* > *Local Node*
+has the switches, where the node listens, the certificate and, on Windows, the firewall rule, which the
 agent asks for before it lets the node onto a network. `rehuco-agent --node` runs the same program, so the
 packaged app needs no second executable.
 

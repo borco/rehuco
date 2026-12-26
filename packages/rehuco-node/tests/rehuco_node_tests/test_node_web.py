@@ -11,6 +11,7 @@ from rehuco_node import node_web
 from rehuco_node.certificate import create_certificate, read_certificate
 from rehuco_node.listening import ListenChoice, NetworkAddress
 from rehuco_node.local_node import ListenedAddress
+from rehuco_node.logins import LoginStore, LoginStoreError, PasswordState
 from rehuco_node.node_web import FAILED_PROBLEM, NO_CATEGORIES_PROBLEM, NodeWeb, private_only
 from rehuco_node.served_catalog import ServedCatalog
 
@@ -82,6 +83,49 @@ def test_localhost_serves_loopback_alone_and_makes_the_certificate(tmp_path: Pat
     assert state.problem == ""
     assert read_certificate(tmp_path / "node" / "certificate.pem") is not None
     assert server.stopped
+
+
+def test_an_unused_login_link_ends_with_the_node(tmp_path: Path, server: FakeServer) -> None:
+    """A link's password is withdrawn as the node stops, and as the next one starts after a node that was killed; a
+    typed one is kept.
+
+    **Test steps:**
+
+    * issue a link and a typed password under a node, and stop it
+    * issue a link with no node running, and build one
+    """
+    logins = LoginStore(AppFolders.single(tmp_path))
+    web = make_web(tmp_path, "localhost")
+    stopped, _ = logins.issue_link("ioan", 0)
+    typed = logins.issue_typed("ioan", 5)
+
+    web.stop()
+    assert server.stopped
+    assert logins.password_state(stopped) == PasswordState.WITHDRAWN
+
+    killed, _ = logins.issue_link("ioan", 0)
+    make_web(tmp_path, "localhost")
+    assert logins.password_state(killed) == PasswordState.WITHDRAWN
+    assert logins.redeem(typed) is not None
+
+
+def test_logins_that_cannot_be_written_do_not_stop_the_node(
+    tmp_path: Path, server: FakeServer, mocker: MockerFixture, caplog
+) -> None:
+    """The node starts, serves and stops with its file of logins unusable, saying so in the log.
+
+    **Test steps:**
+
+    * make the withdrawal fail; build, tick and stop
+    """
+    mocker.patch.object(LoginStore, "withdraw_links", side_effect=LoginStoreError("locked"))
+
+    web = make_web(tmp_path, "localhost")
+    assert web.tick().problem == ""
+    web.stop()
+
+    assert server.stopped
+    assert "could not withdraw the unused login links" in caplog.text
 
 
 def test_a_public_network_is_left_out(tmp_path: Path, server: FakeServer) -> None:

@@ -135,6 +135,31 @@ A browser user logs in to the web pages, and nothing else needs a login:
   session, so working through one's own machine's node — *Open local node* — asks for nothing; any other machine's
   node takes the login above.
 
+**As implemented (#422)**, in the node; the QR code and the two sliders are #796's, the real login and home pages #440's:
+
+- **Passwords and sessions are in `node/logins.db`**, SQLite, as SHA-256 hashes only. The running node and the CLI share
+  it, so a password printed is good at once, and a session ended is refused at the device's next request.
+- **The agent asks over HTTPS, with its token**: `POST /otp` with `username` and `lifetime_seconds` (0 to 300, 0 for no
+  end) answers `id` and `otp`; `GET /otp/<id>` answers its `state`, one of `pending`, `used`, `expired` and
+  `withdrawn`; `DELETE /otp/<id>` withdraws it and answers the state it is left in, `used` when a device was faster. No
+  session may make these requests, an admin's included.
+- **A login link's password ends with the node's run** (the owner's word, 2026-12-26): the popup that showed it is gone
+  with it, so one that never expires is not left behind. The CLI's passwords outlive a restart.
+- **The CLI's password is typed**: eight letters and digits, as `K7QF-3M9T`, with no I, L, O or U. Case, the dash and
+  spaces do not matter, `O` reads as 0 and `I` and `L` as 1. There is no lockout: 40 random bits outlast any guessing.
+- **`rehuco-node sessions`** lists the devices logged in, by number, and **`rehuco-node logout`** ends the sessions of a
+  number, of `--user <name>` however it is spelled, or `--all`.
+- **`GET /login?otp=…`** sets the cookie and redirects to `/`, so the address left in the browser holds no password. The
+  cookie is `rehuco_session_<port>`, since a browser shares cookies between the ports of one host; it is kept for 30
+  days, out of reach of scripts, and sent over HTTPS only. Until #440, `/` is one line, *Logged in as ioan.* A page a
+  browser opens with no session, or with one that ended, redirects to `/login`; any other request is `401`.
+- **Re-authenticate every** is read at each request from `node/reauthenticate_days` in the agent's settings file, 15
+  while it is not there. A session past it is refused, not deleted: raising the setting lets it in again.
+- **`public` is refused as a username**, being the scope shared by everyone ([[field-schema#per-user-shared]]). Two
+  names that fold alike are not told apart yet, and share their files.
+- **Not built**: the short-lived signed URL for a player that sends no cookie, such as VLC. It comes with the first page
+  that needs it.
+
 ## §6.9 Guests and sharing with others
 
 [[[discovery-trust-access#cross-swarm-sharing]]]
