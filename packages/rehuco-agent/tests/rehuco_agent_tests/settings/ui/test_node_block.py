@@ -2,8 +2,8 @@
 
 import sys
 
-from PySide6.QtCore import QObject, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QWidget
 from pytest import fixture
 from pytest_mock import MockerFixture
@@ -87,36 +87,31 @@ class ServingHost(QObject):
         self.web_state: WebState | None = None
 
 
-def test_open_in_browser_loads_the_port_the_node_listens_on(ui: Ui_LocalNodePage, mocker: MockerFixture) -> None:
-    """The button works only while the node listens on this computer, and opens its port, whatever is staged.
+def test_the_status_line_links_the_address_the_node_listens_on(ui: Ui_LocalNodePage) -> None:
+    """The line carries a link only while the node listens, to the port it listens on, whatever is staged.
 
     **Test steps:**
 
-    * build the block over a running node that has said nothing yet; verify the button is off
-    * announce a web state, stage another port and press; verify the address
-    * stop the node and verify the button is off again
+    * build the block over a running node that has said nothing yet; verify no link
+    * announce a web state and stage another port; verify the link, in the palette's color, and that the label opens it
+    * stop the node and verify the link is gone
     """
-    open_url = mocker.patch.object(QDesktopServices, "openUrl")
     host = ServingHost()
     block = NodeBlock(ui, host)  # type: ignore[arg-type]
-    assert not ui.open_web_button.isEnabled()
+    assert "https://" not in ui.node_status_label.text()
 
     host.web_state = WebState(9000, (ListenedAddress("localhost", "127.0.0.1"),))
     host.status_changed.emit(host.web_state)
     ui.port_spin_box.setValue(9001)
-    ui.open_web_button.click()
 
-    open_url.assert_called_once_with(QUrl("https://localhost:9000/status"))
+    color = ui.node_status_label.palette().color(QPalette.ColorRole.Link).name()
+    assert f'<a href="https://127.0.0.1:9000/status" style="color:{color};">' in ui.node_status_label.text()
+    assert ui.node_status_label.openExternalLinks()
     assert block.is_dirty()
 
     host.state = NodeState.STOPPED
     host.state_changed.emit(host.state)
-    assert not ui.open_web_button.isEnabled()
-
-    # a click that was already on its way opens nothing
-    ui.open_web_button.setEnabled(True)
-    ui.open_web_button.click()
-    open_url.assert_called_once()
+    assert "https://" not in ui.node_status_label.text()
 
 
 def test_the_status_line_follows_the_firewalls_answer(ui: Ui_LocalNodePage) -> None:
@@ -205,6 +200,30 @@ def test_with_no_web_pages_their_controls_are_disabled(ui: Ui_LocalNodePage) -> 
 
     assert ui.web_widget.isEnabled()
     assert not block.is_dirty()
+
+
+def test_a_node_that_is_off_disables_the_web_controls_and_the_browser_button(ui: Ui_LocalNodePage) -> None:
+    """*Serve web pages* and what is under it follow *Run the local node*; what is under it needs the web server too.
+
+    **Test steps:**
+
+    * build the block; verify everything enabled
+    * uncheck the node; verify the web switch, its controls disabled, the switch still checked
+    * check the node, uncheck the web switch; verify the controls disabled
+    """
+    block = NodeBlock(ui, None)
+    widgets = (ui.serve_web_check_box, ui.web_widget)
+    assert all(widget.isEnabled() for widget in widgets)
+
+    ui.node_enabled_check_box.setChecked(False)
+    assert not any(widget.isEnabled() for widget in widgets)
+    assert ui.serve_web_check_box.isChecked()
+
+    ui.node_enabled_check_box.setChecked(True)
+    ui.serve_web_check_box.setChecked(False)
+    assert ui.serve_web_check_box.isEnabled()
+    assert not ui.web_widget.isEnabled()
+    assert block.is_dirty()
 
 
 def test_a_listen_on_choice_that_cannot_be_used_is_not_saved(ui: Ui_LocalNodePage) -> None:

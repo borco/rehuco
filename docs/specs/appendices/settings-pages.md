@@ -166,7 +166,7 @@ the window's close button does has to be reachable wherever there is a window, a
 The local node block (#506, #515, [[discovery-trust-access#remote-admin]]) holds four staged values: the two checkboxes
 (*Run the local node*, *Serve web pages*), the port, and *Listen on*, which is one value of one widget,
 `ListenOnEditor`. Text in its typed entry that names no address keeps the page from saving (`SaveGatedPage`). The
-firewall row, on Windows only, the certificate row and *Open in browser* act at once and hold no settings value. *Designed, not built*:
+firewall row, on Windows only, and the certificate row act at once and hold no settings value. *Designed, not built*:
 *Connect a Device…* with the *QR expiration* and *Re-authenticate every* sliders (#796,
 [[discovery-trust-access#user-auth]]).
 

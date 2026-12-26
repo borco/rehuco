@@ -66,6 +66,10 @@ OPEN_PERSONA_BROWSER: Final = Command(
     (),
     WINDOW,
 )
+TOGGLE_LOCAL_NODE: Final = Command("app.local_node", "Local Node", "Turn the local node on or off", (), WINDOW)
+TOGGLE_WEB_SERVER: Final = Command(
+    "app.web_server", "Web Server", "Turn the local node's web pages on or off", (), WINDOW
+)
 QUIT: Final = Command("app.quit", "Quit", "Quit the app", ("Ctrl+Q",), WINDOW)
 CYCLE_THEME: Final = Command("view.cycle_theme", "Cycle theme", "Cycle theme: follow system, light, dark", (), WINDOW)
 IMAGE_PREVIEWS: Final = Command(
@@ -357,6 +361,8 @@ COMMANDS: Final = (
     SAVE_ALL,
     IMPORT_LEGACY_CATALOG,
     OPEN_PERSONA_BROWSER,
+    TOGGLE_LOCAL_NODE,
+    TOGGLE_WEB_SERVER,
     QUIT,
     CYCLE_THEME,
     IMAGE_PREVIEWS,

@@ -33,6 +33,7 @@ from rehuco_agent import (  # pylint: disable=unused-import  # main_rc registers
     main_rc,  # noqa: F401
     node_host,
     node_network_access,
+    node_toggle,
 )
 from rehuco_agent.app_logging import shared_log_bridge, shared_log_link_relay, shared_window_log
 from rehuco_agent.bookmarks import bookmarks_dock
@@ -856,6 +857,7 @@ def isolate_shared_node_settings(mocker: MockerFixture) -> Iterator[None]:
     fake = FakeSettings()
     mocker.patch.object(node_settings, "persistent_settings", return_value=fake)
     mocker.patch.object(node_block, "persistent_settings", return_value=fake)
+    mocker.patch.object(node_toggle, "persistent_settings", return_value=fake)
     mocker.patch.object(node_host.NodeHost, "start_later")
     # nor may one reach the real firewall: no test reads or changes it, whatever it sets the node to
     mocker.patch.object(node_network_access, "rule_states", return_value=(RuleState.UNKNOWN, RuleState.UNKNOWN))

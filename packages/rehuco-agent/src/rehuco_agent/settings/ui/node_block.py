@@ -1,16 +1,17 @@
 """The Local node block's wiring, for the Local Node page (#506, #515)."""
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
-from PySide6.QtCore import QUrl
-from PySide6.QtGui import QDesktopServices
-from rehuco_node.listening import LOCALHOST_ADDRESS, ListenChoice, machine_addresses
+from borco_pyside.theming import ApplicationPaletteChangeNotifier
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import QApplication
+from rehuco_node.listening import ListenChoice, machine_addresses
 from rehuco_node.local_node import node_folder
 
-from ...node_host import NodeHost, NodeState
+from ...node_host import NodeHost
 from ...node_network_access import NodeNetworkAccess
-from ...node_status_text import status_text
+from ...node_status_text import status_html
 from ..node_settings import NodeSettings, shared_node_settings
 from ..persistent_settings import folders, persistent_settings
 
@@ -55,9 +56,9 @@ class NodeBlock:
         self.__ui: Final = ui
         self.__host: Final = host
         self.__access: Final = access
-        ui.serve_web_check_box.toggled.connect(ui.web_widget.setEnabled)
+        ui.node_enabled_check_box.toggled.connect(self.__sync_web_controls)
+        ui.serve_web_check_box.toggled.connect(self.__sync_web_controls)
         ui.firewall_row.bind(access, ui.port_spin_box.value)
-        ui.open_web_button.clicked.connect(self.__on_open_clicked)
         if host is None:
             ui.node_status_label.setText(NO_HOST_STATUS)
         else:
@@ -66,6 +67,9 @@ class NodeBlock:
             host.status_changed.connect(self.__show_status)
             if access is not None:
                 access.rule_state_changed.connect(self.__show_status)
+            # the links' color is written into the line, so a theme change writes it again
+            app = cast(QApplication, QApplication.instance())
+            ApplicationPaletteChangeNotifier.for_application(app).palette_changed.connect(self.__show_status)
             self.__show_status()
         self.drop_changes()
 
@@ -87,11 +91,16 @@ class NodeBlock:
         """Push the staged choices into the shared settings object and persist them; a *Listen on* choice that cannot
         be used is left as saved."""
         settings = shared_node_settings()
-        settings.serve_web = self.__ui.serve_web_check_box.isChecked()
-        settings.port = self.__ui.port_spin_box.value()
-        if self.can_save():
-            settings.listen_on = ListenChoice.parse(self.__ui.listen_on_editor.settings_value()).text
-        settings.enabled = self.__ui.node_enabled_check_box.isChecked()
+        # read before anything is set: each change may have the dialog rewrite the controls
+        enabled = self.__ui.node_enabled_check_box.isChecked()
+        serve_web = self.__ui.serve_web_check_box.isChecked()
+        port = self.__ui.port_spin_box.value()
+        listen_on = ListenChoice.parse(self.__ui.listen_on_editor.settings_value()).text if self.can_save() else None
+        settings.port = port
+        if listen_on is not None:
+            settings.listen_on = listen_on
+        settings.serve_web = serve_web
+        settings.enabled = enabled
         settings.save(persistent_settings())
 
     def drop_changes(self) -> None:
@@ -109,33 +118,22 @@ class NodeBlock:
         """
         self.__ui.node_enabled_check_box.setChecked(settings.enabled)
         self.__ui.serve_web_check_box.setChecked(settings.serve_web)
-        self.__ui.web_widget.setEnabled(settings.serve_web)
         self.__ui.port_spin_box.setValue(settings.port)
         self.__ui.listen_on_editor.set_settings_value(settings.listen_on)
+        self.__sync_web_controls()
+
+    def __sync_web_controls(self) -> None:
+        """Gray out what a node that is off, or serving no web pages, does not use."""
+        node_on = self.__ui.node_enabled_check_box.isChecked()
+        web_on = node_on and self.__ui.serve_web_check_box.isChecked()
+        self.__ui.serve_web_check_box.setEnabled(node_on)
+        self.__ui.web_widget.setEnabled(web_on)
 
     def __show_status(self) -> None:
         """Say where the node is."""
         assert self.__host is not None  # nosec B101  # connected only when there is a host
         refusal = None if self.__access is None else self.__access.refusal
+        link_color = self.__ui.node_status_label.palette().color(QPalette.ColorRole.Link).name()
         self.__ui.node_status_label.setText(
-            status_text(self.__host.state, self.__host.pid, self.__host.web_state, refusal)
+            status_html(self.__host.state, self.__host.pid, self.__host.web_state, refusal, link_color)
         )
-        self.__ui.open_web_button.setEnabled(self.__local_url() is not None)
-
-    def __local_url(self) -> str | None:
-        """Where this computer reaches the running node, or ``None`` while it serves nothing here.
-
-        The port is the one the node listens on, not one only staged. ``/status`` is the one page there is.
-        """
-        if self.__host is None or self.__host.state != NodeState.RUNNING:
-            return None
-        web = self.__host.web_state
-        if web is None or web.port is None or all(entry.address != LOCALHOST_ADDRESS for entry in web.addresses):
-            return None
-        return f"https://localhost:{web.port}/status"
-
-    def __on_open_clicked(self) -> None:
-        """Open the node in the default browser."""
-        url = self.__local_url()
-        if url is not None:
-            QDesktopServices.openUrl(QUrl(url))

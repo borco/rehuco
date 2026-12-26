@@ -26,17 +26,15 @@ quits, running as the agent's user, that writes a heartbeat file and a log under
 (its version, how long it has run, the open catalog's roots by label and whether each is reachable, and the client
 count) and everything else only to a request carrying the token the agent started it with; there are no pages and no
 login yet. *Settings* > *Local Node* turns it on and off, says where it listens and manages its certificate and
-Windows' firewall rule; the status bar's right end says *Local Node: Running* or *Stopped*. Everything above lands on
-that lifecycle. The
-package also ships `rehuco-verify-checksums` (`rvc`), a separate command that checks `.checksum` records and writes
+Windows' firewall rule, and buttons on the main toolbar turn it and its web server on and off too; the status bar's right end says
+*Local Node: Running* with the client count, or *Stopped*. Everything above lands on that lifecycle. The package also ships `rehuco-verify-checksums` (`rvc`), a separate command that checks `.checksum` records and writes
 nothing (#732, [[data-model#checksums]]).
 
 **The web has a switch of its own, on by default** (#515; the owner's word, 2026-12-25): *Serve web pages*, under the
 node's. Off, the node runs and opens no port. On, the pages come and go with the node, and *Listen on* says which
-networks reach them ([[discovery-trust-access#remote-admin]]). While the node runs, its status, on the System
-Integration page and in the
-status bar, also counts its **clients**: *Local Node: Running, 0 clients*, *1 client* or *N clients* (#795). A client is
-a device whose session made a request in the last minute; an open page makes one on its own.
+networks reach them ([[discovery-trust-access#remote-admin]]). While the node runs, its status, on the *Local Node*
+page and in the status bar, also counts its **clients**: *Local Node: Running, 0 clients*, *1 client* or *N clients*
+(#795). A client is a device whose session made a request in the last minute; an open page makes one on its own.
 
 **One HTTPS API for the web pages, when they come**: FastAPI, JSON bodies, plain HTTP Range for media, a self-signed
 certificate; the pages are server-rendered with HTMX and Pico ([[nodes#web-pages]]). Both the stack (#418) and playback
@@ -223,6 +221,13 @@ What the agent offers for the nodes it uses:
 
 - **A node toggle** on the main toolbar turns the local node, and so the web, on and off. It is the *Run the local node*
   checkbox of *Settings* > *Local Node* in another place: either one moves the other.
+
+  **As implemented (#795):** two buttons sit on the main toolbar above *Open Persona Browser*: the node's, and the web
+  server's, which is *Serve web pages* in another place. Each acts at once; a checkbox moves its button when applied,
+  and the page follows the buttons without dropping its other unapplied edits. While the node is off, the web server's
+  button, *Serve web pages* and everything under it are disabled and keep their values; the status line links the web
+  pages' addresses, and shows none while nothing is served. The count comes from the node's heartbeat, so a change shows within a few seconds; it is 0 until a login makes
+  sessions (#422).
 - **Connect a Device…**, beside the toggle and on the Local Node page, shows a QR code that logs a tablet or a
   phone in to the web pages ([[discovery-trust-access#user-auth]]). It is enabled while the node runs with network
   access on ([[discovery-trust-access#remote-admin]]). On a machine reachable at several addresses it shows one code for

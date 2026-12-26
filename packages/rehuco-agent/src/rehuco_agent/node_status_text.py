@@ -1,6 +1,7 @@
 """What is said about the local node: whether it runs, where its web pages are, and what keeps them from being there
 (#506, #515). The Local Node page and the status bar say the same."""
 
+from html import escape
 from typing import Final
 
 from rehuco_node.listening import LOCALHOST_ADDRESS
@@ -9,11 +10,13 @@ from rehuco_node.local_node import WebState
 from .node_firewall_windows import RuleState
 from .node_host import NodeState
 
+RUNNING_TEXT: Final = "Local Node: Running"
+
 STATE_TEXTS: Final = {
     NodeState.DISABLED: "The local node is off.",
     NodeState.STOPPED: "The local node is not running.",
     NodeState.STARTING: "The local node is starting…",
-    NodeState.RUNNING: "The local node is running (pid {pid}).",
+    NodeState.RUNNING: "{running} (pid {pid}).",
     NodeState.FAILED: "The local node could not run; the Log has the reason.",
 }
 """What is said in each `NodeState`."""
@@ -29,14 +32,41 @@ RULE_TEXTS: Final = {
 """What is said of each `RuleState`."""
 
 
-def urls(web: WebState) -> str:
+def url_list(web: WebState) -> list[str]:
     """The addresses of the web pages: the network ones when there are any, else this computer's.
 
     :param web: the node's web state.
-    :returns: them, separated by commas; ``""`` when it listens nowhere.
+    :returns: them; none when it listens nowhere.
     """
     network = [entry for entry in web.addresses if entry.address != LOCALHOST_ADDRESS]
-    return ", ".join(f"https://{entry.address}:{web.port}" for entry in network or web.addresses)
+    return [f"https://{entry.address}:{web.port}" for entry in network or web.addresses]
+
+
+def urls(web: WebState) -> str:
+    """:func:`url_list` in words.
+
+    :param web: the node's web state.
+    :returns: the addresses, separated by commas.
+    """
+    return ", ".join(url_list(web))
+
+
+def clients_text(count: int) -> str:
+    """The number of clients in words; a helper of our own, since the agent sets up no Qt translation.
+
+    :param count: how many.
+    :returns: ``1 client``, or ``N clients``.
+    """
+    return f"{count} client" if count == 1 else f"{count} clients"
+
+
+def running_text(web: WebState | None) -> str:
+    """What the status bar and the Local Node page call a running node.
+
+    :param web: what the node says of its web server; ``None`` until it has, and then no clients are counted.
+    :returns: the words.
+    """
+    return RUNNING_TEXT if web is None else f"{RUNNING_TEXT}, {clients_text(web.clients)}"
 
 
 def status_text(state: NodeState, pid: int, web: WebState | None, refusal: RuleState | None) -> str:
@@ -48,14 +78,30 @@ def status_text(state: NodeState, pid: int, web: WebState | None, refusal: RuleS
     :param refusal: what keeps the firewall from letting the network in, when it was asked for.
     :returns: the line, with a second sentence for what stands in the way.
     """
-    text = STATE_TEXTS[state].format(pid=pid)
+    text = STATE_TEXTS[state].format(pid=pid, running=running_text(web))
     if state != NodeState.RUNNING or web is None:
         return text
     problems = [web.problem] if web.problem else []
     if web.port is None:
-        text = f"{text[:-1]}; it serves no web pages."
+        text = f"{text} Web server disabled."
     elif web.addresses:
         text = f"{text[:-1]}, at {urls(web)}"
     if refusal is not None:
         problems.append(f"Reachable from this computer only. {RULE_TEXTS[refusal]}")
     return "\n".join([text, *problems])
+
+
+def status_html(state: NodeState, pid: int, web: WebState | None, refusal: RuleState | None, link_color: str) -> str:
+    """:func:`status_text` as rich text, each address of the web pages a link.
+
+    The address is shown bare and leads to ``/status``, the one page there is. Its color is the caller's, from the
+    live palette: the rich-text engine's own default is illegible on a dark theme.
+
+    :param link_color: the color of a link, as a CSS color.
+    :returns: the markup.
+    """
+    markup = escape(status_text(state, pid, web, refusal))
+    if state == NodeState.RUNNING and web is not None and web.port is not None:
+        for url in url_list(web):
+            markup = markup.replace(url, f'<a href="{url}/status" style="color:{link_color};">{url}</a>')
+    return markup.replace("\n", "<br>")

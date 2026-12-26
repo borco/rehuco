@@ -95,6 +95,8 @@ from .commands import (
     OPEN_REHUCO,
     QUIT,
     SAVE_ALL,
+    TOGGLE_LOCAL_NODE,
+    TOGGLE_WEB_SERVER,
     shared_command_registry,
 )
 from .dialogs.balance_buckets_dialog import BalanceBucketsDialog
@@ -124,6 +126,7 @@ from .main_window_ui import Ui_MainWindow
 from .node_host import NodeHost
 from .node_network_access import NodeNetworkAccess
 from .node_status_indicator import NodeStatusIndicator
+from .node_toggle import NodeToggle
 from .recycle_bin_deleter import configured_deleter
 from .rehuco import BrowsersDock, RootCatalog, RootsPanel
 from .rehuco.catalog_table_model import RowKey
@@ -566,6 +569,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # **Open Persona Browser** on the toolbar (#792), its failure one more notice on the window's banner
         self.__persona_browser: Final = PersonaBrowserButton(self.__ui.open_persona_browser_action, parent=self)
         self.__persona_browser.changed.connect(self.__show_window_banners)
+        # the node's and its web server's toggles on the toolbar (#795), which parent themselves to this window
+        NodeToggle(self.__ui.node_toggle_action, self.__ui.web_toggle_action, shared_node_settings(), parent=self)
         self.__root_catalog.overlaps.changed.connect(self.__show_window_banners)
         self.__roots_panel: Final = RootsPanel(
             self.__root_catalog,
@@ -973,6 +978,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             (ui.save_all_action, SAVE_ALL),
             (ui.import_legacy_catalog_action, IMPORT_LEGACY_CATALOG),
             (ui.open_persona_browser_action, OPEN_PERSONA_BROWSER),
+            (ui.node_toggle_action, TOGGLE_LOCAL_NODE),
+            (ui.web_toggle_action, TOGGLE_WEB_SERVER),
             (ui.quit_action, QUIT),
             (ui.theme_action, CYCLE_THEME),
             (ui.image_previews_action, IMAGE_PREVIEWS),
@@ -1853,6 +1860,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # pushes theme/settings to the bottom of the vertical action_bar (#59)
         self.__ui.action_bar.addWidget(ToolBarStretch())
         self.__ui.action_bar.addAction(self.__ui.theme_action)
+        self.__ui.action_bar.addAction(self.__ui.node_toggle_action)
+        self.__ui.action_bar.addAction(self.__ui.web_toggle_action)
         self.__ui.action_bar.addAction(self.__ui.open_persona_browser_action)
         self.__ui.action_bar.addAction(self.__ui.image_previews_toggle_action)
         self.__ui.action_bar.addAction(settings_dock.toggleViewAction())

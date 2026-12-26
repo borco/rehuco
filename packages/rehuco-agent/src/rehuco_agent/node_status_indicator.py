@@ -6,9 +6,8 @@ from PySide6.QtWidgets import QLabel, QWidget
 
 from .node_host import NodeHost, NodeState
 from .node_network_access import NodeNetworkAccess
-from .node_status_text import status_text
+from .node_status_text import running_text, status_text
 
-RUNNING_TEXT: Final = "Local Node: Running"
 STOPPED_TEXT: Final = "Local Node: Stopped"
 
 DETAIL_TEXTS: Final = {
@@ -22,9 +21,9 @@ DETAIL_TEXTS: Final = {
 
 
 class NodeStatusIndicator(QLabel):
-    """A permanent status bar label: *Local Node: Running*, or *Local Node: Stopped* grayed out.
+    """A permanent status bar label: *Local Node: Running, N clients*, or *Local Node: Stopped* grayed out.
 
-    Two words only, since the bar is read at a glance; the tooltip carries the state in full, the pid
+    A few words only, since the bar is read at a glance; the tooltip carries the state in full, the pid
     included, and once the node has said, where its web pages are or why they are not there. Grayed through
     ``setEnabled(False)``, so the palette's own disabled text color does it in both themes rather than a color of this
     widget's own.
@@ -50,9 +49,9 @@ class NodeStatusIndicator(QLabel):
         :param state: the host's state.
         """
         running = state == NodeState.RUNNING
-        self.setText(RUNNING_TEXT if running else STOPPED_TEXT)
-        self.setEnabled(running)
         web = self.__host.web_state
+        self.setText(running_text(web) if running else STOPPED_TEXT)
+        self.setEnabled(running)
         if running and web is not None:
             refusal = None if self.__access is None else self.__access.refusal
             self.setToolTip(status_text(state, self.__host.pid, web, refusal))
