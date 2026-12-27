@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pytest import LogCaptureFixture, fixture, mark, raises
 from pytest_mock import MockerFixture
-from rehuco_core.bookmarks import BookmarksFile, FileState, bookmarks_file_name
+from rehuco_core.bookmarks import BookmarksFile, FileState, bookmarks_file_name, read_chosen_bookmarks_files
 
 from .trees import bookmark, folder, outline, values
 
@@ -39,6 +39,26 @@ def test_the_file_is_named_by_the_catalog_and_the_users_slug(username: str, slug
     * verify the name
     """
     assert bookmarks_file_name(CATALOG, username) == f"{CATALOG}.user-{slug}.bookmarks.json"
+
+
+def test_the_chosen_files_are_read_from_json_text() -> None:
+    """**Test steps:**
+
+    * read a setting's text naming one file
+    * verify it is answered by its default name
+    """
+    assert read_chosen_bookmarks_files('{"a.bookmarks.json": "T:/mine.json"}') == {"a.bookmarks.json": "T:/mine.json"}
+
+
+@mark.parametrize("text", ["not json", "[]", '{"id": 3}', "[" * 200_000], ids=["text", "list", "number", "deep"])
+def test_chosen_files_that_are_no_paths_are_dropped(caplog: LogCaptureFixture, text: str) -> None:
+    """**Test steps:**
+
+    * read something else than an object of strings
+    * verify no file is chosen and the log says so
+    """
+    assert read_chosen_bookmarks_files(text) == {}
+    assert "The bookmarks files are not" in caplog.text
 
 
 def test_a_name_with_no_slug_names_no_file() -> None:

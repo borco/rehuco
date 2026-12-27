@@ -15,14 +15,16 @@ from uuid import UUID
 
 from borco_core import atomic_write_text
 from rehuco_core import user_slug
+from rehuco_core.bookmarks import BOOKMARKS_FOLDER_NAME
 
 from .persistent_settings import config_folder
 from .state_file import UNREAD, decode_bytes, encode_bytes, read_json_file, set_aside_unread
 
 LOG: Final = logging.getLogger(__name__)
 
-CATALOG_STATE_FOLDER: Final = "catalogs"
-"""The folder of the per-catalog files, in the app's own config folder."""
+CATALOG_STATE_FOLDER: Final = BOOKMARKS_FOLDER_NAME
+"""The folder of the per-catalog files, in the app's own config folder. The bookmarks among them are the node's to read
+too, so its name is core's."""
 
 CATALOG_STATE_VERSION: Final = 2
 """Schema version of the file. A file of another version is read as empty -- it is view state, and the next close

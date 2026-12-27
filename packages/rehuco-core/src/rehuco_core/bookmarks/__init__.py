@@ -8,7 +8,15 @@
 Nothing here imports Qt or writes a file: the agent alone does.
 """
 
-from .bookmarks_file import BOOKMARKS_VERSION, BookmarksFile, FileState, bookmarks_file_name
+from .bookmarks_file import (
+    BOOKMARKS_FOLDER_NAME,
+    BOOKMARKS_VERSION,
+    CHOSEN_BOOKMARKS_FILES_KEY,
+    BookmarksFile,
+    FileState,
+    bookmarks_file_name,
+    read_chosen_bookmarks_files,
+)
 from .bookmarks_tree import (
     APPEND,
     TOP_LEVEL,
@@ -26,10 +34,12 @@ from .bookmarks_tree import (
 
 __all__ = [
     "APPEND",
+    "BOOKMARKS_FOLDER_NAME",
     "BOOKMARKS_VERSION",
     "Bookmark",
     "BookmarksFile",
     "BookmarksTree",
+    "CHOSEN_BOOKMARKS_FILES_KEY",
     "ChangeKind",
     "FileState",
     "Folder",
@@ -41,4 +51,5 @@ __all__ = [
     "TreeChange",
     "TreeListener",
     "bookmarks_file_name",
+    "read_chosen_bookmarks_files",
 ]

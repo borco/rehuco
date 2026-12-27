@@ -139,8 +139,8 @@ A browser user logs in to the web pages, and nothing else needs a login:
   session, so working through one's own machine's node — *Open local node* — asks for nothing; any other machine's
   node takes the login above.
 
-**As implemented (#422)**, in the node; the QR code and the two sliders are below (#796), the real login and home pages
-are #440's:
+**As implemented (#422, #440)**, in the node; the QR code and the two sliders are below (#796), the home page is in
+[[nodes#web-pages]]:
 
 - **Passwords and sessions are in `node/logins.db`**, SQLite, as SHA-256 hashes only. The running node and the CLI share
   it, so a password printed is good at once, and a session ended is refused at the device's next request.
@@ -160,10 +160,12 @@ are #440's:
   token never is.
 - **A browser has one session** (#796): logging in again, as the same user or another, ends the one it had, so it is
   counted and listed once. Two browsers on one device have two.
-- **`GET /login?otp=…`** sets the cookie and redirects to `/`, so the address left in the browser holds no password. The
-  cookie is `rehuco_session_<port>`, since a browser shares cookies between the ports of one host; it is kept for 30
-  days, out of reach of scripts, and sent over HTTPS only. Until #440, `/` is one line, *Logged in as ioan.* A page a
-  browser opens with no session, or with one that ended, redirects to `/login`; any other request is `401`.
+- **The login page** (#440) is `/login`: one field for a password, sent as a POST. A refused one shows the page again,
+  saying so. A device with a session goes straight to `/`.
+- **`GET /login?otp=…`** does what the page's form does: it sets the cookie and redirects to `/`, so the address left in
+  the browser holds no password. The cookie is `rehuco_session_<port>`, since a browser shares cookies between the ports
+  of one host; it is kept for 30 days, out of reach of scripts, and sent over HTTPS only. A page a browser opens with no
+  session, or with one that ended, redirects to `/login`; any other request is `401`.
 - **Re-authenticate every** is read at each request from `node/reauthenticate_days` in the agent's settings file, 15
   while it is not there. A session past it is refused, not deleted: raising the setting lets it in again.
 - **`public` is refused as a username**, being the scope shared by everyone ([[field-schema#per-user-shared]]). Two
@@ -184,8 +186,6 @@ are #440's:
   not answer is asked again.
 - **The agent trusts the node's own certificate file and no other**, so its token goes to that node alone.
 - **Both sliders are staged** like the page's other settings, and the popup uses the saved expiration.
-- **Until #440 there is no field to type the password in**: the login page is one line, and a typed password is opened
-  as `/login?otp=K7QF-3M9T`.
 
 ## §6.9 Guests and sharing with others
 

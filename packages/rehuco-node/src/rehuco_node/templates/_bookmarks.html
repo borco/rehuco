@@ -1,0 +1,18 @@
+{% macro items(nodes, class="") %}
+<ul{% if class %} class="{{ class }}"{% endif %}>
+  {% for node in nodes %}
+  <li>
+    {%- if node.kind == "folder" -%}
+    <details><summary>{{ node.name }}</summary>{{ items(node.children) }}</details>
+    {%- elif node.kind == "separator" -%}
+    <hr>
+    {%- elif node.address -%}
+    <a href="{{ node.address }}">{{ node.name }}</a>
+    {%- else -%}
+    <span class="muted">{{ node.name }}</span>
+    {%- endif -%}
+    {%- if node.note %} <small class="muted">({{ node.note }})</small>{% endif -%}
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}

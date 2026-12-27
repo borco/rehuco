@@ -1,0 +1,17 @@
+<div class="overflow-auto">
+  <table class="viewed">
+    <thead><tr><th scope="col">Title</th><th scope="col">When</th><th scope="col">Watched</th></tr></thead>
+    <tbody>
+      {% for row in home.viewed %}
+      <tr>
+        <td><a href="{{ row.address }}">{{ row.title }}</a>
+          {%- if row.note %} <small class="muted">({{ row.note }})</small>{% endif %}</td>
+        <td class="nowrap">{{ row.when }}</td>
+        <td class="nowrap">
+          {%- if row.percent is not none %}<progress value="{{ row.percent }}" max="100"></progress>
+          {{- row.percent }}%{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

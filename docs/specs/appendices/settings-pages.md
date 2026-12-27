@@ -889,8 +889,8 @@ shows that user's tree in the menu, the toolbar, the dock and the browsers' mark
 changes nothing.
 
 **`rehuco-core` reads the file, the agent alone writes it** (#793): the format and a read-only reader are in
-`rehuco_core.bookmarks`, Qt-free, so the node can read the file this machine keeps a user's tree in. The web home page
-that will show it is designed, not built ([[nodes#web-pages]]). Every rule of writing below stays the agent's.
+`rehuco_core.bookmarks`, Qt-free, so the node reads the file this machine keeps a user's tree in and shows it on the web
+home page (#440, [[nodes#web-pages]]). Every rule of writing below stays the agent's.
 
 **A change that cannot be written is not made** (the owner's word, 2026-12-22): the tree shown stays what is on disk,
 and an error on the window's banner says what failed and why -- *Failed to add the bookmark …*, *Failed to remove the

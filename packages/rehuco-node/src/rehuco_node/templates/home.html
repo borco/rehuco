@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% import "_bookmarks.html" as bookmarks %}
+{% block content %}
+<section>
+  <h2>Viewed last</h2>
+  {% if home.viewed is none %}
+  <p>The catalog cannot be read now.</p>
+  {% elif home.viewed %}
+  {% include "_last_viewed.html" %}
+  {% else %}
+  <p>Nothing viewed yet.</p>
+  {% endif %}
+</section>
+<section>
+  <h2>Bookmarks</h2>
+  {% if home.bookmarks is none %}
+  <p>The bookmarks cannot be read now.</p>
+  {% elif home.bookmarks %}
+  {{ bookmarks.items(home.bookmarks, "bookmarks") }}
+  {% else %}
+  <p>No bookmarks yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

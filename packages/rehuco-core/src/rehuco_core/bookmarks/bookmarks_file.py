@@ -19,6 +19,13 @@ BOOKMARKS_VERSION: Final = 1
 
 BOOKMARKS_SUFFIX: Final = ".bookmarks.json"
 
+BOOKMARKS_FOLDER_NAME: Final = "catalogs"
+"""The folder, in the app's data folder, of the bookmarks files no other place was chosen for."""
+
+CHOSEN_BOOKMARKS_FILES_KEY: Final = "root_catalog/user_bookmarks_files"
+"""Where the agent's settings file keeps the files chosen instead (:func:`read_chosen_bookmarks_files`). Not
+``bookmarks_files``, which 0.5.2 kept one file per catalog under: that one is left as it is, never read."""
+
 
 class FileState(Enum):
     """What a bookmarks file is to this build: only one it reads whole is ever written."""
@@ -43,6 +50,22 @@ def bookmarks_file_name(rehuco_id: UUID, username: str) -> str:
     :raises ValueError: ``username`` has no slug (:func:`~rehuco_core.user_slug`).
     """
     return f"{rehuco_id}{USER_INFIX}{user_slug(username)}{BOOKMARKS_SUFFIX}"
+
+
+def read_chosen_bookmarks_files(text: str) -> dict[str, str]:
+    """Read the setting that names the files chosen for users' bookmarks, written as JSON text.
+
+    :param text: the setting's text.
+    :returns: the files, by the default file's name; empty, and logged, when they are not an object of strings.
+    """
+    try:
+        value: Any = json.loads(text)
+    except ValueError, RecursionError:
+        value = None
+    if not isinstance(value, dict) or not all(isinstance(item, str) for item in value.values()):
+        LOG.warning("The bookmarks files are not an object of paths, and were dropped: %s", text)
+        return {}
+    return value
 
 
 @dataclass(frozen=True, slots=True)
