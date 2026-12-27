@@ -102,7 +102,7 @@ def test_the_clients_are_counted_only_while_running(qtbot: QtBot) -> None:
     qtbot.addWidget(indicator)
     host.become(NodeState.RUNNING, pid=12)
 
-    for clients, expected in ((1, "Local Node: Running, 1 client"), (2, "Local Node: Running, 2 clients")):
+    for clients, expected in ((1, "Local Node: Running, 1 web client"), (2, "Local Node: Running, 2 web clients")):
         host.web_state = WebState(8348, clients=clients)
         host.status_changed.emit(host.web_state)
         assert indicator.text() == expected

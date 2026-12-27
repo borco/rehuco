@@ -1,8 +1,10 @@
 """Tests for the one-time passwords and device sessions (#422). The store is a real SQLite file in ``tmp_path``: what is
 tested is what SQLite does with it."""
 
+import re
 import sqlite3
 import threading
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
@@ -13,6 +15,7 @@ from rehuco_core.agent_settings_file import AGENT_SETTINGS_FILE_NAME, AgentSetti
 from rehuco_node.logins import (
     DAY_SECONDS,
     DEFAULT_REAUTHENTICATE_DAYS,
+    TYPED_ALPHABET,
     LoginStore,
     LoginStoreError,
     PasswordState,
@@ -89,6 +92,22 @@ def test_a_links_password_logs_in_once_as_a_plain_user(store: LoginStore) -> Non
     assert (session.username, session.admin, session.created) == ("Ioan Călin", False, START)
     assert store.session(token) == session
     assert store.password_state(password_id) == PasswordState.USED
+    assert store.redeem(code) is None
+
+
+@mark.parametrize("respell", [str, str.lower, lambda code: code.replace("-", "")])
+def test_a_links_password_can_be_typed_too(store: LoginStore, respell: Callable[[str], str]) -> None:
+    """What the link carries is short enough to read off the popup and type, and is spent either way.
+
+    **Test steps:**
+
+    * issue a link's password, and verify its shape
+    * redeem it respelled, then as the link has it
+    """
+    code = store.issue_link("ioan", 600)[1]
+    assert re.fullmatch(rf"[{TYPED_ALPHABET}]{{4}}-[{TYPED_ALPHABET}]{{4}}", code)
+
+    assert store.redeem(respell(code)) is not None
     assert store.redeem(code) is None
 
 
@@ -218,9 +237,9 @@ def test_what_long_ended_is_forgotten(store: LoginStore, clock: Clock) -> None:
         assert connection.execute("SELECT count(*) FROM sessions").fetchone() == (0,)
 
 
-@mark.parametrize("seconds", [-1, 301])
+@mark.parametrize("seconds", [-1, 601])
 def test_a_link_lasting_too_long_is_refused(store: LoginStore, seconds: int) -> None:
-    """A link lasts 0 to 300 seconds, and a typed password at least a minute.
+    """A link lasts 0 to 600 seconds, and a typed password at least a minute.
 
     **Test steps:**
 
@@ -259,7 +278,7 @@ def test_nothing_on_disk_logs_in(store: LoginStore) -> None:
 
     data = store.path.read_bytes()
 
-    for secret in (link, typed, typed.replace("-", ""), token):
+    for secret in (link, link.replace("-", ""), typed, typed.replace("-", ""), token):
         assert secret.encode() not in data
 
 

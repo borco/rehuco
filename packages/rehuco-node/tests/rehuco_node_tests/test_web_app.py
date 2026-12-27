@@ -125,3 +125,19 @@ def test_a_device_is_counted_for_a_minute() -> None:
     assert clients.count(59.0) == 2
     assert clients.count(60.0) == 1
     assert clients.count(90.0) == 0
+
+
+def test_a_forgotten_device_is_not_counted() -> None:
+    """A device can stop being counted before its minute is over.
+
+    **Test steps:**
+
+    * see a device, forget it, and forget one never seen
+    """
+    clients = ClientPresence()
+    clients.seen("a", 0.0)
+
+    clients.forget("a")
+    clients.forget("b")
+
+    assert clients.count(0.0) == 0

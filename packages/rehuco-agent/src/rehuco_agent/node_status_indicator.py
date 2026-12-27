@@ -21,7 +21,7 @@ DETAIL_TEXTS: Final = {
 
 
 class NodeStatusIndicator(QLabel):
-    """A permanent status bar label: *Local Node: Running, N clients*, or *Local Node: Stopped* grayed out.
+    """A permanent status bar label: *Local Node: Running, N web clients*, or *Local Node: Stopped* grayed out.
 
     A few words only, since the bar is read at a glance; the tooltip carries the state in full, the pid
     included, and once the node has said, where its web pages are or why they are not there. Grayed through

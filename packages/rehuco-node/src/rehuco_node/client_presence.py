@@ -28,6 +28,14 @@ class ClientPresence:
         with self.__lock:
             self.__seen[device] = time.monotonic() if now is None else now
 
+    def forget(self, device: str) -> None:
+        """Stop counting a device at once; one never seen is ignored.
+
+        :param device: what identifies the device.
+        """
+        with self.__lock:
+            self.__seen.pop(device, None)
+
     def count(self, now: float | None = None) -> int:
         """How many devices made a request within :data:`PRESENT_SECONDS`; older ones are forgotten.
 

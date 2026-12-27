@@ -159,6 +159,14 @@
     <string>Turn the local node's web pages on or off</string>
    </property>
   </action>
+  <action name="connect_device_action">
+   <property name="text">
+    <string>Connect a Device...</string>
+   </property>
+   <property name="toolTip">
+    <string>Show a QR code that logs a tablet or a phone in to the local node's web pages</string>
+   </property>
+  </action>
   <action name="open_rehu_action">
    <property name="text">
     <string>Open &amp;rehu...</string>

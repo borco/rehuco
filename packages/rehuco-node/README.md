@@ -36,8 +36,9 @@ sessions are kept, as hashes, in `node/logins.db`.
 
 The agent starts the node a few seconds after its window is up and stops it when it quits. *Settings* > *Local Node*
 has the switches, where the node listens, the certificate and, on Windows, the firewall rule, which the
-agent asks for before it lets the node onto a network. `rehuco-agent --node` runs the same program, so the
-packaged app needs no second executable.
+agent asks for before it lets the node onto a network. Once the node is on a network, *Connect a Device…* there and on
+the agent's toolbar shows a QR code that logs a tablet or a phone in as the agent's user. `rehuco-agent --node` runs the
+same program, so the packaged app needs no second executable.
 
 `rehuco-verify-checksums PATH [PATH ...]` checks `.checksum` records and only reads: no verification date, no lock, no
 file written, so it can run beside the disks that hold the data, on a read-only one, or while the app uses the share.

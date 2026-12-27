@@ -84,6 +84,7 @@ from .commands import (
     CLOSE_ALL,
     CLOSE_DOCUMENT,
     CLOSE_MISSING,
+    CONNECT_DEVICE,
     CYCLE_THEME,
     IMAGE_PREVIEWS,
     IMPORT_LEGACY_CATALOG,
@@ -99,6 +100,7 @@ from .commands import (
     TOGGLE_WEB_SERVER,
     shared_command_registry,
 )
+from .connect_device import ConnectDevice
 from .dialogs.balance_buckets_dialog import BalanceBucketsDialog
 from .dialogs.catalog_caches_dialog import CatalogCachesDialog
 from .dialogs.conversion_backups_dialog import ConversionBackupsDialog
@@ -571,6 +573,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__persona_browser.changed.connect(self.__show_window_banners)
         # the node's and its web server's toggles on the toolbar (#795), which parent themselves to this window
         NodeToggle(self.__ui.node_toggle_action, self.__ui.web_toggle_action, shared_node_settings(), parent=self)
+        self.__connect_device: Final = self.__make_connect_device()
         self.__root_catalog.overlaps.changed.connect(self.__show_window_banners)
         self.__roots_panel: Final = RootsPanel(
             self.__root_catalog,
@@ -754,13 +757,15 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
     def __show_window_banners(self) -> None:
         """Say on the window's banner which roots of the open ``.rehuco`` overlap, and which records a scan found
         under two names -- whether or not the Root Catalog dock is showing (#498) -- then what the last *Refresh
-        License* found changed at the store (#724), that a newer version saved the bookmarks (#780), and why **Open
-        Persona Browser** could not open it (#792); nothing once all is clean."""
+        License* found changed at the store (#724), that a newer version saved the bookmarks (#780), why **Open
+        Persona Browser** could not open it (#792), and what kept **Connect a Device…** from its code (#796); nothing
+        once all is clean."""
         self.__logged_banner.show(
             [Notice(MessageBannerSeverity.WARNING, line) for line in self.__root_catalog.overlaps.messages]
             + self.__license_refresh.notices
             + self.__bookmarks_notices.notices
             + self.__persona_browser.notices
+            + self.__connect_device.notices
         )
 
     def __on_status_message(self, text: str) -> None:
@@ -980,6 +985,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             (ui.open_persona_browser_action, OPEN_PERSONA_BROWSER),
             (ui.node_toggle_action, TOGGLE_LOCAL_NODE),
             (ui.web_toggle_action, TOGGLE_WEB_SERVER),
+            (ui.connect_device_action, CONNECT_DEVICE),
             (ui.quit_action, QUIT),
             (ui.theme_action, CYCLE_THEME),
             (ui.image_previews_action, IMAGE_PREVIEWS),
@@ -1667,7 +1673,12 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__settings_dialog.add_page("Images", "Content Extensions", ImagesFilesPage())
         self.__settings_dialog.add_page("Images", "Sidecar Names", ScreenshotPatternsPage())
         self.__settings_dialog.add_page(
-            "Local Node", LocalNodePage(self.__node_host, network_access=self.__node_network_access)
+            "Local Node",
+            LocalNodePage(
+                self.__node_host,
+                network_access=self.__node_network_access,
+                connect_action=self.__ui.connect_device_action,
+            ),
         )
         self.__settings_dialog.add_page("Location Replacements", LocationReplacementsPage())
         # one page per *installed* plugin main key, not a fixed enumeration (#322): a plugin declared
@@ -1860,8 +1871,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # pushes theme/settings to the bottom of the vertical action_bar (#59)
         self.__ui.action_bar.addWidget(ToolBarStretch())
         self.__ui.action_bar.addAction(self.__ui.theme_action)
-        self.__ui.action_bar.addAction(self.__ui.node_toggle_action)
-        self.__ui.action_bar.addAction(self.__ui.web_toggle_action)
+        self.__ui.action_bar.addActions(
+            [self.__ui.node_toggle_action, self.__ui.web_toggle_action, self.__ui.connect_device_action]
+        )
         self.__ui.action_bar.addAction(self.__ui.open_persona_browser_action)
         self.__ui.action_bar.addAction(self.__ui.image_previews_toggle_action)
         self.__ui.action_bar.addAction(settings_dock.toggleViewAction())
@@ -2177,6 +2189,14 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         access = NodeNetworkAccess(shared_node_settings(), self.__node_host, self, parent=self)
         access.check_later()
         return access
+
+    def __make_connect_device(self) -> ConnectDevice:
+        """**Connect a Device…** (#796), a failure of its one more notice on the window's banner."""
+        connect_device = ConnectDevice(
+            self.__ui.connect_device_action, self.__node_host, shared_node_settings(), self, parent=self
+        )
+        connect_device.changed.connect(self.__show_window_banners)
+        return connect_device
 
     def __make_browsers_dock(self) -> BrowsersDock:
         """Build what the Browsers dock shows, over the open catalog, its bookmarked records marked (#785).

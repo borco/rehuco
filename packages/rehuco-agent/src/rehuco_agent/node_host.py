@@ -7,17 +7,20 @@ A running node is asked to stop by closing its stdin (the pipe the node watches,
 short grace before it is killed.
 
 The node takes what it serves from its command line, so changing it restarts the node. What the node says back is
-its heartbeat, read as the node's folder changes.
+its heartbeat, read as the node's folder changes, and its log records, read
+from its stderr (:mod:`rehuco_node.host_log`).
 """
 
 import logging
 import secrets
 from collections.abc import Sequence
 from enum import StrEnum
+from pathlib import Path
 from typing import Final
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QProcess, QProcessEnvironment, QTimer, Signal
 from rehuco_node.__main__ import TOKEN_VARIABLE
+from rehuco_node.host_log import relay
 from rehuco_node.listening import ListenChoice
 from rehuco_node.local_node import WebState, node_folder, now_iso, read_heartbeat
 
@@ -37,6 +40,10 @@ STOP_GRACE_MS: Final = 1500
 KILL_WAIT_MS: Final = 500
 """How long a kill is waited on, so the process is gone before the agent exits."""
 
+CERTIFICATE_NAME: Final = "certificate.pem"
+"""The node's certificate in its folder, as :data:`rehuco_node.certificate.CERTIFICATE_FILE_NAME` has it: importing
+that module loads ``cryptography``, which the agent's start is spared."""
+
 
 class NodeState(StrEnum):
     """Where the hosted node is in its life, as the Local Node page shows it."""
@@ -46,6 +53,11 @@ class NodeState(StrEnum):
     STARTING = "starting"
     RUNNING = "running"
     FAILED = "failed"
+
+
+def certificate_path() -> Path:
+    """The node's certificate file."""
+    return node_folder(folders()) / CERTIFICATE_NAME
 
 
 def node_command() -> list[str]:
@@ -90,7 +102,8 @@ class NodeHost(QObject):  # pylint: disable=too-many-instance-attributes
         self.__settings: Final = settings
         self.__command: Final = list(node_command() if command is None else command)
         self.__process: Final = QProcess(self)
-        self.__process.setProcessChannelMode(QProcess.ProcessChannelMode.ForwardedChannels)
+        self.__process.setProcessChannelMode(QProcess.ProcessChannelMode.ForwardedOutputChannel)
+        self.__process.readyReadStandardError.connect(self.__read_log)
         self.__process.started.connect(self.__on_started)
         self.__process.finished.connect(self.__on_finished)
         self.__process.errorOccurred.connect(self.__on_error)
@@ -231,6 +244,12 @@ class NodeHost(QObject):  # pylint: disable=too-many-instance-attributes
         if self.__restart_pending and self.__started_at == started_at:
             self.__process.kill()
 
+    def __read_log(self) -> None:
+        """Log each whole line the node has written to its stderr: its records (:mod:`rehuco_node.host_log`)."""
+        self.__process.setReadChannel(QProcess.ProcessChannel.StandardError)
+        while self.__process.canReadLine():
+            relay(bytes(self.__process.readLine().data()).decode(errors="replace").rstrip())
+
     def __read_status(self) -> None:
         """Take the web state from the heartbeat of the node now running; an earlier node's is left alone."""
         heartbeat = read_heartbeat(self.__folder)
@@ -296,6 +315,11 @@ class NodeHost(QObject):  # pylint: disable=too-many-instance-attributes
         :param exit_code: its exit code.
         :param exit_status: whether it exited or crashed.
         """
+        self.__read_log()
+        # a last line the node did not end, as when it was killed while writing
+        last = bytes(self.__process.readAllStandardError().data()).decode(errors="replace").rstrip()
+        if last:
+            relay(last)
         crashed = exit_status == QProcess.ExitStatus.CrashExit
         if crashed or exit_code != 0:
             LOG.warning("the local node ended with code %d (%s)", exit_code, exit_status.name)

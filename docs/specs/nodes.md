@@ -20,13 +20,13 @@ and the SMB server's job ([[architecture-design#why-distributed]]); the node add
   user logs in to the web pages with a one-time password issued for that username, shown by the agent as a QR code or
   printed by the node's CLI, with a role ([[discovery-trust-access#user-auth]]).
 
-**What it is today** (#506, #515, #422): a process the agent starts a few seconds after its window is up and stops when it
-quits, running as the agent's user, that writes a heartbeat file and a log under the folder the two share
+**What it is today** (#506, #515, #422, #796): a process the agent starts a few seconds after its window is up and stops
+when it quits, running as the agent's user, that writes a heartbeat file and a log under the folder the two share
 ([[packaging-deployment#app-folders]]) and serves HTTPS with a certificate of its own. It answers `/status` to anyone
 (its version, how long it has run, the open catalog's roots by label and whether each is reachable, and the client
 count) and everything else only to a request carrying the token the agent started it with, or to a device logged in
-with a one-time password from its CLI ([[discovery-trust-access#user-auth]]); there are no pages yet but the line saying
-who is logged in, and the agent shows no QR code yet. *Settings* > *Local Node* turns it on and off, says where it
+with a one-time password from its CLI or from a QR code the agent shows ([[discovery-trust-access#user-auth]]); there are
+no pages yet but the line saying who is logged in. *Settings* > *Local Node* turns it on and off, says where it
 listens and manages its certificate and Windows' firewall rule, and buttons on the main toolbar turn it and its web
 server on and off too; the status bar's right end says *Local Node: Running* with the client count, or *Stopped*.
 Everything above lands on that lifecycle. The package also ships `rehuco-verify-checksums` (`rvc`), a separate command
@@ -35,8 +35,13 @@ that checks `.checksum` records and writes nothing (#732, [[data-model#checksums
 **The web has a switch of its own, on by default** (#515; the owner's word, 2026-12-25): *Serve web pages*, under the
 node's. Off, the node runs and opens no port. On, the pages come and go with the node, and *Listen on* says which
 networks reach them ([[discovery-trust-access#remote-admin]]). While the node runs, its status, on the *Local Node*
-page and in the status bar, also counts its **clients**: *Local Node: Running, 0 clients*, *1 client* or *N clients*
-(#795). A client is a device whose session made a request in the last minute; an open page makes one on its own.
+page and in the status bar, also counts its **web clients**: *Local Node: Running, 0 web clients*, *1 web client* or
+*N web clients* (#795). A web client is a browser whose session made a request in the last minute; an open page makes one
+on its own.
+
+**The node's log is read in the agent** (#796): a node the agent started writes each record to its stderr as well as to
+its own file, one line of JSON each, and the agent logs it under the node's logger name, level and time, so the log
+window shows both.
 
 **One HTTPS API for the web pages, when they come**: FastAPI, JSON bodies, plain HTTP Range for media, a self-signed
 certificate; the pages are server-rendered with HTMX and Pico ([[nodes#web-pages]]). Both the stack (#418) and playback

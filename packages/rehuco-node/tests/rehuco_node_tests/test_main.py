@@ -1,10 +1,11 @@
 """Tests for the node's CLI entry point (#506)."""
 
+import logging
 import os
 import sys
 from pathlib import Path
 
-from pytest import CaptureFixture, raises
+from pytest import CaptureFixture, mark, raises
 from pytest_mock import MockerFixture
 from rehuco_core import AppFolders, app_folders
 from rehuco_node import __main__ as entry
@@ -152,3 +153,32 @@ def test_make_web_takes_the_default_port(mocker: MockerFixture, tmp_path: Path) 
     assert entry.make_web(AppFolders.single(tmp_path), None, "localhost", None) is web.return_value
 
     web.assert_called_once_with(AppFolders.single(tmp_path), DEFAULT_PORT, ListenChoice(), None)
+
+
+@mark.parametrize("token", ["secret", None])
+def test_only_a_hosted_node_writes_its_records_to_stderr(
+    mocker: MockerFixture, tmp_path: Path, token: str | None
+) -> None:
+    """A node an agent started sends its records back to it; one run by hand does not.
+
+    **Test steps:**
+
+    * run the node with and without the agent's token
+    * verify the handler was added only with it, and removed afterwards
+    """
+    environ = {} if token is None else {entry.TOKEN_VARIABLE: token}
+    mocker.patch.dict(os.environ, environ)
+    if token is None:
+        os.environ.pop(entry.TOKEN_VARIABLE, None)
+    mocker.patch.object(entry, "setup_logging", return_value=mocker.Mock())
+    mocker.patch.object(entry, "watch_stdin")
+    mocker.patch.object(entry, "install_signal_handlers")
+    mocker.patch.object(entry, "LocalNode")
+    hosted = mocker.patch.object(entry, "host_handler", return_value=logging.NullHandler())
+    add = mocker.spy(logging.getLogger(), "addHandler")
+
+    assert entry.main(["--settings-dir", str(tmp_path), "--no-web"]) == 0
+
+    assert hosted.called == (token is not None)
+    assert (hosted.return_value in [call.args[0] for call in add.call_args_list]) == (token is not None)
+    assert hosted.return_value not in logging.getLogger().handlers

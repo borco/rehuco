@@ -7,6 +7,7 @@ from pytest_mock import MockerFixture
 from rehuco_agent.settings import node_settings
 from rehuco_agent.settings.node_settings import NodeSettings, shared_node_settings
 from rehuco_node.listening import DEFAULT_PORT
+from rehuco_node.logins import REAUTHENTICATE_DAYS_KEY
 
 
 # region fixtures
@@ -174,3 +175,46 @@ def test_a_stored_listen_choice_that_is_none_reads_as_localhost(settings: FakeSe
     loaded.load(settings)  # type: ignore[arg-type]
 
     assert loaded.listen_on == "localhost"
+
+
+def test_the_devices_settings_round_trip_under_the_key_the_node_reads(settings: FakeSettings) -> None:
+    """*QR expiration* and *Re-authenticate every* start at 2 minutes and 15 days, and are written and read back.
+
+    **Test steps:**
+
+    * load from an empty store and verify the defaults
+    * save both changed, verify the days under the node's key, and load them
+    """
+    loaded = NodeSettings()
+    loaded.load(settings)  # type: ignore[arg-type]
+    assert (loaded.qr_expiration_minutes, loaded.reauthenticate_days) == (2, 15)
+
+    loaded.qr_expiration_minutes = 0
+    loaded.reauthenticate_days = 30
+    loaded.save(settings)  # type: ignore[arg-type]
+
+    assert settings.value(REAUTHENTICATE_DAYS_KEY) == 30
+    reloaded = NodeSettings()
+    reloaded.load(settings)  # type: ignore[arg-type]
+    assert (reloaded.qr_expiration_minutes, reloaded.reauthenticate_days) == (0, 30)
+
+
+@mark.parametrize(("stored", "expected"), [("99", (10, 30)), ("0", (0, 1)), ("soon", (2, 15)), ("-1", (2, 15))])
+def test_a_devices_setting_out_of_range_is_brought_within_it(
+    settings: FakeSettings, stored: str, expected: tuple[int, int]
+) -> None:
+    """A number edited by hand past a limit reads as the limit, and text that is no number as the default.
+
+    **Test steps:**
+
+    * store the parameter under both keys, then load
+    """
+    settings.beginGroup(node_settings.GROUP)
+    settings.setValue(node_settings.QR_EXPIRATION_KEY, stored)
+    settings.setValue(node_settings.REAUTHENTICATE_KEY, stored)
+    settings.endGroup()
+
+    loaded = NodeSettings()
+    loaded.load(settings)  # type: ignore[arg-type]
+
+    assert (loaded.qr_expiration_minutes, loaded.reauthenticate_days) == expected

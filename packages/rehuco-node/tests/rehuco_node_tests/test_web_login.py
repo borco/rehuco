@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import MutableMapping
 from dataclasses import dataclass
 from http.cookies import SimpleCookie
@@ -9,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
-from pytest import fixture, mark
+from pytest import LogCaptureFixture, fixture, mark
 from pytest_mock import MockerFixture
 from rehuco_core import AppFolders
 from rehuco_node.client_presence import ClientPresence
@@ -126,6 +127,81 @@ def log_in(app: FastAPI, logins: LoginStore, username: str = "ioan", *, admin: b
     :returns: the session's token.
     """
     return ask(app, "/login", query=f"otp={logins.issue_typed(username, 1, admin=admin)}").token
+
+
+@mark.parametrize("username", ["ioan", "ana"])
+def test_a_browser_logging_in_again_counts_once(logins: LoginStore, mocker: MockerFixture, username: str) -> None:
+    """A login from a browser that already has a session ends that session, whoever it logs in as.
+
+    **Test steps:**
+
+    * log a browser in, then again with a new password and the first session's cookie
+    * verify the first session is refused and the second works, then that only the second is counted
+    """
+    clients = ClientPresence()
+    app = create_app(mocker.Mock(state=CatalogState()), clients, logins, "secret", PORT)
+    first = with_cookie(log_in(app, logins))
+    ask(app, "/", first)
+
+    second = ask(app, "/login", first, query=f"otp={logins.issue_typed(username, 1)}").token
+
+    assert clients.count() == 0
+    assert ask(app, "/", first).status == 401
+    assert ask(app, "/", with_cookie(second)).status == 200
+    assert clients.count() == 1
+
+
+def test_two_browsers_count_as_two(logins: LoginStore, mocker: MockerFixture) -> None:
+    """Each browser keeps its own session, the same user's too.
+
+    **Test steps:**
+
+    * log the same user in from two browsers
+    * verify both sessions work and both are counted
+    """
+    clients = ClientPresence()
+    app = create_app(mocker.Mock(state=CatalogState()), clients, logins, "secret", PORT)
+
+    for token in (log_in(app, logins), log_in(app, logins)):
+        assert ask(app, "/", with_cookie(token)).status == 200
+
+    assert clients.count() == 2
+
+
+def test_a_session_that_cannot_be_ended_still_logs_in(app: FastAPI, logins: LoginStore, mocker: MockerFixture) -> None:
+    """The password is spent by then, so the browser gets its new session all the same.
+
+    **Test steps:**
+
+    * log a browser in, make ending a session fail, and log it in again
+    * verify it is redirected home with a session that works
+    """
+    first = with_cookie(log_in(app, logins))
+    mocker.patch.object(logins, "revoke", side_effect=LoginStoreError("locked"))
+
+    answer = ask(app, "/login", first, query=f"otp={logins.issue_typed('ioan', 1)}")
+
+    assert answer.status == 303
+    assert ask(app, "/", with_cookie(answer.token)).status == 200
+
+
+def test_each_login_is_logged_with_its_spent_password(
+    app: FastAPI, logins: LoginStore, caplog: LogCaptureFixture
+) -> None:
+    """A login names the user, the password it used up and the session; a refused password is not logged.
+
+    **Test steps:**
+
+    * log in with a password typed in lower case without its dash, then open the same link again
+    * verify one record, naming the password as it was shown, and none for the refusal
+    """
+    caplog.set_level(logging.INFO, logger="rehuco_node")
+    code = logins.issue_typed("ioan", 1)
+
+    ask(app, "/login", query=f"otp={code.replace('-', '').lower()}")
+    ask(app, "/login", query=f"otp={code}")
+
+    assert caplog.messages == [f"a device logged in as ioan with password {code}, session 1"]
 
 
 def test_the_link_logs_a_device_in_once(app: FastAPI, logins: LoginStore) -> None:
@@ -255,7 +331,7 @@ def test_the_agent_follows_and_withdraws_a_password(app: FastAPI, logins: LoginS
     [
         {"username": "???", "lifetime_seconds": 0},
         {"username": "public", "lifetime_seconds": 0},
-        {"username": "ioan", "lifetime_seconds": 301},
+        {"username": "ioan", "lifetime_seconds": 601},
         {"username": "ioan"},
         {},
     ],
@@ -341,8 +417,8 @@ def test_logins_that_cannot_be_read_let_no_device_in(
     assert "could not check a device's session" in caplog.text
 
 
-def test_the_password_and_the_token_are_never_logged(app: FastAPI, logins: LoginStore, caplog) -> None:
-    """The log says who logged in, and holds nothing that logs in.
+def test_the_session_token_is_never_logged(app: FastAPI, logins: LoginStore, caplog) -> None:
+    """The log says who logged in, and holds nothing that still logs in.
 
     **Test steps:**
 
@@ -354,5 +430,4 @@ def test_the_password_and_the_token_are_never_logged(app: FastAPI, logins: Login
     token = ask(app, "/login", query=f"otp={code}").token
 
     assert "a device logged in as ioan" in caplog.text
-    assert code not in caplog.text
     assert token not in caplog.text

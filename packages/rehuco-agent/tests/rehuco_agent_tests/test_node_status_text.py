@@ -16,12 +16,12 @@ LAN: Final = ListenedAddress("Ethernet", "192.168.1.103")
     ("web", "expected"),
     [
         (None, "Local Node: Running (pid 7)."),
-        (WebState(), "Local Node: Running, 0 clients (pid 7). Web server disabled."),
-        (WebState(8348, (LOCAL,)), "Local Node: Running, 0 clients (pid 7), at https://127.0.0.1:8348"),
-        (WebState(8348, (LOCAL, LAN)), "Local Node: Running, 0 clients (pid 7), at https://192.168.1.103:8348"),
+        (WebState(), "Local Node: Running, 0 web clients (pid 7). Web server disabled."),
+        (WebState(8348, (LOCAL,)), "Local Node: Running, 0 web clients (pid 7), at https://127.0.0.1:8348"),
+        (WebState(8348, (LOCAL, LAN)), "Local Node: Running, 0 web clients (pid 7), at https://192.168.1.103:8348"),
         (
             WebState(8348, (), "Port 8348 is in use by another program."),
-            "Local Node: Running, 0 clients (pid 7).\nPort 8348 is in use by another program.",
+            "Local Node: Running, 0 web clients (pid 7).\nPort 8348 is in use by another program.",
         ),
     ],
 )
@@ -35,7 +35,7 @@ def test_the_line_says_where_the_pages_are_or_why_not(web: WebState | None, expe
     assert status_text(NodeState.RUNNING, 7, web, None) == expected
 
 
-@mark.parametrize(("count", "expected"), [(0, "0 clients"), (1, "1 client"), (2, "2 clients")])
+@mark.parametrize(("count", "expected"), [(0, "0 web clients"), (1, "1 web client"), (2, "2 web clients")])
 def test_the_clients_are_counted_in_words(count: int, expected: str) -> None:
     """One client is singular, any other number plural.
 

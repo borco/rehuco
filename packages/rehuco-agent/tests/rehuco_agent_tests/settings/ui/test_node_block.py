@@ -3,12 +3,12 @@
 import sys
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtGui import QPalette
+from PySide6.QtGui import QAction, QPalette
 from PySide6.QtWidgets import QWidget
 from pytest import fixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.node_host import NodeHost, NodeState
+from rehuco_agent.node_host import NodeHost, NodeState, certificate_path
 from rehuco_agent.node_network_access import NodeNetworkAccess
 from rehuco_agent.node_status_text import STATE_TEXTS
 from rehuco_agent.settings.node_settings import NodeSettings, shared_node_settings
@@ -184,6 +184,64 @@ def test_the_web_controls_stage_and_save(ui: Ui_LocalNodePage) -> None:
     assert not block.is_dirty()
 
 
+def test_the_sliders_are_staged_and_say_their_values(ui: Ui_LocalNodePage) -> None:
+    """Both sliders show the saved values in words, and are saved, dropped and reset with the rest.
+
+    **Test steps:**
+
+    * build the block; verify the ranges and the words
+    * move each slider to its start; verify the words, dirty, and dropping it
+    * move both, save, verify the settings; seed the defaults and verify them
+    """
+    block = NodeBlock(ui, None)
+    expiration, days = ui.qr_expiration_slider, ui.reauthenticate_slider
+    assert (expiration.minimum(), expiration.maximum(), days.minimum(), days.maximum()) == (0, 10, 1, 30)
+    assert (ui.qr_expiration_value_label.text(), ui.reauthenticate_value_label.text()) == ("2 min", "15 days")
+
+    for slider, label, words in (
+        (expiration, ui.qr_expiration_value_label, "Never"),
+        (days, ui.reauthenticate_value_label, "1 day"),
+    ):
+        slider.setValue(slider.minimum())
+        assert label.text() == words
+        assert block.is_dirty()
+        block.drop_changes()
+        assert not block.is_dirty()
+
+    expiration.setValue(10)
+    days.setValue(7)
+    block.save_changes()
+    settings = shared_node_settings()
+    assert (settings.qr_expiration_minutes, settings.reauthenticate_days) == (10, 7)
+    assert not block.is_dirty()
+
+    block.seed_defaults()
+    assert (expiration.value(), days.value()) == (2, 15)
+
+
+def test_the_connect_button_is_the_action_in_another_place(qtbot: QtBot, ui: Ui_LocalNodePage) -> None:
+    """*Connect a Device…* on the page follows the action and triggers it; with no action it is not there.
+
+    **Test steps:**
+
+    * build a block with no action, and verify the button hidden
+    * build one with a disabled action; verify the button; enable the action and click the button
+    """
+    NodeBlock(ui, None)
+    assert ui.connect_device_button.isHidden()
+
+    action = QAction()
+    action.setEnabled(False)
+    block = NodeBlock(ui, None, connect_action=action)
+    assert not ui.connect_device_button.isHidden()
+    assert not ui.connect_device_button.isEnabled()
+
+    action.setEnabled(True)
+    with qtbot.waitSignal(action.triggered):
+        ui.connect_device_button.click()
+    assert not block.is_dirty()
+
+
 def test_with_no_web_pages_their_controls_are_disabled(ui: Ui_LocalNodePage) -> None:
     """Turning *Serve web pages* off disables everything under it, and on enables it again.
 
@@ -250,7 +308,7 @@ def test_the_certificate_is_the_one_in_the_nodes_folder() -> None:
 
     * compare the block's file name with the node's
     """
-    assert node_block.certificate_path().name == CERTIFICATE_FILE_NAME
+    assert certificate_path().name == CERTIFICATE_FILE_NAME
 
 
 def test_a_new_certificate_names_the_addresses_of_the_saved_choice(mocker: MockerFixture) -> None:
