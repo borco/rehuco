@@ -14,6 +14,7 @@ its node.
 """
 
 import argparse
+import logging
 import os
 import sys
 import threading
@@ -24,6 +25,7 @@ from typing import Final
 from rehuco_core import AppFolders, app_folders
 
 from . import __version__
+from .host_log import host_handler
 from .local_node import LocalNode, WebPart, install_signal_handlers, node_folder, setup_logging, watch_stdin
 from .login_commands import add_login_commands, run_login_command
 
@@ -99,6 +101,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     # taken out of the environment at once, so nothing this process starts inherits it
     token = os.environ.pop(TOKEN_VARIABLE, None)
     handler = setup_logging(node_folder(folders))
+    # a token says an agent started this node and reads its stderr, so the records reach the agent's log too
+    hosted = None if token is None or sys.stderr is None else host_handler(sys.stderr)
+    if hosted is not None:
+        logging.getLogger().addHandler(hosted)
     try:
         web = None if args.no_web else make_web(folders, args.port, args.listen, token)
     except ValueError as error:
@@ -111,6 +117,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         LocalNode(folders, web=web).run(stop)
     finally:
+        if hosted is not None:
+            logging.getLogger().removeHandler(hosted)
         handler.close()
     return 0
 

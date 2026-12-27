@@ -48,6 +48,8 @@ dependencies = [
     # HEIC decode for content images (#650); BSD-3-Clause, bundles libheif + libde265 (both LGPL). Never
     # `pillow-heif`: its wheels bundle x265 (GPL-2), which [[packaging-deployment#licensing-policy]] forbids.
     "pi-heif>=1.0",
+    # the QR codes of Connect a Device (#796): BSD-3-Clause, pure Python
+    "segno>=1.6.6",
 ]
 
 [project.urls]

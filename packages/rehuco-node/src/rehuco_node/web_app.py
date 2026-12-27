@@ -18,7 +18,16 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from . import __version__
 from .client_presence import ClientPresence
-from .logins import DAY_SECONDS, LAST_REAUTHENTICATE_DAYS, DeviceSession, LoginStore, LoginStoreError, PasswordState
+from .logins import (
+    DAY_SECONDS,
+    LAST_REAUTHENTICATE_DAYS,
+    DeviceSession,
+    LoginStore,
+    LoginStoreError,
+    PasswordState,
+    shown_code,
+    typed_form,
+)
 from .served_catalog import ServedCatalog
 
 LOG: Final = logging.getLogger(__name__)
@@ -137,13 +146,26 @@ def password_routes(logins: LoginStore) -> APIRouter:
     return router
 
 
-def login_routes(logins: LoginStore, cookie: str) -> APIRouter:
+def login_routes(logins: LoginStore, clients: ClientPresence, cookie: str) -> APIRouter:
     """Where a device logs in, and where it lands.
 
     :param logins: the passwords and sessions.
+    :param clients: the devices seen lately.
     :param cookie: the session cookie's name.
     """
     router = APIRouter()
+
+    def end_replaced(session_id: int) -> None:
+        """End the session a browser had before logging in again, so that browser counts once.
+
+        :param session_id: the old session's id.
+        """
+        try:
+            logins.revoke(session_id)
+        except LoginStoreError as error:
+            # the password is spent by now, so the browser still gets its new session
+            LOG.warning("could not end session %d, replaced by a new login: %s", session_id, error)
+        clients.forget(str(session_id))
 
     @router.get(LOGIN_PATH)
     def login(request: Request, otp: str = "") -> Response:
@@ -159,7 +181,11 @@ def login_routes(logins: LoginStore, cookie: str) -> APIRouter:
         response = RedirectResponse(HOME_PATH, status_code=303, headers=NOT_KEPT)
         if redeemed is not None:
             session, session_token = redeemed
-            LOG.info("a device logged in as %s, session %d", session.username, session.id)
+            if request.state.session is not None:
+                end_replaced(request.state.session.id)
+            # the password is named now that it is spent; a refused one is never logged, as it may still be good
+            used = shown_code(typed_form(otp))
+            LOG.info("a device logged in as %s with password %s, session %d", session.username, used, session.id)
             response.set_cookie(
                 cookie, session_token, max_age=COOKIE_SECONDS, path="/", secure=True, httponly=True, samesite="lax"
             )
@@ -242,7 +268,7 @@ def create_app(
         return line_page(UNUSABLE_TEXT, 503)
 
     app.include_router(password_routes(logins))
-    app.include_router(login_routes(logins, cookie))
+    app.include_router(login_routes(logins, clients, cookie))
 
     @app.get(STATUS_PATH)
     def status() -> dict[str, Any]:

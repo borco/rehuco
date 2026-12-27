@@ -96,6 +96,7 @@
         <file alias="icons/network.svg">../../../../design/icons/network.svg</file>
         <file alias="icons/node.svg">../../../../design/icons/node.svg</file>
         <file alias="icons/node_web.svg">../../../../design/icons/node_web.svg</file>
+        <file alias="icons/node_web_qr.svg">../../../../design/icons/node_web_qr.svg</file>
         <file alias="icons/removable.svg">../../../../design/icons/removable.svg</file>
         <file alias="icons/roots_add.svg">../../../../design/icons/roots_add.svg</file>
         <file alias="icons/roots_delete.svg">../../../../design/icons/roots_delete.svg</file>

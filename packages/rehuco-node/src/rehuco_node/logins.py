@@ -35,7 +35,7 @@ DEFAULT_REAUTHENTICATE_DAYS: Final = 15
 FIRST_REAUTHENTICATE_DAYS: Final = 1
 LAST_REAUTHENTICATE_DAYS: Final = 30
 
-LAST_LINK_SECONDS: Final = 300
+LAST_LINK_SECONDS: Final = 600
 """The longest a login link's password lasts, other than for good."""
 
 TYPED_ALPHABET: Final = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -118,6 +118,19 @@ def typed_form(code: str) -> str:
     :param code: what was typed.
     """
     return code.upper().translate(TYPED_MISREADINGS)
+
+
+def new_code() -> str:
+    """A new password, short enough to type, in its :func:`typed_form`."""
+    return "".join(secrets.choice(TYPED_ALPHABET) for _ in range(2 * TYPED_GROUP))
+
+
+def shown_code(code: str) -> str:
+    """A password as a person reads it, ``K7QF-3M9T``.
+
+    :param code: what :func:`new_code` made.
+    """
+    return f"{code[:TYPED_GROUP]}-{code[TYPED_GROUP:]}"
 
 
 def login_username(name: str) -> str:
@@ -204,6 +217,8 @@ class LoginStore:
     def issue_link(self, username: str, lifetime_seconds: int) -> tuple[int, str]:
         """Issue the password of a login link, never an admin's; :meth:`withdraw_links` ends it with the node.
 
+        It is as short as a typed one: the popup showing the link shows it too, for a device that opened the login page.
+
         :param username: the user.
         :param lifetime_seconds: how long it is good for, at most :data:`LAST_LINK_SECONDS`; 0 for until it is used or
             withdrawn.
@@ -212,8 +227,9 @@ class LoginStore:
         """
         if not 0 <= lifetime_seconds <= LAST_LINK_SECONDS:
             raise ValueError(f"a login link lasts 0 to {LAST_LINK_SECONDS} seconds")
-        code = secrets.token_urlsafe(32)
-        return self.__issue(code, username, admin=False, link=True, lifetime=lifetime_seconds or None), code
+        code = new_code()
+        password_id = self.__issue(code, username, admin=False, link=True, lifetime=lifetime_seconds or None)
+        return password_id, shown_code(code)
 
     def issue_typed(self, username: str, minutes: int, *, admin: bool = False) -> str:
         """Issue a password short enough to type.
@@ -226,9 +242,9 @@ class LoginStore:
         """
         if minutes < 1:
             raise ValueError("a password lasts at least 1 minute")
-        code = "".join(secrets.choice(TYPED_ALPHABET) for _ in range(2 * TYPED_GROUP))
+        code = new_code()
         self.__issue(code, username, admin=admin, link=False, lifetime=minutes * 60)
-        return f"{code[:TYPED_GROUP]}-{code[TYPED_GROUP:]}"
+        return shown_code(code)
 
     def password_state(self, password_id: int) -> PasswordState | None:
         """What became of a password.

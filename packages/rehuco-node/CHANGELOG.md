@@ -14,6 +14,11 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 - **A browser can log in to the node** with a one-time password: `rehuco-node otp --user NAME [--admin] --minutes N`
   prints one, good once as `https://ADDRESS:8348/login?otp=…`. `rehuco-node sessions` lists the browsers logged in and
   `rehuco-node logout` ends their sessions. Logging in leads to a single line for now: there are no pages yet (#422).
+- **The agent can issue such a password** for the QR code it shows, good for up to 10 minutes or until it is used or
+  withdrawn, and never an admin's (#422, #796).
+- Each login is logged with the user, the session's number and the password it used up (#796).
+- A node the agent started sends its log records to the agent too (#796).
+- A browser that logs in again ends the session it had, so it is counted and listed once (#796).
 - **The node serves HTTPS**, on port 8348 and on this computer only unless told otherwise: `--listen`, `--port` and
   `--no-web`. It makes a self-signed certificate of its own, answers `/status` to anyone and everything else only to the
   token in `REHUCO_NODE_TOKEN`, and writes where it listens into its heartbeat. There are no pages yet (#515).

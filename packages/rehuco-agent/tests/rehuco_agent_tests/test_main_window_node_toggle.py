@@ -25,7 +25,7 @@ def test_the_toolbars_button_turns_the_node_off_and_the_local_node_page_follows(
     **Test steps:**
 
     * build a window with the node on
-    * verify both actions are on the action bar, checked, with icons, just before the persona browser's
+    * verify both actions are on the action bar, checked, with icons, before the persona browser's
     * click the node's button
     * verify the setting is off, the web action disabled, and the Local Node page's box unchecked and the page clean
     """
@@ -40,7 +40,7 @@ def test_the_toolbars_button_turns_the_node_off_and_the_local_node_page_follows(
     actions = action_bar.actions()
     web = window.findChild(QAction, "web_toggle_action")
     assert web is not None
-    assert actions.index(action) + 1 == actions.index(web) == actions.index(persona) - 1
+    assert actions.index(action) + 1 == actions.index(web) < actions.index(persona)
     assert action.isChecked() and web.isChecked() and web.isEnabled()
     assert not action.icon().isNull() and not web.icon().isNull()
     button = action_bar.widgetForAction(action)

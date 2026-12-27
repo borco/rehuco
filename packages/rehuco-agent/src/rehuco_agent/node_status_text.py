@@ -5,7 +5,7 @@ from html import escape
 from typing import Final
 
 from rehuco_node.listening import LOCALHOST_ADDRESS
-from rehuco_node.local_node import WebState
+from rehuco_node.local_node import ListenedAddress, WebState
 
 from .node_firewall_windows import RuleState
 from .node_host import NodeState
@@ -32,14 +32,22 @@ RULE_TEXTS: Final = {
 """What is said of each `RuleState`."""
 
 
+def network_addresses(web: WebState) -> tuple[ListenedAddress, ...]:
+    """The addresses another device reaches the web pages at.
+
+    :param web: the node's web state.
+    :returns: them; none when it listens on this computer only, or nowhere.
+    """
+    return tuple(entry for entry in web.addresses if entry.address != LOCALHOST_ADDRESS)
+
+
 def url_list(web: WebState) -> list[str]:
     """The addresses of the web pages: the network ones when there are any, else this computer's.
 
     :param web: the node's web state.
     :returns: them; none when it listens nowhere.
     """
-    network = [entry for entry in web.addresses if entry.address != LOCALHOST_ADDRESS]
-    return [f"https://{entry.address}:{web.port}" for entry in network or web.addresses]
+    return [f"https://{entry.address}:{web.port}" for entry in network_addresses(web) or web.addresses]
 
 
 def urls(web: WebState) -> str:
@@ -55,9 +63,9 @@ def clients_text(count: int) -> str:
     """The number of clients in words; a helper of our own, since the agent sets up no Qt translation.
 
     :param count: how many.
-    :returns: ``1 client``, or ``N clients``.
+    :returns: ``1 web client``, or ``N web clients``: only the browsers logged in are counted.
     """
-    return f"{count} client" if count == 1 else f"{count} clients"
+    return f"{count} web client" if count == 1 else f"{count} web clients"
 
 
 def running_text(web: WebState | None) -> str:

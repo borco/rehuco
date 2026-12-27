@@ -579,3 +579,22 @@ def test_a_node_folder_that_cannot_be_made_is_logged(
 
 
 # endregion
+
+
+def test_what_the_node_writes_to_stderr_reaches_the_agents_log(
+    qtbot: QtBot, settings: NodeSettings, mocker: MockerFixture
+) -> None:
+    """Each line is logged as it comes, and a last one with no end when the node is gone.
+
+    **Test steps:**
+
+    * start a child that writes a line and part of another to stderr, then exits
+    * verify both were relayed, in order
+    """
+    relayed = mocker.patch.object(node_host, "relay")
+    host = NodeHost(settings, [sys.executable, "-c", "import sys; sys.stderr.write('one\\ntwo')"])
+
+    host.start()
+
+    qtbot.waitUntil(lambda: relayed.call_count == 2, timeout=15000)
+    assert [args.args[0] for args in relayed.call_args_list] == ["one", "two"]

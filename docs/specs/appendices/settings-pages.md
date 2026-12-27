@@ -163,12 +163,12 @@ registers nothing, because the association comes from the app bundle, and so has
 "Local Node" (`LocalNodePage`) is on every platform and holds the tray block (#205), since a setting deciding what
 the window's close button does has to be reachable wherever there is a window, and the local node block.
 
-The local node block (#506, #515, [[discovery-trust-access#remote-admin]]) holds four staged values: the two checkboxes
-(*Run the local node*, *Serve web pages*), the port, and *Listen on*, which is one value of one widget,
-`ListenOnEditor`. Text in its typed entry that names no address keeps the page from saving (`SaveGatedPage`). The
-firewall row, on Windows only, and the certificate row act at once and hold no settings value. *Designed, not built*:
-*Connect a Device…* with the *QR expiration* and *Re-authenticate every* sliders (#796,
-[[discovery-trust-access#user-auth]]).
+The local node block (#506, #515, #796, [[discovery-trust-access#remote-admin]]) holds six staged values: the two
+checkboxes (*Run the local node*, *Serve web pages*), the port, the *QR expiration* and *Re-authenticate every* sliders,
+and *Listen on*, which is one value of one widget, `ListenOnEditor`. Text in its typed entry that names no address keeps
+the page from saving (`SaveGatedPage`). The firewall row, on Windows only, and the certificate row act at once and hold
+no settings value; so does *Connect a Device…*, the toolbar's action in another place, which uses the saved expiration
+([[discovery-trust-access#user-auth]]).
 
 **The order is the registration order**, not a rule the dialog applies: `add_page` appends, and
 `MainWindow.__register_settings_pages` makes its calls alphabetically — platform pages included, each

@@ -101,8 +101,10 @@ A browser user logs in to the web pages, and nothing else needs a login:
     `n` minutes, typed once into the login page.
 - **The QR code's popup** shows the code, the username, the time left (*Expires in 1:42*, or *Does not expire*) and
   *Cancel*. It closes when the password is used, when it expires, or on *Cancel*, which withdraws the password. **QR
-  expiration**, on the Local Node page, is a slider from 0 to 5 minutes; at 0 the password never expires, and is
-  good until it is used or canceled.
+  expiration**, on the Local Node page, is a slider from 0 to 10 minutes, 2 at first; at 0 the password never expires,
+  and is good until it is used or canceled.
+  - **The password is shown as text too** (the owner's word, 2026-12-27), for a device that opened the site without
+    being logged in: it is typed on the login page. It is the one the codes carry, so using it either way spends it.
   - **A machine reachable at several addresses gets one code for each** (the owner's design, 2026-12-26), side by side
     and spaced widely enough that a camera reads one at a time, each with its interface's name, address and port under
     it; the user picks which to scan. Localhost gets none, nor does an address the node does not listen on. It stays one
@@ -117,7 +119,8 @@ A browser user logs in to the web pages, and nothing else needs a login:
     ▓▓▓▓▓▓▓▓▓▓▓▓                       ▓▓▓▓▓▓▓▓▓▓▓▓
     Ethernet                           Wi-Fi
     192.168.1.103:8348                 10.0.0.12:8348
-                                                           [Cancel]
+
+    Or type this code on the login page:  K7QF-3M9T        [Cancel]
     ```
 
 - **A device logs in again every few days** (the owner's word, 2026-12-25). **Re-authenticate every**, beside *QR
@@ -135,20 +138,27 @@ A browser user logs in to the web pages, and nothing else needs a login:
   session, so working through one's own machine's node — *Open local node* — asks for nothing; any other machine's
   node takes the login above.
 
-**As implemented (#422)**, in the node; the QR code and the two sliders are #796's, the real login and home pages #440's:
+**As implemented (#422)**, in the node; the QR code and the two sliders are below (#796), the real login and home pages
+are #440's:
 
 - **Passwords and sessions are in `node/logins.db`**, SQLite, as SHA-256 hashes only. The running node and the CLI share
   it, so a password printed is good at once, and a session ended is refused at the device's next request.
-- **The agent asks over HTTPS, with its token**: `POST /otp` with `username` and `lifetime_seconds` (0 to 300, 0 for no
+- **The agent asks over HTTPS, with its token**: `POST /otp` with `username` and `lifetime_seconds` (0 to 600, 0 for no
   end) answers `id` and `otp`; `GET /otp/<id>` answers its `state`, one of `pending`, `used`, `expired` and
   `withdrawn`; `DELETE /otp/<id>` withdraws it and answers the state it is left in, `used` when a device was faster. No
   session may make these requests, an admin's included.
 - **A login link's password ends with the node's run** (the owner's word, 2026-12-26): the popup that showed it is gone
   with it, so one that never expires is not left behind. The CLI's passwords outlive a restart.
-- **The CLI's password is typed**: eight letters and digits, as `K7QF-3M9T`, with no I, L, O or U. Case, the dash and
-  spaces do not matter, `O` reads as 0 and `I` and `L` as 1. There is no lockout: 40 random bits outlast any guessing.
+- **A password can be typed**, a link's as well as the CLI's: eight letters and digits, as `K7QF-3M9T`, with no I, L, O
+  or U. Case, the dash and spaces do not matter, `O` reads as 0 and `I` and `L` as 1. There is no lockout: 40 random
+  bits outlast any guessing.
 - **`rehuco-node sessions`** lists the devices logged in, by number, and **`rehuco-node logout`** ends the sessions of a
   number, of `--user <name>` however it is spelled, or `--all`.
+- **Each login is logged** at info level in the node's log (#796): the user, the session's number and the password it
+  used up, which is good for nothing by then. A refused password is not logged, as it may still be good, and a session's
+  token never is.
+- **A browser has one session** (#796): logging in again, as the same user or another, ends the one it had, so it is
+  counted and listed once. Two browsers on one device have two.
 - **`GET /login?otp=…`** sets the cookie and redirects to `/`, so the address left in the browser holds no password. The
   cookie is `rehuco_session_<port>`, since a browser shares cookies between the ports of one host; it is kept for 30
   days, out of reach of scripts, and sent over HTTPS only. Until #440, `/` is one line, *Logged in as ioan.* A page a
@@ -159,6 +169,22 @@ A browser user logs in to the web pages, and nothing else needs a login:
   names that fold alike are not told apart yet, and share their files.
 - **Not built**: the short-lived signed URL for a player that sends no cookie, such as VLC. It comes with the first page
   that needs it.
+
+**As implemented (#796)**, in the agent:
+
+- ***Connect a Device…* is enabled** while the node runs and listens on an address other than localhost, so a network
+  the firewall keeps out leaves it disabled. The toolbar's button and the Local Node page's are one action.
+- **The popup blocks the whole application**, so there is one at a time. *Cancel*, Esc and the window's own close
+  withdraw the password, and one that could not be withdrawn is an error on the window's banner, since it may still log
+  a device in.
+- **It follows the node**: changed addresses redraw the codes, a node that stops closes the popup, and one left with
+  localhost alone closes it and has the password withdrawn.
+- **While it is open, and only then**, the agent asks each second what became of the password. A question the node does
+  not answer is asked again.
+- **The agent trusts the node's own certificate file and no other**, so its token goes to that node alone.
+- **Both sliders are staged** like the page's other settings, and the popup uses the saved expiration.
+- **Until #440 there is no field to type the password in**: the login page is one line, and a typed password is opened
+  as `/login?otp=K7QF-3M9T`.
 
 ## §6.9 Guests and sharing with others
 
@@ -214,7 +240,7 @@ agent through its `.borrow` record, and an admin may return it for everyone the 
   firewall is checked or asked. Under it, **Listen on** (the owner's design, 2026-12-25) says where the node listens:
 
   ```text
-  [x] Run the local node while rehuco is running      Local Node: Running, 2 clients
+  [x] Run the local node while rehuco is running      Local Node: Running, 2 web clients
   [x] Serve web pages
       Listen on:
       (*) Localhost (127.0.0.1)
@@ -225,9 +251,9 @@ agent through its `.borrow` record, and an admin may return it for everyone the 
       Firewall:  [Add rule] [Remove rule] [Verify rule]
       Certificate: created 2026-12-25 14:02, expires 2028-12-24 (in 2 years)
                    [Inspect...] [Recreate...] [Delete]
-      [Connect a Device...]   QR expiration:        0 ----|---- 5 min
+      [Connect a Device...]   QR expiration:         0 --|------- 10 min
                               Re-authenticate every: 1 ----|---- 30 days
-  Local Node: Running, 2 clients (pid 1234), at https://192.168.1.103:8348
+  Local Node: Running, 2 web clients (pid 1234), at https://192.168.1.103:8348
   ```
 
   Each address on the status line is a link that opens in the default browser; a node that serves nothing shows none.

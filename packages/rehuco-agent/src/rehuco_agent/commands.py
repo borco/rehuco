@@ -70,6 +70,13 @@ TOGGLE_LOCAL_NODE: Final = Command("app.local_node", "Local Node", "Turn the loc
 TOGGLE_WEB_SERVER: Final = Command(
     "app.web_server", "Web Server", "Turn the local node's web pages on or off", (), WINDOW
 )
+CONNECT_DEVICE: Final = Command(
+    "app.connect_device",
+    "Connect a Device",
+    "Show a QR code that logs a tablet or a phone in to the local node's web pages",
+    (),
+    WINDOW,
+)
 QUIT: Final = Command("app.quit", "Quit", "Quit the app", ("Ctrl+Q",), WINDOW)
 CYCLE_THEME: Final = Command("view.cycle_theme", "Cycle theme", "Cycle theme: follow system, light, dark", (), WINDOW)
 IMAGE_PREVIEWS: Final = Command(
@@ -363,6 +370,7 @@ COMMANDS: Final = (
     OPEN_PERSONA_BROWSER,
     TOGGLE_LOCAL_NODE,
     TOGGLE_WEB_SERVER,
+    CONNECT_DEVICE,
     QUIT,
     CYCLE_THEME,
     IMAGE_PREVIEWS,

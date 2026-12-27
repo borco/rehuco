@@ -4,6 +4,7 @@ running on after its window is out of sight."""
 from typing import Final
 
 from PySide6.QtCore import Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget
 
 from ...node_host import NodeHost
@@ -23,6 +24,7 @@ class LocalNodePage(QWidget):
 
     :param node_host: the main window's node host, for the node block's status line; ``None`` leaves it static.
     :param network_access: the main window's firewall side, for the node block; ``None`` leaves its row out.
+    :param connect_action: the main window's *Connect a Device…*, for the node block; ``None`` leaves its button out.
     :param parent: optional Qt parent.
     """
 
@@ -34,13 +36,14 @@ class LocalNodePage(QWidget):
         self,
         node_host: NodeHost | None = None,
         network_access: NodeNetworkAccess | None = None,
+        connect_action: QAction | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.__ui: Final = Ui_LocalNodePage()
         self.__ui.setupUi(self)
         self.__tray: Final = TrayBlock(self.__ui.enabled_check_box, self.__ui.unavailable_label)
-        self.__node: Final = NodeBlock(self.__ui, node_host, network_access)
+        self.__node: Final = NodeBlock(self.__ui, node_host, network_access, connect_action)
         node_settings = shared_node_settings()
         node_settings.enabled_changed.connect(lambda _value: self.saved_changed.emit())  # type: ignore[attr-defined]
         node_settings.serve_web_changed.connect(lambda _value: self.saved_changed.emit())  # type: ignore[attr-defined]
