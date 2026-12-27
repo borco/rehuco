@@ -1,0 +1,26 @@
+{% macro linked(link) %}
+{%- if link.address %}<a href="{{ link.address }}" rel="noopener noreferrer">{{ link.text }}</a>{% else %}{{ link.text }}{% endif -%}
+{% endmacro %}
+{% macro row(name, value) %}
+{% if value %}<tr><th scope="row">{{ name }}</th><td>{{ value }}</td></tr>{% endif %}
+{% endmacro %}
+{% set details = tutorial.details %}
+<table class="details">
+  <tbody>
+    {% if details %}
+    {% if details.authors %}
+    <tr><th scope="row">Authors</th>
+      <td>{% for author in details.authors %}{{ linked(author) }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>
+    {% endif %}
+    {% if details.url %}<tr><th scope="row">URL</th><td>{{ linked(details.url) }}</td></tr>{% endif %}
+    {{ row("Level", details.level) }}
+    {{ row("Duration", details.duration) }}
+    {{ row("Watched", details.watched) }}
+    {% endif %}
+    {{ row("Root", tutorial.root) }}
+    {{ row("Path", tutorial.path) }}
+  </tbody>
+</table>
+{% if details and details.description %}
+<div class="rendered">{{ details.description }}</div>
+{% endif %}

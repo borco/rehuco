@@ -1,0 +1,16 @@
+{% set first = tutorial.details.screenshots[0] %}
+{# Without the script each picture is a link to its file, and the arrows stay hidden. #}
+<div class="gallery" id="gallery">
+  <div class="stage">
+    <a href="{{ first.address }}"><img src="{{ first.address }}" alt="{{ first.text }}"></a>
+    <button class="previous" type="button" aria-label="Previous screenshot" hidden></button>
+    <button class="next" type="button" aria-label="Next screenshot" hidden></button>
+  </div>
+  {% if tutorial.details.screenshots | length > 1 %}
+  <div class="thumbnails">
+    {% for screenshot in tutorial.details.screenshots %}
+    <a href="{{ screenshot.address }}"{% if loop.first %} aria-current="true"{% endif %}><img src="{{ screenshot.address }}" alt="{{ screenshot.text }}" loading="lazy"></a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>

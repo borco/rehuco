@@ -5,11 +5,10 @@ from typing import Final
 
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QWidget
-from rehuco_core import insert_timestamp, video_href
+from rehuco_core import clock_text, insert_timestamp, video_href
 
 from ..fields.widgets.markdown_edit import MarkdownEdit
 from ..settings.description_editor_settings import shared_description_editor_settings
-from .clock_text import clock_text
 from .rehu_document_model import RehuDocumentModel
 
 

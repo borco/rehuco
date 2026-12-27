@@ -1,7 +1,7 @@
 """Tests for a time spelled as a clock (#572, [[plugins#in-app-player]])."""
 
 from pytest import mark
-from rehuco_agent.documents.clock_text import clock_text
+from rehuco_core import clock_text
 
 
 @mark.parametrize(

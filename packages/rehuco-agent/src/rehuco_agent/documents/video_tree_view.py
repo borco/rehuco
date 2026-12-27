@@ -11,13 +11,12 @@ from borco_pyside.widgets import RowBandDelegate
 from PySide6.QtCore import QModelIndex, QPoint, Signal
 from PySide6.QtGui import QAction, QShowEvent
 from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QMenu, QWidget
-from rehuco_core import Relocation, tutorial_video_keys
+from rehuco_core import Relocation, clock_text, tutorial_video_keys
 from rehuco_core.access import KeyRelocation, ResourceKey
 
 from ..resource_events import ResourceEvents
 from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.videos_settings import shared_videos_settings
-from .clock_text import clock_text
 from .latest_runner import LatestRunner
 from .rehu_document_model import RehuDocumentModel
 from .video_row_actions import VideoRowActions

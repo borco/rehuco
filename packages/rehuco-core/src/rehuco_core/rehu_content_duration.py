@@ -19,7 +19,6 @@ module reading a setting.
 """
 
 import json
-import math
 import subprocess  # nosec B404  # only ever runs the ffprobe executable the caller named, with fixed flags
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
@@ -42,6 +41,9 @@ WIDTH_KEY: Final = "width"
 
 HEIGHT_KEY: Final = "height"
 """A ``videos`` entry's frame height key."""
+
+LONGEST_SECONDS: Final = 1_000_000_000
+"""The largest stored time taken for one, some thirty years: sums and clocks of larger ones overflow."""
 
 
 class DurationProbeError(RuntimeError):
@@ -324,11 +326,11 @@ def finite_seconds(raw: Any, *, allow_zero: bool = False) -> float | None:
 
     :param raw: the value, of any shape.
     :param allow_zero: whether ``0`` is valid -- a position -- or not, a length.
-    :returns: the seconds, or ``None`` when not a finite, non-negative number.
+    :returns: the seconds, or ``None`` when not a non-negative number up to :data:`LONGEST_SECONDS`.
     """
-    if isinstance(raw, bool) or not isinstance(raw, int | float) or not math.isfinite(raw):
+    if isinstance(raw, bool) or not isinstance(raw, int | float) or not 0 <= raw <= LONGEST_SECONDS:
         return None
-    if raw < 0 or (raw == 0 and not allow_zero):
+    if raw == 0 and not allow_zero:
         return None
     return float(raw)
 

@@ -26,6 +26,9 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   bookmarks files (#440).
 - `is_app_file_name`: whether a file is a record, a sidecar, a lock or another of the app's own files, by its name alone
   (#433).
+- `shown_content_tree`, `ContentFolder` and `ContentFile`: a resource's files as a tree, folders before files and
+  each in natural order, without subtitles (`SUBTITLE_EXTENSIONS`) and folders with nothing to show (#797).
+- `clock_text`: a time spelled as `m:ss` or `h:mm:ss`, moved here from the agent (#797).
 
 ### Changed
 
@@ -34,6 +37,11 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   with a letter the old fold dropped gets another slug** (`Søren`: `soren`, once `sren`), and its old sidecar reads as
   another user's until it is renamed by hand. A name with accents only (`Ioan Călin`) folds as before (#793).
 - `default_username` cleans the login name's white space, and is `admin` when the login cannot name a file (#793).
+
+### Fixed
+
+- A stored video length or position of more than a billion seconds reads as unknown, instead of failing what sums or
+  shows it (#797).
 
 ## [0.5.2] - 2026-12-25
 

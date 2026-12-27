@@ -1,8 +1,8 @@
 """What the player's info panel says about the video loaded ([[plugins#player-maximized]], #574)."""
 
 from PySide6.QtCore import QSize
+from rehuco_core import clock_text
 
-from .clock_text import clock_text
 from .player_playlist import PlayerPlaylist
 
 

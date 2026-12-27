@@ -27,12 +27,15 @@ Every other request needs the token in the `REHUCO_NODE_TOKEN` environment varia
 
 A browser that is not logged in gets a login page, where a one-time password is typed. Logged in, it gets a home page
 for its user and the catalog open in the agent: the ten tutorials they viewed last, each with the time and how much of
-it was watched, and their bookmarks as a tree. Each opens a page that, for now, shows the tutorial's title and whether
-its root is offline. The pages follow the device's light or dark colors unless told
-otherwise in their header, change nothing and load nothing from the internet.
+it was watched, and their bookmarks as a tree. Each opens the tutorial's page: its authors, URL, level, duration, how
+much was watched, where it is, its description, its screenshots, one large over a row of thumbnails or filling the
+window, and its files as a tree. An image or a Markdown file opens in the page, any other file as the browser sees fit;
+the videos are listed with their progress and do not play there. The pages follow the device's light or dark colors
+unless told otherwise in their header, where the text's size is chosen too, change nothing and load nothing from the
+internet.
 
 `/media/ROOT_ID/PATH` serves a file of the open catalog, a video, an image or any other, whole or in the ranges a player
-asks for; the app's own files, such as `.rehu` records, are not served. No page links to them yet.
+asks for; the app's own files, such as `.rehu` records, are not served.
 
 `--no-web` opens no port. The node does not touch the firewall: on Windows, listening beyond localhost without a rule
 brings up Windows' own prompt.

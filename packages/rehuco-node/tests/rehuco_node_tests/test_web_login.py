@@ -300,7 +300,12 @@ def test_the_pages_own_files_answer_anyone(app: FastAPI, mocker: MockerFixture) 
     * ask for each with no cookie, then for a file above their folder and for one that is not there
     """
     mocker.patch("starlette.responses.guess_type", return_value=("text/plain", None))
-    for name, kind in (("pico.min.css", "text/css"), ("site.css", "text/css"), ("theme.js", "text/javascript")):
+    for name, kind in (
+        ("pico.min.css", "text/css"),
+        ("site.css", "text/css"),
+        ("theme.js", "text/javascript"),
+        ("text_size.js", "text/javascript"),
+    ):
         answer = ask(app, f"/static/{name}")
         assert answer.status == 200
         assert answer.headers["content-type"].startswith(kind)

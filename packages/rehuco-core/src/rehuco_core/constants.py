@@ -122,6 +122,11 @@ what separates it from :data:`VIDEO_EXTENSIONS` (a duration sum, #224) and
 beside its video and a reader wants to tell them apart in the listing; that is the whole of it, so it
 is not a setting either."""
 
+SUBTITLE_EXTENSIONS: Final = (".ass", ".idx", ".smi", ".srt", ".ssa", ".sub", ".sup", ".vtt")
+"""Subtitle file extensions, case-insensitively: the files a tutorial's web page leaves out of its tree
+([[nodes#web-pages]], #797). Presentation only, as :data:`AUDIO_EXTENSIONS` is: they are content to a size and a
+checksum."""
+
 EXCLUDED_FILE_PATTERNS: Final = ("Thumbs.db", "ehthumbs.db", "desktop.ini", ".DS_Store", "._*")
 """Default filename globs to leave out of a directory-scoped resource's content, matched
 case-insensitively against the *file name* ([[data-model#checksums]], #226) -- what the OS and other
