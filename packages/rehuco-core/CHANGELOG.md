@@ -29,6 +29,7 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 - `shown_content_tree`, `ContentFolder` and `ContentFile`: a resource's files as a tree, folders before files and
   each in natural order, without subtitles (`SUBTITLE_EXTENSIONS`) and folders with nothing to show (#797).
 - `clock_text`: a time spelled as `m:ss` or `h:mm:ss`, moved here from the agent (#797).
+- `start_position`: where a video opens for a user, moved here from the agent (#441).
 
 ### Changed
 

@@ -11,10 +11,16 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ### Added
 
-- **A tutorial's page**: its authors, URL, level, duration, how much was watched, where it is and its description, beside
-  the tree of its files, subtitles left out. An image or a Markdown file opens in the page; any other file is a link. The
-  videos are listed with their progress and do not play yet. A description or a Markdown file is sanitized, and a picture
-  in it from the internet is shown as a link. New dependencies: `markdown`, `beautifulsoup4` and `nh3` (#797).
+- **A tutorial's videos play in its page**, from where the user left them, in the agent or on another device. The
+  position is written to their `.rehuser` while a video plays, at `/progress/ROOT_ID/RECORD`, and marks videos and the
+  tutorial viewed by the agent's own settings. The player has previous, next and continuous play, a seek bar, speeds
+  and full screen. When another device moved the video, it offers to jump there. A video the browser cannot play says so
+  (#441).
+- **A tutorial's page**: its authors, URL, level, duration, how much was watched, where it is and its description, with
+  the tree of its files dropped down from a bar at the top, subtitles left out. An image or a Markdown file opens in the
+  page; any other file is a link. The videos are listed with their progress, a check mark for one watched whole and for
+  a folder of them. A description or a Markdown file is sanitized, and a picture in it from the
+  internet is shown as a link. New dependencies: `markdown`, `beautifulsoup4` and `nh3` (#797).
 - **The screenshots on a tutorial's page**: a large picture with arrows, from the last to the first too, over a
   row of thumbnails; a click fills the window with it (#797).
 - **A text size button** in every page's header, its choice kept by the browser. The text no longer grows with the

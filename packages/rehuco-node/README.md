@@ -29,10 +29,14 @@ A browser that is not logged in gets a login page, where a one-time password is 
 for its user and the catalog open in the agent: the ten tutorials they viewed last, each with the time and how much of
 it was watched, and their bookmarks as a tree. Each opens the tutorial's page: its authors, URL, level, duration, how
 much was watched, where it is, its description, its screenshots, one large over a row of thumbnails or filling the
-window, and its files as a tree. An image or a Markdown file opens in the page, any other file as the browser sees fit;
-the videos are listed with their progress and do not play there. The pages follow the device's light or dark colors
-unless told otherwise in their header, where the text's size is chosen too, change nothing and load nothing from the
-internet.
+window, and its files as a tree dropped down from the bar at the top. An image or a Markdown file opens in the page, any
+other file as the browser sees fit; the videos are listed with their progress. The pages follow the device's light or
+dark colors unless told otherwise at their top, where the text's size is chosen too, and load nothing from the internet.
+
+A video the browser can decode plays in the page, from where the user left it, in the app or on another device. Where
+they get to is written into their own file beside the tutorial's record, as the app does, and marks videos and the
+tutorial viewed by the app's own settings. The player has previous, next and continuous play, speeds from 0.5x to 2x,
+and full screen where the browser allows it.
 
 `/media/ROOT_ID/PATH` serves a file of the open catalog, a video, an image or any other, whole or in the ranges a player
 asks for; the app's own files, such as `.rehu` records, are not served.

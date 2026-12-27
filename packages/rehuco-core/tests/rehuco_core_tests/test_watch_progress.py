@@ -35,6 +35,7 @@ from rehuco_core import (
     record_videos,
     set_progress_entry,
     set_videos,
+    start_position,
     tutorial_video_keys,
     user_sidecar_path,
     user_sidecar_paths,
@@ -1040,6 +1041,35 @@ def test_a_directory_that_will_not_list_is_an_error_not_a_short_list(tmp_path: P
 
     with raises(ContentUnreachableError):
         tutorial_video_keys(path)
+
+
+# endregion
+
+
+# region start_position -- where a player starts a video
+
+
+@mark.parametrize(
+    ("entry", "length", "expected"),
+    [
+        param(None, None, 0.0, id="never opened"),
+        param(ProgressEntry(0.0), None, 0.0, id="opened and left at the start"),
+        param(ProgressEntry(42.5, 100.0), None, 42.5, id="partly watched"),
+        param(ProgressEntry(99.5, 100.0), None, 0.0, id="left at the end"),
+        param(ProgressEntry(99.5, 100.0), 200.0, 99.5, id="left at the end of another length"),
+        param(ProgressEntry(50.0, 100.0, viewed=True), None, 0.0, id="viewed"),
+        param(ProgressEntry(10.0, None, viewed=True), None, 0.0, id="viewed by hand"),
+    ],
+)
+def test_a_video_resumes_where_it_was_left_unless_it_was_watched(
+    entry: ProgressEntry | None, length: float | None, expected: float
+) -> None:
+    """**Test steps:**
+
+    * ask where a video starts for each kind of progress
+    * verify a partial one resumes, and an unopened, finished or viewed one starts at 0
+    """
+    assert start_position(entry, length) == expected
 
 
 # endregion

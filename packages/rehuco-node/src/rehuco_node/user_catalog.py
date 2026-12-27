@@ -134,15 +134,26 @@ class UserCatalog:
         :raises sqlite3.Error: when the catalog cannot be read.
         :raises NoSuchFileError: when the tutorial's page shows no such file.
         """
+        found = self.tutorial_at(root_id, relative)
+        if found is None:
+            return None
+        # the cache is closed by now: a share may hold the page's reads for long
+        return TutorialPage(*found, self.__username).view(file)
+
+    def tutorial_at(self, root_id: UUID, relative: str) -> tuple[CatalogRow, ServedRoot] | None:
+        """Find a tutorial by its address.
+
+        :param root_id: its root.
+        :param relative: its record's path under the root.
+        :returns: its row and its root; ``None`` when the open catalog holds no such tutorial.
+        :raises sqlite3.Error: when the catalog cannot be read.
+        """
         root = self.__roots.get(root_id)
         if root is None:
             return None
         with closing(CatalogCache.open_to_read(self.__files.cache_path)) as cache:
             row = cache.row_at(root_id, relative)
-        if row is None or not is_tutorial(row):
-            return None
-        # the cache is closed by now: a share may hold the page's reads for long
-        return TutorialPage(row, root, self.__username).view(file)
+        return (row, root) if row is not None and is_tutorial(row) else None
 
     def __nodes(self, items: Sequence[Item], cache: CatalogCache | None) -> tuple[BookmarkNode, ...]:
         """Items of the tree as they are shown; a bookmark whose record the catalog no longer holds is left out.

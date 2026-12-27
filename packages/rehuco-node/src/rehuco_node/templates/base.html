@@ -12,6 +12,7 @@
   {% block head %}{% endblock %}
 </head>
 <body>
+  {% block header %}
   <header class="container">
     <nav>
       <ul><li><a href="/"><strong>rehuco</strong></a></li></ul>
@@ -26,6 +27,7 @@
       </ul>
     </nav>
   </header>
+  {% endblock %}
   <main class="container">
     {% block content %}{% endblock %}
   </main>

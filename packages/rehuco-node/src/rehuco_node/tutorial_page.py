@@ -1,11 +1,11 @@
 """What a tutorial's page shows: its details and description, or one of its files, beside the tree of them all
-([[nodes#web-pages]], #797).
+([[nodes#web-pages]], #797, #441).
 
 Everything here blocks on the disk, and only reads. No folder path of this machine is in what it answers.
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -29,6 +29,7 @@ from rehuco_core import (
     is_directory_scoped,
     is_legacy_record_name,
     load_tc,
+    natural_path_sort_key,
     read_last_video,
     read_progress,
     read_videos,
@@ -36,6 +37,7 @@ from rehuco_core import (
     scan_rehu_screenshot_files,
     scan_unconverted_screenshots,
     shown_content_tree,
+    start_position,
     watch_totals,
 )
 from rehuco_core.watch_progress import file_watch_totals
@@ -47,6 +49,8 @@ from .served_catalog import ServedRoot
 LOG: Final = logging.getLogger(__name__)
 
 TUTORIAL_PATH: Final = "/tutorial"
+PROGRESS_PATH: Final = "/progress"
+"""Where a page's player reads and writes a position, by the same root and record as the page's own address."""
 
 IMAGE_PAGE_EXTENSIONS: Final = (".avif", ".bmp", ".gif", ".jpeg", ".jpg", ".png", ".svg", ".webp")
 """The images every browser shows; another, a HEIC say, is left to the browser as a file."""
@@ -79,12 +83,14 @@ class Link:
 
 
 @dataclass(frozen=True, slots=True)
-class FileNode:
+class FileNode:  # pylint: disable=too-many-instance-attributes
     """One row of the tree of files.
 
     :param name: what it reads.
-    :param address: what a click opens; empty for a folder and for a video.
-    :param percent: how much of a video was watched; ``None`` when there is nothing to say.
+    :param address: what a click opens; empty for a folder.
+    :param video: a video's content key, which the page's player tells its row by; empty for anything else.
+    :param percent: how much of a video was watched; for a folder 100 once all its videos were; ``None`` when there is
+        nothing to say.
     :param current: whether it is the file shown.
     :param folder: whether it is a folder.
     :param opened: whether a folder is open at first.
@@ -93,6 +99,7 @@ class FileNode:
 
     name: str
     address: str = ""
+    video: str = ""
     percent: int | None = None
     current: bool = False
     folder: bool = False
@@ -101,18 +108,40 @@ class FileNode:
 
 
 @dataclass(frozen=True, slots=True)
+class ShownVideo:
+    """What the page's player needs beside the file.
+
+    :param key: the video's content key.
+    :param progress: where its position is read and written.
+    :param stored: the user's position as the sidecar has it, in seconds.
+    :param start: where it starts, in seconds: there, or the beginning once it was watched to the end.
+    :param previous: the page of the video before it, empty for the first.
+    :param next: the page of the one after, empty for the last.
+    """
+
+    key: str
+    progress: str
+    stored: float
+    start: float
+    previous: str
+    next: str
+
+
+@dataclass(frozen=True, slots=True)
 class ShownFile:
     """The file shown in place of the details.
 
     :param name: its name.
     :param media: the address of the file itself.
+    :param video: what plays it; ``None`` when it is no video.
     :param image: whether it is an image.
-    :param text: its text, rendered; ``None`` when it is an image or cannot be shown.
+    :param text: its text, rendered; ``None`` when it is no text or cannot be shown.
     :param problem: why it is not shown, else empty.
     """
 
     name: str
     media: str
+    video: ShownVideo | None = None
     image: bool = False
     text: Markup | None = None
     problem: str = ""
@@ -150,7 +179,7 @@ class TutorialView:  # pylint: disable=too-many-instance-attributes
     :param path: where it is under the root.
     :param offline: whether the root is offline, which leaves out everything below.
     :param problem: what could not be read, else empty.
-    :param player: what the player's button reads, empty when there is no video.
+    :param player: what the player's button reads and opens; ``None`` when there is no video.
     :param details: what the record says; ``None`` when it was not read.
     :param files: the tree of files.
     :param shown: the file shown, ``None`` for the details.
@@ -162,7 +191,7 @@ class TutorialView:  # pylint: disable=too-many-instance-attributes
     path: str
     offline: bool = False
     problem: str = ""
-    player: str = ""
+    player: Link | None = None
     details: TutorialDetails | None = None
     files: tuple[FileNode, ...] = ()
     shown: ShownFile | None = None
@@ -183,8 +212,15 @@ class TutorialFiles:
 
     @property
     def videos(self) -> list[str]:
-        """The videos' content keys."""
-        return [key for key in self.paths if is_named_as(key, VIDEO_EXTENSIONS)]
+        """The videos' content keys, in the order the agent's player plays them."""
+        return sorted((key for key in self.paths if is_named_as(key, VIDEO_EXTENSIONS)), key=natural_path_sort_key)
+
+    def page_of(self, key: str) -> str:
+        """The page that shows a file.
+
+        :param key: its content key.
+        """
+        return self.addresses.pages[self.paths[key]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +275,17 @@ def watched_percent(facts: VideoFacts | None, entry: ProgressEntry | None) -> in
         return 100
     totals = file_watch_totals(facts, entry)
     return min(100, int(100 * totals.watched / totals.length)) if totals.length > 0 else None
+
+
+def video_percents(rows: Iterable[FileNode]) -> Iterator[int | None]:
+    """How much of each video was watched, those in folders included.
+
+    :param rows: the rows.
+    """
+    for row in rows:
+        if row.video:
+            yield row.percent
+        yield from video_percents(row.children)
 
 
 def encodable(text: str) -> str:
@@ -343,14 +390,17 @@ class TutorialPage:  # pylint: disable=too-few-public-methods
         """
         files = self.__files()
         renderer = MarkdownRenderer(files.addresses)
+        watching = Watching(
+            read_videos(document), read_progress(document, self.__username), read_last_video(document, self.__username)
+        )
         shown = None
         if key:
             if files.paths.get(key) not in files.addresses.pages:
                 raise NoSuchFileError(key)
-            shown = self.__shown(key, files, renderer)
-        watching = Watching(
-            read_videos(document), read_progress(document, self.__username), read_last_video(document, self.__username)
-        )
+            if is_named_as(key, VIDEO_EXTENSIONS):
+                shown = self.__video(key, files, watching)
+            else:
+                shown = self.__shown(key, files, renderer)
         # a video that is gone is not in the tree, so its time is not in the sums
         progress = {key: entry for key, entry in watching.progress.items() if key in files.paths}
         totals = watch_totals(files.videos, watching.measured, progress)[""]
@@ -361,7 +411,7 @@ class TutorialPage:  # pylint: disable=too-few-public-methods
             self.__root.label,
             path,
             problem="" if files.complete else UNREADABLE_FOLDER_TEXT,
-            player=("Continue" if watching.progress or watching.last_video else "Start") if files.videos else "",
+            player=self.__player(files, watching),
             details=TutorialDetails(
                 tuple(self.__author(entry) for entry in document.authors),
                 Link(url, url if is_web_address(url) else "") if (url := encodable(document.url)) else None,
@@ -386,11 +436,10 @@ class TutorialPage:  # pylint: disable=too-few-public-methods
             # a standalone record's file with no extension has no key
             if (whole_folder or file.suffix) and is_addressable(path := file.relative_to(folder).as_posix())
         }
-        # a page lands on its file, which a phone has below the tree
         pages = {
-            path: f"{self.__address}?file={quote(key)}#content"
+            path: f"{self.__address}?file={quote(key)}"
             for key, path in paths.items()
-            if is_named_as(key, IMAGE_PAGE_EXTENSIONS + MARKDOWN_PAGE_EXTENSIONS)
+            if is_named_as(key, IMAGE_PAGE_EXTENSIONS + MARKDOWN_PAGE_EXTENSIONS + VIDEO_EXTENSIONS)
         }
         media = f"{MEDIA_PATH}/{self.__root.root_id}"
         under_root = Path(self.__row.record.path).parent.as_posix()
@@ -436,8 +485,47 @@ class TutorialPage:  # pylint: disable=too-few-public-methods
             return ""
         return encodable(", ".join(level for level in levels if isinstance(level, str)))
 
+    @staticmethod
+    def __player(files: TutorialFiles, watching: Watching) -> Link | None:
+        """The button that opens the video watched last, or the first when there is none or it is gone.
+
+        :param files: the tutorial's files.
+        :param watching: what the user watched of them.
+        :returns: it; ``None`` when there is no video.
+        """
+        videos = files.videos
+        if not videos:
+            return None
+        opened = watching.last_video if watching.last_video in videos else videos[0]
+        text = "Continue" if watching.progress or watching.last_video else "Start"
+        return Link(text, files.page_of(opened))
+
+    def __video(self, key: str, files: TutorialFiles, watching: Watching) -> ShownFile:
+        """What the page's player shows.
+
+        :param key: the video's content key.
+        :param files: the tutorial's files.
+        :param watching: what the user watched of them.
+        """
+        path = files.paths[key]
+        entry, facts = watching.progress.get(key), watching.measured.get(key)
+        videos = files.videos
+        at = videos.index(key)
+        return ShownFile(
+            path.rpartition("/")[2],
+            files.addresses.media_of(path),
+            ShownVideo(
+                key,
+                f"{PROGRESS_PATH}{self.__address.removeprefix(TUTORIAL_PATH)}",
+                0.0 if entry is None else entry.position,
+                start_position(entry, None if facts is None else facts.duration),
+                files.page_of(videos[at - 1]) if at > 0 else "",
+                files.page_of(videos[at + 1]) if at + 1 < len(videos) else "",
+            ),
+        )
+
     def __shown(self, key: str, files: TutorialFiles, renderer: MarkdownRenderer) -> ShownFile:
-        """Read the file the page shows.
+        """Read the image or the text the page shows.
 
         :param key: its content key.
         :param files: the tutorial's files.
@@ -485,15 +573,22 @@ class FileTree:  # pylint: disable=too-few-public-methods
         :param folder: the folder.
         """
         return tuple(
-            self.__file(child)
-            if isinstance(child, ContentFile)
-            else FileNode(
-                child.name,
-                folder=True,
-                opened=self.__reveal.startswith(f"{child.key}/"),
-                children=self.rows(child),
-            )
-            for child in folder.children
+            self.__file(child) if isinstance(child, ContentFile) else self.__folder(child) for child in folder.children
+        )
+
+    def __folder(self, folder: ContentFolder) -> FileNode:
+        """A folder's row.
+
+        :param folder: the folder.
+        """
+        children = self.rows(folder)
+        percents = list(video_percents(children))
+        return FileNode(
+            folder.name,
+            percent=100 if percents and all(percent == 100 for percent in percents) else None,
+            folder=True,
+            opened=self.__reveal.startswith(f"{folder.key}/"),
+            children=children,
         )
 
     def __file(self, file: ContentFile) -> FileNode:
@@ -502,11 +597,12 @@ class FileTree:  # pylint: disable=too-few-public-methods
         :param file: the file.
         """
         path = self.__files.paths[file.key]
-        name = path.rpartition("/")[2]
-        if is_named_as(file.key, VIDEO_EXTENSIONS):
-            watching = self.__watching
-            percent = watched_percent(watching.measured.get(file.key), watching.progress.get(file.key))
-            return FileNode(name, percent=percent)
-        addresses = self.__files.addresses
-        address = addresses.pages.get(path) or addresses.media_of(path)
-        return FileNode(name, address, current=file.key == self.__current)
+        addresses, watching = self.__files.addresses, self.__watching
+        return FileNode(
+            path.rpartition("/")[2],
+            addresses.pages.get(path) or addresses.media_of(path),
+            video=file.key if is_named_as(file.key, VIDEO_EXTENSIONS) else "",
+            # only a video has either
+            percent=watched_percent(watching.measured.get(file.key), watching.progress.get(file.key)),
+            current=file.key == self.__current,
+        )

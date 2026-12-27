@@ -1,10 +1,8 @@
-"""The videos a player steps through, and where each one starts ([[plugins#in-app-player]], #317)."""
+"""The videos a player steps through ([[plugins#in-app-player]], #317)."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-
-from rehuco_core import ProgressEntry, reached_end
 
 
 @dataclass(frozen=True)
@@ -72,19 +70,3 @@ class PlayerPlaylist:
             return None
         self.__index = target
         return self.__videos[target]
-
-    @staticmethod
-    def start_position(entry: ProgressEntry | None, length: float | None = None) -> float:
-        """Where a video starts: where it was left, or the beginning when it was never opened or was watched to the
-        end -- a viewed video, or one left within the end's tolerance of its length, is watched again from the start
-        rather than resumed from its last seconds, with no slider to drag back.
-
-        :param entry: the user's progress on the video, or ``None`` when there is none.
-        :param length: the video's length when known, else the one the entry recorded.
-        :returns: the position, in seconds.
-        """
-        if entry is None or entry.viewed:
-            return 0.0
-        if reached_end(entry.position, length if length is not None else entry.duration):
-            return 0.0
-        return entry.position

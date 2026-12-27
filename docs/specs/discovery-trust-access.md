@@ -132,7 +132,8 @@ A browser user logs in to the web pages, and nothing else needs a login:
   `<stem>.user-<name>.rehuser` for that name ([[data-model#single-file]]), through the same lock and merge as the
   agent's own writes ([[sync#overview]]). The username of a per-user write comes from the session, never from the
   request. So such a write takes a device's session, sent as a POST: the agent's token names no user and is refused
-  there, and the agent writes its own progress to the files itself (the owner's word, 2026-12-27; #441's to build).
+  there, and the agent writes its own progress to the files itself (the owner's word, 2026-12-27; built in #441,
+  [[nodes#web-pages]]).
 - **No password store, nothing propagated.** The node keeps only its issued sessions and their roles; there are no
   hashes to protect and no other node to copy them to.
 - **The agent's own node asks nothing of it.** The agent that starts the node hands it a machine-local token for that

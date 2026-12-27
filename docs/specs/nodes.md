@@ -20,18 +20,18 @@ and the SMB server's job ([[architecture-design#why-distributed]]); the node add
   user logs in to the web pages with a one-time password issued for that username, shown by the agent as a QR code or
   printed by the node's CLI, with a role ([[discovery-trust-access#user-auth]]).
 
-**What it is today** (#506, #515, #422, #433, #440, #796, #797): a process the agent starts a few seconds after its
+**What it is today** (#506, #515, #422, #433, #440, #441, #796, #797): a process the agent starts a few seconds after its
 window is up and stops when it quits, running as the agent's user, that writes a heartbeat file and a log under the
 folder the two share ([[packaging-deployment#app-folders]]) and serves HTTPS with a certificate of its own. It answers
 `/status` to anyone (its version, how long it has run, the open catalog's roots by label and whether each is reachable,
 and the client count) and everything else only to a request carrying the token the agent started it with, or to a device
 logged in with a one-time password from its CLI or from a QR code the agent shows ([[discovery-trust-access#user-auth]]).
 To those it serves the catalog's files by address, and to a device its user's home page and each tutorial's page, which
-plays no video yet ([[nodes#web-pages]]). *Settings* > *Local Node* turns it on and off, says where it listens and
-manages its certificate and Windows' firewall rule, and buttons on the main toolbar turn it and its web server on and
-off too; the status bar's right end says *Local Node: Running* with the client count, or *Stopped*. Everything above
-lands on that lifecycle. The package also ships `rehuco-verify-checksums` (`rvc`), a separate command that checks
-`.checksum` records and writes nothing (#732, [[data-model#checksums]]).
+plays the videos its browser can and keeps the user's place in them ([[nodes#web-pages]]). *Settings* > *Local Node*
+turns it on and off, says where it listens and manages its certificate and Windows' firewall rule, and buttons on the
+main toolbar turn it and its web server on and off too; the status bar's right end says *Local Node: Running* with the
+client count, or *Stopped*. Everything above lands on that lifecycle. The package also ships `rehuco-verify-checksums`
+(`rvc`), a separate command that checks `.checksum` records and writes nothing (#732, [[data-model#checksums]]).
 
 **The web has a switch of its own, on by default** (#515; the owner's word, 2026-12-25): *Serve web pages*, under the
 node's. Off, the node runs and opens no port. On, the pages come and go with the node, and *Listen on* says which
@@ -309,7 +309,8 @@ included. `canPlayType` without a codec string answers "maybe" to anything in an
 calls unsupported is converted, and so is one that fails with `MEDIA_ERR_SRC_NOT_SUPPORTED` despite the answer.
 
 **Until conversion is built (#520), such a file is not played**: the tutorial page shows *This device cannot play this
-video* in the player's place (#441). The rest of this section but the certificate is #520's.
+video* in the player's place (#441), once the browser has refused the file or shows no picture for it: it is not asked
+beforehand what it decodes. The rest of this section but the certificate is #520's.
 
 **Converted on demand, the opened file only.** Nothing is converted in advance or a tutorial at a time: when the
 tutorial page opens a file its client cannot play, the page shows *Preparing this video for this device* with the
@@ -391,12 +392,12 @@ still opens**: its page says which root is offline. **A bookmark whose record th
   the three with the app's own icons, as the app's does. The browser keeps the choice for itself, so it is each
   device's and not the user's. The icons are copies of `design/icons`', which a test holds them to.
 - **No htmx yet**: bookmark folders are `<details>` elements, closed at first, and the scripts are short plain
-  ones: the colors', the text size's and a tutorial's page's two (#797). They and the style sheets, Pico CSS 2.1.1 and a
-  short one of the node's own, are under `/static/`, open to anyone, since the login page needs them. No page is kept by
-  the browser.
+  ones: the colors', the text size's, the screenshots' (#797), a tutorial's bar's and its player's (#441). They and the
+  style sheets, Pico CSS 2.1.1 and a short one of the node's own, are under `/static/`, open to anyone, since the login
+  page needs them. No page is kept by the browser.
 
-**The tutorial page** (#797) shows the record's title and rendered description, and **the tree of its files** beside the
-player, in natural order, a video with its progress. On a phone-width window the tree goes above or behind the content.
+**The tutorial page** (#797) shows the record's title and rendered description, and **the tree of its files**,
+dropped down from the bar at the top, in natural order, a video with its progress.
 
 - **Hidden from the tree**: subtitles, and every folder with nothing shown in it, at any depth -- one that holds only
   subtitles, or only such folders.
@@ -408,14 +409,19 @@ player, in natural order, a video with its progress. On a phone-width window the
 **As implemented (#797)**, the layout and the first three the owner's word, 2026-12-27:
 
 - **It opens on *About***: authors, URL, level, duration, how much was watched and is left, root, path under the root,
-  and the description. A *Start* or *Continue* button stands disabled until #441, and so do the videos: gray, with
-  their progress, and no links.
+  and the description, in a column in the middle of the window, as an image or a text is.
+- **A bar stays at the top of every page of a tutorial**, in place of the other pages' header (the owner's word, #441):
+  a files icon, the title, which opens *About*, and the authors on the left; *Start* or *Continue*, which opens the first
+  video or the one watched last, and *Continuous play* in the middle; the text's size, the colors and the user on the
+  right. On a phone it leaves the title to the page.
+- **The files are on no page by themselves**: the icon drops their tree down over the page, with a link to the home page
+  above it, and the icon again, a tap elsewhere or Esc closes it and does nothing else. `tutorial_bar.js` does it;
+  without it they stand in the page. An offline tutorial has the link home in the icon's place.
+- **A check mark stands for 100%** (the owner's word, #441), on a video and on a folder whose videos, at any depth, were
+  all watched.
 - **A file's page is the tutorial's own with `?file=<content key>`**, the file in place of the details. Each click loads
   a page, with no script, so Back works and a folder opened by hand closes again: only the folders leading to the file
-  shown, or on *About* to the video watched last, are open. A link lands on `#content`, which a phone has below the tree.
-- **Two columns** (the owner's word): the button over the tree on the left, the title over the content on the right. A
-  phone has one, with the title first, then the button, the tree and the content. Scrolled past the title, the page
-  keeps it small at the top of the window, with the authors (`title_bar.js`).
+  shown, or on *About* to the video watched last, are open.
 - **Folders come before files**, and numbers in names sort as numbers, at every level: 9 before 10.
 - **The screenshots** (the owner's word) are on *About*, above the details: `info00` large, in a box of 640 by 400, over
   a row of thumbnails, each of which shows its picture. An arrow at the left or right fifth of the picture, seen under
@@ -432,7 +438,8 @@ player, in natural order, a video with its progress. On a phone-width window the
   `rehuco-core`. The folder is listed again at each page. The extensions of videos and the excluded files are core's
   defaults, not the ones changed in the agent's settings.
 - **Shown in the page**: AVIF, BMP, GIF, JPEG, PNG, SVG and WebP images, and Markdown up to 1 MiB. A HEIC is a link, as
-  only some browsers show one. Anything else asked for by `?file=` is a `404`, a video and a nested record's file too.
+  only some browsers show one. Videos have a page too (#441). Anything else asked for by `?file=` is a `404`, a nested
+  record's file included.
 - **A length that is not known**, or a folder that cannot be read, leaves the duration with a `+` and no share or time
   left, as in the agent's video tree. Unlike there, a video that is gone does not count. The home page's
   share is over the recorded lengths alone, so the two can differ.
@@ -446,6 +453,41 @@ player, in natural order, a video with its progress. On a phone-width window the
 - **Left out of the tree** without a word: a file whose name is no valid text, which no address can spell, and a
   standalone record's file with no extension, which has no content key.
 - **No folder of the node's machine** is on the page.
+
+**The player, as implemented (#441)**, its layout and its behavior the owner's word, 2026-12-27:
+
+- **The bar is the other pages'**, with the video's name in place of the authors, and *Previous*, *Play*, *Next* and
+  *Continuous play* in the middle. The full screen has it too, and the files; there Esc also leaves the full screen,
+  which browsers do by themselves.
+- **The video takes the whole width of the window**, and at most its height under the bar. It is in the middle of
+  that, and all around it is black in light colors too: the bar alone follows them. There is no button for it.
+- **The controls are the page's own**, in one line over the picture's bottom edge: play, 10 seconds back and forward, a
+  seek bar, the time, the speed and *Full screen*, which shows only where the browser allows it: an iPhone, or a page
+  added to the home screen, has none. A phone may need two lines. There is no volume control. The speeds are the
+  agent's.
+- **Dragging the seek bar writes nothing** until it is let go.
+- **A tap on the picture plays or pauses**, and one on the black hides or shows the controls, in full screen the bar
+  with them. When there is no black below the picture, a tap on its bottom fifth does so.
+- **A video opens paused** where the user left it, or at 0 when it is viewed or was left at its end, by the agent's own
+  rule (`start_position` in `rehuco-core`). *Previous* and *Next* go through the videos in natural order, as in the agent
+  ([[plugins#in-app-player]]), and stop at both ends. With *Continuous play* on, a video that ends is followed by the
+  next, from 0. That button is each browser's choice, on at first, and not the agent's setting.
+- **Another video opens in place**, from the tree, the bar or the end of the one before: `player.js` fetches its page
+  and swaps the name, the tree, the links and the file, so the full screen and the speed stay. It adds no step
+  to the browser's Back. The speed is back at 1x on a page loaded anew.
+- **Progress is read and written at `/progress/<root_id>/<path of its record>`**: a `GET` with `?file=<content key>`, a
+  `POST` with `file`, `position` and, when known, `duration`. Both answer the position stored and the share watched,
+  which the tree then shows. The write is core's `record_progress`, with the agent's two rules for marking *viewed*
+  read from its settings.
+- **What it answers otherwise**: `403` without a device's session, `404` for no such tutorial, `422` for a name that is
+  no video's or a number no player is at (whether the file is there is not asked), `409` for a record that
+  cannot be written, a `.tc` among them, and `503` for an offline root, a lock held too long or a disk that fails. The
+  page then says *Progress is not being saved*.
+- **Another device's position is asked for twice only**: when the page is shown again, and on *Play* after a pause. If
+  it moved, the page offers *Watched elsewhere up to 1:10* with *Jump there*, and never jumps by itself. An idle page
+  makes no request.
+- **Not on the page**: *Viewed* is not ticked by hand there, and subtitles are not shown.
+- **Without the script**, the browser's own controls play the video from where it was left, and nothing is written.
 
 Files come from `/media/<root_id>/<relative>` with Range (#433): only a content file under a root of the open catalog,
 never a `.rehu`, a sidecar or a lock.
@@ -475,6 +517,7 @@ progress, a watch page whose player posts its position every few seconds, and bo
 device writes. Driven by script in Edge for Windows and by hand on the iPad in Safari, Edge and Firefox, on FastAPI
 0.143 (Starlette 1.8), Jinja2 3.1 and uvicorn 0.54 on Python 3.14, with htmx 2.0.4 and Pico CSS 2.0.6. **The stack
 builds the pages as needed**, with a few lines of plain script where a media element or a page leaving is concerned.
+The pages built since use no htmx; where the player differs from the spike's (#441), the paragraphs below say so.
 
 **The pages are server-rendered fragments.** Each page is a Jinja2 template; a part that refreshes is a partial the page
 includes and an endpoint renders alone, one template for both. A posted value is form-encoded, htmx's default, so the
@@ -482,16 +525,20 @@ node depends on `python-multipart` beside `jinja2`. htmx (51 KB) and Pico (82 KB
 package, never from a CDN: the machine that travels serves its borrowed tutorials with no internet
 ([[borrowing#vacation-topology]]).
 
-**Following another device is polling.** The spike's list polled its rows every 3 s and swapped them whole; a position
-the agent wrote showed within 3 s. A paused player's page polls every 4 s and, when another device has moved this file's
-position, offers *Watched on agent-pc up to 1:10* with a *Jump there* button: it showed 1.8 s after the write. A playing
-page does not poll, and never jumps by itself. A device is told apart by an id the browser keeps in `localStorage`.
+**Following another device was polling in the spike; the player asks instead** (#441), when its page is shown again and
+on *Play*, so that a page left open makes no requests. The spike's list polled its rows every 3 s and swapped them
+whole; a position the agent wrote showed within 3 s. Its paused player's page polled every 4 s and, when another device
+had moved this file's position, offered *Watched on agent-pc up to 1:10* with a *Jump there* button: it showed 1.8 s
+after the write. A playing page did not poll, and never jumped by itself. A device was told apart by an id the browser
+kept in `localStorage`; the player has none, and offers any position it did not write itself.
 
-**The player posts through htmx, the page's exit through a beacon.** htmx listens to media events on the `<video>`
-itself: `hx-trigger="every 5s [!this.paused], pause, seeked, ended"` posted every 5 s while playing and once per pause
-and seek, and a pause landing while a tick is in flight queues rather than drops, htmx's default. Two traps: a trigger
-filter runs with `this` as the element, but a `js:` value in `hx-vals` runs with `this` as `window` and no event, so it
-reads the player by id; and the trigger's name reaches the request only through an `htmx:configRequest` listener.
+**The spike's player posted through htmx, the page's exit through a beacon.** The page's player (#441) writes at the same
+moments, with `fetch` in place of htmx: one write at a time, the latest position replacing one that waits. In
+the spike, htmx listened to media events on the `<video>` itself:
+`hx-trigger="every 5s [!this.paused], pause, seeked, ended"` posted every 5 s while playing and once per pause and seek,
+and a pause landing while a tick is in flight queues rather than drops, htmx's default. Two traps: a trigger filter runs
+with `this` as the element, but a `js:` value in `hx-vals` runs with `this` as `window` and no event, so it reads the
+player by id; and the trigger's name reaches the request only through an `htmx:configRequest` listener.
 htmx's request is canceled when the page goes, so `pagehide` and a hidden `visibilitychange` post with
 `navigator.sendBeacon` instead, about ten lines of script; both arrived on navigating away. The resume is the
 `#t=<position>` fragment ([[nodes#web-playback]]), whose seek posts the resumed position once on load.
@@ -506,20 +553,19 @@ button, and the dark scheme from `prefers-color-scheme` came out right at phone 
 shrink to its container, so the page sets `video { width: 100%; height: auto }`: without it a 1280-pixel video ran off
 a portrait window.
 
-**Fullscreen is the page's, where the browser allows it, and a fill everywhere.** A browser's own fullscreen is its
-player's, whose X stops the video in Safari, Edge and Firefox on the iPad alike. The page offers two buttons over the
-player instead:
+**Fullscreen is the page's, where the browser allows it.** A browser's own fullscreen is its player's, whose X stops the
+video in Safari, Edge and Firefox on the iPad alike. The spike's page offered two buttons of its own instead; the
+player (#441) has the first, and takes the window's whole width without the second (the owner's word):
 
 - *Full screen* asks the Fullscreen API for a wrapper around the video, never the video itself, and shows only where
   `fullscreenEnabled` says it may. Safari and Edge then hide their tabs and keep the page's *Exit full screen*, which
   leaves without a pause; Firefox hands the video to its own player regardless, so there it ends at the X.
-- *Fill page* only adds a class: the wrapper fixed over the whole window on black, `object-fit: contain`. It keeps the
-  inline controls and the page's *Exit fill* in all three browsers, follows a rotation, and enters and leaves with no
-  pause, but leaves the browser's tabs in place.
+- *Fill page* only added a class: the wrapper fixed over the whole window on black, `object-fit: contain`. It kept the
+  inline controls and the page's *Exit fill* in all three browsers, followed a rotation, and entered and left with no
+  pause, but left the browser's tabs in place.
 
 Added to the home screen as a web app (a manifest with `display: standalone`), the page opens with no tabs or address
-bar, and the Fullscreen API is not offered: *Fill page* is the only button, and fills everything below the status bar,
-which stays.
+bar, and the Fullscreen API is not offered: the player there has no button for it.
 
 **The iPad cannot be told from a Mac, or simulated.** Its Safari sends a Mac user agent, and Edge a Mac one with
 `EdgiOS` in it, so the node never decides by user agent; what a client plays it asks the client

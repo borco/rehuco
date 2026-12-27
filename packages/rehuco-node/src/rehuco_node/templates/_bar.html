@@ -1,0 +1,50 @@
+{# The bar at the top of a tutorial's pages and the files dropped down from it. A video's is inside the player, so that
+   the full screen has it. #}
+{% import "_files.html" as files %}
+{% macro step(name, class, address) %}
+<a class="player-icon {{ class }}" aria-label="{{ name }}" title="{{ name }}"{% if address %} href="{{ address }}"{% endif %}></a>
+{% endmacro %}
+{% set playing = tutorial.shown and tutorial.shown.video %}
+<div class="page-bar">
+  <div class="bar-start">
+    {% if tutorial.details %}
+    <button class="player-icon files-button" type="button" aria-label="Files" title="Files" aria-expanded="false" hidden></button>
+    {% else %}
+    {# no files to show, and so no panel with the link home #}
+    <a class="files-home" href="/"><strong>rehuco</strong></a>
+    {% endif %}
+    <div class="bar-title">
+      <a href="{{ tutorial.address }}"><strong>{{ tutorial.title }}</strong></a>
+      {% if playing %}
+      <small class="player-name muted">{{ tutorial.shown.name }}</small>
+      {% elif tutorial.details and tutorial.details.authors %}
+      <small class="muted">{{ tutorial.details.authors | map(attribute="text") | join(", ") }}</small>
+      {% endif %}
+    </div>
+  </div>
+  <div class="bar-middle">
+    {% if playing %}
+    {{ step("Previous video", "player-previous", playing.previous) }}
+    <button class="player-icon player-play" type="button" aria-label="Play" title="Play" hidden></button>
+    {{ step("Next video", "player-next", playing.next) }}
+    {% elif tutorial.player %}
+    <a class="player-icon player-play bar-play" href="{{ tutorial.player.address }}">{{ tutorial.player.text }}</a>
+    {% endif %}
+    {% if tutorial.player %}
+    <button class="player-icon player-continuous" type="button" aria-label="Continuous play" title="Continuous play" aria-pressed="true" hidden></button>
+    {% endif %}
+  </div>
+  <div class="bar-end">
+    <button id="text-size" class="text-size" type="button" hidden>A</button>
+    <button id="theme" class="theme" type="button" hidden></button>
+    <span class="bar-user">{{ username }}</span>
+  </div>
+</div>
+{% if tutorial.details %}
+{# Under the open panel, over the rest: a tap there closes the panel and reaches nothing below. #}
+<div class="files-shade" hidden></div>
+<div id="files" class="files-panel" role="navigation" aria-label="Files" hidden>
+  <a class="files-home" href="/"><strong>rehuco</strong></a>
+  {{ files.tree(tutorial) }}
+</div>
+{% endif %}

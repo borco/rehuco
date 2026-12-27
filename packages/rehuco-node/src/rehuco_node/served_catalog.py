@@ -16,7 +16,16 @@ from typing import Final
 from uuid import UUID
 
 from borco_core.path_presence import Presence, presence_of
-from rehuco_core import ROOT_MAPPINGS_FILE_NAME, AppFolders, RehucoFile, RootMappings, rehudb_path
+from rehuco_core import (
+    ROOT_MAPPINGS_FILE_NAME,
+    AppFolders,
+    RehucoFile,
+    RootMappings,
+    WatchRules,
+    default_username,
+    rehudb_path,
+    usable_username,
+)
 from rehuco_core.agent_settings_file import AGENT_SETTINGS_FILE_NAME, AgentSettingsFile
 from rehuco_core.bookmarks import (
     BOOKMARKS_FOLDER_NAME,
@@ -24,11 +33,19 @@ from rehuco_core.bookmarks import (
     bookmarks_file_name,
     read_chosen_bookmarks_files,
 )
+from rehuco_core.default_username import CURRENT_USERNAME_KEY, IDENTITY_GROUP
 
 LOG: Final = logging.getLogger(__name__)
 
 CURRENT_CATALOG_KEY: Final = "rehuco/current_path"
 """Where the agent keeps the open catalog's path, in its settings file."""
+
+AGENT_USERNAME_KEY: Final = f"{IDENTITY_GROUP}/{CURRENT_USERNAME_KEY}"
+"""Where it keeps its own user's name."""
+
+MARK_FILE_VIEWED_KEY: Final = "videos/mark_file_viewed_at_end"
+MARK_TUTORIAL_VIEWED_KEY: Final = "videos/mark_tutorial_viewed_on_last_file"
+"""Where it keeps the two rules of what counts as viewed, both on when absent."""
 
 REFRESH_SECONDS: Final = 5.0
 """How long what was read is served before it is read again."""
@@ -82,11 +99,15 @@ class CatalogState:
     :param open: whether the agent has a catalog open, one this node can read.
     :param roots: the catalog's mapped roots, in its order.
     :param files: where the catalog's files are; ``None`` when none is open.
+    :param agent_username: the agent's own user, who every record is opened as.
+    :param watch_rules: when a video, and the tutorial, count as viewed.
     """
 
     open: bool = False
     roots: tuple[ServedRoot, ...] = ()
     files: CatalogFiles | None = None
+    agent_username: str = field(default_factory=default_username)
+    watch_rules: WatchRules = WatchRules()
 
 
 class ServedCatalog:
@@ -150,5 +171,9 @@ class ServedCatalog:
                 rehudb_path(self.__folders.cache, catalog.rehuco_id),
                 self.__folders.data / BOOKMARKS_FOLDER_NAME,
                 read_chosen_bookmarks_files(settings.string(CHOSEN_BOOKMARKS_FILES_KEY, "{}")),
+            ),
+            agent_username=usable_username(settings.string(AGENT_USERNAME_KEY)) or default_username(),
+            watch_rules=WatchRules(
+                settings.boolean(MARK_FILE_VIEWED_KEY, True), settings.boolean(MARK_TUTORIAL_VIEWED_KEY, True)
             ),
         )
