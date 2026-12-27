@@ -52,7 +52,13 @@ def test_the_open_catalogs_mapped_roots_are_served_with_their_presence(tmp_path:
 
     state = ServedCatalog(AppFolders.single(tmp_path)).read()
 
-    assert state == CatalogState(True, (ServedRoot("Tutorials", True), ServedRoot("Art", False)))
+    assert state == CatalogState(
+        True,
+        (
+            ServedRoot("Tutorials", True, first.root_id, Path("x")),
+            ServedRoot("Art", False, second.root_id, Path("y")),
+        ),
+    )
     load.assert_called_once_with(tmp_path / "c.rehuco")
     mappings.assert_called_once_with(tmp_path / "root-mappings.json")
 

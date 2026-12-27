@@ -11,6 +11,9 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ### Added
 
+- **The node serves the open catalog's files** at `/media/ROOT_ID/PATH`, with HTTP Range, to a logged-in browser or the
+  agent: videos, images, PDFs, archives and the rest, never a `.rehu`, a sidecar, a lock or another file of the app's
+  own. An HTML, SVG or XML file opens with its scripts off. No page links to them yet (#433).
 - **A browser can log in to the node** with a one-time password: `rehuco-node otp --user NAME [--admin] --minutes N`
   prints one, good once as `https://ADDRESS:8348/login?otp=…`. `rehuco-node sessions` lists the browsers logged in and
   `rehuco-node logout` ends their sessions. Logging in leads to a single line for now: there are no pages yet (#422).

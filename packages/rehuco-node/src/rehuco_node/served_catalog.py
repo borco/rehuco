@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 from borco_core.path_presence import Presence, presence_of
 from rehuco_core import ROOT_MAPPINGS_FILE_NAME, AppFolders, RehucoFile, RootMappings
@@ -32,10 +33,14 @@ class ServedRoot:
 
     :param label: its name.
     :param reachable: whether its folder answers now.
+    :param root_id: its id, the same in every catalog.
+    :param path: its folder on this machine, never in an answer.
     """
 
     label: str
     reachable: bool
+    root_id: UUID
+    path: Path
 
 
 @dataclass(frozen=True)
@@ -103,6 +108,7 @@ class ServedCatalog:
         return CatalogState(
             open=True,
             roots=tuple(
-                ServedRoot(root.label, presence_of(root.path) == Presence.PRESENT) for root in mappings.mapped(catalog)
+                ServedRoot(root.label, presence_of(root.path) == Presence.PRESENT, root.root_id, root.path)
+                for root in mappings.mapped(catalog)
             ),
         )

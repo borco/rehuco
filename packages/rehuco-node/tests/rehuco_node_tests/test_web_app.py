@@ -3,7 +3,9 @@
 import asyncio
 import json
 from collections.abc import MutableMapping
+from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from fastapi import FastAPI
 from pytest import mark
@@ -58,7 +60,8 @@ def test_status_answers_anyone(mocker: MockerFixture) -> None:
     * build the app over a catalog with two roots and one device seen
     * ask for the status with no header
     """
-    catalog = mocker.Mock(state=CatalogState(True, (ServedRoot("Tutorials", True), ServedRoot("Art", False))))
+    roots = (ServedRoot("Tutorials", True, uuid4(), Path("x")), ServedRoot("Art", False, uuid4(), Path("y")))
+    catalog = mocker.Mock(state=CatalogState(True, roots))
     clients = ClientPresence()
     clients.seen("ipad")
 

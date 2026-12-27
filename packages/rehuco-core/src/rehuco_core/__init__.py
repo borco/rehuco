@@ -23,6 +23,7 @@ from .access import (
     RootStale,
     SavedRecord,
 )
+from .app_file_names import is_app_file_name
 from .app_folders import APP_FOLDER_NAME, AppFolders, app_folders
 from .archive_facts import ArchiveFacts, read_archive_facts
 from .asset_license import AssetLicense
@@ -1325,6 +1326,7 @@ __all__ = [
     "held_for_removal",
     "insert_timestamp",
     "inspect_checksums",
+    "is_app_file_name",
     "is_bucket_chain",
     "is_bucketed_template",
     "is_checksum_fresh",

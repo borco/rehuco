@@ -277,8 +277,10 @@ heartbeat file and a log in the folder the two share, and serves HTTPS on this c
 *Settings* > *Local Node* once Windows' firewall has a rule for it. It answers one thing to anyone, `/status`:
 its version, how long it has run, the open catalog's roots by name and whether each is reachable, and how many devices
 are using it. A browser can log in to it with a one-time password, by scanning the QR code *Connect a Device…* shows in
-the app or with one that `rehuco-node otp` prints, and is then told who it is logged in as. That is all the process does (the checksum and scrape commands it ships beside it are separate
-programs): nothing to browse, no discovery, no sync between machines, no access rules, no web or tablet interface.
+the app or with one that `rehuco-node otp` prints, and is then told who it is logged in as; it can also open a file of
+the open catalog by its address, though no page lists any yet. That is all the process does (the checksum and scrape
+commands it ships beside it are separate programs): nothing to browse, no discovery, no sync between
+machines, no access rules, no web or tablet interface.
 
 **One player, two engines.** A tutorial's videos play in the app's own player dock: with Qt Multimedia, or, chosen on
 the Videos › Player page, with the user's own VLC loaded into that same dock through its library. VLC's own window is
