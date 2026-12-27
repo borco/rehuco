@@ -20,6 +20,8 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   viewed by hand does not (#794).
 - `CatalogCache.last_watched` and `Catalog.last_watched`: the tutorials a user watched last, the most recent first, with
   a limit. The cache is schema v17; its upgrade reads no record again (#794).
+- `is_app_file_name`: whether a file is a record, a sidecar, a lock or another of the app's own files, by its name alone
+  (#433).
 
 ### Changed
 

@@ -1,4 +1,4 @@
-"""The node's FastAPI app (#515, #422, [[nodes#web-pages]]).
+"""The node's FastAPI app (#515, #422, #433, [[nodes#web-pages]]).
 
 ``GET /status`` and ``GET /login`` answer anyone. Everything else is refused without the machine-local token the agent
 gave the node it started, or the session of a device that logged in ([[discovery-trust-access#user-auth]]); the
@@ -28,6 +28,7 @@ from .logins import (
     shown_code,
     typed_form,
 )
+from .media_files import media_routes
 from .served_catalog import ServedCatalog
 
 LOG: Final = logging.getLogger(__name__)
@@ -267,8 +268,19 @@ def create_app(
         LOG.warning("the logins could not be used", exc_info=error)
         return line_page(UNUSABLE_TEXT, 503)
 
+    @app.exception_handler(OSError)
+    async def file_unreadable(request: Request, error: OSError) -> Response:
+        """Say that a file could not be read: held by another program, or gone since it was looked up.
+
+        :param request: the request.
+        :param error: why.
+        """
+        LOG.warning("could not serve %s: %s", request.url.path, error)
+        return JSONResponse({"detail": "The file could not be read."}, status_code=503)
+
     app.include_router(password_routes(logins))
     app.include_router(login_routes(logins, clients, cookie))
+    app.include_router(media_routes(catalog))
 
     @app.get(STATUS_PATH)
     def status() -> dict[str, Any]:

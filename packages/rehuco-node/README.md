@@ -24,7 +24,9 @@ takes `localhost` (the default), `all`, `network:192.168.1.0/24` or `typed:192.1
 always among the addresses, and only IPv4 is supported. `/status` answers anyone who reaches it: the version, how long
 the node has run, the open catalog's roots by name and whether each is reachable, and the number of devices using it.
 Every other request needs the token in the `REHUCO_NODE_TOKEN` environment variable, or a browser that logged in, and
-there is nothing to browse yet: logging in leads to one line that says who is logged in.
+there is nothing to browse yet: logging in leads to one line that says who is logged in. `/media/ROOT_ID/PATH` serves a
+file of the open catalog, a video, an image or any other, whole or in the ranges a player asks for; the app's own files,
+such as `.rehu` records, are not served.
 `--no-web` opens no port. The node does not touch the firewall: on Windows, listening beyond localhost without a rule
 brings up Windows' own prompt.
 

@@ -20,12 +20,13 @@ and the SMB server's job ([[architecture-design#why-distributed]]); the node add
   user logs in to the web pages with a one-time password issued for that username, shown by the agent as a QR code or
   printed by the node's CLI, with a role ([[discovery-trust-access#user-auth]]).
 
-**What it is today** (#506, #515, #422, #796): a process the agent starts a few seconds after its window is up and stops
-when it quits, running as the agent's user, that writes a heartbeat file and a log under the folder the two share
+**What it is today** (#506, #515, #422, #433, #796): a process the agent starts a few seconds after its window is up and
+stops when it quits, running as the agent's user, that writes a heartbeat file and a log under the folder the two share
 ([[packaging-deployment#app-folders]]) and serves HTTPS with a certificate of its own. It answers `/status` to anyone
 (its version, how long it has run, the open catalog's roots by label and whether each is reachable, and the client
 count) and everything else only to a request carrying the token the agent started it with, or to a device logged in
-with a one-time password from its CLI or from a QR code the agent shows ([[discovery-trust-access#user-auth]]); there are
+with a one-time password from its CLI or from a QR code the agent shows ([[discovery-trust-access#user-auth]]).
+To those it serves the catalog's files by address ([[nodes#web-pages]]); there are
 no pages yet but the line saying who is logged in. *Settings* > *Local Node* turns it on and off, says where it
 listens and manages its certificate and Windows' firewall rule, and buttons on the main toolbar turn it and its web
 server on and off too; the status bar's right end says *Local Node: Running* with the client count, or *Stopped*.
@@ -381,6 +382,26 @@ player, in natural order, a video with its progress. On a phone-width window the
 
 Files come from `/media/<root_id>/<relative>` with Range (#433): only a content file under a root of the open catalog,
 never a `.rehu`, a sidecar or a lock.
+
+**As implemented (#433):**
+
+- **Who**: the agent's token or a logged-in device's session, as for every other request. The signed URL for a player
+  that sends no cookie is not built ([[discovery-trust-access#user-auth]]).
+- **What**: any file under a mapped root but the app's own, told by name (`is_app_file_name` in `rehuco-core`): records
+  (`.rehu`, `.tc`), `.rehuser`, `.rehuterms`, `.checksum`, `.rehumove`, their locks, a conversion's `.orig`, and
+  `.rehuco`, `.rehuroot`, `.rehudb` and bookmarks files. A record's screenshots are served, being images. Whether a
+  record covers the file is not asked.
+- **A path is judged by the file it opens**, not by how it is spelled: Windows opens `info.rehu` as `INFO~1.REH` and as
+  `info.rehu::$DATA` too, so there a path with a colon is refused. A link that leads out of the root is not followed. A
+  path leaving the root is refused before the disk is touched.
+- **Answers**: `404` for anything not served, whatever the reason; `503` at once for a root that is offline, and for a
+  file that cannot be opened.
+- **The media type comes from the name**, by Python's table and a few of the node's own, never the machine's: a Windows
+  registry may call a `.ts` text.
+- **A tutorial's own HTML, SVG or XML opens sandboxed**: its scripts do not run, since they would act as the logged-in
+  user.
+- **A file being streamed cannot be renamed, moved or deleted on Windows**, nor can the folders it is in, and a paused
+  video may keep its stream open. It is free once the page is closed.
 
 The follow-mode spike (#418) built the pages the node needs as a throwaway: a tutorial's file list with per-file
 progress, a watch page whose player posts its position every few seconds, and both following a position another
