@@ -11,12 +11,16 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ### Added
 
+- **A login page and a home page**: a one-time password can be typed in the browser, and a logged-in user sees the ten
+  tutorials they viewed last, with how much of each was watched, and their bookmarks as a tree. A tutorial whose root is
+  offline is listed and marked so. A tutorial's own page shows only its title for now. The colors are the device's
+  own, light or dark. New dependencies: `jinja2` and `python-multipart` (#440).
 - **The node serves the open catalog's files** at `/media/ROOT_ID/PATH`, with HTTP Range, to a logged-in browser or the
   agent: videos, images, PDFs, archives and the rest, never a `.rehu`, a sidecar, a lock or another file of the app's
   own. An HTML, SVG or XML file opens with its scripts off. No page links to them yet (#433).
 - **A browser can log in to the node** with a one-time password: `rehuco-node otp --user NAME [--admin] --minutes N`
   prints one, good once as `https://ADDRESS:8348/login?otp=…`. `rehuco-node sessions` lists the browsers logged in and
-  `rehuco-node logout` ends their sessions. Logging in leads to a single line for now: there are no pages yet (#422).
+  `rehuco-node logout` ends their sessions (#422).
 - **The agent can issue such a password** for the QR code it shows, good for up to 10 minutes or until it is used or
   withdrawn, and never an admin's (#422, #796).
 - Each login is logged with the user, the session's number and the password it used up (#796).
@@ -24,7 +28,7 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 - A browser that logs in again ends the session it had, so it is counted and listed once (#796).
 - **The node serves HTTPS**, on port 8348 and on this computer only unless told otherwise: `--listen`, `--port` and
   `--no-web`. It makes a self-signed certificate of its own, answers `/status` to anyone and everything else only to the
-  token in `REHUCO_NODE_TOKEN`, and writes where it listens into its heartbeat. There are no pages yet (#515).
+  token in `REHUCO_NODE_TOKEN`, and writes where it listens into its heartbeat (#515).
 
 ## [0.5.2] - 2026-12-25
 

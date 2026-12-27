@@ -9,14 +9,21 @@ read on a daemon thread: a share that is off never holds a request or the heartb
 import logging
 import threading
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 from uuid import UUID
 
 from borco_core.path_presence import Presence, presence_of
-from rehuco_core import ROOT_MAPPINGS_FILE_NAME, AppFolders, RehucoFile, RootMappings
+from rehuco_core import ROOT_MAPPINGS_FILE_NAME, AppFolders, RehucoFile, RootMappings, rehudb_path
 from rehuco_core.agent_settings_file import AGENT_SETTINGS_FILE_NAME, AgentSettingsFile
+from rehuco_core.bookmarks import (
+    BOOKMARKS_FOLDER_NAME,
+    CHOSEN_BOOKMARKS_FILES_KEY,
+    bookmarks_file_name,
+    read_chosen_bookmarks_files,
+)
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -44,15 +51,42 @@ class ServedRoot:
 
 
 @dataclass(frozen=True)
+class CatalogFiles:
+    """Where the open catalog's own files are on this machine, for the web pages to read (#440).
+
+    :param rehuco_id: the catalog's id.
+    :param cache_path: its cache.
+    :param bookmarks_folder: the folder of the users' bookmarks files.
+    :param chosen_bookmarks: the files chosen instead, by the name a file has in that folder.
+    """
+
+    rehuco_id: UUID
+    cache_path: Path
+    bookmarks_folder: Path
+    chosen_bookmarks: Mapping[str, str] = field(default_factory=dict)
+
+    def bookmarks_path(self, username: str) -> Path:
+        """The file of a user's bookmarks.
+
+        :param username: the user.
+        """
+        name = bookmarks_file_name(self.rehuco_id, username)
+        chosen = self.chosen_bookmarks.get(name, "")
+        return Path(chosen) if chosen else self.bookmarks_folder / name
+
+
+@dataclass(frozen=True)
 class CatalogState:
     """What there is to serve.
 
     :param open: whether the agent has a catalog open, one this node can read.
     :param roots: the catalog's mapped roots, in its order.
+    :param files: where the catalog's files are; ``None`` when none is open.
     """
 
     open: bool = False
     roots: tuple[ServedRoot, ...] = ()
+    files: CatalogFiles | None = None
 
 
 class ServedCatalog:
@@ -110,5 +144,11 @@ class ServedCatalog:
             roots=tuple(
                 ServedRoot(root.label, presence_of(root.path) == Presence.PRESENT, root.root_id, root.path)
                 for root in mappings.mapped(catalog)
+            ),
+            files=CatalogFiles(
+                catalog.rehuco_id,
+                rehudb_path(self.__folders.cache, catalog.rehuco_id),
+                self.__folders.data / BOOKMARKS_FOLDER_NAME,
+                read_chosen_bookmarks_files(settings.string(CHOSEN_BOOKMARKS_FILES_KEY, "{}")),
             ),
         )

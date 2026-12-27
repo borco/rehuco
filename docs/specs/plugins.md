@@ -1080,7 +1080,7 @@ and import.
   - changing the username while a catalog is open shows that user's tree;
   - a user with no file starts with an empty tree. The one tree per catalog that 0.5.2 kept is never read, renamed or
     deleted: *Import Bookmarks…* brings it in;
-  - the web home page will show the logged-in user's tree, read-only ([[nodes#web-pages]]): designed, not built.
+  - the web home page shows the logged-in user's tree, read-only (#440, [[nodes#web-pages]]).
 - **One tree, three surfaces.** The **Bookmarks** menu shows the whole tree under its own commands; the **Bookmarks
   toolbar** shows its top level, a folder as a button with a drop-down and a separator as a line; the **Bookmarks
   dock**, a fourth top-level dock beside Root Catalog, Browsers and the Tag Browser, hidden until its toggle shows

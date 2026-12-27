@@ -1374,6 +1374,26 @@ def test_a_uuid_finds_every_record_carrying_it(filled: tuple[CatalogCache, Mappe
     assert not cache.find_by_uuid("missing")
 
 
+def test_a_record_is_found_by_its_root_and_path(filled: tuple[CatalogCache, MappedRoot, MappedRoot]) -> None:
+    """The address of a record's web page names it so (#440).
+
+    **Test steps:**
+
+    * fill two roots, each with a record at the same path
+    * look one up by its root and path, then a path only the other root has, and none's
+    """
+    cache, first, second = filled
+    cache.apply_root_scan(first.root_id, [record("Pack/info.rehu", title="First")])
+    cache.apply_root_scan(second.root_id, [record("Pack/info.rehu", title="Second"), record("other.rehu")])
+
+    found = cache.row_at(second.root_id, "Pack/info.rehu")
+
+    assert found is not None
+    assert (found.root_id, found.record.title) == (second.root_id, "Second")
+    assert cache.row_at(first.root_id, "other.rehu") is None
+    assert cache.row_at(first.root_id, "Pack") is None
+
+
 def test_a_signature_matches_only_a_readable_uncleared_row_of_the_same_time_and_size() -> None:
     """An error row and a cleared one are always read again.
 

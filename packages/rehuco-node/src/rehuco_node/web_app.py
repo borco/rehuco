@@ -1,20 +1,20 @@
-"""The node's FastAPI app (#515, #422, #433, [[nodes#web-pages]]).
+"""The node's FastAPI app (#515, #422, #433, #440, [[nodes#web-pages]]).
 
-``GET /status`` and ``GET /login`` answer anyone. Everything else is refused without the machine-local token the agent
-gave the node it started, or the session of a device that logged in ([[discovery-trust-access#user-auth]]); the
-one-time passwords are the agent's alone. No folder path is ever in an answer.
+``/status``, ``/login`` and the pages' own files answer anyone. Everything else is refused without the machine-local
+token the agent gave the node it started, or the session of a device that logged in
+([[discovery-trust-access#user-auth]]); the one-time passwords are the agent's alone. No folder path is ever in an
+answer.
 """
 
 import logging
 import secrets
 import time
 from collections.abc import Awaitable, Callable
-from html import escape
 from typing import Annotated, Any, Final
 
-from fastapi import APIRouter, Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Body, Depends, FastAPI, Form, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from . import __version__
 from .client_presence import ClientPresence
@@ -30,26 +30,24 @@ from .logins import (
 )
 from .media_files import media_routes
 from .served_catalog import ServedCatalog
+from .web_pages import HOME_PATH, page_routes
+from .web_templates import NOT_KEPT, STATIC_PATH, PageFiles, message_page, page
 
 LOG: Final = logging.getLogger(__name__)
 
 STATUS_PATH: Final = "/status"
 LOGIN_PATH: Final = "/login"
-HOME_PATH: Final = "/"
 PASSWORDS_PATH: Final = "/otp"
 
 OPEN_PATHS: Final = frozenset({STATUS_PATH, LOGIN_PATH})
-"""What answers anyone."""
+"""What answers anyone, beside the files under :data:`~rehuco_node.web_templates.STATIC_PATH`."""
 
 BEARER: Final = "Bearer "
 
 COOKIE_SECONDS: Final = LAST_REAUTHENTICATE_DAYS * DAY_SECONDS
 """How long a browser keeps the session's cookie: the longest the setting allows, since the node judges the age."""
 
-NOT_KEPT: Final = {"Cache-Control": "no-store"}
-"""The header that keeps an answer about a login out of the browser's cache."""
-
-REFUSED_TEXT: Final = "This login link was already used or has expired."
+REFUSED_TEXT: Final = "This code is wrong, was already used or has expired."
 NOT_LOGGED_IN_TEXT: Final = "This device is not logged in."
 UNUSABLE_TEXT: Final = "The node cannot log devices in now; its log has the reason."
 
@@ -72,20 +70,6 @@ def session_cookie(port: int) -> str:
     :param port: the node's port.
     """
     return f"rehuco_session_{port}"
-
-
-def line_page(text: str, status_code: int = 200) -> HTMLResponse:
-    """A page of one line, until there are real ones; never kept by the browser.
-
-    :param text: the line.
-    :param status_code: the HTTP status.
-    """
-    markup = (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1"><title>rehuco</title></head>'
-        f"<body><p>{escape(text)}</p></body></html>"
-    )
-    return HTMLResponse(markup, status_code=status_code, headers=NOT_KEPT)
 
 
 def require_agent(request: Request) -> None:
@@ -148,7 +132,7 @@ def password_routes(logins: LoginStore) -> APIRouter:
 
 
 def login_routes(logins: LoginStore, clients: ClientPresence, cookie: str) -> APIRouter:
-    """Where a device logs in, and where it lands.
+    """Where a device logs in: by the link it scanned, or by the code typed on the page.
 
     :param logins: the passwords and sessions.
     :param clients: the devices seen lately.
@@ -168,16 +152,18 @@ def login_routes(logins: LoginStore, clients: ClientPresence, cookie: str) -> AP
             LOG.warning("could not end session %d, replaced by a new login: %s", session_id, error)
         clients.forget(str(session_id))
 
-    @router.get(LOGIN_PATH)
-    def login(request: Request, otp: str = "") -> Response:
-        """Exchange the link's password for a session, kept by the browser as a cookie.
+    def login(request: Request, otp: str) -> Response:
+        """Exchange a password for a session, kept by the browser as a cookie; with none, or a refused one, show the
+        login page.
 
         :param request: the request.
-        :param otp: the password.
+        :param otp: the password, empty for none.
         """
         redeemed = logins.redeem(otp) if otp else None
         if redeemed is None and request.state.session is None:
-            return line_page(REFUSED_TEXT if otp else NOT_LOGGED_IN_TEXT, 403)
+            if otp:
+                return page(request, "login.html", 403, text=REFUSED_TEXT)
+            return page(request, "login.html", text=NOT_LOGGED_IN_TEXT)
         # a redirect, so the address left in the browser holds no password
         response = RedirectResponse(HOME_PATH, status_code=303, headers=NOT_KEPT)
         if redeemed is not None:
@@ -192,14 +178,23 @@ def login_routes(logins: LoginStore, clients: ClientPresence, cookie: str) -> AP
             )
         return response
 
-    @router.get(HOME_PATH)
-    def home(request: Request) -> Response:
-        """Say who is logged in; the home page takes its place.
+    @router.get(LOGIN_PATH)
+    def login_link(request: Request, otp: str = "") -> Response:
+        """Log in by the link's password, or show the page.
 
         :param request: the request.
+        :param otp: the password.
         """
-        session: DeviceSession | None = request.state.session
-        return line_page("No device is logged in." if session is None else f"Logged in as {session.username}.")
+        return login(request, otp)
+
+    @router.post(LOGIN_PATH)
+    def login_form(request: Request, otp: Annotated[str, Form()] = "") -> Response:
+        """Log in by the password typed on the page.
+
+        :param request: the request.
+        :param otp: the password.
+        """
+        return login(request, otp)
 
     return router
 
@@ -237,8 +232,8 @@ def create_app(
 
     @app.middleware("http")
     async def gate(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
-        """Refuse every request but a status or a login one unless it is the agent's or a logged-in device's; a
-        browser's page is sent to the login page instead.
+        """Refuse every request but a status, a login or a page's own files' unless it is the agent's or a logged-in
+        device's; a browser's page is sent to the login page instead.
 
         What it leaves in ``request.state`` is the only word on who asks: ``agent``, and ``session`` for a device,
         whose username is never read from the request itself.
@@ -252,7 +247,7 @@ def create_app(
         request.state.session = session
         if session is not None:
             clients.seen(str(session.id))
-        elif not agent and request.url.path not in OPEN_PATHS:
+        elif not (agent or request.url.path in OPEN_PATHS or request.url.path.startswith(f"{STATIC_PATH}/")):
             if request.method == "GET" and "text/html" in request.headers.get("accept", ""):
                 # a browser opening a page: a session that ended, or never was, lands on the login page
                 return RedirectResponse(LOGIN_PATH, status_code=303, headers=NOT_KEPT)
@@ -260,13 +255,14 @@ def create_app(
         return await call_next(request)
 
     @app.exception_handler(LoginStoreError)
-    async def logins_unusable(_request: Request, error: LoginStoreError) -> Response:
+    async def logins_unusable(request: Request, error: LoginStoreError) -> Response:
         """Say that nobody can log in now.
 
+        :param request: the request.
         :param error: why.
         """
         LOG.warning("the logins could not be used", exc_info=error)
-        return line_page(UNUSABLE_TEXT, 503)
+        return message_page(request, UNUSABLE_TEXT, 503)
 
     @app.exception_handler(OSError)
     async def file_unreadable(request: Request, error: OSError) -> Response:
@@ -280,7 +276,9 @@ def create_app(
 
     app.include_router(password_routes(logins))
     app.include_router(login_routes(logins, clients, cookie))
+    app.include_router(page_routes(catalog))
     app.include_router(media_routes(catalog))
+    app.mount(STATIC_PATH, PageFiles())
 
     @app.get(STATUS_PATH)
     def status() -> dict[str, Any]:

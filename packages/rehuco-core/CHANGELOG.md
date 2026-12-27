@@ -20,6 +20,10 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   viewed by hand does not (#794).
 - `CatalogCache.last_watched` and `Catalog.last_watched`: the tutorials a user watched last, the most recent first, with
   a limit. The cache is schema v17; its upgrade reads no record again (#794).
+- `CatalogCache.open_to_read`: a cache opened to be read alone, never created, upgraded or discarded, and
+  `CatalogCache.row_at`: a record by its root and path (#440).
+- `read_chosen_bookmarks_files`, `BOOKMARKS_FOLDER_NAME` and `CHOSEN_BOOKMARKS_FILES_KEY`: where the agent keeps users'
+  bookmarks files (#440).
 - `is_app_file_name`: whether a file is a record, a sidecar, a lock or another of the app's own files, by its name alone
   (#433).
 

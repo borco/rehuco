@@ -23,15 +23,23 @@ It also serves HTTPS on port 8348, with a self-signed certificate it makes and k
 takes `localhost` (the default), `all`, `network:192.168.1.0/24` or `typed:192.168.1.103, 10.0.0.0/24`; localhost is
 always among the addresses, and only IPv4 is supported. `/status` answers anyone who reaches it: the version, how long
 the node has run, the open catalog's roots by name and whether each is reachable, and the number of devices using it.
-Every other request needs the token in the `REHUCO_NODE_TOKEN` environment variable, or a browser that logged in, and
-there is nothing to browse yet: logging in leads to one line that says who is logged in. `/media/ROOT_ID/PATH` serves a
-file of the open catalog, a video, an image or any other, whole or in the ranges a player asks for; the app's own files,
-such as `.rehu` records, are not served.
+Every other request needs the token in the `REHUCO_NODE_TOKEN` environment variable, or a browser that logged in.
+
+A browser that is not logged in gets a login page, where a one-time password is typed. Logged in, it gets a home page
+for its user and the catalog open in the agent: the ten tutorials they viewed last, each with the time and how much of
+it was watched, and their bookmarks as a tree. Each opens a page that, for now, shows the tutorial's title and whether
+its root is offline. The pages follow the device's light or dark colors unless told
+otherwise in their header, change nothing and load nothing from the internet.
+
+`/media/ROOT_ID/PATH` serves a file of the open catalog, a video, an image or any other, whole or in the ranges a player
+asks for; the app's own files, such as `.rehu` records, are not served. No page links to them yet.
+
 `--no-web` opens no port. The node does not touch the firewall: on Windows, listening beyond localhost without a rule
 brings up Windows' own prompt.
 
-`rehuco-node otp --user NAME [--admin] --minutes N` prints a one-time password, such as `K7QF-3M9T`. Opened as
-`https://ADDRESS:8348/login?otp=K7QF-3M9T` within those minutes, it logs that browser in as the user, once, for 15 days.
+`rehuco-node otp --user NAME [--admin] --minutes N` prints a one-time password, such as `K7QF-3M9T`. Typed on
+the login page within those minutes, or opened as `https://ADDRESS:8348/login?otp=K7QF-3M9T`, it logs that browser in as
+the user, once, for 15 days.
 `rehuco-node sessions` lists the browsers logged in, and `rehuco-node logout ID`, `--user NAME` or `--all` ends their
 sessions at once. All three work whether the node runs or not, on the folder `--settings-dir` names. Passwords and
 sessions are kept, as hashes, in `node/logins.db`.
@@ -86,4 +94,5 @@ Installing rehuco-agent brings it along.
 
 ## License
 
-[MIT](https://github.com/borco/rehuco/blob/master/LICENSE)
+[MIT](https://github.com/borco/rehuco/blob/master/LICENSE). The pages' style sheet is
+[Pico CSS](https://picocss.com) 2.1.1, MIT too, shipped with its license.

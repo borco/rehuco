@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from pytest import LogCaptureFixture, fixture, mark
 from pytest_mock import MockerFixture
 from rehuco_core import AppFolders
+from rehuco_node import web_templates
 from rehuco_node.client_presence import ClientPresence
 from rehuco_node.logins import LoginStore, LoginStoreError, PasswordState
 from rehuco_node.served_catalog import CatalogState
@@ -55,6 +56,7 @@ def ask(  # pylint: disable=too-many-arguments
     method: str = "GET",
     query: str = "",
     body: object = None,
+    form: str | None = None,
 ) -> Answer:
     """Make one request of the app, without a server.
 
@@ -64,10 +66,13 @@ def ask(  # pylint: disable=too-many-arguments
     :param method: the HTTP method.
     :param query: the query string.
     :param body: what is sent, as JSON.
+    :param form: what is sent instead, as a page's form encodes it.
     :returns: the answer.
     """
     sent: list[dict[str, Any]] = []
-    given = {"content-type": "application/json"} | (headers or {})
+    content_type = "application/json" if form is None else "application/x-www-form-urlencoded"
+    content = json.dumps(body) if form is None else form
+    given = {"content-type": content_type} | (headers or {})
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
@@ -83,8 +88,13 @@ def ask(  # pylint: disable=too-many-arguments
         "server": ("127.0.0.1", PORT),
     }
 
+    unread = [content.encode()]
+
     async def receive() -> dict[str, Any]:
-        return {"type": "http.request", "body": json.dumps(body).encode(), "more_body": False}
+        if not unread:
+            # a client that stays: a file's answer listens for one that leaves
+            await asyncio.Event().wait()
+        return {"type": "http.request", "body": unread.pop(), "more_body": False}
 
     async def send(message: MutableMapping[str, Any]) -> None:
         sent.append(dict(message))
@@ -226,7 +236,7 @@ def test_the_link_logs_a_device_in_once(app: FastAPI, logins: LoginStore) -> Non
     assert (cookie["samesite"], cookie["path"], cookie["max-age"]) == ("lax", "/", str(30 * 24 * 60 * 60))
     home = ask(app, "/", with_cookie(answer.token))
     assert home.status == 200
-    assert "Logged in as ioan." in home.body
+    assert "<li>ioan</li>" in home.body
     assert not logins.sessions()[0].admin
 
     again = ask(app, "/login", query=link)
@@ -236,21 +246,84 @@ def test_the_link_logs_a_device_in_once(app: FastAPI, logins: LoginStore) -> Non
 
 
 def test_the_login_page_without_a_password(app: FastAPI, logins: LoginStore) -> None:
-    """A device not logged in is told so; one that is goes home, also when it opens a spent link.
+    """A device not logged in is told so and offered the form; one that is goes home, also when it opens a spent link.
 
     **Test steps:**
 
     * open the page with no password, then as a logged-in device, with none and with a bad one
     """
     answer = ask(app, "/login")
-    assert answer.status == 403
+    assert answer.status == 200
+    assert answer.headers["cache-control"] == "no-store"
     assert NOT_LOGGED_IN_TEXT in answer.body
+    assert 'name="otp"' in answer.body
 
     device = with_cookie(log_in(app, logins))
     for query in ("", "otp=spent"):
         answer = ask(app, "/login", device, query=query)
         assert (answer.status, answer.headers["location"]) == (303, "/")
         assert "set-cookie" not in answer.headers
+
+
+def test_a_code_typed_on_the_page_logs_a_device_in(app: FastAPI, logins: LoginStore) -> None:
+    """The form does what the link does: a session and the home page, or the form again when the code is refused.
+
+    **Test steps:**
+
+    * post a password in lower case with no dash, then the same one again from another browser, then nothing
+    * verify the first gets a session that works, and the others the form
+    """
+    code = logins.issue_typed("ioan", 1).replace("-", "").lower()
+
+    answer = ask(app, "/login", method="POST", form=f"otp={code}")
+    assert (answer.status, answer.headers["location"]) == (303, "/")
+    assert ask(app, "/", with_cookie(answer.token)).status == 200
+
+    again = ask(app, "/login", method="POST", form=f"otp={code}")
+    assert again.status == 403
+    assert REFUSED_TEXT in again.body
+    assert 'name="otp"' in again.body
+    assert "set-cookie" not in again.headers
+
+    empty = ask(app, "/login", method="POST", form="otp=")
+    assert empty.status == 200
+    assert NOT_LOGGED_IN_TEXT in empty.body
+
+
+def test_the_pages_own_files_answer_anyone(app: FastAPI, mocker: MockerFixture) -> None:
+    """The login page needs them before there is a session; nothing beside them is reached that way. Their types are
+    right on a machine whose registry has them wrong.
+
+    **Test steps:**
+
+    * have the machine call every file a plain text
+    * ask for each with no cookie, then for a file above their folder and for one that is not there
+    """
+    mocker.patch("starlette.responses.guess_type", return_value=("text/plain", None))
+    for name, kind in (("pico.min.css", "text/css"), ("site.css", "text/css"), ("theme.js", "text/javascript")):
+        answer = ask(app, f"/static/{name}")
+        assert answer.status == 200
+        assert answer.headers["content-type"].startswith(kind)
+        assert f"/static/{name}" in ask(app, "/login").body
+
+    assert ask(app, "/static/theme_dark.svg").headers["content-type"].startswith("image/svg+xml")
+    assert ask(app, "/static/../web_app.py").status == 404
+    assert ask(app, "/static/none.css").status == 404
+    assert ask(app, "/static").status == 401
+
+
+@mark.parametrize("name", ["theme_auto.svg", "theme_light.svg", "theme_dark.svg"])
+def test_the_pages_icons_are_the_apps(name: str) -> None:
+    """The package ships copies, since it cannot reach the originals once installed.
+
+    **Test steps:**
+
+    * compare a copy with the exported icon
+    """
+    copy = Path(web_templates.__file__).parent / "static" / name
+    original = Path(__file__).parents[4] / "design" / "icons" / name
+
+    assert copy.read_text(encoding="utf-8") == original.read_text(encoding="utf-8")
 
 
 @mark.parametrize("headers", [{}, with_cookie("wrong"), {"cookie": "rehuco_session_9000=x"}])

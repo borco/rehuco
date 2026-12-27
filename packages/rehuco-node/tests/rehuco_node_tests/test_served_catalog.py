@@ -2,13 +2,13 @@
 
 import threading
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from borco_core.path_presence import Presence
 from pytest_mock import MockerFixture
 from rehuco_core import AppFolders, RehucoFile, RootMappings
 from rehuco_node import served_catalog
-from rehuco_node.served_catalog import CatalogState, ServedCatalog, ServedRoot
+from rehuco_node.served_catalog import CatalogFiles, CatalogState, ServedCatalog, ServedRoot
 
 
 def agent_settings(folder: Path, current: str) -> None:
@@ -40,10 +40,11 @@ def test_the_open_catalogs_mapped_roots_are_served_with_their_presence(tmp_path:
     **Test steps:**
 
     * name a catalog in the settings; fake the catalog, its mappings and each folder's presence
-    * verify the labels and answers, and which files were read
+    * verify the labels and answers, where the catalog's own files are, and which files were read
     """
     agent_settings(tmp_path, (tmp_path / "c.rehuco").as_posix())
-    load = mocker.patch.object(RehucoFile, "load")
+    rehuco_id = uuid4()
+    load = mocker.patch.object(RehucoFile, "load", return_value=mocker.Mock(rehuco_id=rehuco_id))
     mappings = mocker.patch.object(RootMappings, "load")
     first = mocker.Mock(label="Tutorials", path=Path("x"), root_id=uuid4())
     second = mocker.Mock(label="Art", path=Path("y"), root_id=uuid4())
@@ -58,9 +59,35 @@ def test_the_open_catalogs_mapped_roots_are_served_with_their_presence(tmp_path:
             ServedRoot("Tutorials", True, first.root_id, Path("x")),
             ServedRoot("Art", False, second.root_id, Path("y")),
         ),
+        CatalogFiles(rehuco_id, tmp_path / f"{rehuco_id}.rehudb", tmp_path / "catalogs"),
     )
     load.assert_called_once_with(tmp_path / "c.rehuco")
     mappings.assert_called_once_with(tmp_path / "root-mappings.json")
+
+
+def test_a_users_bookmarks_are_where_the_agent_keeps_them(tmp_path: Path, mocker: MockerFixture) -> None:
+    """A file chosen in the agent's settings is read there; another user's stays in the bookmarks folder.
+
+    **Test steps:**
+
+    * store a chosen file for one user, as the agent's settings file spells it, and read the catalog
+    * ask for that user's file, spelled differently, and for another's
+    """
+    rehuco_id = UUID(int=7)
+    agent_settings(tmp_path, "c.rehuco")
+    with (tmp_path / "rehuco-agent.ini").open("a", encoding="utf-8") as file:
+        file.write(
+            "\n[root_catalog]\n"
+            f'user_bookmarks_files="{{\\"{rehuco_id}.user-ioan.bookmarks.json\\": \\"T:/mine.json\\"}}"\n'
+        )
+    mocker.patch.object(RehucoFile, "load", return_value=mocker.Mock(rehuco_id=rehuco_id))
+    mocker.patch.object(RootMappings, "load").return_value.mapped.return_value = ()
+
+    files = ServedCatalog(AppFolders.single(tmp_path)).read().files
+
+    assert files is not None
+    assert files.bookmarks_path("IOAN") == Path("T:/mine.json")
+    assert files.bookmarks_path("ana") == tmp_path / "catalogs" / f"{rehuco_id}.user-ana.bookmarks.json"
 
 
 def test_a_read_lands_in_the_background_and_is_not_repeated_at_once(tmp_path: Path, mocker: MockerFixture) -> None:

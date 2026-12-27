@@ -20,31 +20,31 @@ and the SMB server's job ([[architecture-design#why-distributed]]); the node add
   user logs in to the web pages with a one-time password issued for that username, shown by the agent as a QR code or
   printed by the node's CLI, with a role ([[discovery-trust-access#user-auth]]).
 
-**What it is today** (#506, #515, #422, #433, #796): a process the agent starts a few seconds after its window is up and
-stops when it quits, running as the agent's user, that writes a heartbeat file and a log under the folder the two share
-([[packaging-deployment#app-folders]]) and serves HTTPS with a certificate of its own. It answers `/status` to anyone
-(its version, how long it has run, the open catalog's roots by label and whether each is reachable, and the client
-count) and everything else only to a request carrying the token the agent started it with, or to a device logged in
-with a one-time password from its CLI or from a QR code the agent shows ([[discovery-trust-access#user-auth]]).
-To those it serves the catalog's files by address ([[nodes#web-pages]]); there are
-no pages yet but the line saying who is logged in. *Settings* > *Local Node* turns it on and off, says where it
-listens and manages its certificate and Windows' firewall rule, and buttons on the main toolbar turn it and its web
-server on and off too; the status bar's right end says *Local Node: Running* with the client count, or *Stopped*.
-Everything above lands on that lifecycle. The package also ships `rehuco-verify-checksums` (`rvc`), a separate command
-that checks `.checksum` records and writes nothing (#732, [[data-model#checksums]]).
+**What it is today** (#506, #515, #422, #433, #440, #796): a process the agent starts a few seconds after its window is
+up and stops when it quits, running as the agent's user, that writes a heartbeat file and a log under the folder the two
+share ([[packaging-deployment#app-folders]]) and serves HTTPS with a certificate of its own. It answers `/status` to
+anyone (its version, how long it has run, the open catalog's roots by label and whether each is reachable, and the
+client count) and everything else only to a request carrying the token the agent started it with, or to a device logged
+in with a one-time password from its CLI or from a QR code the agent shows ([[discovery-trust-access#user-auth]]). To
+those it serves the catalog's files by address, and to a device its user's home page; a tutorial's page is only its
+title yet ([[nodes#web-pages]]). *Settings* > *Local Node* turns it on and off, says where it listens and manages its
+certificate and Windows' firewall rule, and buttons on the main toolbar turn it and its web server on and off too; the
+status bar's right end says *Local Node: Running* with the client count, or *Stopped*. Everything above lands on that
+lifecycle. The package also ships `rehuco-verify-checksums` (`rvc`), a separate command that checks `.checksum` records
+and writes nothing (#732, [[data-model#checksums]]).
 
 **The web has a switch of its own, on by default** (#515; the owner's word, 2026-12-25): *Serve web pages*, under the
 node's. Off, the node runs and opens no port. On, the pages come and go with the node, and *Listen on* says which
-networks reach them ([[discovery-trust-access#remote-admin]]). While the node runs, its status, on the *Local Node*
-page and in the status bar, also counts its **web clients**: *Local Node: Running, 0 web clients*, *1 web client* or
-*N web clients* (#795). A web client is a browser whose session made a request in the last minute; an open page makes one
-on its own.
+networks reach them ([[discovery-trust-access#remote-admin]]). While the node runs, its status, on the *Local Node* page
+and in the status bar, also counts its **web clients**: *Local Node: Running, 0 web clients*, *1 web client* or *N web
+clients* (#795). A web client is a browser whose session made a request in the last minute. An idle page makes none (the
+owner's word, 2026-12-27), so the browser leaves the count while the page stays open; nothing else depends on it.
 
 **The node's log is read in the agent** (#796): a node the agent started writes each record to its stderr as well as to
 its own file, one line of JSON each, and the agent logs it under the node's logger name, level and time, so the log
 window shows both.
 
-**One HTTPS API for the web pages, when they come**: FastAPI, JSON bodies, plain HTTP Range for media, a self-signed
+**One HTTPS API for the web pages**: FastAPI, JSON bodies, plain HTTP Range for media, a self-signed
 certificate; the pages are server-rendered with HTMX and Pico ([[nodes#web-pages]]). Both the stack (#418) and playback
 (#419, [[nodes#web-playback]]) were spiked before any page was written. There is no node-to-node protocol: nodes do not
 talk to each other, and nothing of the catalog travels over it — an agent reads the files over its own mount.
@@ -363,12 +363,37 @@ chosen, since one-time passwords and session cookies would cross the LAN in clea
 **The home page** (#440) is where a logged-in device lands. It shows, for the session's user and the catalog the agent
 has open:
 
-- **their bookmarks tree** ([[plugins#bookmarks]]), read-only: folders that open and close, separators, bookmarks. A
-  bookmark whose record the catalog does not hold, or whose root is offline, is shown and does not open;
 - **the tutorials viewed last**, bookmarked or not, the most recent first by `last_watched`
-  ([[field-schema#watch-progress]]): title, when, and the share watched.
+  ([[field-schema#watch-progress]]): title, when, and the share watched;
+- **their bookmarks tree** ([[plugins#bookmarks]]) under it, read-only: folders that open and close, separators,
+  bookmarks.
 
-A bookmark or a row opens the tutorial's page. With no catalog open in the agent, the page says so.
+A bookmark or a row opens the tutorial's page. **A tutorial whose root is offline is shown, marked *root offline*, and
+still opens**: its page says which root is offline. **A bookmark whose record the catalog no longer holds is hidden**
+(both the owner's word, 2026-12-27). With no catalog open in the agent, the page says so.
+
+**As implemented (#440):**
+
+- **Ten tutorials** are listed. *When* is in the time of the node's machine, since without a script the server cannot
+  know the tablet's.
+- **The share watched is read from the tutorial's record and the user's sidecar** as the page is opened, over the
+  lengths the record holds; the cache keeps only the time. It is left out when the root is offline, the record cannot be
+  read or no length is known.
+- **A bookmark of a record that is no tutorial**, an asset say, is shown gray, marked *not a tutorial*, and opens
+  nothing. Of several copies of a record, the first on a root that answers is opened, as in the agent.
+- **The agent's files are only read**, the cache through `CatalogCache.open_to_read`, which never creates, upgrades or
+  discards one and runs no statement that writes; a `-wal` an agent that crashed left beside it is folded into the file
+  when the read ends, as SQLite does for any last connection. While the cache cannot be read the page says so, and
+  lists every bookmark with none opening.
+- **A tutorial's address** is `/tutorial/<root_id>/<path of its record>`. Until #797 the page is the title, and the root
+  when it is offline.
+- **The login page** takes a typed one-time password, sent as a POST ([[discovery-trust-access#user-auth]]).
+- **Colors** are the device's own, light or dark: a button in every page's header, the login page's too, goes through
+  the three with the app's own icons, as the app's does. The browser keeps the choice for itself, so it is each
+  device's and not the user's. The icons are copies of `design/icons`', which a test holds them to.
+- **No htmx yet**: bookmark folders are `<details>` elements, closed at first, and the only script is the colors'. It and
+  the style sheets, Pico CSS 2.1.1 and a short one of the node's own, are under `/static/`, open to anyone, since the
+  login page needs them. No page is kept by the browser.
 
 **The tutorial page** (#797) shows the record's title and rendered description, and **the tree of its files** beside the
 player, in natural order, a video with its progress. On a phone-width window the tree goes above or behind the content.

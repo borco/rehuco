@@ -12,7 +12,7 @@ from uuid import UUID
 from borco_pyside.core import SimpleProperty
 from PySide6.QtCore import QObject, QSettings, Signal
 from rehuco_core import DEFAULT_LAYOUTS, DEFAULT_TEMPORARY_FOLDER, Layouts, read_layouts, temporary_folder_problem
-from rehuco_core.bookmarks import bookmarks_file_name
+from rehuco_core.bookmarks import CHOSEN_BOOKMARKS_FILES_KEY, bookmarks_file_name, read_chosen_bookmarks_files
 
 from .persistent_settings import persistent_settings
 
@@ -26,8 +26,8 @@ LABEL_KEY: Final = "label"
 LAYOUTS_KEY: Final = "layouts"
 FALLBACKS_KEY: Final = "fallbacks"
 TEMPORARY_FOLDER_KEY: Final = "temporary_folder"
-BOOKMARKS_FILES_KEY: Final = "user_bookmarks_files"
-"""Not ``bookmarks_files``, which 0.5.2 kept one file per catalog under: that one is left as it is, never read."""
+BOOKMARKS_FILES_KEY: Final = CHOSEN_BOOKMARKS_FILES_KEY.removeprefix(f"{GROUP}/")
+"""The node reads it too, so its name is core's."""
 SHOW_BOOKMARK_EDITOR_KEY: Final = "show_bookmark_editor"
 
 
@@ -220,15 +220,7 @@ class RootCatalogSettings(QObject):
         :param settings: the ``QSettings``, in the section's group.
         :returns: them, by the default file's name; empty, and logged, when they are not an object of strings.
         """
-        text = str(settings.value(BOOKMARKS_FILES_KEY, "{}"))
-        try:
-            value: Any = json.loads(text)
-        except json.JSONDecodeError:
-            value = None
-        if not isinstance(value, dict) or not all(isinstance(item, str) for item in value.values()):
-            LOG.warning("The bookmarks files are not an object of paths, and were dropped: %s", text)
-            return {}
-        return value
+        return read_chosen_bookmarks_files(str(settings.value(BOOKMARKS_FILES_KEY, "{}")))
 
     @staticmethod
     def __read_layouts(settings: QSettings) -> dict[str, tuple[str, ...]]:

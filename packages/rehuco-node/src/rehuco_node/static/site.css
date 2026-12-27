@@ -1,0 +1,96 @@
+/* The few rules the pages need beyond Pico's own. */
+
+.muted {
+  color: var(--pico-muted-color);
+}
+
+.theme[hidden] {
+  display: none;
+}
+
+/* The app's own icons, in the page's text color. */
+nav li button.theme {
+  display: block;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+}
+
+.theme::before {
+  display: block;
+  height: 100%;
+  background: currentColor;
+  -webkit-mask: var(--theme-icon) center / 1.75rem no-repeat;
+  mask: var(--theme-icon) center / 1.75rem no-repeat;
+  content: "";
+}
+
+.theme[data-shows="auto"] {
+  --theme-icon: url("theme_auto.svg");
+}
+
+.theme[data-shows="light"] {
+  --theme-icon: url("theme_light.svg");
+}
+
+.theme[data-shows="dark"] {
+  --theme-icon: url("theme_dark.svg");
+}
+
+.bookmarks {
+  --pico-accordion-open-summary-color: var(--pico-color);
+  --pico-accordion-close-summary-color: var(--pico-color);
+}
+
+.bookmarks,
+.bookmarks ul {
+  padding-left: 0;
+}
+
+.bookmarks li {
+  margin-bottom: 0;
+  padding: 0.25rem 0;
+  list-style: none;
+}
+
+.bookmarks details {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.bookmarks details > ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.5rem;
+}
+
+/* Pico puts the arrow at the far edge in a fixed gray, lost on a dark page, and grays an open folder as if it could not
+   be used. Here the arrow is before the name and in its color. */
+.bookmarks summary::after {
+  float: left;
+  margin: 0 0.5rem 0 0;
+  background: currentColor;
+  -webkit-mask: var(--pico-icon-chevron) center / 1rem auto no-repeat;
+  mask: var(--pico-icon-chevron) center / 1rem auto no-repeat;
+}
+
+.bookmarks details[open] > summary {
+  margin-bottom: 0;
+}
+
+.bookmarks hr {
+  margin: 0.5rem 0;
+}
+
+.viewed progress {
+  width: 5rem;
+  margin: 0 0.5rem 0 0;
+}
+
+.viewed td.nowrap {
+  white-space: nowrap;
+}

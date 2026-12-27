@@ -49,6 +49,7 @@ from enum import StrEnum
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Final, Self
+from urllib.parse import quote
 from uuid import UUID
 
 from borco_core import fold
@@ -842,6 +843,39 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
             raise
         return cls(connection, path)
 
+    @classmethod
+    def open_to_read(cls, path: Path) -> CatalogCache:
+        """Open a cache another program keeps, to read it alone (#440): never created, upgraded or discarded.
+
+        No statement writes it. Not ``mode=ro``, which leaves a ``-wal`` and a ``-shm`` beside a cache nothing else has
+        open; this way, a ``-wal`` a program that did not close left behind is folded into the file when this closes.
+
+        :param path: the cache file.
+        :returns: the open cache.
+        :raises sqlite3.Error: there is no such file, it cannot be read now, or it is not at this build's version.
+        """
+        connection = sqlite3.connect(
+            f"{cls.__file_uri(path)}?mode=rw", uri=True, autocommit=True, timeout=BUSY_TIMEOUT_MS / 1000
+        )
+        try:
+            connection.execute("PRAGMA query_only = ON")
+            version, head = cls.__user_version(connection), chain_head(CHAIN, BASE_VERSION)
+            if version != head:
+                raise sqlite3.DatabaseError(f"its schema version is {version}, and this build reads {head}")
+        except BaseException:
+            connection.close()
+            raise
+        return cls(connection, path)
+
+    @staticmethod
+    def __file_uri(path: Path) -> str:
+        """A file's address as SQLite takes it: a share's server is in the path, as it refuses one as the host.
+
+        :param path: the file.
+        """
+        posix = path.absolute().as_posix()
+        return f"file://{'' if posix.startswith('/') else '/'}{quote(posix, safe='/:')}"
+
     # region Lifetime
 
     @property
@@ -1357,6 +1391,16 @@ class CatalogCache:  # pylint: disable=too-many-public-methods
         :returns: the rows, in :meth:`rows`' order; empty when none matches.
         """
         return self.__rows_where("r.uuid = ?", (uuid,)) if uuid else []
+
+    def row_at(self, root_id: UUID, relative: str) -> CatalogRow | None:
+        """The record at a place under a root, which is how a web page's address names it (#440): one indexed lookup.
+
+        :param root_id: the root.
+        :param relative: the record's root-relative path, ``/``-separated; matched as the filesystem compares names.
+        :returns: its row, or ``None``.
+        """
+        rows = self.__rows_where("r.root_id = ? AND r.path_key = ?", (str(root_id), catalog_path_key(relative)))
+        return rows[0] if rows else None
 
     def last_watched(self, username: str, limit: int, root_ids: Collection[UUID] | None = None) -> list[WatchedRow]:
         """The tutorials a user watched last (#794, [[nodes#web-pages]]): one indexed lookup.

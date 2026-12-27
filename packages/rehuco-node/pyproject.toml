@@ -1,7 +1,7 @@
 [project]
 name = "rehuco-node"
 dynamic = ["version"]
-description = "rehuco local node: a process the rehuco-agent runs beside itself that answers a status request over HTTPS and logs a browser in with a one-time password and serves it the open catalog's files, rehuco-verify-checksums, a read-only .checksum check, and rehuco-scrape, which scrapes web pages into resource folders"
+description = "rehuco local node: a process the rehuco-agent runs beside itself that answers a status request over HTTPS and logs a browser in with a one-time password, shows it the user's bookmarks and the tutorials they viewed last and serves it the open catalog's files, rehuco-verify-checksums, a read-only .checksum check, and rehuco-scrape, which scrapes web pages into resource folders"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -20,13 +20,17 @@ classifiers = [
 ]
 requires-python = ">=3.14"
 # only what the node process and the two commands import (rehuco-scrape's scrapers and browser come with
-# rehuco-core); jinja2, python-multipart and zeroconf join this list the day the first page or advert is written
+# rehuco-core); zeroconf joins this list the day the first advert is written
 dependencies = [
     "rehuco-core>=0.5.1",
     "borco-core>=0.5.0",
     # the web server (#515): FastAPI is MIT, uvicorn BSD-3-Clause
     "fastapi>=0.115",
     "uvicorn>=0.30",
+    # the pages' templates (#440): BSD-3-Clause
+    "jinja2>=3.1",
+    # the login page's form, which FastAPI reads through it: Apache-2.0
+    "python-multipart>=0.0.18",
     # the node's self-signed certificate: Apache-2.0 or BSD-3-Clause
     "cryptography>=44",
     # this machine's network addresses: MIT
