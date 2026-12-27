@@ -1,8 +1,57 @@
 {% extends "base.html" %}
 {% block title %}{{ tutorial.title }} - rehuco{% endblock %}
+{% import "_files.html" as files %}
+{% block head %}
+  <script src="/static/gallery.js" defer></script>
+  <script src="/static/title_bar.js" defer></script>
+{% endblock %}
 {% block content %}
-<h1>{{ tutorial.title }}</h1>
-{% if tutorial.offline_root %}
-<p>The root {{ tutorial.offline_root }} is offline.</p>
-{% endif %}
+<div id="title-bar" aria-hidden="true" hidden>
+  <div class="container">
+    <strong>{{ tutorial.title }}</strong>
+    {% if tutorial.details and tutorial.details.authors %}
+    <small class="muted">{{ tutorial.details.authors | map(attribute="text") | join(", ") }}</small>
+    {% endif %}
+  </div>
+</div>
+<div{% if tutorial.details %} class="tutorial"{% endif %}>
+  <div class="heading">
+    <h1>{{ tutorial.title }}</h1>
+    {% if tutorial.offline %}
+    <p>The root {{ tutorial.root }} is offline.</p>
+    {% endif %}
+    {% if tutorial.problem %}
+    <p>{{ tutorial.problem }}</p>
+    {% endif %}
+  </div>
+  {% if tutorial.details %}
+  <div class="files">
+    {% if tutorial.player %}
+    <p><button type="button" disabled>{{ tutorial.player }}</button></p>
+    {% endif %}
+    <div role="navigation" aria-label="Files">
+      <ul class="tree">
+        <li><a href="{{ tutorial.address }}#content"{% if not tutorial.shown %} aria-current="page"{% endif %}>About</a></li>
+        {{ files.rows(tutorial.files) }}
+      </ul>
+    </div>
+  </div>
+  {% endif %}
+  <section id="content">
+    {% if tutorial.shown %}
+    {% set shown = tutorial.shown %}
+    <h2>{{ shown.name }}</h2>
+    {% if shown.image %}
+    <a href="{{ shown.media }}"><img src="{{ shown.media }}" alt="{{ shown.name }}"></a>
+    {% elif shown.problem %}
+    <p>{{ shown.problem }} <a href="{{ shown.media }}">Open the file itself</a></p>
+    {% else %}
+    <div class="rendered">{{ shown.text }}</div>
+    {% endif %}
+    {% else %}
+    {% if tutorial.details and tutorial.details.screenshots %}{% include "_gallery.html" %}{% endif %}
+    {% include "_details.html" %}
+    {% endif %}
+  </section>
+</div>
 {% endblock %}

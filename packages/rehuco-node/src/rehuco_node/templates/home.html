@@ -16,7 +16,7 @@
   {% if home.bookmarks is none %}
   <p>The bookmarks cannot be read now.</p>
   {% elif home.bookmarks %}
-  {{ bookmarks.items(home.bookmarks, "bookmarks") }}
+  {{ bookmarks.items(home.bookmarks, "tree") }}
   {% else %}
   <p>No bookmarks yet.</p>
   {% endif %}

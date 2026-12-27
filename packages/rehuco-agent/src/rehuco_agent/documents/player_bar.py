@@ -7,6 +7,7 @@ from borco_pyside.theming import GlyphActionIconThemeHandler, themed_glyph_icon,
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QAction, QPalette
 from PySide6.QtWidgets import QToolButton, QWidget
+from rehuco_core import clock_text
 
 from ..commands import (
     PLAYER_ADD_NOTE_AT,
@@ -40,7 +41,6 @@ from ..glyphs import (
     PLAYER_PREVIOUS_GLYPH,
 )
 from ..settings.videos_settings import keep_continuous_play, shared_videos_settings
-from .clock_text import clock_text
 from .player_view_ui import Ui_PlayerView
 
 ADD_NOTE_AT_TEMPLATE: Final = "Add note at {clock}"

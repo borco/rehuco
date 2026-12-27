@@ -11,7 +11,6 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Final
-from urllib.parse import quote
 from uuid import UUID
 
 from rehuco_core import (
@@ -27,10 +26,9 @@ from rehuco_core import (
 from rehuco_core.bookmarks import Bookmark, BookmarksFile, FileState, Folder, Item, ItemKind
 
 from .served_catalog import CatalogFiles, CatalogState, ServedRoot
+from .tutorial_page import TutorialPage, TutorialView, shown_title, tutorial_address
 
 LOG: Final = logging.getLogger(__name__)
-
-TUTORIAL_PATH: Final = "/tutorial"
 
 LAST_VIEWED_LIMIT: Final = 10
 """How many of the tutorials viewed last the home page lists."""
@@ -87,40 +85,12 @@ class HomeView:
     bookmarks: tuple[BookmarkNode, ...] | None
 
 
-@dataclass(frozen=True, slots=True)
-class TutorialView:
-    """What a tutorial's page shows.
-
-    :param title: its title.
-    :param offline_root: the name of its root when that is offline, else empty.
-    """
-
-    title: str
-    offline_root: str
-
-
-def shown_title(row: CatalogRow) -> str:
-    """A record's title, or its path when it has none.
-
-    :param row: the record's row.
-    """
-    return row.record.title or row.record.path
-
-
 def is_tutorial(row: CatalogRow) -> bool:
     """Whether a record has a tutorial's page.
 
     :param row: the record's row.
     """
     return row.record.type.casefold() in {key.casefold() for key in TUTORIAL_PLUGIN.keys}
-
-
-def tutorial_address(row: CatalogRow) -> str:
-    """The address of a tutorial's page.
-
-    :param row: the tutorial's row.
-    """
-    return f"{TUTORIAL_PATH}/{row.root_id}/{quote(row.record.path)}"
 
 
 class UserCatalog:
@@ -154,13 +124,15 @@ class UserCatalog:
             None if file.state is FileState.UNREADABLE else nodes,
         )
 
-    def tutorial(self, root_id: UUID, relative: str) -> TutorialView | None:
+    def tutorial(self, root_id: UUID, relative: str, file: str = "") -> TutorialView | None:
         """Read what a tutorial's page shows.
 
         :param root_id: its root.
         :param relative: its record's path under the root.
+        :param file: the content key of the file it shows; empty for the tutorial's details.
         :returns: it; ``None`` when the open catalog holds no such tutorial.
         :raises sqlite3.Error: when the catalog cannot be read.
+        :raises NoSuchFileError: when the tutorial's page shows no such file.
         """
         root = self.__roots.get(root_id)
         if root is None:
@@ -169,7 +141,8 @@ class UserCatalog:
             row = cache.row_at(root_id, relative)
         if row is None or not is_tutorial(row):
             return None
-        return TutorialView(shown_title(row), "" if root.reachable else root.label)
+        # the cache is closed by now: a share may hold the page's reads for long
+        return TutorialPage(row, root, self.__username).view(file)
 
     def __nodes(self, items: Sequence[Item], cache: CatalogCache | None) -> tuple[BookmarkNode, ...]:
         """Items of the tree as they are shown; a bookmark whose record the catalog no longer holds is left out.

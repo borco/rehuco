@@ -11,9 +11,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Final
 
-from rehuco_core import ProgressEntry, VideoFacts, WatchTotals, watch_totals
-
-from .clock_text import clock_text
+from rehuco_core import ProgressEntry, VideoFacts, WatchTotals, clock_text, watch_totals
 
 UNOPENED_TOOLTIP: Final = "Not opened yet."
 """What a video never played says on hover: nothing is drawn after its name, and this says why."""

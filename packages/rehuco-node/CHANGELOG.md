@@ -11,13 +11,21 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ### Added
 
+- **A tutorial's page**: its authors, URL, level, duration, how much was watched, where it is and its description, beside
+  the tree of its files, subtitles left out. An image or a Markdown file opens in the page; any other file is a link. The
+  videos are listed with their progress and do not play yet. A description or a Markdown file is sanitized, and a picture
+  in it from the internet is shown as a link. New dependencies: `markdown`, `beautifulsoup4` and `nh3` (#797).
+- **The screenshots on a tutorial's page**: a large picture with arrows, from the last to the first too, over a
+  row of thumbnails; a click fills the window with it (#797).
+- **A text size button** in every page's header, its choice kept by the browser. The text no longer grows with the
+  window (#797).
 - **A login page and a home page**: a one-time password can be typed in the browser, and a logged-in user sees the ten
   tutorials they viewed last, with how much of each was watched, and their bookmarks as a tree. A tutorial whose root is
-  offline is listed and marked so. A tutorial's own page shows only its title for now. The colors are the device's
-  own, light or dark. New dependencies: `jinja2` and `python-multipart` (#440).
+  offline is listed and marked so. The colors are the device's own, light or dark. New dependencies: `jinja2` and
+  `python-multipart` (#440).
 - **The node serves the open catalog's files** at `/media/ROOT_ID/PATH`, with HTTP Range, to a logged-in browser or the
   agent: videos, images, PDFs, archives and the rest, never a `.rehu`, a sidecar, a lock or another file of the app's
-  own. An HTML, SVG or XML file opens with its scripts off. No page links to them yet (#433).
+  own. An HTML, SVG or XML file opens with its scripts off (#433).
 - **A browser can log in to the node** with a one-time password: `rehuco-node otp --user NAME [--admin] --minutes N`
   prints one, good once as `https://ADDRESS:8348/login?otp=…`. `rehuco-node sessions` lists the browsers logged in and
   `rehuco-node logout` ends their sessions (#422).

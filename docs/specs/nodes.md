@@ -20,18 +20,18 @@ and the SMB server's job ([[architecture-design#why-distributed]]); the node add
   user logs in to the web pages with a one-time password issued for that username, shown by the agent as a QR code or
   printed by the node's CLI, with a role ([[discovery-trust-access#user-auth]]).
 
-**What it is today** (#506, #515, #422, #433, #440, #796): a process the agent starts a few seconds after its window is
-up and stops when it quits, running as the agent's user, that writes a heartbeat file and a log under the folder the two
-share ([[packaging-deployment#app-folders]]) and serves HTTPS with a certificate of its own. It answers `/status` to
-anyone (its version, how long it has run, the open catalog's roots by label and whether each is reachable, and the
-client count) and everything else only to a request carrying the token the agent started it with, or to a device logged
-in with a one-time password from its CLI or from a QR code the agent shows ([[discovery-trust-access#user-auth]]). To
-those it serves the catalog's files by address, and to a device its user's home page; a tutorial's page is only its
-title yet ([[nodes#web-pages]]). *Settings* > *Local Node* turns it on and off, says where it listens and manages its
-certificate and Windows' firewall rule, and buttons on the main toolbar turn it and its web server on and off too; the
-status bar's right end says *Local Node: Running* with the client count, or *Stopped*. Everything above lands on that
-lifecycle. The package also ships `rehuco-verify-checksums` (`rvc`), a separate command that checks `.checksum` records
-and writes nothing (#732, [[data-model#checksums]]).
+**What it is today** (#506, #515, #422, #433, #440, #796, #797): a process the agent starts a few seconds after its
+window is up and stops when it quits, running as the agent's user, that writes a heartbeat file and a log under the
+folder the two share ([[packaging-deployment#app-folders]]) and serves HTTPS with a certificate of its own. It answers
+`/status` to anyone (its version, how long it has run, the open catalog's roots by label and whether each is reachable,
+and the client count) and everything else only to a request carrying the token the agent started it with, or to a device
+logged in with a one-time password from its CLI or from a QR code the agent shows ([[discovery-trust-access#user-auth]]).
+To those it serves the catalog's files by address, and to a device its user's home page and each tutorial's page, which
+plays no video yet ([[nodes#web-pages]]). *Settings* > *Local Node* turns it on and off, says where it listens and
+manages its certificate and Windows' firewall rule, and buttons on the main toolbar turn it and its web server on and
+off too; the status bar's right end says *Local Node: Running* with the client count, or *Stopped*. Everything above
+lands on that lifecycle. The package also ships `rehuco-verify-checksums` (`rvc`), a separate command that checks
+`.checksum` records and writes nothing (#732, [[data-model#checksums]]).
 
 **The web has a switch of its own, on by default** (#515; the owner's word, 2026-12-25): *Serve web pages*, under the
 node's. Off, the node runs and opens no port. On, the pages come and go with the node, and *Listen on* says which
@@ -385,15 +385,15 @@ still opens**: its page says which root is offline. **A bookmark whose record th
   discards one and runs no statement that writes; a `-wal` an agent that crashed left beside it is folded into the file
   when the read ends, as SQLite does for any last connection. While the cache cannot be read the page says so, and
   lists every bookmark with none opening.
-- **A tutorial's address** is `/tutorial/<root_id>/<path of its record>`. Until #797 the page is the title, and the root
-  when it is offline.
+- **A tutorial's address** is `/tutorial/<root_id>/<path of its record>`.
 - **The login page** takes a typed one-time password, sent as a POST ([[discovery-trust-access#user-auth]]).
 - **Colors** are the device's own, light or dark: a button in every page's header, the login page's too, goes through
   the three with the app's own icons, as the app's does. The browser keeps the choice for itself, so it is each
   device's and not the user's. The icons are copies of `design/icons`', which a test holds them to.
-- **No htmx yet**: bookmark folders are `<details>` elements, closed at first, and the only script is the colors'. It and
-  the style sheets, Pico CSS 2.1.1 and a short one of the node's own, are under `/static/`, open to anyone, since the
-  login page needs them. No page is kept by the browser.
+- **No htmx yet**: bookmark folders are `<details>` elements, closed at first, and the scripts are short plain
+  ones: the colors', the text size's and a tutorial's page's two (#797). They and the style sheets, Pico CSS 2.1.1 and a
+  short one of the node's own, are under `/static/`, open to anyone, since the login page needs them. No page is kept by
+  the browser.
 
 **The tutorial page** (#797) shows the record's title and rendered description, and **the tree of its files** beside the
 player, in natural order, a video with its progress. On a phone-width window the tree goes above or behind the content.
@@ -404,6 +404,48 @@ player, in natural order, a video with its progress. On a phone-width window the
 - **An image** is shown in the page.
 - **A Markdown file** is rendered, its output sanitized, its relative images and links resolved against its own folder.
 - **Any other file**, a zip or a PDF, is a plain link the browser handles as it sees fit.
+
+**As implemented (#797)**, the layout and the first three the owner's word, 2026-12-27:
+
+- **It opens on *About***: authors, URL, level, duration, how much was watched and is left, root, path under the root,
+  and the description. A *Start* or *Continue* button stands disabled until #441, and so do the videos: gray, with
+  their progress, and no links.
+- **A file's page is the tutorial's own with `?file=<content key>`**, the file in place of the details. Each click loads
+  a page, with no script, so Back works and a folder opened by hand closes again: only the folders leading to the file
+  shown, or on *About* to the video watched last, are open. A link lands on `#content`, which a phone has below the tree.
+- **Two columns** (the owner's word): the button over the tree on the left, the title over the content on the right. A
+  phone has one, with the title first, then the button, the tree and the content. Scrolled past the title, the page
+  keeps it small at the top of the window, with the authors (`title_bar.js`).
+- **Folders come before files**, and numbers in names sort as numbers, at every level: 9 before 10.
+- **The screenshots** (the owner's word) are on *About*, above the details: `info00` large, in a box of 640 by 400, over
+  a row of thumbnails, each of which shows its picture. An arrow at the left or right fifth of the picture, seen under
+  the pointer and always on a touch screen, goes to the one before or after, and from the last to the first and
+  back, unlike in the app's viewer. A click on the rest fills the window with the picture, its arrows and its
+  thumbnails; there the arrow keys work too, and Esc, the close button or a click on the picture goes back. Those
+  in `hidden_images` are left out, and a `.tc` shows the images not converted yet as well. The thumbnails are
+  the files themselves, made small by the browser, and those out of sight are not loaded. `gallery.js` does it; without
+  it each picture is a link to its file.
+- **The text's size** (the owner's word) is the browser's own, not Pico's, which grows with the window to 131%. A button
+  in every page's header goes through 100, 115, 130 and 85%, kept by the browser as the colors are.
+- **What is listed** is what the record covers (`enumerate_content_files`), so neither its screenshots nor a nested
+  record's files, less `SUBTITLE_EXTENSIONS` and what a crashed save left; the rule is `shown_content_tree` in
+  `rehuco-core`. The folder is listed again at each page. The extensions of videos and the excluded files are core's
+  defaults, not the ones changed in the agent's settings.
+- **Shown in the page**: AVIF, BMP, GIF, JPEG, PNG, SVG and WebP images, and Markdown up to 1 MiB. A HEIC is a link, as
+  only some browsers show one. Anything else asked for by `?file=` is a `404`, a video and a nested record's file too.
+- **A length that is not known**, or a folder that cannot be read, leaves the duration with a `+` and no share or time
+  left, as in the agent's video tree. Unlike there, a video that is gone does not count. The home page's
+  share is over the recorded lengths alone, so the two can differ.
+- **An offline root's page** says so, with the title, root and path, and reads nothing from the disk. A record that
+  cannot be read leaves the same page, saying that instead.
+- **Rendered text is hostile until `nh3` has cleaned it**, the last step always: `markdown` with the agent's extensions,
+  then the addresses rewritten, then the sanitizer. A relative address that climbs out of the record's folder is
+  dropped. **A picture on the internet becomes a link to it**, so a page loads nothing from outside the node. A text
+  that cannot be rendered is shown as it is written. The pattern for inline code is the node's, as `markdown`'s own
+  holds the whole process for seconds on a thousand backticks.
+- **Left out of the tree** without a word: a file whose name is no valid text, which no address can spell, and a
+  standalone record's file with no extension, which has no content key.
+- **No folder of the node's machine** is on the page.
 
 Files come from `/media/<root_id>/<relative>` with Range (#433): only a content file under a root of the open catalog,
 never a `.rehu`, a sidecar or a lock.

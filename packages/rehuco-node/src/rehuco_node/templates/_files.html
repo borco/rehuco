@@ -1,0 +1,13 @@
+{% macro rows(nodes) %}
+{% for node in nodes %}
+<li>
+  {%- if node.folder -%}
+  <details{% if node.opened %} open{% endif %}><summary>{{ node.name }}</summary><ul>{{ rows(node.children) }}</ul></details>
+  {%- elif node.address -%}
+  <a href="{{ node.address }}"{% if node.current %} aria-current="page"{% endif %}>{{ node.name }}</a>
+  {%- else -%}
+  <span class="muted">{{ node.name }}{% if node.percent is not none %} <small>{{ node.percent }}%</small>{% endif %}</span>
+  {%- endif -%}
+</li>
+{% endfor %}
+{% endmacro %}

@@ -1,7 +1,7 @@
 [project]
 name = "rehuco-node"
 dynamic = ["version"]
-description = "rehuco local node: a process the rehuco-agent runs beside itself that answers a status request over HTTPS and logs a browser in with a one-time password, shows it the user's bookmarks and the tutorials they viewed last and serves it the open catalog's files, rehuco-verify-checksums, a read-only .checksum check, and rehuco-scrape, which scrapes web pages into resource folders"
+description = "rehuco local node: a process the rehuco-agent runs beside itself that answers a status request over HTTPS and logs a browser in with a one-time password, shows it the user's bookmarks, the tutorials they viewed last and each tutorial's details and files, and serves it the open catalog's files, rehuco-verify-checksums, a read-only .checksum check, and rehuco-scrape, which scrapes web pages into resource folders"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -31,6 +31,11 @@ dependencies = [
     "jinja2>=3.1",
     # the login page's form, which FastAPI reads through it: Apache-2.0
     "python-multipart>=0.0.18",
+    # a description or a Markdown file rendered for the browser (#797): rendered by markdown (BSD-3-Clause), its
+    # addresses rewritten through beautifulsoup4 (MIT), and what could run or load anything removed by nh3 (MIT)
+    "markdown>=3.7",
+    "beautifulsoup4>=4.13.0",
+    "nh3>=0.3",
     # the node's self-signed certificate: Apache-2.0 or BSD-3-Clause
     "cryptography>=44",
     # this machine's network addresses: MIT

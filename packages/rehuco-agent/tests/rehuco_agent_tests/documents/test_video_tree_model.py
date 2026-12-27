@@ -11,7 +11,6 @@ from unittest.mock import Mock
 from PySide6.QtCore import QModelIndex, Qt
 from pytest import mark
 from pytestqt.qtbot import QtBot
-from rehuco_agent.documents.clock_text import clock_text
 from rehuco_agent.documents.files_progress import MISSING_TOOLTIP, PARTIAL_LENGTH_TOOLTIP, FilesProgress
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.documents.video_tree_model import (
@@ -29,7 +28,7 @@ from rehuco_agent.documents.video_tree_model import (
     VideoTreeModel,
 )
 from rehuco_agent.glyphs import FAVORITE_GLYPH
-from rehuco_core import WatchTotals
+from rehuco_core import WatchTotals, clock_text
 
 from .video_tree_support import KEYS, fixture_model  # noqa: F401  # pylint: disable=unused-import
 

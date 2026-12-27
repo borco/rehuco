@@ -83,6 +83,7 @@ from .checksum_seeding import (
     seed_from_legacy_manifest,
 )
 from .checksum_trust import DEFAULT_CHECKSUM_TRUST, ChecksumTrust
+from .clock_text import clock_text
 from .collection_entries import CollectionEntry, collection_entries, collection_records
 from .constants import (
     ARCHIVE_EXTENSIONS,
@@ -99,12 +100,14 @@ from .constants import (
     REHU_SUFFIX,
     REHUCO_SUFFIX,
     REHUDB_SUFFIX,
+    SUBTITLE_EXTENSIONS,
     USER_SIDECAR_SUFFIX,
     VIDEO_EXTENSIONS,
 )
 from .content_digest import digest_content
 from .content_keys import content_key, content_path, is_valid_content_key
 from .content_reading import DEFAULT_CONTENT_CHUNK_SIZE, read_content_chunks
+from .content_tree import ContentFile, ContentFolder, shown_content_tree
 from .default_username import clean_username, default_username, usable_username
 from .external_tools import (
     EXTERNAL_TOOLS,
@@ -894,6 +897,8 @@ __all__ = [
     "CollectionEntry",
     "ContentEnumeration",
     "ContentExclusionTier",
+    "ContentFile",
+    "ContentFolder",
     "ContentImageEntry",
     "ContentUnreachableError",
     "ConversionBackups",
@@ -1168,6 +1173,7 @@ __all__ = [
     "SIDECAR_SUFFIXES",
     "SITE_ID_KEY",
     "STRAY_GROUP_MARKER_PROBLEM",
+    "SUBTITLE_EXTENSIONS",
     "SaveOutcome",
     "SavePayload",
     "SaveRecordJob",
@@ -1286,6 +1292,7 @@ __all__ = [
     "clamped_limits",
     "classify_directory",
     "clean_username",
+    "clock_text",
     "collection_entries",
     "collection_records",
     "compiled_screenshot_name_patterns",
@@ -1486,6 +1493,7 @@ __all__ = [
     "set_videos",
     "settled_temporary_folder",
     "shared_tool_locator",
+    "shown_content_tree",
     "shown_place",
     "split_folders",
     "stage_image",
