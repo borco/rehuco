@@ -111,7 +111,7 @@ def test_the_page_opens_on_the_details_and_the_description(tutorial: Tutorial) -
     page = lines(answer)
 
     assert answer.status == 200
-    assert '<button type="button" disabled>Continue</button>' in page
+    assert f'bar-play" href="{BRUSHES}?file=01%20Basics/lesson%209.mp4">Continue</a>' in page
     assert "Jane &lt;Doe&gt;, " in page
     assert '<a href="https://example.com/john" rel="noopener noreferrer">John</a>, Eve</td>' in page
     assert '<a href="https://example.com/krita" rel="noopener noreferrer">https://example.com/krita</a>' in page
@@ -122,39 +122,70 @@ def test_the_page_opens_on_the_details_and_the_description(tutorial: Tutorial) -
     assert "<td>Krita Brushes #1</td>" in page
     assert "<h1>About</h1>" in page
     assert f'src="{MEDIA}/info00.jpg"' in page
-    assert f'<a href="{BRUSHES}?file=01%20Basics/notes.md#content" rel' in page
+    assert f'<a href="{BRUSHES}?file=01%20Basics/notes.md" rel' in page
     assert str(tutorial.site.folder) not in answer.body
 
 
 def test_the_files_are_a_tree(tutorial: Tutorial) -> None:
-    """In natural order, with the videos gray and their progress beside them; subtitles, folders of nothing else, the
-    record's own files and a nested record's are left out.
+    """In natural order, with each video's progress beside it; subtitles, folders of nothing else, the record's own
+    files and a nested record's are left out.
 
     **Test steps:**
 
     * open the page and verify the names in order, and each kind's markup
     """
-    tutorial.write(progress={"01 Basics/lesson 9.mp4": {"position": 5.0, "viewed": True}})
+    tutorial.write(progress={"01 Basics/lesson 9.mp4": {"position": 1800.0}})
 
     page = lines(tutorial.open())
-    tree = page[page.index('class="tree"') : page.index('id="content"')]
+    tree = page[page.index('class="tree"') : page.index("<section>")]
 
-    assert re.findall(r">([^<>]+)</(?:summary|a|span)>|muted\">([^<]+?) <small>", tree) == [
-        ("About", ""),
-        ("01 Basics", ""),
-        ("", "lesson 9.mp4"),
-        ("lesson 10.mp4", ""),
-        ("notes.md", ""),
-        ("shot.png", ""),
-        ("02 Inking", ""),
-        ("one.mp4", ""),
-        ("brushes.zip", ""),
-        ("photo.heic", ""),
+    assert re.findall(r">([^<>]+?)(?:</summary>|</a>| <small>)", tree) == [
+        "About",
+        "01 Basics",
+        "lesson 9.mp4",
+        "lesson 10.mp4",
+        "notes.md",
+        "shot.png",
+        "02 Inking",
+        "one.mp4",
+        "brushes.zip",
+        "photo.heic",
     ]
-    assert '<span class="muted">lesson 9.mp4 <small>100%</small></span>' in tree
-    assert f'<a href="{BRUSHES}?file=01%20Basics/shot.png#content">' in tree
+    video = "01%20Basics/lesson%209.mp4"
+    assert (
+        f'<a href="{BRUSHES}?file={video}" data-video="01 Basics/lesson 9.mp4">lesson 9.mp4 <small>50%</small></a>'
+        in tree
+    )
+    assert f'<a href="{BRUSHES}?file=01%20Basics/shot.png">' in tree
     assert f'<a href="{MEDIA}/brushes.zip">' in tree
     assert f'<a href="{MEDIA}/photo.heic">' in tree
+
+
+def test_what_was_watched_whole_has_a_check_mark(tutorial: Tutorial) -> None:
+    """A video, and a folder once every video in it, at any depth, was watched; other files do not count.
+
+    **Test steps:**
+
+    * open the page with one of a folder's two videos viewed, then both
+    * put a video not watched in a folder inside it and open the page
+    """
+    viewed = {"position": 5.0, "viewed": True}
+    keys = ("01 Basics/lesson 9.mp4", "01 Basics/lesson 10.mp4")
+
+    def checked() -> list[str]:
+        """The names with a check mark."""
+        return re.findall(r'>([^<>]+) <small class="watched" role="img" aria-label="Watched">✓<', tutorial.open().body)
+
+    tutorial.write(progress={keys[0]: viewed})
+    one = checked()
+    tutorial.write(progress=dict.fromkeys(keys, viewed))
+    both = checked()
+    (tutorial.folder / "01 Basics" / "more").mkdir()
+    (tutorial.folder / "01 Basics" / "more" / "last.mp4").write_text("", encoding="utf-8")
+
+    assert one == ["lesson 9.mp4"]
+    assert both == ["01 Basics", "lesson 9.mp4", "lesson 10.mp4"]
+    assert "01 Basics" not in checked()
 
 
 @mark.parametrize(
@@ -216,16 +247,25 @@ def test_no_screenshots_leave_no_viewer_and_one_no_thumbnails(tutorial: Tutorial
     assert 'id="gallery"' not in tutorial.open().body
 
 
-def test_the_title_and_the_authors_are_ready_for_a_scrolled_page(tutorial: Tutorial) -> None:
-    """**Test steps:**
+@mark.parametrize("file", ["", "01%20Basics/notes.md"])
+def test_the_bar_has_the_title_the_files_and_the_user(tutorial: Tutorial, file: str) -> None:
+    """It stands in place of the header, as on a video's page, and the files are nowhere else.
 
-    * open a page and verify the small title is there, hidden until the script shows it
+    **Test steps:**
+
+    * open the details, then a text
+    * verify the title opens the details, the authors, the player's button, the header's buttons and the tree
     """
-    page = lines(tutorial.open())
-    bar = page[page.index('id="title-bar"') : page.index('class="tutorial"')]
+    page = lines(tutorial.open(file))
+    bar = page[page.index('class="page-bar"') : page.index('class="tutorial"')]  # pylint: disable=disallowed-name
 
-    assert 'id="title-bar" aria-hidden="true" hidden' in bar
+    assert f'<a href="{BRUSHES}"><strong>Krita &lt;Brushes&gt;</strong></a>' in bar
     assert '<small class="muted">Jane &lt;Doe&gt;, John, Eve</small>' in bar
+    assert ">Start</a>" in bar
+    assert '<a class="files-home" href="/">' in bar
+    for once in ("files-button", "player-continuous", 'id="text-size"', 'id="theme"', ">ioan<", 'class="tree"'):
+        assert (page.count(once), bar.count(once)) == (1, 1)
+    assert "<header" not in page
 
 
 def test_an_image_is_shown_in_the_page(tutorial: Tutorial) -> None:
@@ -236,7 +276,7 @@ def test_an_image_is_shown_in_the_page(tutorial: Tutorial) -> None:
     page = lines(tutorial.open("01%20Basics/shot.png"))
 
     assert f'<img src="{MEDIA}/01%20Basics/shot.png" alt="shot.png">' in page
-    assert f'<a href="{BRUSHES}?file=01%20Basics/shot.png#content" aria-current="page">' in page
+    assert f'<a href="{BRUSHES}?file=01%20Basics/shot.png" aria-current="page">' in page
     assert page.count("aria-current") == 1
     assert "<h1>About</h1>" not in page
 
@@ -253,10 +293,87 @@ def test_a_markdown_file_is_rendered_against_its_own_folder(tutorial: Tutorial) 
     assert "alert" not in page
 
 
+def test_a_video_is_shown_in_the_player(tutorial: Tutorial) -> None:
+    """It starts where it was left, between the videos before and after it, in every folder's natural order.
+
+    **Test steps:**
+
+    * open the second of three videos, left at 90 seconds
+    * verify its file, its position and where that is written, its neighbors and its row
+    * verify the player's bar is the only one, with the header's buttons and the user, and its files are the only ones
+    """
+    tutorial.write(progress={"01 Basics/lesson 10.mp4": {"position": 90.5}})
+
+    page = lines(tutorial.open("01%20Basics/lesson%2010.mp4"))
+    player = page[page.index('id="player"') :]
+
+    assert f'<video src="{MEDIA}/01%20Basics/lesson%2010.mp4#t=90.5"' in player
+    assert 'data-key="01 Basics/lesson 10.mp4"' in player
+    assert f'data-progress="{BRUSHES.replace("/tutorial/", "/progress/")}"' in player
+    assert 'data-stored="90.5" data-start="90.5"' in player
+    assert f'title="Previous video" href="{BRUSHES}?file=01%20Basics/lesson%209.mp4"' in player
+    assert f'title="Next video" href="{BRUSHES}?file=02%20Inking/one.mp4"' in player
+    assert f'<a href="{BRUSHES}"><strong>Krita &lt;Brushes&gt;</strong></a>' in player
+    assert 'data-video="01 Basics/lesson 10.mp4" aria-current="page">' in player
+    assert '<script src="/static/player.js" defer>' in page
+    for once in ('id="text-size"', 'id="theme"', 'class="bar-user">ioan<', 'class="tree"'):
+        assert (page.count(once), player.count(once)) == (1, 1)
+    assert "<header" not in page
+    assert "bar-play" not in page
+    assert "<h1>About</h1>" not in page
+
+
+def test_the_first_and_the_last_video_have_one_neighbor(tutorial: Tutorial) -> None:
+    """**Test steps:**
+
+    * open the first video, then the last
+    """
+    first = lines(tutorial.open("01%20Basics/lesson%209.mp4"))
+    last = lines(tutorial.open("02%20Inking/one.mp4"))
+
+    assert ('title="Previous video" href=' in first, 'title="Next video" href=' in first) == (False, True)
+    assert ('title="Previous video" href=' in last, 'title="Next video" href=' in last) == (True, False)
+
+
+@mark.parametrize("entry", [{"position": 40.0, "viewed": True}, {"position": 3599.5}])
+def test_a_video_watched_to_the_end_starts_again(tutorial: Tutorial, entry: dict[str, Any]) -> None:
+    """**Test steps:**
+
+    * open a video that is viewed, and one left at its end
+    * verify it starts at 0, and the page still knows the position stored
+    """
+    tutorial.write(progress={"01 Basics/lesson 9.mp4": entry})
+
+    page = lines(tutorial.open("01%20Basics/lesson%209.mp4"))
+
+    assert f'data-stored="{entry["position"]}" data-start="0.0"' in page
+    assert 'lesson%209.mp4" preload=' in page
+
+
+@mark.parametrize(
+    ("user", "text", "opened"),
+    [
+        ({}, "Start", "01%20Basics/lesson%209.mp4"),
+        ({"last_video": "02 Inking/one.mp4"}, "Continue", "02%20Inking/one.mp4"),
+        ({"last_video": "gone.mp4"}, "Continue", "01%20Basics/lesson%209.mp4"),
+        ({"last_video": "01 Basics/notes.md"}, "Continue", "01%20Basics/lesson%209.mp4"),
+    ],
+)
+def test_the_button_opens_the_video_watched_last_or_the_first(
+    tutorial: Tutorial, user: dict[str, Any], text: str, opened: str
+) -> None:
+    """**Test steps:**
+
+    * open the details with no video watched, one, one that is gone, and one that is no video
+    """
+    tutorial.write(None, **user)
+
+    assert f'bar-play" href="{BRUSHES}?file={opened}">{text}</a>' in lines(tutorial.open())
+
+
 @mark.parametrize(
     "file",
     [
-        "01%20Basics/lesson%209.mp4",
         "brushes.zip",
         "none.md",
         "../outside.md",
@@ -269,7 +386,7 @@ def test_a_markdown_file_is_rendered_against_its_own_folder(tutorial: Tutorial) 
 def test_what_the_page_does_not_show_is_not_found(tutorial: Tutorial, file: str) -> None:
     """**Test steps:**
 
-    * ask for a video, an archive, a file that is not there, one outside the record, a nested record's, the record's own
+    * ask for an archive, a file that is not there, one outside the record, a nested record's, the record's own
       files and a folder
     """
     answer = tutorial.open(file)
@@ -372,6 +489,8 @@ def test_an_offline_root_is_told_without_a_read(site: Site, mocker: MockerFixtur
     assert "<td>NAS</td>" in page
     assert "<td>Inking</td>" in page
     assert "Duration" not in page
+    assert '<a class="files-home" href="/">' in page
+    assert "files-button" not in page
     load.assert_not_called()
     walk.assert_not_called()
 
@@ -393,7 +512,7 @@ def test_a_standalone_records_file_is_shown_by_its_name(site: Site) -> None:  # 
 
     **Test steps:**
 
-    * open a standalone record with a video, a Markdown file and a neighbor's file beside it, then that Markdown file
+    * open a standalone record with a video, a Markdown file and a neighbor's file beside it, then the first two
     * remove the video and verify the player's button goes
     """
     site.folder.mkdir(exist_ok=True)
@@ -404,17 +523,19 @@ def test_a_standalone_records_file_is_shown_by_its_name(site: Site) -> None:  # 
 
     page = lines(site.ask(address))
     text = lines(ask(site.app, address, site.device, query="file=.md"))
+    video = lines(ask(site.app, address, site.device, query="file=.mp4"))
     (site.folder / "untitled.mp4").unlink()
     without = lines(site.ask(address))
 
-    assert '<span class="muted">untitled.mp4</span>' in page
-    assert f'<a href="{address}?file=.md#content">untitled.md</a>' in page
+    assert f'<a href="{address}?file=.mp4" data-video=".mp4">untitled.mp4</a>' in page
+    assert f'<a href="{address}?file=.md">untitled.md</a>' in page
     assert "other.md" not in page
     assert "<td>untitled.rehu</td>" in page
-    assert ">Start</button>" in page
-    assert "<h2>untitled.md</h2>" in text
+    assert f'bar-play" href="{address}?file=.mp4">Start</a>' in page
+    assert '<h2 id="file-name">untitled.md</h2>' in text
     assert "<h1>Text</h1>" in text
-    assert "Start</button>" not in without
+    assert f'<video src="/media/{ONLINE}/untitled.mp4"' in video
+    assert ">Start</a>" not in without
 
 
 def test_a_standalone_records_file_with_no_extension_is_left_out(site: Site) -> None:  # noqa: F811

@@ -1,7 +1,7 @@
 [project]
 name = "rehuco-node"
 dynamic = ["version"]
-description = "rehuco local node: a process the rehuco-agent runs beside itself that answers a status request over HTTPS and logs a browser in with a one-time password, shows it the user's bookmarks, the tutorials they viewed last and each tutorial's details and files, and serves it the open catalog's files, rehuco-verify-checksums, a read-only .checksum check, and rehuco-scrape, which scrapes web pages into resource folders"
+description = "rehuco local node: a process the rehuco-agent runs beside itself that answers a status request over HTTPS and logs a browser in with a one-time password, shows it the user's bookmarks, the tutorials they viewed last and each tutorial's details and files, plays its videos from where they left them, and serves it the open catalog's files, rehuco-verify-checksums, a read-only .checksum check, and rehuco-scrape, which scrapes web pages into resource folders"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

@@ -1,22 +1,23 @@
 {% extends "base.html" %}
 {% block title %}{{ tutorial.title }} - rehuco{% endblock %}
-{% import "_files.html" as files %}
 {% block head %}
+  <script src="/static/tutorial_bar.js" defer></script>
+  {% if tutorial.shown and tutorial.shown.video %}
+  <script src="/static/player.js" defer></script>
+  {% else %}
   <script src="/static/gallery.js" defer></script>
-  <script src="/static/title_bar.js" defer></script>
+  {% endif %}
+  {# without the script that drops them down, the files stand in the page #}
+  <noscript><style>#files[hidden] { display: block !important; position: static; max-height: none; }</style></noscript>
 {% endblock %}
+{# The tutorial's bar has what is in it. #}
+{% block header %}{% endblock %}
 {% block content %}
-<div id="title-bar" aria-hidden="true" hidden>
-  <div class="container">
-    <strong>{{ tutorial.title }}</strong>
-    {% if tutorial.details and tutorial.details.authors %}
-    <small class="muted">{{ tutorial.details.authors | map(attribute="text") | join(", ") }}</small>
-    {% endif %}
-  </div>
-</div>
-<div{% if tutorial.details %} class="tutorial"{% endif %}>
+{% set shown = tutorial.shown %}
+{% if not (shown and shown.video) %}{% include "_bar.html" %}{% endif %}
+<div class="{{ "video-page" if shown and shown.video else "tutorial" }}">
   <div class="heading">
-    <h1>{{ tutorial.title }}</h1>
+    <h1>{% if shown %}<a href="{{ tutorial.address }}">{{ tutorial.title }}</a>{% else %}{{ tutorial.title }}{% endif %}</h1>
     {% if tutorial.offline %}
     <p>The root {{ tutorial.root }} is offline.</p>
     {% endif %}
@@ -24,24 +25,12 @@
     <p>{{ tutorial.problem }}</p>
     {% endif %}
   </div>
-  {% if tutorial.details %}
-  <div class="files">
-    {% if tutorial.player %}
-    <p><button type="button" disabled>{{ tutorial.player }}</button></p>
-    {% endif %}
-    <div role="navigation" aria-label="Files">
-      <ul class="tree">
-        <li><a href="{{ tutorial.address }}#content"{% if not tutorial.shown %} aria-current="page"{% endif %}>About</a></li>
-        {{ files.rows(tutorial.files) }}
-      </ul>
-    </div>
-  </div>
-  {% endif %}
-  <section id="content">
-    {% if tutorial.shown %}
-    {% set shown = tutorial.shown %}
-    <h2>{{ shown.name }}</h2>
-    {% if shown.image %}
+  <section>
+    {% if shown %}
+    <h2 id="file-name">{{ shown.name }}</h2>
+    {% if shown.video %}
+    {% include "_player.html" %}
+    {% elif shown.image %}
     <a href="{{ shown.media }}"><img src="{{ shown.media }}" alt="{{ shown.name }}"></a>
     {% elif shown.problem %}
     <p>{{ shown.problem }} <a href="{{ shown.media }}">Open the file itself</a></p>

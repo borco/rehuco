@@ -1,12 +1,21 @@
+{% macro tree(tutorial) %}
+<ul class="tree">
+  <li><a href="{{ tutorial.address }}"{% if not tutorial.shown %} aria-current="page"{% endif %}>About</a></li>
+  {{ rows(tutorial.files) }}
+</ul>
+{% endmacro %}
+{# The player's script makes the same as a video is watched. #}
+{% macro mark(percent) %}
+{%- if percent == 100 %} <small class="watched" role="img" aria-label="Watched">✓</small>
+{%- elif percent is not none %} <small>{{ percent }}%</small>{% endif -%}
+{% endmacro %}
 {% macro rows(nodes) %}
 {% for node in nodes %}
 <li>
   {%- if node.folder -%}
-  <details{% if node.opened %} open{% endif %}><summary>{{ node.name }}</summary><ul>{{ rows(node.children) }}</ul></details>
-  {%- elif node.address -%}
-  <a href="{{ node.address }}"{% if node.current %} aria-current="page"{% endif %}>{{ node.name }}</a>
+  <details{% if node.opened %} open{% endif %}><summary>{{ node.name }}{{ mark(node.percent) }}</summary><ul>{{ rows(node.children) }}</ul></details>
   {%- else -%}
-  <span class="muted">{{ node.name }}{% if node.percent is not none %} <small>{{ node.percent }}%</small>{% endif %}</span>
+  <a href="{{ node.address }}"{% if node.video %} data-video="{{ node.video }}"{% endif %}{% if node.current %} aria-current="page"{% endif %}>{{ node.name }}{{ mark(node.percent) }}</a>
   {%- endif -%}
 </li>
 {% endfor %}

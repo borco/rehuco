@@ -5,8 +5,9 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from borco_core.path_presence import Presence
+from pytest import mark
 from pytest_mock import MockerFixture
-from rehuco_core import AppFolders, RehucoFile, RootMappings
+from rehuco_core import AppFolders, RehucoFile, RootMappings, WatchRules
 from rehuco_node import served_catalog
 from rehuco_node.served_catalog import CatalogFiles, CatalogState, ServedCatalog, ServedRoot
 
@@ -88,6 +89,39 @@ def test_a_users_bookmarks_are_where_the_agent_keeps_them(tmp_path: Path, mocker
     assert files is not None
     assert files.bookmarks_path("IOAN") == Path("T:/mine.json")
     assert files.bookmarks_path("ana") == tmp_path / "catalogs" / f"{rehuco_id}.user-ana.bookmarks.json"
+
+
+@mark.parametrize(
+    ("stored", "username", "rules"),
+    [
+        ("", "login", WatchRules()),
+        ("[identity]\nusername=Ioan\n\n[videos]\nmark_file_viewed_at_end=false\n", "Ioan", WatchRules(False, True)),
+        (
+            "[identity]\nusername=???\n\n[videos]\nmark_tutorial_viewed_on_last_file=false\n",
+            "login",
+            WatchRules(True, False),
+        ),
+    ],
+)
+def test_the_agents_user_and_its_viewed_rules_are_read(
+    tmp_path: Path, mocker: MockerFixture, stored: str, username: str, rules: WatchRules
+) -> None:
+    """What a web player's write needs of the agent's settings (#441); a name that names no file is not used.
+
+    **Test steps:**
+
+    * read the open catalog with neither stored, with both, and with an unusable name
+    """
+    agent_settings(tmp_path, "c.rehuco")
+    with (tmp_path / "rehuco-agent.ini").open("a", encoding="utf-8") as file:
+        file.write(f"\n{stored}")
+    mocker.patch.object(served_catalog, "default_username", return_value="login")
+    mocker.patch.object(RehucoFile, "load", return_value=mocker.Mock(rehuco_id=UUID(int=7)))
+    mocker.patch.object(RootMappings, "load").return_value.mapped.return_value = ()
+
+    state = ServedCatalog(AppFolders.single(tmp_path)).read()
+
+    assert (state.agent_username, state.watch_rules) == (username, rules)
 
 
 def test_a_read_lands_in_the_background_and_is_not_repeated_at_once(tmp_path: Path, mocker: MockerFixture) -> None:

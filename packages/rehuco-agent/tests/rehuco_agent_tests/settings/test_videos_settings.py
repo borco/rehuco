@@ -41,6 +41,7 @@ from rehuco_core import (
     SubtitlePreferences,
     WatchRules,
 )
+from rehuco_node import served_catalog
 
 FFMPEG_PATH = "/opt/ffmpeg/bin"
 """A path the Tools page might hold for FFmpeg; the locator is a mock, so nothing needs to be there."""
@@ -400,6 +401,27 @@ def test_the_watch_settings_round_trip_and_reach_core_as_its_rules(settings: Fak
     assert loaded.mark_tutorial_viewed_on_last_file is False
     assert loaded.match_renamed_by_size is False
     assert loaded.watch_rules == WatchRules(False, False)
+
+
+@mark.parametrize("rules", [WatchRules(True, False), WatchRules(False, True)])
+def test_the_watch_rules_are_kept_under_the_keys_the_node_reads(settings: FakeSettings, rules: WatchRules) -> None:
+    """The web page's player follows the agent's two rules, read from its settings file (#441).
+
+    **Test steps:**
+
+    * save a settings object with one rule on and the other off
+    * verify each is stored under the node's own key for it
+    """
+    VideosSettings(
+        mark_file_viewed_at_end=rules.mark_file_viewed_at_end,
+        mark_tutorial_viewed_on_last_file=rules.mark_tutorial_viewed_on_last_file,
+    ).save(settings)  # type: ignore[arg-type]
+
+    stored = (
+        settings.value(served_catalog.MARK_FILE_VIEWED_KEY),
+        settings.value(served_catalog.MARK_TUTORIAL_VIEWED_KEY),
+    )
+    assert WatchRules(*stored) == rules
 
 
 def test_the_watch_settings_load_on_when_nothing_is_stored(settings: FakeSettings) -> None:

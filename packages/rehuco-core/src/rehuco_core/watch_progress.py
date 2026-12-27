@@ -398,6 +398,22 @@ def reached_end(position: float, length: float | None) -> bool:
     return length is not None and position >= length - END_TOLERANCE_SECONDS
 
 
+def start_position(entry: ProgressEntry | None, length: float | None = None) -> float:
+    """Where a player starts a video: where it was left, or the beginning when it was never opened or was watched to
+    the end -- a viewed video, or one left within the end's tolerance of its length, is watched again from the start
+    rather than resumed from its last seconds.
+
+    :param entry: the user's progress on the video, or ``None`` when there is none.
+    :param length: the video's length when known, else the one the entry recorded.
+    :returns: the position, in seconds.
+    """
+    if entry is None or entry.viewed:
+        return 0.0
+    if reached_end(entry.position, length if length is not None else entry.duration):
+        return 0.0
+    return entry.position
+
+
 def record_progress(  # pylint: disable=too-many-arguments
     path: Path,
     username: str,

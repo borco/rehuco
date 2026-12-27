@@ -30,6 +30,7 @@ from .logins import (
 )
 from .media_files import media_routes
 from .served_catalog import ServedCatalog
+from .video_progress import progress_routes
 from .web_pages import HOME_PATH, page_routes
 from .web_templates import NOT_KEPT, STATIC_PATH, PageFiles, message_page, page
 
@@ -277,6 +278,7 @@ def create_app(
     app.include_router(password_routes(logins))
     app.include_router(login_routes(logins, clients, cookie))
     app.include_router(page_routes(catalog))
+    app.include_router(progress_routes(catalog))
     app.include_router(media_routes(catalog))
     app.mount(STATIC_PATH, PageFiles())
 
