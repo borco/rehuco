@@ -80,23 +80,26 @@ def test_a_new_queue_starts_its_jobs(queue: TaskQueue) -> None:
 def test_nothing_starts_while_off_and_the_running_job_runs_on(
     queue: TaskQueue, listener: RecordingListener, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The running job finishes, the one queued behind it stays queued, and goes once starts are back on.
+    """The running job finishes, the ones queued stay queued, and go once starts are back on.
+
+    The job outside the held one's lane is queued only once starts are off: nothing else holds it back, so
+    ``autostart`` promises nothing about it before that.
 
     **Test steps:**
 
-    * shorten the idle wait, run a held job and queue one behind it
-    * turn ``autostart`` off and let the held job go
-    * verify it finished, the queued one is still queued and its lane's worker has gone idle
-    * turn ``autostart`` on and verify the queued one runs
+    * shorten the idle wait, run a held job and queue one behind it in its lane
+    * turn ``autostart`` off, queue one outside the lane and let the held job go
+    * verify it finished, both queued ones are still queued and its lane's worker has gone idle
+    * turn ``autostart`` on and verify both run
     """
     monkeypatch.setattr(task_queue_module, "WORKER_IDLE_SECONDS", 0.001)
     gate = ChainedJob("held", LANE)
     running = queue.enqueue(gate)
     assert gate.entered.wait(TIMEOUT)
-    queued = queue.enqueue(RecordingJob("queued"))
     queued_in_lane = queue.enqueue(ChainedJob("behind", LANE))
 
     queue.autostart = False
+    queued = queue.enqueue(RecordingJob("queued"))
     gate.release.set()
 
     assert wait_for_state(listener, running, JobState.DONE)
