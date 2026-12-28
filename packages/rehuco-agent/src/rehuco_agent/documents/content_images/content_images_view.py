@@ -105,6 +105,7 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
     :param flags: which boundaries are bannered; the defaults (banners on, a top folder named like its zip
         hidden) when ``None``.
     :param exporter: what stages an image dragged or copied out (#395); with none, nothing leaves the grid.
+    :param scan_action: the document's *Scan Images* (#323), offered with this grid's own actions; ``None`` offers none.
     """
 
     image_activated = Signal(int)
@@ -127,11 +128,13 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
         max_height: int = 260,
         flags: ContentDisplayFlags | None = None,
         exporter: ImageExporter | None = None,
+        scan_action: QAction | None = None,
     ) -> None:
         super().__init__(parent)
         self.__model: Final = model
         self.__loader: Final = loader
         self.__exporter: Final = exporter
+        self.__scan_action: Final = scan_action
         self.__min_height = min_height
         self.__max_height = max_height
         self.__flags = flags if flags is not None else ContentDisplayFlags()
@@ -187,6 +190,11 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
     def layout_table(self) -> PackedLayout | None:
         """The current packing, or ``None`` before the first pass."""
         return self.__layout
+
+    @property
+    def scan_action(self) -> QAction | None:
+        """The document's *Scan Images*, if it was given one (#323)."""
+        return self.__scan_action
 
     @property
     def source(self) -> ArchiveImageSource:
@@ -641,7 +649,8 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
 
     @override
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        """Offer **Copy** for the image under the pointer, selecting it first; nothing over a gap or a banner.
+        """Offer **Copy** for the image under the pointer, selecting it first, and **Scan Images** for them all (#323);
+        nothing over a gap or a banner.
 
         The Menu key sends a synthetic position that means nothing here, so it acts on the current selection.
 
@@ -658,6 +667,9 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
         menu = QMenu(self)
         try:
             menu.addAction(self.__copy_action)
+            if self.__scan_action is not None:
+                menu.addSeparator()
+                menu.addAction(self.__scan_action)
             menu.exec(event.globalPos())
         finally:
             menu.deleteLater()
@@ -944,6 +956,8 @@ class ContentImagesPanel(QWidget):
         toolbar.addAction(self.__refresh_action)
         # the grid's own: its Ctrl+C is armed only while the grid has focus, never from a sibling of it
         toolbar.addAction(view.copy_action)
+        if view.scan_action is not None:
+            toolbar.addAction(view.scan_action)
         # elided to the dock's width -- a member path inside a deep archive can be far longer than
         # the dock is wide; the inset is the strip's, not the label's, so it elides to its real width
         self.__status: Final = ElidedLabel(self)

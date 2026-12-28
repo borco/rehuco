@@ -54,6 +54,7 @@ from .resource_scoping import (
     is_legacy_record_name,
     is_record_name,
 )
+from .scan_sidecar_names import is_scan_sidecar_name
 from .tc_conversion_backups import is_conversion_backup
 from .user_sidecars import is_user_sidecar_name
 
@@ -443,14 +444,15 @@ class ContentFileScanner:
         in a directory that has none. A ``.orig`` backup counts wherever it sits and against no record at
         all (#253): what it is a backup *of* is whatever the directory holding it is, which is the rule
         :mod:`rehuco_core.tc_conversion_backups` restores by and the one asked here. A record's lock and its
-        per-user sidecars and its license sidecar count on their names alone too, and so does a move's ``.rehumove``
+        per-user sidecars, its license sidecar and its scan sidecar count on their names alone too, and so does a move's
+        ``.rehumove``
         (#744): none is ever anyone's content.
 
         :param filename: the candidate's file name.
         :param records: the record names found in that file's own directory, from :meth:`__record_names`.
         :returns: whether it is a record, a record's lock file (#512), a per-user sidecar (#513), a license sidecar
-            (#677), a move's reservation (#744), one of a record's ``<record>NN`` screenshots, a record's checksum
-            manifest, or a retained conversion backup.
+            (#677), a scan sidecar or its journal (#323), a move's reservation (#744), one of a record's
+            ``<record>NN`` screenshots, a record's checksum manifest, or a retained conversion backup.
         """
         named = (
             is_conversion_backup,
@@ -458,6 +460,7 @@ class ContentFileScanner:
             is_lock_name,
             is_user_sidecar_name,
             is_license_terms_name,
+            is_scan_sidecar_name,
             is_rehumove_name,
         )
         if any(is_named(filename) for is_named in named):

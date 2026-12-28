@@ -1,0 +1,435 @@
+"""The scan sidecar: what a scan found in a record's content images, in one SQLite file beside the record
+([[reference-images#scan-sidecar]], #323).
+
+``info.rehu`` has ``info.rehuimg``: a row per image, keyed by its tier-0 identity
+([[reference-images#image-identity]]), with its size, its XXH3 or why it could not be read, and a small **working
+image** in a table of its own, so reading the rows never drags image pages along. Sizes and working images are
+**upright**, as the app shows the image (:mod:`rehuco_core.image_scanning`).
+
+**A file that is not a scan of ours is never written and never deleted**: one with another ``application_id``, one that
+is no database, one a newer version wrote. Opening it raises :class:`ScanSidecarError`. An empty file is ours: it is
+what a crash while creating one leaves.
+
+**Rollback journal, never WAL**, which does not work over a network share. The journal beside the file
+(``info.rehuimg-journal``) is there only during a write or after a crash in one; the next *write* rolls it back, and
+until then a read is refused, since rolling back is itself a write.
+
+Every open here is meant to be short -- one batch, one read -- and made inside
+:meth:`~rehuco_core.RenameCoordinator.holding`, since an open file keeps its folder from being renamed.
+"""
+
+import sqlite3
+from collections.abc import Callable, Collection, Generator, Iterable
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Final, Self
+from urllib.parse import quote
+
+from .migrations import rehuimg
+from .rehu_content_images import ContentImageEntry
+from .scan_sidecar_names import scan_sidecar_path
+
+SCAN_APPLICATION_ID: Final = int.from_bytes(b"RHIM")
+"""What marks a SQLite file as a scan sidecar, in its header's ``application_id``."""
+
+BUSY_TIMEOUT_SECONDS: Final = 5.0
+"""How long an open waits for another connection's lock on the file: a batch's commit, or a read."""
+
+type ScanKey = tuple[str, str, int, int]
+"""An image's identity as the sidecar stores it: ``(kind, name, size, fingerprint)``."""
+
+
+class ScanSidecarError(Exception):
+    """A file at a sidecar's name that this build may not touch: another program's, damaged, or a newer version's."""
+
+
+@dataclass(frozen=True, slots=True)
+class WorkingImage:
+    """A small copy of an image, as WebP.
+
+    :param made_for: the working image size it was made at, the longest its long edge may be.
+    :param width: its own width in pixels.
+    :param height: its own height in pixels.
+    :param webp: the encoded image.
+    """
+
+    made_for: int
+    width: int
+    height: int
+    webp: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class ImageScan:  # pylint: disable=too-many-instance-attributes
+    """What the sidecar says of one image, its working image's bytes aside.
+
+    :param width: the image's width, upright; ``None`` when it could not be read.
+    :param height: its height, upright; ``None`` likewise.
+    :param xxh3: the XXH3 of its bytes; ``None`` when only its header was read, or its bytes could not be.
+    :param error: why it could not be scanned, or ``None``.
+    :param made_for: the size its working image was made at; ``None`` when it has none.
+    :param working_width: its working image's width; ``None`` when it has none.
+    :param working_height: its working image's height; ``None`` when it has none.
+    :param working_bytes: how many bytes its working image takes; ``None`` when it has none.
+    """
+
+    width: int | None = None
+    height: int | None = None
+    xxh3: str | None = None
+    error: str | None = None
+    made_for: int | None = None
+    working_width: int | None = None
+    working_height: int | None = None
+    working_bytes: int | None = None
+
+    def is_finished(self, working_size: int) -> bool:
+        """Whether a scan at ``working_size`` has nothing left to do for this image.
+
+        :param working_size: the working image size wanted.
+        :returns: whether its working image was made at that size, or it could not be scanned at all.
+        """
+        return self.error is not None or self.made_for == working_size
+
+
+@dataclass(frozen=True, slots=True)
+class ScannedImage:
+    """One image's result, to be written.
+
+    :param key: the image (:func:`scan_key`).
+    :param width: its width, upright; ``None`` when it could not be read.
+    :param height: its height, upright; ``None`` likewise.
+    :param xxh3: the XXH3 of its bytes, or ``None`` when they were not all read.
+    :param error: why it could not be scanned, or ``None``.
+    :param working: its working image, or ``None``.
+    """
+
+    key: ScanKey
+    width: int | None = None
+    height: int | None = None
+    xxh3: str | None = None
+    error: str | None = None
+    working: WorkingImage | None = None
+
+
+def scan_key(entry: ContentImageEntry) -> ScanKey:
+    """An image's key as the sidecar stores it: its tier-0 one, the name made storable.
+
+    A POSIX file name that is no valid UTF-8 reaches Python with surrogates in it, which SQLite does not take as text;
+    they are written escaped.
+
+    :param entry: the image.
+    :returns: the key.
+    """
+    kind, name, size, fingerprint = entry.key
+    return kind, name.encode("utf-8", "backslashreplace").decode("utf-8"), size, fingerprint
+
+
+class ScanSidecar:
+    """One open scan sidecar; a context manager, closed on the way out.
+
+    Built by :meth:`open_to_read` or :meth:`open_to_write`.
+
+    :param connection: the open connection, the file already known to be ours.
+    """
+
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self.__connection: Final = connection
+
+    # region Opening
+
+    @classmethod
+    def open_to_read(cls, path: Path) -> Self | None:
+        """Open a sidecar for reading; nothing is written, not even a crashed write's rollback.
+
+        :param path: the sidecar.
+        :returns: the sidecar, or ``None`` when there is none, or only an empty one.
+        :raises ScanSidecarError: the file is not a scan this build can read.
+        :raises sqlite3.OperationalError: it could not be opened or read now, a crashed write's journal beside it
+            included.
+        :raises OSError: it could not be reached.
+        """
+        if not cls.__holds_anything(path):
+            return None
+        connection = cls.__connect(path, "ro")
+        try:
+            version = cls.__checked_version(connection, path)
+        except BaseException:
+            connection.close()
+            raise
+        if version != rehuimg.CURRENT_VERSION:
+            # an older one is brought up by the next scan; until then there is nothing this build can read
+            connection.close()
+            return None
+        return cls(connection)
+
+    @classmethod
+    def open_to_write(cls, path: Path) -> Self:
+        """Open a sidecar for writing, created when there is none and brought up to the current schema.
+
+        Called under the record's lock ([[sync#lock-file]]).
+
+        :param path: the sidecar.
+        :returns: the sidecar.
+        :raises ScanSidecarError: the file is not a scan this build can write; it is left as it was.
+        :raises sqlite3.OperationalError: it could not be opened or written now.
+        :raises OSError: it could not be reached.
+        """
+        connection = cls.__connect(path, "rwc")
+        try:
+            version = cls.__checked_version(connection, path)
+            connection.execute("PRAGMA journal_mode = DELETE")
+            connection.execute("PRAGMA foreign_keys = ON")
+            for target, step in rehuimg.CHAIN:
+                if target > version:
+                    with cls.__transaction(connection):
+                        step(connection)
+                        connection.execute(f"PRAGMA application_id = {SCAN_APPLICATION_ID}")
+                        connection.execute(f"PRAGMA user_version = {target}")
+        except BaseException:
+            connection.close()
+            raise
+        return cls(connection)
+
+    @staticmethod
+    def __holds_anything(path: Path) -> bool:
+        """Whether there is a file with anything in it.
+
+        :param path: the sidecar.
+        :returns: whether there is.
+        :raises OSError: it could not be asked.
+        """
+        try:
+            return path.stat().st_size > 0
+        except FileNotFoundError:
+            return False
+
+    @staticmethod
+    def __connect(path: Path, mode: str) -> sqlite3.Connection:
+        """Connect to a file.
+
+        :param path: the file.
+        :param mode: SQLite's own word: ``ro``, or ``rwc`` to write and create.
+        :returns: the connection, committing on its own outside a transaction.
+        """
+        posix = path.absolute().as_posix()
+        # a share's server goes in the path: SQLite refuses one as the address's host
+        address = f"file://{'' if posix.startswith('/') else '/'}{quote(posix, safe='/:')}?mode={mode}"
+        return sqlite3.connect(address, uri=True, autocommit=True, timeout=BUSY_TIMEOUT_SECONDS)
+
+    @staticmethod
+    def __checked_version(connection: sqlite3.Connection, path: Path) -> int:
+        """The schema version of a file that is ours to use.
+
+        :param connection: the open file.
+        :param path: its path, for the refusal.
+        :returns: its version; the base one for an empty file.
+        :raises ScanSidecarError: it is another program's, no database at all, or a newer version's.
+        :raises sqlite3.OperationalError: it could not be read now.
+        """
+        try:
+            application = connection.execute("PRAGMA application_id").fetchone()[0]
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            pages = connection.execute("PRAGMA page_count").fetchone()[0]
+        except sqlite3.OperationalError:
+            raise
+        except sqlite3.DatabaseError as error:
+            raise ScanSidecarError(f"{path} is not a scan file, so it was left as it is.") from error
+        if pages == 0:
+            return rehuimg.BASE_VERSION
+        if application != SCAN_APPLICATION_ID:
+            raise ScanSidecarError(f"{path} is another program's file, so it was left as it is.")
+        if version > rehuimg.CURRENT_VERSION:
+            raise ScanSidecarError(f"{path} was written by a newer version of the app, so it was left as it is.")
+        return version
+
+    def __enter__(self) -> Self:
+        """See :meth:`close`.
+
+        :returns: this sidecar.
+        """
+        return self
+
+    def __exit__(
+        self, kind: type[BaseException] | None, error: BaseException | None, traceback: TracebackType | None
+    ) -> None:
+        """Close the file, whatever the block did.
+
+        :param kind: the exception's type, if the block raised.
+        :param error: the exception.
+        :param traceback: its traceback.
+        """
+        self.close()
+
+    def close(self) -> None:
+        """Close the file; the sidecar is unusable afterward."""
+        self.__connection.close()
+
+    # endregion
+
+    # region Reading
+
+    @property
+    def version(self) -> int:
+        """The schema version the file is stamped with."""
+        return self.__connection.execute("PRAGMA user_version").fetchone()[0]
+
+    def scans(self) -> dict[ScanKey, ImageScan]:
+        """Every row, in one read, no working image's bytes among them.
+
+        :returns: what is known of each image, by its key, in the order they were first written.
+        """
+        rows = self.__connection.execute(
+            """
+            SELECT kind, name, size, fingerprint, images.width, images.height, xxh3, error,
+                   made_for, working_images.width, working_images.height, length(webp)
+            FROM images LEFT JOIN working_images ON image_id = id
+            ORDER BY id
+            """
+        )
+        return {(row[0], row[1], row[2], row[3]): ImageScan(*row[4:]) for row in rows}
+
+    def working_image(self, key: ScanKey) -> bytes | None:
+        """One working image's bytes, reading that blob's pages only.
+
+        :param key: the image.
+        :returns: the WebP bytes, or ``None`` when the image has no working image.
+        """
+        row = self.__connection.execute(
+            """
+            SELECT image_id FROM images JOIN working_images ON image_id = id
+            WHERE kind = ? AND name = ? AND size = ? AND fingerprint = ?
+            """,
+            key,
+        ).fetchone()
+        if row is None:
+            return None
+        with self.__connection.blobopen("working_images", "webp", row[0], readonly=True) as blob:
+            return blob.read()
+
+    # endregion
+
+    # region Writing
+
+    def write(self, images: Iterable[ScannedImage]) -> None:
+        """Write results in one transaction: each replaces whatever was known of its image.
+
+        :param images: the results.
+        """
+        with self.__transaction(self.__connection) as connection:
+            for image in images:
+                image_id = connection.execute(
+                    """
+                    INSERT INTO images (kind, name, size, fingerprint, width, height, xxh3, error)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (kind, name, size, fingerprint) DO UPDATE SET
+                        width = excluded.width, height = excluded.height, xxh3 = excluded.xxh3, error = excluded.error
+                    RETURNING id
+                    """,
+                    (*image.key, image.width, image.height, image.xxh3, image.error),
+                ).fetchone()[0]
+                working = image.working
+                if working is None:
+                    connection.execute("DELETE FROM working_images WHERE image_id = ?", (image_id,))
+                else:
+                    connection.execute(
+                        """
+                        INSERT OR REPLACE INTO working_images (image_id, made_for, width, height, webp)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (image_id, working.made_for, working.width, working.height, working.webp),
+                    )
+
+    def drop(self, keys: Collection[ScanKey]) -> None:
+        """Forget images, their working images with them, in one transaction.
+
+        :param keys: the images.
+        """
+        with self.__transaction(self.__connection) as connection:
+            connection.executemany(
+                "DELETE FROM images WHERE kind = ? AND name = ? AND size = ? AND fingerprint = ?", keys
+            )
+
+    @staticmethod
+    @contextmanager
+    def __transaction(connection: sqlite3.Connection) -> Generator[sqlite3.Connection]:
+        """One write transaction, rolled back when the block raises.
+
+        :param connection: the open file.
+        :yields: the same connection.
+        """
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield connection
+            connection.execute("COMMIT")
+        except BaseException:
+            # SQLite has rolled back by itself after some failures, a full disk among them
+            if connection.in_transaction:
+                connection.execute("ROLLBACK")
+            raise
+
+    # endregion
+
+
+def read_sidecar[T](record: Path, read: Callable[[ScanSidecar], T], missing: T) -> T:
+    """Read something from a record's sidecar, one that cannot be read answering as though there were none.
+
+    For a surface that has another way to show the image. A damaged file, another program's, a newer version's, a share
+    that went away and a write that crashed all answer ``missing``; only a scan says which it was.
+
+    :param record: the ``.rehu``.
+    :param read: what to read from it.
+    :param missing: what to answer when there is nothing to read.
+    :returns: what ``read`` answered, or ``missing``.
+    """
+    try:
+        sidecar = ScanSidecar.open_to_read(scan_sidecar_path(record))
+        if sidecar is None:
+            return missing
+        with sidecar:
+            return read(sidecar)
+    except ScanSidecarError, sqlite3.Error, OSError:
+        return missing
+
+
+def scan_dump(path: Path) -> dict[str, Any]:
+    """A sidecar's contents as JSON-able data, for reading by eye: its header and its rows, each working image as its
+    size only.
+
+    :param path: the sidecar.
+    :returns: the data.
+    :raises FileNotFoundError: there is no scan there, or it is empty or an older version's.
+    :raises ScanSidecarError: the file is not a scan this build can read.
+    :raises sqlite3.Error: it could not be read.
+    :raises OSError: it could not be reached.
+    """
+    sidecar = ScanSidecar.open_to_read(path)
+    if sidecar is None:
+        raise FileNotFoundError(f"There is no scan to read at {path}")
+    with sidecar:
+        return {
+            "application_id": SCAN_APPLICATION_ID.to_bytes(4).decode("ascii"),
+            "version": sidecar.version,
+            "images": [
+                {
+                    "kind": kind,
+                    "name": name,
+                    "size": size,
+                    "fingerprint": fingerprint,
+                    "width": scan.width,
+                    "height": scan.height,
+                    "xxh3": scan.xxh3,
+                    "error": scan.error,
+                    "working_image": None
+                    if scan.made_for is None
+                    else {
+                        "made_for": scan.made_for,
+                        "width": scan.working_width,
+                        "height": scan.working_height,
+                        "bytes": scan.working_bytes,
+                    },
+                }
+                for (kind, name, size, fingerprint), scan in sidecar.scans().items()
+            ],
+        }

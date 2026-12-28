@@ -9,6 +9,21 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+### Added
+
+- **`ScanImagesJob`** scans a record's content images, in its archives and loose, into a `.rehuimg` SQLite file beside
+  it: each image's size, its XXH3 or why it could not be read, and a WebP working image. It goes on where it stopped,
+  scans again only what changed, and drops what is known of an image once it is gone. `ScanSidecar`, `read_sidecar` and
+  `scan_dump` read the file. New dependency: `pi-heif`, for HEIC images (#323).
+- `ContentImageScanner.listing`: a resource's content images, and the archives and folders that could not be read
+  (#323).
+- `PROGRESS_UNIT_IMAGES`: a job that counts images (#323).
+
+### Changed
+
+- A record's `.rehuimg`, and its journal, is one of the app's own files (`FileKind.OWN_SCAN`): never content, never in a
+  checksum record, and renamed with its record (#323).
+
 ## [0.5.3] - 2026-12-28
 
 ### Added

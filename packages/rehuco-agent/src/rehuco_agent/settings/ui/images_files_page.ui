@@ -65,6 +65,69 @@
     </widget>
    </item>
    <item>
+    <widget class="QFrame" name="image_scan_frame">
+     <property name="frameShape">
+      <enum>QFrame::Shape::StyledPanel</enum>
+     </property>
+     <property name="frameShadow">
+      <enum>QFrame::Shadow::Raised</enum>
+     </property>
+     <layout class="QFormLayout" name="image_scan_frame_layout">
+      <item row="0" column="0" colspan="2">
+       <widget class="QLabel" name="image_scan_frame_label">
+        <property name="font">
+         <font>
+          <bold>true</bold>
+         </font>
+        </property>
+        <property name="text">
+         <string>Image scan</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="working_image_size_label">
+        <property name="text">
+         <string>Working image size:</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QSpinBox" name="working_image_size_spin_box">
+        <property name="toolTip">
+         <string>How long the longer side of a working image may be. A larger one stays sharp in taller rows and takes more space.</string>
+        </property>
+        <property name="suffix">
+         <string> px</string>
+        </property>
+        <property name="minimum">
+         <number>128</number>
+        </property>
+        <property name="maximum">
+         <number>1024</number>
+        </property>
+        <property name="singleStep">
+         <number>64</number>
+        </property>
+        <property name="value">
+         <number>512</number>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="0" colspan="2">
+       <widget class="WrappingLabel" name="image_scan_note_label">
+        <property name="text">
+         <string>Scan Images keeps a small working image of every content image in a .rehuimg file beside the resource, so its images show without reading the originals again. After a change here, the next scan of a resource makes its working images again.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
     <spacer name="bottom_spacer">
      <property name="orientation">
       <enum>Qt::Orientation::Vertical</enum>

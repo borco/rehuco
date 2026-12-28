@@ -55,6 +55,7 @@ from .license_terms import license_terms_owner
 from .record_file_lock import is_lock_name
 from .rehumove_file import rehumove_owner
 from .resource_scoping import is_directory_scoped, is_directory_scoped_name, is_record_name
+from .scan_sidecar_names import scan_sidecar_owner
 from .tc_conversion_backups import is_conversion_backup
 from .user_sidecars import user_sidecar_owner
 
@@ -100,9 +101,13 @@ class FileKind(StrEnum):
     """This record's ``<record>.rehuterms``, the license text it was got under ([[assets#licenses]], #677).
     Bookkeeping, not content, and not checksummed."""
 
+    OWN_SCAN = "own_scan"
+    """This record's ``<record>.rehuimg``, what a scan found in its images, or that file's journal
+    ([[reference-images#scan-sidecar]], #323). Bookkeeping, not content, and not checksummed."""
+
     FOREIGN_SIDECAR = "foreign_sidecar"
-    """A screenshot, manifest, license or per-user sidecar belonging to a foreign record. Bookkeeping, and not this
-    resource's."""
+    """A screenshot, manifest, license, scan or per-user sidecar belonging to a foreign record. Bookkeeping, and not
+    this resource's."""
 
     FOREIGN_CONTENT = "foreign_content"
     """A file a foreign *file-scoped* record covers -- its same-stem sibling (#254). Content, but not
@@ -360,6 +365,10 @@ class DirectoryClassifier:
         if license_of is not None:
             own = own_directory and license_of.lower() == self.__slug
             return FileKind.OWN_LICENSE if own else FileKind.FOREIGN_SIDECAR
+        scan_of = scan_sidecar_owner(filename)
+        if scan_of is not None:
+            own = own_directory and scan_of.lower() == self.__slug
+            return FileKind.OWN_SCAN if own else FileKind.FOREIGN_SIDECAR
         stem, suffix = os.path.splitext(filename)
         stem, suffix = stem.lower(), suffix.lower()
         sidecar_of = self.__sidecar_owner(stem, suffix, records)

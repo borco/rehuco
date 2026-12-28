@@ -497,7 +497,7 @@ never a `.rehu`, a sidecar or a lock.
 - **Who**: the agent's token or a logged-in device's session, as for every other request. The signed URL for a player
   that sends no cookie is not built ([[discovery-trust-access#user-auth]]).
 - **What**: any file under a mapped root but the app's own, told by name (`is_app_file_name` in `rehuco-core`): records
-  (`.rehu`, `.tc`), `.rehuser`, `.rehuterms`, `.checksum`, `.rehumove`, their locks, a conversion's `.orig`, and
+  (`.rehu`, `.tc`), `.rehuser`, `.rehuterms`, `.rehuimg` and its journal, `.checksum`, `.rehumove`, their locks, a conversion's `.orig`, and
   `.rehuco`, `.rehuroot`, `.rehudb` and bookmarks files. A record's screenshots are served, being images. Whether a
   record covers the file is not asked.
 - **A path is judged by the file it opens**, not by how it is spelled: Windows opens `info.rehu` as `INFO~1.REH` and as

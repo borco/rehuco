@@ -203,7 +203,8 @@ and whether a maximized image shows its info overlay, on what backdrop, whether 
 close selects the image back in the dock (#221) — all `ImageViewerSettings` — and the width cap on an image embedded in
 a description (`MarkdownRenderingSettings`). "Images/Content Extensions" says which files count as a resource's content
 images, inside its archives and loose in its folder (`ReferenceImagesSettings`, #222; it was "Sidecar Extensions"
-until #650, though the list never governed the sidecars). "Images/Sidecar Names" (`ScreenshotPatternsPage`, #53, #287)
+until #650, though the list never governed the sidecars), and how large a working image the image scan makes of each
+(#323, [[reference-images#scan-sidecar]]). "Images/Sidecar Names" (`ScreenshotPatternsPage`, #53, #287)
 describes a resource's **sidecar images** — the image files kept beside it, which its thumbnail strip curates from and
 its description references with `![]()` — by how their names are recognized. The width cap and the extension list both
 arrived from elsewhere — the cap was a block on Descriptions, the extension list a "Reference Images" page holding

@@ -16,7 +16,7 @@ from math import ceil
 from typing import Final
 
 import humanize
-from rehuco_core import PROGRESS_UNIT_BYTES, PROGRESS_UNIT_RESOURCES, JobState, JobStatus
+from rehuco_core import PROGRESS_UNIT_BYTES, PROGRESS_UNIT_IMAGES, PROGRESS_UNIT_RESOURCES, JobState, JobStatus
 
 type ProgressRenderer = Callable[[JobStatus], str]
 """What a unit's renderer is: a job's numbers in, one line of text out.
@@ -67,6 +67,17 @@ def plural_resources(count: int) -> str:
     return "resource" if count == 1 else "resources"
 
 
+def render_images(status: JobStatus) -> str:
+    """An image count, named -- ``"12 / 40 images"``, or ``"12 images"`` with no total yet.
+
+    :param status: the job to describe.
+    :returns: the text for its cell.
+    """
+    if status.total is None or status.total <= 0:
+        return f"{status.done} {'image' if status.done == 1 else 'images'}"
+    return f"{status.done} / {status.total} {'image' if status.total == 1 else 'images'}"
+
+
 def render_counts(status: JobStatus) -> str:
     """The bare numbers -- ``"3/4"``, or ``"3"`` with no total yet.
 
@@ -85,6 +96,7 @@ def render_counts(status: JobStatus) -> str:
 PROGRESS_RENDERERS: Final[Mapping[str, ProgressRenderer]] = {
     PROGRESS_UNIT_BYTES: render_bytes,
     PROGRESS_UNIT_RESOURCES: render_resources,
+    PROGRESS_UNIT_IMAGES: render_images,
 }
 """Every unit this build knows how to write out.
 

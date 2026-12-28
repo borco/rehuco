@@ -22,6 +22,7 @@ vocabulary, because a migration is a frozen historical record).
   shape), stamped under ``format_version`` (#513).
 - :mod:`~rehuco_core.migrations.rehudb` -- the ``.rehudb`` cache's schema chain, whose steps take a database
   connection rather than a payload and whose version is ``PRAGMA user_version`` (#372).
+- :mod:`~rehuco_core.migrations.rehuimg` -- the ``.rehuimg`` scan sidecar's schema chain, of the same kind (#323).
 
 The direction is one-way: migrations know which plugin a chain belongs to (by key -- :data:`BLOCK_TARGETS`);
 a plugin knows nothing about its own history. Every chain is validated at import (:func:`validate_all_chains`).
@@ -29,7 +30,7 @@ a plugin knows nothing about its own history. Every chain is validated at import
 
 from typing import Final, Protocol
 
-from . import checksum, reference_images, rehu, rehuco, rehudb, rehuser, tutorial
+from . import checksum, reference_images, rehu, rehuco, rehudb, rehuimg, rehuser, tutorial
 from .rehuco import RehucoTooOldError
 from .runner import Chain, Step, run, stamped_version, validate_chain
 
@@ -93,6 +94,7 @@ def validate_all_chains() -> None:
     validate_chain(checksum.CHAIN, checksum.BASE_VERSION)
     validate_chain(rehuco.CHAIN, rehuco.BASE_VERSION)
     validate_chain(rehudb.CHAIN, rehudb.BASE_VERSION)
+    validate_chain(rehuimg.CHAIN, rehuimg.BASE_VERSION)
     validate_chain(rehuser.CHAIN, rehuser.BASE_VERSION)
     for target in BLOCK_TARGETS.values():
         validate_chain(target.CHAIN, target.BASE_VERSION)

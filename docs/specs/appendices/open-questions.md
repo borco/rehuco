@@ -153,7 +153,7 @@ design was dropped on 2026-10-16 (#509, [[appendices.post-mortem#architecture]])
 - **Drawing comparison/critique pipeline** — exploratory ([[plugins#refimages-plugin]]); needs prototyping before being
   committed.
 - **Reference-image scanning — the parts left open** ([[reference-images#open-questions]] keeps the local list):
-  the region/blur sub-dock's interaction design; the scan sidecar's final name and whether SQLite holds; the
+  the region/blur sub-dock's interaction design; the
   tag-vocabulary mapping for a user-supplied tagger; mixed-model embeddings (refuse to merge, or one index per
   model); whether a serving node carries the query text encoder or delegates encoding; the working-image
   storage budget; practice-session retention; what 360° sequences are for.

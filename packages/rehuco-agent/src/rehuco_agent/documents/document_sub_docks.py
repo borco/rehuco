@@ -88,6 +88,7 @@ from .conversion_backup_actions import ConversionBackupActions
 from .document_fields import EDITOR_IMAGES_TAB, EDITOR_MAIN_TAB, VIEWER_DESCRIPTION_TAB, build_document_form
 from .files_view import FilesView
 from .image_downloads import ImageDownloads
+from .image_scans import ImageScans
 from .latest_runner import LatestRunner
 from .license_panel import LicensePanel
 from .maximized_restore import folder_images, is_wide, relative_key, resolve_key
@@ -907,6 +908,12 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         # folder with no queue in sight, and only the one row that enqueues a verify goes quiet (#266)
         self.__files_dock: Final = self.__add_files_dock(model, self.__checksums)
 
+        # offered by a reference pack's Content Images dock (#323), and like the checksum pair only with a queue;
+        # kept here rather than with the dock, which a type change removes and builds again
+        self.__image_scans: Final = ImageScans(model, task_queue, self) if task_queue is not None else None
+        if self.__image_scans is not None:
+            self.__image_scans.scan_stopped.connect(self.__on_image_scan_stopped)
+
         # the type's own docks come last, after the whole common shell (#320): today only a reference
         # pack's Content Images (#221), the one place its archives' images can be looked at. They follow
         # the type: a switch swaps them for the new type's, and a pending placeholder (#66) has no type
@@ -1178,6 +1185,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         self.stop_playback()
         if self.__checksums is not None:
             self.__checksums.detach()
+        if self.__image_scans is not None:
+            self.__image_scans.detach()
         if self.__record_moves is not None:
             self.__record_moves.detach()
         self.__scrapes.detach()
@@ -3215,6 +3224,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             max_height=settings.content_rows_max_height,
             flags=self.__content_display_flags(),
             exporter=self.__image_exporter,
+            scan_action=None if self.__image_scans is None else self.__image_scans.scan_action,
         )
         view.set_previews_visible(settings.previews_visible)
         view.image_activated.connect(self.__on_content_image_activated)
@@ -3401,6 +3411,13 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             self.__content_images_model.release_archives()
         else:
             self.__content_images_model.close_idle_archives()
+
+    def __on_image_scan_stopped(self) -> None:
+        """Show what a scan of this record has written, in a Content Images dock that is up (#323); one that is not
+        reads it as it is shown."""
+        dock, content_model = self.__content_images_dock, self.__content_images_model
+        if dock is not None and content_model is not None and not dock.isClosed():
+            content_model.refresh_scan()
 
     def __refresh_content_images(self) -> None:
         """Re-enumerate this resource's content images, if the dock exists and is up to show them

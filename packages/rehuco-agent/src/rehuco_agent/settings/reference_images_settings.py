@@ -1,4 +1,5 @@
-"""Which archive entries count as a reference-images resource's content ([[data-model#image-meanings]], #222).
+"""Which archive entries count as a reference-images resource's content ([[data-model#image-meanings]], #222), and how
+large a working image a scan makes of each ([[reference-images#scan-sidecar]], #323).
 
 `rehuco_core.rehu_content_images.enumerate_content_images` takes the recognized image extensions as a
 parameter rather than reading a constant, so this is where that set comes from: one editable list, shown
@@ -9,22 +10,28 @@ naming nothing resolves to :data:`~rehuco_core.CONTENT_IMAGE_EXTENSIONS`, so a l
 every reference-images resource count zero images.
 
 A plain ``@dataclass``, unlike `ImageViewerSettings`: that one earns ``SimpleProperty`` because applying it
-visibly resizes strips already on screen, whereas this set is read only when an enumeration runs, so there
+visibly resizes strips already on screen, whereas these are read only when an enumeration or a scan starts, so there
 is nothing to watch it change. Same shape as `ExcludedFilesSettings`, and for the same reason.
 """
 
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Final
+from typing import Final, cast
 
 from PySide6.QtCore import QSettings
-from rehuco_core import CONTENT_IMAGE_EXTENSIONS
+from rehuco_core import (
+    CONTENT_IMAGE_EXTENSIONS,
+    DEFAULT_WORKING_IMAGE_SIZE,
+    MAX_WORKING_IMAGE_SIZE,
+    MIN_WORKING_IMAGE_SIZE,
+)
 
 from .extension_lists import normalize_extensions as normalize_extension_list
 from .persistent_settings import persistent_settings, read_stored_strings
 
 GROUP: Final = "reference_images"
 EXTENSIONS_KEY: Final = "extensions"
+WORKING_IMAGE_SIZE_KEY: Final = "working_image_size"
 
 
 def normalize_extensions(values: object) -> tuple[str, ...]:
@@ -56,17 +63,36 @@ def read_extensions(value: object) -> tuple[str, ...]:
     return tuple(entry for entry in read_stored_strings(value) if entry)
 
 
+def read_working_image_size(value: object) -> int:
+    """Coerce a stored working image size into the range the page offers.
+
+    :param value: the raw stored value.
+    :returns: pixels, clamped to :data:`~rehuco_core.MIN_WORKING_IMAGE_SIZE`--
+        :data:`~rehuco_core.MAX_WORKING_IMAGE_SIZE`, or the default when the stored value is not a number at all.
+    """
+    try:
+        size = int(cast(int, value))
+    except TypeError, ValueError:
+        return DEFAULT_WORKING_IMAGE_SIZE
+    return max(MIN_WORKING_IMAGE_SIZE, min(MAX_WORKING_IMAGE_SIZE, size))
+
+
 @dataclass
 class ReferenceImagesSettings:
-    """The reference-images plugin's own settings: today, which entries count as content images.
+    """The reference-images plugin's own settings: which entries count as content images, and how large a scan's
+    working images are.
 
-    One stored field, as the page left it; what everything else consumes is
-    :attr:`content_image_extensions`, the set it resolves to.
+    The extensions are stored as the page left them; what everything else consumes is
+    :attr:`content_image_extensions`, the set they resolve to.
     """
 
     extensions: tuple[str, ...] = field(default_factory=tuple)
     """The recognized image extensions as stored -- empty on a fresh install, where the effective set is
     the shipped one rather than nothing."""
+
+    working_image_size: int = DEFAULT_WORKING_IMAGE_SIZE
+    """How long the long edge of a scan's working images may be, in pixels. Read as a scan is asked for: one made at
+    another size is made again by the next scan of its resource."""
 
     @property
     def content_image_extensions(self) -> tuple[str, ...]:
@@ -77,24 +103,26 @@ class ReferenceImagesSettings:
         return normalize_extensions(self.extensions)
 
     def load(self, settings: QSettings) -> None:
-        """Replace the stored list with what's in persistent storage.
+        """Replace both with what's in persistent storage.
 
-        A never-saved, empty or unreadable value comes back as no entries, which resolves to the shipped
+        A never-saved, empty or unreadable list comes back as no entries, which resolves to the shipped
         set rather than to no recognized formats at all (:func:`read_extensions`).
 
         :param settings: the ``QSettings`` to read from.
         """
         settings.beginGroup(GROUP)
         self.extensions = read_extensions(settings.value(EXTENSIONS_KEY))
+        self.working_image_size = read_working_image_size(settings.value(WORKING_IMAGE_SIZE_KEY))
         settings.endGroup()
 
     def save(self, settings: QSettings) -> None:
-        """Save the list to persistent storage, as a list the ini backend can round-trip.
+        """Save both to persistent storage, the extensions as a list the ini backend can round-trip.
 
         :param settings: the ``QSettings`` to write to.
         """
         settings.beginGroup(GROUP)
         settings.setValue(EXTENSIONS_KEY, list(self.extensions))
+        settings.setValue(WORKING_IMAGE_SIZE_KEY, self.working_image_size)
         settings.endGroup()
 
 

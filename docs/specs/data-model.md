@@ -122,6 +122,10 @@ but that user's other device.
   (`license_terms`, never in a `.rehu`), a save writes it, and a change to it on disk is a change to the record, so the
   signature a held document is compared by covers it. A reader that does not show or save the text -- a catalog scan --
   never opens it.
+- **`<stem>.rehuimg` is what a scan found in a record's images** ([[reference-images#scan-sidecar]], #323): a SQLite
+  file, one per record, carried by a rename and a move and never checksummed, like the others. It is **not** read with
+  the record, and a change to it is no change to the record: a scan writes it every few seconds, and an open document
+  has nothing to read again for that.
 - **A `.rehumove` is a move's, never a record's** ([[mounts-and-storage#staged-move]]): it says who holds a reserved
   place or a staged copy. It is never checksummed, never carried by a rename or a move, and never left in a record. A
   bare `.rehumove` makes the folder holding it a folder record's reserved place, not a record or an empty folder; a
@@ -499,8 +503,8 @@ shows an image its checksum does not cover:
   depth, together with the files that belong to it: its `<record>NN` screenshots (`<record>NN` plus an image
   extension, the same shape [[data-model#image-meanings]] defines, so a numbered *video* stays content) and its
   `<record>.checksum` record -- and the legacy manifest suffixes a predecessor or an external checker may have left
-  beside it. Not only the scanning resource's own — a nested `bar/info.rehu` and a
-  file-scoped `baz.rehu` in the tree bring their own bookkeeping, and all of it is skipped. **Find the records
+  beside it -- and its `<record>.rehuimg` image scan (#323). Not only the scanning resource's own — a nested
+  `bar/info.rehu` and a file-scoped `baz.rehu` in the tree bring their own bookkeeping, and all of it is skipped. **Find the records
   first, drop what each one claims, and count what is left** — with two conditions that fall out of that order.
   A record claims **only its own directory**, since screenshots and a manifest are its siblings: a root
   `info.rehu` does not reach down and claim a `bar/info00.jpg` that has no `bar/info.rehu`, while a

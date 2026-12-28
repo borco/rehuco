@@ -12,6 +12,7 @@ from rehuco_core import (
     IMAGE_EXTENSIONS,
     LICENSE_SIDECAR_SUFFIX,
     REHU_SUFFIX,
+    SCAN_SIDECAR_SUFFIX,
     USER_SIDECAR_SUFFIX,
 )
 
@@ -192,6 +193,7 @@ class FilesPage(QWidget):
                 f"{RECORD_PLACEHOLDER} with {manifests} — its checksum manifest",
                 f"{RECORD_PLACEHOLDER}.user-<name>{USER_SIDECAR_SUFFIX} — each user's own state for it",
                 f"{RECORD_PLACEHOLDER}{LICENSE_SIDECAR_SUFFIX} — the license it was got under",
+                f"{RECORD_PLACEHOLDER}{SCAN_SIDECAR_SUFFIX} — what a scan found in its images",
                 f"anything ending in {BACKUP_SUFFIX} — the backups a conversion keeps",
             ]
         )

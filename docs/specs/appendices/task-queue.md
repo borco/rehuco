@@ -72,7 +72,7 @@ together than run in turn, so serialization is the specified behavior rather tha
 jobs sharing a chain run one after another, in the queue's order; jobs in different chains run at the same time;
 `None` is unchained and runs as soon as it is accepted. Every job that has not thought about it inherits
 `DISK_CHAIN`, *this machine's disks*, so the hashes, scans and conversions take turns exactly as they did when the
-queue had one line. A save knows its server and declares it, so it lands beside a thousand-file sweep instead of
+queue had one line; a record's image scan (#323, [[reference-images#scan-sidecar]]) is among them, being mostly reading. A save knows its server and declares it, so it lands beside a thousand-file sweep instead of
 behind it, and two saves to one share still take turns. `LIBRARY_CHAIN` is the store libraries': every library scan
 and every rebalance of a root's buckets takes turns on it, so the two never move one tree at once
 ([[mounts-and-storage#bucket-rebalance]], #681).

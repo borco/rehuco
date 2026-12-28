@@ -195,6 +195,24 @@ def test_a_license_sidecar_is_never_content(mocker: MockerFixture) -> None:
     assert names(content_files(DIRECTORY_SCOPED_PATH)) == ["lesson.mp4"]
 
 
+def test_a_scan_sidecar_is_never_content(mocker: MockerFixture) -> None:
+    """``<stem>.rehuimg`` and its journal are bookkeeping on their names alone, in either scope, so no size or checksum
+    covers them (#323).
+
+    **Test steps:**
+
+    * mock a file-scoped ``foo.rehu`` beside its scan sidecar, the journal and ``foo.zip``, and enumerate its content
+    * verify only ``foo.zip`` came back
+    * mock the same for a directory-scoped ``info.rehu``, with another record's scan sidecar left behind
+    * verify only ``lesson.mp4`` came back
+    """
+    mock_siblings(mocker, ["foo.rehu", "foo.rehuimg", "foo.rehuimg-journal", "foo.zip"])
+    assert names(content_files(FILE_SCOPED_PATH)) == ["foo.zip"]
+
+    mock_tree(mocker, ["info.rehu", "info.rehuimg", "info.rehuimg-journal", "gone.rehuimg", "lesson.mp4"])
+    assert names(content_files(DIRECTORY_SCOPED_PATH)) == ["lesson.mp4"]
+
+
 def test_file_scoped_takes_every_same_stem_sibling_whatever_its_format(mocker: MockerFixture) -> None:
     """Content is what shares the stem, not a fixed extension list: a single-file tutorial counts too.
 

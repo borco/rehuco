@@ -19,7 +19,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
 ]
 requires-python = ">=3.14"
-# only what the node process and the two commands import (rehuco-scrape's scrapers and browser come with
+# only what the node process and the three commands import (rehuco-scrape's scrapers and browser come with
 # rehuco-core); zeroconf joins this list the day the first advert is written
 dependencies = [
     "rehuco-core>=0.5.3",
@@ -47,6 +47,7 @@ rehuco-node = "rehuco_node.__main__:main"
 rehuco-verify-checksums = "rehuco_node.verify_checksums:main"
 rvc = "rehuco_node.verify_checksums:main"
 rehuco-scrape = "rehuco_node.scrape:main"
+rehuco-dump-scan = "rehuco_node.dump_scan:main"
 
 [project.urls]
 Homepage = "https://borco.github.io/rehuco/"

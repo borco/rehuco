@@ -100,11 +100,14 @@ from .constants import (
     REHU_SUFFIX,
     REHUCO_SUFFIX,
     REHUDB_SUFFIX,
+    SCAN_JOURNAL_SUFFIX,
+    SCAN_SIDECAR_SUFFIX,
     SUBTITLE_EXTENSIONS,
     USER_SIDECAR_SUFFIX,
     VIDEO_EXTENSIONS,
 )
 from .content_digest import digest_content
+from .content_image_reader import ContentImageReader, ContentUnreadableError
 from .content_keys import content_key, content_path, is_valid_content_key
 from .content_reading import DEFAULT_CONTENT_CHUNK_SIZE, read_content_chunks
 from .content_tree import ContentFile, ContentFolder, shown_content_tree
@@ -140,6 +143,11 @@ from .external_tools import (
     probe_libvlc,
     shared_tool_locator,
     version_text,
+)
+from .image_scanning import (
+    DEFAULT_WORKING_IMAGE_SIZE,
+    MAX_WORKING_IMAGE_SIZE,
+    MIN_WORKING_IMAGE_SIZE,
 )
 from .learning_path_entries import (
     LearningPathEntry,
@@ -340,7 +348,14 @@ from .rehu_content_files import (
     enumerate_content_files,
     excluded_content_names,
 )
-from .rehu_content_images import ContentImageEntry, enumerate_content_images, list_archive_images
+from .rehu_content_images import (
+    ContentImageEntry,
+    ContentImageListing,
+    ContentImageScanner,
+    enumerate_content_images,
+    list_archive_images,
+    read_archive_images,
+)
 from .rehu_document import (
     SITE_ID_KEY,
     AuthorEntry,
@@ -573,6 +588,20 @@ from .sanitized_names import (
     temporary_folder_problem,
 )
 from .save_record_job import SAVE_RECORD_KIND, SaveOutcome, SavePayload, SaveRecordJob, rebase_payload
+from .scan_images_job import SCAN_IMAGES_KIND, ScanImagesJob
+from .scan_sidecar import (
+    SCAN_APPLICATION_ID,
+    ImageScan,
+    ScanKey,
+    ScannedImage,
+    ScanSidecar,
+    ScanSidecarError,
+    WorkingImage,
+    read_sidecar,
+    scan_dump,
+    scan_key,
+)
+from .scan_sidecar_names import is_scan_sidecar_name, scan_sidecar_owner, scan_sidecar_path
 from .staged_copy import GivenBack, StagedCopy, StagedFolderError
 from .staged_images import (
     StagedImageName,
@@ -612,6 +641,7 @@ from .tasks import (
     PRIORITY_LOW,
     PRIORITY_URGENT,
     PROGRESS_UNIT_BYTES,
+    PROGRESS_UNIT_IMAGES,
     PROGRESS_UNIT_RESOURCES,
     RESTORED_UNFINISHED_STATES,
     AbandonableTaskJob,
@@ -901,7 +931,11 @@ __all__ = [
     "ContentFile",
     "ContentFolder",
     "ContentImageEntry",
+    "ContentImageListing",
+    "ContentImageReader",
+    "ContentImageScanner",
     "ContentUnreachableError",
+    "ContentUnreadableError",
     "ConversionBackups",
     "ConversionBackupsManager",
     "ConversionBackupsProgress",
@@ -933,6 +967,7 @@ __all__ = [
     "DEFAULT_TEMPORARY_FOLDER_NAMING",
     "DEFAULT_TASK_JOB_REGISTRY",
     "DEFAULT_UNKNOWN_USERNAME",
+    "DEFAULT_WORKING_IMAGE_SIZE",
     "DETACHED_PHASES",
     "FAB_STANDARD_LICENSE",
     "FAB_UEFN_REFERENCE_ONLY_LICENSE",
@@ -1037,7 +1072,9 @@ __all__ = [
     "MAX_SCREENSHOT_SLOT",
     "MAX_SPLIT_LIMIT",
     "MAX_STRING_LENGTH",
+    "MAX_WORKING_IMAGE_SIZE",
     "MIN_SPLIT_LIMIT",
+    "MIN_WORKING_IMAGE_SIZE",
     "MOVABLE_JOB_STATES",
     "MappedRoot",
     "MediaInfoDurationProbe",
@@ -1074,6 +1111,7 @@ __all__ = [
     "PRIORITY_LOW",
     "PRIORITY_URGENT",
     "PROGRESS_UNIT_BYTES",
+    "PROGRESS_UNIT_IMAGES",
     "PROGRESS_UNIT_RESOURCES",
     "PRUNE_REASONS",
     "PUBLIC_USERNAME",
@@ -1168,6 +1206,10 @@ __all__ = [
     "RootStale",
     "RootStorage",
     "SAVE_RECORD_KIND",
+    "SCAN_APPLICATION_ID",
+    "SCAN_IMAGES_KIND",
+    "SCAN_JOURNAL_SUFFIX",
+    "SCAN_SIDECAR_SUFFIX",
     "SCREENSHOT_NAME_PATTERNS",
     "SCREENSHOT_STEM_PATTERN",
     "SET_ASIDE_FILE_NAME",
@@ -1180,7 +1222,13 @@ __all__ = [
     "SaveRecordJob",
     "SavedRecord",
     "ScanCatalogRootJob",
+    "ImageScan",
+    "ScanImagesJob",
+    "ScanKey",
     "ScanProgress",
+    "ScanSidecar",
+    "ScanSidecarError",
+    "ScannedImage",
     "ScreenshotNamePattern",
     "ScreenshotNamePatterns",
     "ScreenshotRename",
@@ -1265,6 +1313,7 @@ __all__ = [
     "VideoFormat",
     "VlcLibrary",
     "VlcTool",
+    "WorkingImage",
     "WatchRules",
     "WatchTotals",
     "WatchedRow",
@@ -1352,6 +1401,7 @@ __all__ = [
     "is_never_split",
     "is_record_name",
     "is_rehumove_name",
+    "is_scan_sidecar_name",
     "is_split",
     "is_user_sidecar_name",
     "is_valid_content_key",
@@ -1431,6 +1481,7 @@ __all__ = [
     "put_paths",
     "reached_end",
     "read_archive_facts",
+    "read_archive_images",
     "read_content_chunks",
     "read_last_video",
     "read_layouts",
@@ -1438,6 +1489,7 @@ __all__ = [
     "read_notes",
     "read_progress",
     "read_rehumove",
+    "read_sidecar",
     "rehumove_path",
     "read_video_favorites",
     "read_video_format",
@@ -1480,7 +1532,11 @@ __all__ = [
     "sanitize_name",
     "save_screenshot",
     "scan_conversion_backups",
+    "scan_dump",
+    "scan_key",
     "scan_rehu_screenshot_files",
+    "scan_sidecar_owner",
+    "scan_sidecar_path",
     "scan_tc_screenshots",
     "scan_unconverted_screenshots",
     "screenshot_backup_path",
