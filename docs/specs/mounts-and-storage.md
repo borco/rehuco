@@ -424,7 +424,8 @@ and the session's open documents are each judged *present*, *gone* or *offline* 
 local drive is checked at once — it answers, so a missing file is gone. A share, a removable drive or a disc is
 classified without touching it (the drive letter's type, the mount table), its server is asked with a 0.3 s connection
 attempt rather than a `stat` (measured: a `stat` under a switched-off SMB host blocks **21 s**, the connection attempt
-0.3 s), and only a server that answered is `stat`-ed. All of it runs on daemon threads, so neither the start nor the
+0.3 s), and only a server that answered is `stat`-ed. The documents of another catalog or user, opened during the run
+([[plugins#session-restore]], #798), are judged the same way. All of it runs on daemon threads, so neither the start nor the
 quit waits for a dead mount. In the recents, *gone* is forgotten; *offline* is kept, shown disabled, and asked
 again next run.
 

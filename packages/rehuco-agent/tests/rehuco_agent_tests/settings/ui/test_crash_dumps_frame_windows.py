@@ -25,6 +25,7 @@ from rehuco_agent.settings.ui.system_integration_page import (  # noqa: E402  # 
 
 WINDOWS_REGISTRATION = "rehuco_agent.registration_windows"
 CRASH_DUMPS = "rehuco_agent.crash_dumps"
+ELEVATED_POWERSHELL = "rehuco_agent.elevated_powershell_windows"
 DUMPS_FOLDER = Path("/fake/borco/rehuco-agent/crashdumps")
 
 
@@ -354,7 +355,7 @@ def test_enable_status_comes_from_the_read_back_even_when_the_subprocess_failed(
     """
     mocker.patch(f"{WINDOWS_REGISTRATION}.is_running_from_exe", return_value=True)
     mocker.patch(f"{CRASH_DUMPS}.dumps_folder", return_value=DUMPS_FOLDER)
-    run = mocker.patch(f"{CRASH_DUMPS}.subprocess.run", return_value=mocker.Mock(returncode=1))
+    run = mocker.patch(f"{ELEVATED_POWERSHELL}.subprocess.run", return_value=mocker.Mock(returncode=1))
     mocker.patch(f"{CRASH_DUMPS}.is_enabled", return_value=(True, DUMPS_FOLDER))
 
     frame = crash_dumps_frame_windows.CrashDumpsFrameWindows()
@@ -382,7 +383,7 @@ def test_disable_status_comes_from_the_read_back_even_when_the_subprocess_succee
     """
     mocker.patch(f"{WINDOWS_REGISTRATION}.is_running_from_exe", return_value=True)
     mocker.patch(f"{CRASH_DUMPS}.dumps_folder", return_value=DUMPS_FOLDER)
-    run = mocker.patch(f"{CRASH_DUMPS}.subprocess.run", return_value=mocker.Mock(returncode=0))
+    run = mocker.patch(f"{ELEVATED_POWERSHELL}.subprocess.run", return_value=mocker.Mock(returncode=0))
     mocker.patch(f"{CRASH_DUMPS}.is_enabled", return_value=(True, DUMPS_FOLDER))
 
     frame = crash_dumps_frame_windows.CrashDumpsFrameWindows()
@@ -422,11 +423,11 @@ def test_the_page_adopts_the_frame_as_a_block_of_its_own(qtbot: QtBot, mocker: M
 
     * build a page around the frame and a frame filter over it
     * verify the first block's text includes a crash-dump action
-    * filter by the tray's text and check the frame hides, then by nothing-matching text and check it hides
+    * filter by another block's text and check the frame hides
     """
     mocker.patch(f"{WINDOWS_REGISTRATION}.is_running_from_exe", return_value=True)
     frame = CrashDumpsFrameWindows()
-    page = SystemIntegrationPage(None, [frame.frame])
+    page = SystemIntegrationPage([frame.frame])
     qtbot.addWidget(page)
     frame_filter = SettingsFrameFilter(page, "System Integration")
 

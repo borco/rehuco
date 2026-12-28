@@ -223,7 +223,7 @@ def test_the_page_adopts_the_frame_as_a_block_the_filter_finds_and_hides(qtbot: 
     * verify the first block's text includes an action, then filter by nothing-matching text and check it hides
     """
     frame, _ = build_frame(qtbot, mocker)
-    page = SystemIntegrationPage(None, [frame.frame])
+    page = SystemIntegrationPage([frame.frame])
     qtbot.addWidget(page)
     frame_filter = SettingsFrameFilter(page, "System Integration")
 

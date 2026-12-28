@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from rehuco_agent.bookmarks.bookmarks_tree import Bookmark, BookmarksTree, Folder
+from rehuco_core.bookmarks import Bookmark, BookmarksTree, Folder
 
 SEPARATOR: dict[str, Any] = {"type": "separator"}
 

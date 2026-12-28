@@ -9,6 +9,41 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+### Added
+
+- **`rehuco_core.bookmarks`**: the bookmarks tree (`BookmarksTree`), the name of a user's file for a catalog
+  (`bookmarks_file_name`) and a read-only reader of it (`BookmarksFile`), which says when a file is missing, damaged or
+  saved by a newer version (#793).
+- `clean_username` and `usable_username`: a username with its white space cleaned, and only if it can name a file
+  (#793).
+- **`last_watched`**: `record_progress` keeps when a user last watched a tutorial, in their `.rehuser`. Ticking a video
+  viewed by hand does not (#794).
+- `CatalogCache.last_watched` and `Catalog.last_watched`: the tutorials a user watched last, the most recent first, with
+  a limit. The cache is schema v17; its upgrade reads no record again (#794).
+- `CatalogCache.open_to_read`: a cache opened to be read alone, never created, upgraded or discarded, and
+  `CatalogCache.row_at`: a record by its root and path (#440).
+- `read_chosen_bookmarks_files`, `BOOKMARKS_FOLDER_NAME` and `CHOSEN_BOOKMARKS_FILES_KEY`: where the agent keeps users'
+  bookmarks files (#440).
+- `is_app_file_name`: whether a file is a record, a sidecar, a lock or another of the app's own files, by its name alone
+  (#433).
+- `shown_content_tree`, `ContentFolder` and `ContentFile`: a resource's files as a tree, folders before files and
+  each in natural order, without subtitles (`SUBTITLE_EXTENSIONS`) and folders with nothing to show (#797).
+- `clock_text`: a time spelled as `m:ss` or `h:mm:ss`, moved here from the agent (#797).
+- `start_position`: where a video opens for a user, moved here from the agent (#441).
+
+### Changed
+
+- **`user_slug` transliterates a name** before folding it, as file names are: `Иван 2` is `ivan_2`. A name wholly in
+  Cyrillic or Chinese thus keeps its state in a `.rehuser` sidecar from the next save, not in the record. **A name
+  with a letter the old fold dropped gets another slug** (`Søren`: `soren`, once `sren`), and its old sidecar reads as
+  another user's until it is renamed by hand. A name with accents only (`Ioan Călin`) folds as before (#793).
+- `default_username` cleans the login name's white space, and is `admin` when the login cannot name a file (#793).
+
+### Fixed
+
+- A stored video length or position of more than a billion seconds reads as unknown, instead of failing what sums or
+  shows it (#797).
+
 ## [0.5.2] - 2026-12-25
 
 ### Added

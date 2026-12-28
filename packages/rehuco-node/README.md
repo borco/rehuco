@@ -11,16 +11,51 @@ same user, for as long as it runs.*
 
 ## What it does today
 
-`rehuco-node [--settings-dir DIR]` runs until stopped. While it runs it writes a heartbeat file,
-`node/node.json` (its pid, version, start time and last beat), every two seconds, and a log,
+`rehuco-node [--settings-dir DIR] [--listen CHOICE] [--port N] [--no-web]` runs until stopped. While it runs it writes a
+heartbeat file, `node/node.json` (its pid, version, start time, last beat and where it listens), every two seconds, and
+a log,
 `node/rehuco-node.log`, both under the folder it shares with [rehuco-agent](https://pypi.org/project/rehuco-agent/)
 (`%LOCALAPPDATA%\rehuco` on Windows, `~/Library/Application Support/rehuco` on macOS, the XDG data folder
 on Linux). It stops on SIGINT or SIGTERM, and when its standard input reaches end of file: the agent starts it with a
 pipe and holds that pipe, so an agent that quits, or crashes, takes the node down with it.
 
-The agent starts the node a few seconds after its window is up and stops it when it quits. *Settings* > *System
-Integration* has the switch and shows whether the node runs. `rehuco-agent --node` runs the same program, so the
-packaged app needs no second executable.
+It also serves HTTPS on port 8348, with a self-signed certificate it makes and keeps in the same folder. `--listen`
+takes `localhost` (the default), `all`, `network:192.168.1.0/24` or `typed:192.168.1.103, 10.0.0.0/24`; localhost is
+always among the addresses, and only IPv4 is supported. `/status` answers anyone who reaches it: the version, how long
+the node has run, the open catalog's roots by name and whether each is reachable, and the number of devices using it.
+Every other request needs the token in the `REHUCO_NODE_TOKEN` environment variable, or a browser that logged in.
+
+A browser that is not logged in gets a login page, where a one-time password is typed. Logged in, it gets a home page
+for its user and the catalog open in the agent: the ten tutorials they viewed last, each with the time and how much of
+it was watched, and their bookmarks as a tree. Each opens the tutorial's page: its authors, URL, level, duration, how
+much was watched, where it is, its description, its screenshots, one large over a row of thumbnails or filling the
+window, and its files as a tree dropped down from the bar at the top. An image or a Markdown file opens in the page, any
+other file as the browser sees fit; the videos are listed with their progress. The pages follow the device's light or
+dark colors unless told otherwise at their top, where the text's size is chosen too, and load nothing from the internet.
+
+A video the browser can decode plays in the page, from where the user left it, in the app or on another device. Where
+they get to is written into their own file beside the tutorial's record, as the app does, and marks videos and the
+tutorial viewed by the app's own settings. The player has previous, next and continuous play, speeds from 0.5x to 2x,
+and full screen where the browser allows it.
+
+`/media/ROOT_ID/PATH` serves a file of the open catalog, a video, an image or any other, whole or in the ranges a player
+asks for; the app's own files, such as `.rehu` records, are not served.
+
+`--no-web` opens no port. The node does not touch the firewall: on Windows, listening beyond localhost without a rule
+brings up Windows' own prompt.
+
+`rehuco-node otp --user NAME [--admin] --minutes N` prints a one-time password, such as `K7QF-3M9T`. Typed on
+the login page within those minutes, or opened as `https://ADDRESS:8348/login?otp=K7QF-3M9T`, it logs that browser in as
+the user, once, for 15 days.
+`rehuco-node sessions` lists the browsers logged in, and `rehuco-node logout ID`, `--user NAME` or `--all` ends their
+sessions at once. All three work whether the node runs or not, on the folder `--settings-dir` names. Passwords and
+sessions are kept, as hashes, in `node/logins.db`.
+
+The agent starts the node a few seconds after its window is up and stops it when it quits. *Settings* > *Local Node*
+has the switches, where the node listens, the certificate and, on Windows, the firewall rule, which the
+agent asks for before it lets the node onto a network. Once the node is on a network, *Connect a Device…* there and on
+the agent's toolbar shows a QR code that logs a tablet or a phone in as the agent's user. `rehuco-agent --node` runs the
+same program, so the packaged app needs no second executable.
 
 `rehuco-verify-checksums PATH [PATH ...]` checks `.checksum` records and only reads: no verification date, no lock, no
 file written, so it can run beside the disks that hold the data, on a read-only one, or while the app uses the share.
@@ -66,4 +101,5 @@ Installing rehuco-agent brings it along.
 
 ## License
 
-[MIT](https://github.com/borco/rehuco/blob/master/LICENSE)
+[MIT](https://github.com/borco/rehuco/blob/master/LICENSE). The pages' style sheet is
+[Pico CSS](https://picocss.com) 2.1.1, MIT too, shipped with its license.

@@ -4,8 +4,8 @@ from typing import Final
 
 from pytest import mark
 from rehuco_agent.bookmarks.bookmark_search import matching_bookmarks
-from rehuco_agent.bookmarks.bookmarks_tree import BookmarksTree
 from rehuco_agent.rehuco.filter_line import parse_filter
+from rehuco_core.bookmarks import BookmarksTree
 
 from .fake_catalog import catalog_row
 from .trees import SEPARATOR, bookmark, folder, values

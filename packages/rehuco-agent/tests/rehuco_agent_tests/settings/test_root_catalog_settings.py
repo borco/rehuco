@@ -1,5 +1,6 @@
 """Tests for RootCatalogSettings: how the Root Catalog dock behaves while it is browsed (#457)."""
 
+import json
 import logging
 from uuid import uuid4
 
@@ -356,16 +357,18 @@ def test_each_catalogs_bookmarks_file_is_saved_and_read_back(stored: FakeSetting
     """**Test steps:**
 
     * load from an empty store: verify a catalog has no file chosen
-    * choose files for two catalogs, take one back, save, and load into a second object
-    * verify the second object has the one left, and said so
+    * choose files for two users of one catalog and for another catalog, take the last back, save, and load into a
+      second object
+    * verify the second object has the two left, each its user's however the name is spelled, and said so
     """
     first, second = uuid4(), uuid4()
     settings = RootCatalogSettings()
     settings.load(stored)  # type: ignore[arg-type]
-    assert settings.bookmarks_file(first) == ""
-    settings.set_bookmarks_file(first, "T:/Știri/bookmarks.json")
-    settings.set_bookmarks_file(second, "T:/other.json")
-    settings.set_bookmarks_file(second, "")
+    assert settings.bookmarks_file(first, "Ioan") == ""
+    settings.set_bookmarks_file(first, "Ioan", "T:/Știri/bookmarks.json")
+    settings.set_bookmarks_file(first, "ana", "T:/ana.json")
+    settings.set_bookmarks_file(second, "Ioan", "T:/other.json")
+    settings.set_bookmarks_file(second, "Ioan", "")
     settings.save(stored)  # type: ignore[arg-type]
     reloaded = RootCatalogSettings()
     heard: list[object] = []
@@ -373,9 +376,39 @@ def test_each_catalogs_bookmarks_file_is_saved_and_read_back(stored: FakeSetting
 
     reloaded.load(stored)  # type: ignore[arg-type]
 
-    assert reloaded.bookmarks_file(first) == "T:/Știri/bookmarks.json"
-    assert reloaded.bookmarks_file(second) == ""
-    assert heard == [{str(first): "T:/Știri/bookmarks.json"}]
+    assert reloaded.bookmarks_file(first, "IOAN") == "T:/Știri/bookmarks.json"
+    assert reloaded.bookmarks_file(first, "ana") == "T:/ana.json"
+    assert reloaded.bookmarks_file(second, "Ioan") == ""
+    assert heard == [
+        {
+            f"{first}.user-ioan.bookmarks.json": "T:/Știri/bookmarks.json",
+            f"{first}.user-ana.bookmarks.json": "T:/ana.json",
+        }
+    ]
+
+
+def test_the_file_chosen_for_a_catalog_before_there_was_one_per_user_is_left_and_not_read(stored: FakeSettings) -> None:
+    """It holds everyone's old tree, which no user starts with (#793).
+
+    **Test steps:**
+
+    * store a catalog's file as 0.5.2 did, load the settings, choose a file and save
+    * verify no file was chosen by the load, and what 0.5.2 stored is as it was
+    """
+    catalog = uuid4()
+    old = json.dumps({str(catalog): "T:/old.json"})
+    stored.beginGroup(GROUP)
+    stored.setValue("bookmarks_files", old)
+    stored.endGroup()
+    settings = RootCatalogSettings()
+
+    settings.load(stored)  # type: ignore[arg-type]
+    assert settings.bookmarks_files == {}
+    settings.set_bookmarks_file(catalog, "ioan", "T:/new.json")
+    settings.save(stored)  # type: ignore[arg-type]
+
+    stored.beginGroup(GROUP)
+    assert stored.value("bookmarks_files") == old
 
 
 @mark.parametrize("text", ["not json", "[]", '{"id": 3}'])

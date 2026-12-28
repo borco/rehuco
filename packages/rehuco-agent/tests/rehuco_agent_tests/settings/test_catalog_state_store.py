@@ -124,7 +124,7 @@ def test_a_save_writes_the_ids_path_and_creates_its_folder() -> None:
         "maximized_dock": "",
         "roots_current": None,
         "rehuco_path": None,
-        "bookmarks_folder": "",
+        "bookmarks_folders": {},
     }
 
 
@@ -413,12 +413,12 @@ def test_a_copys_state_is_its_originals_without_the_originals_path(tmp_path: Pat
     store = CatalogStateStore()
     current = (uuid4(), ("folder",))
     other = uuid4()
-    original = CatalogState(LAYOUT, "a-browser", current, tmp_path / "tutorials.rehuco", "a-folder")
+    original = CatalogState(LAYOUT, "a-browser", current, tmp_path / "tutorials.rehuco", {"ioan": "a-folder"})
     store.save(REHUCO_ID, original)
 
     store.copy_state(REHUCO_ID, other)
 
-    assert store.load(other) == CatalogState(LAYOUT, "a-browser", current, None, "a-folder")
+    assert store.load(other) == CatalogState(LAYOUT, "a-browser", current, None, {"ioan": "a-folder"})
     assert store.load(REHUCO_ID) == original
 
 
@@ -451,24 +451,36 @@ def test_a_malformed_roots_row_costs_only_itself(config: Path, entry: object) ->
 
 @mark.usefixtures("config")
 def test_the_folder_of_the_bookmarks_is_kept_beside_the_rest() -> None:
-    """The Bookmarks dock's folder is saved as the other docks' halves are, and one that is no text reads as the top
-    level (#781).
+    """The Bookmarks dock's folder is saved as the other docks' halves are, for each user by the name their files
+    carry, and one that is no text reads as the top level (#781, #793).
 
     **Test steps:**
 
-    * save a layout, then the folder, then the layout again, and verify the state holds both
-    * put a number where the folder is, and verify the state loads without one
+    * save a layout, then a folder for each of two users, then the layout again, and verify the state holds all
+    * verify each user's folder, a name folding alike sharing one, and a user with none at the top level
+    * put a number where one user's folder is, and verify the other's alone is read
+    * put a number where the folders are, and the folder of 0.5.2 beside it, and verify the state loads without one
     """
     store = CatalogStateStore()
     store.save_browsers(REHUCO_ID, LAYOUT, "")
 
-    store.save_bookmarks_folder(REHUCO_ID, "a-folder")
+    store.save_bookmarks_folder(REHUCO_ID, "Ioan Călin", "a-folder")
+    store.save_bookmarks_folder(REHUCO_ID, "Иван", "theirs")
     store.save_browsers(REHUCO_ID, LAYOUT, "")
 
-    assert store.load(REHUCO_ID) == CatalogState(LAYOUT, bookmarks_folder="a-folder")
+    state = store.load(REHUCO_ID)
+    assert state == CatalogState(LAYOUT, bookmarks_folders={"ioan_calin": "a-folder", "ivan": "theirs"})
+    assert state.bookmarks_folder("ioan calin") == "a-folder"
+    assert state.bookmarks_folder("Иван") == "theirs"
+    assert state.bookmarks_folder("someone") == ""
 
     path = catalog_state_path(REHUCO_ID)
-    path.write_text(json.dumps(json.loads(path.read_text(encoding="utf-8")) | {"bookmarks_folder": 7}))
+    held = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(held | {"bookmarks_folders": {"ioan_calin": 7, "ivan": "theirs"}}))
+
+    assert store.load(REHUCO_ID) == CatalogState(LAYOUT, bookmarks_folders={"ivan": "theirs"})
+
+    path.write_text(json.dumps(held | {"bookmarks_folders": 7, "bookmarks_folder": "a-folder"}))
 
     assert store.load(REHUCO_ID) == CatalogState(LAYOUT)
 

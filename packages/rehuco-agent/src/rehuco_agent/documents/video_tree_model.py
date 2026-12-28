@@ -12,6 +12,7 @@ from PySide6.QtGui import QFont
 from rehuco_core import (
     NoteLine,
     WatchTotals,
+    clock_text,
     content_path,
     is_valid_content_key,
     missing_progress_keys,
@@ -20,7 +21,6 @@ from rehuco_core import (
 )
 
 from ..glyphs import FAVORITE_GLYPH
-from .clock_text import clock_text
 from .files_progress import MISSING_TOOLTIP, FilesProgress, RowProgress
 from .rehu_document_model import RehuDocumentModel
 

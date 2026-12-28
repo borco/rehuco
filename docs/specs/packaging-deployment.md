@@ -43,7 +43,7 @@ rehuco/                   # monorepo root
     borco-pyside/         # generic, non-rehuco PySide widgets/utilities — temporary guest, moving out
     rehuco-agent/         # desktop GUI: depends on rehuco-core + PySide6/scintilla/ads
     rehuco-core/          # shared library: .rehu model, plugin identity, migrations — PUBLISHABLE
-    rehuco-node/          # the local node: rehuco-core + borco-core; FastAPI/zeroconf once the web pages come
+    rehuco-node/          # the local node: rehuco-core + borco-core + FastAPI/uvicorn; zeroconf to come
   pyproject.toml          # virtual workspace root: [tool.uv.workspace] only, no [project]
   uv.lock                 # single lockfile
 ```
@@ -693,7 +693,7 @@ goes follows each platform's own convention:
   folder (`%LOCALAPPDATA%\borco\rehuco`); #670 dropped that level. Each move is made once, by hand, with every rehuco
   process closed — or the folder deleted and let the app recreate it — and no migration code is written for either.
 - **The agent's files sit loose in these folders**, with no subfolder of their own; the node keeps its heartbeat, its
-  log and later its sessions under `node/` ([[multiplicity#instances]]).
+  log, its certificate and its logins under `node/` ([[multiplicity#instances]]).
 - **A run can be pointed at a folder of its own** (#494): `rehuco-agent --settings-dir DIR`, or
   `REHUCO_AGENT_SETTINGS_DIR` (the flag wins). Everything above then lives in `DIR` instead —
   settings, durable state and caches alike, the layout of Windows and macOS — and the run has its own single instance ([[nodes#single-instance]]). It keeps a development build off the installed one's

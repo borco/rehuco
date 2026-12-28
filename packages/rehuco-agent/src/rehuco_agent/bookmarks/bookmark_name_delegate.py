@@ -7,9 +7,9 @@ from borco_pyside.widgets.row_band_delegate import TEXT_PADDING
 from PySide6.QtCore import QModelIndex, QObject, QPersistentModelIndex, QRect, QSize, Qt
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QAbstractItemView, QLineEdit, QStyleOptionViewItem, QWidget
+from rehuco_core.bookmarks import ItemKind
 
 from ..svg_icon_cache import SvgIconCache
-from .bookmarks_tree import ItemKind
 from .bookmarks_tree_model import KIND_ROLE
 
 GLYPH_SIZE: Final = 16

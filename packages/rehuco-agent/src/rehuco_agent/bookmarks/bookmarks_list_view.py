@@ -5,9 +5,9 @@ from typing import override
 from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRect
 from PySide6.QtGui import QPainter, QPalette
 from PySide6.QtWidgets import QStyleOptionViewItem
+from rehuco_core.bookmarks import ItemKind
 
 from .bookmarks_drop_view import BookmarksDropView
-from .bookmarks_tree import ItemKind
 from .bookmarks_tree_model import KIND_ROLE
 
 

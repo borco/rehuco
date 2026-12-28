@@ -7,6 +7,7 @@ themselves are a `RecentFilesSettings`, tested in its own module; here only thei
 from pathlib import Path
 from typing import Final
 from unittest.mock import patch
+from uuid import UUID
 
 from pytest import fixture
 from rehuco_agent.settings.recent_files_settings import MAXIMUM_RECENT_FILES
@@ -16,6 +17,7 @@ from rehuco_agent_tests.conftest import FakeSettings
 
 FIRST: Final = Path.cwd() / "fake" / "first.rehuco"
 SECOND: Final = Path.cwd() / "fake" / "second.rehuco"
+REHUCO_ID: Final = UUID("11111111-1111-4111-8111-111111111111")
 
 
 @fixture(name="settings")
@@ -198,3 +200,34 @@ def test_load_does_not_resolve_the_catalog_to_reopen(settings: FakeSettings) -> 
         loaded.load(settings)  # type: ignore[arg-type]
 
     assert loaded.current_path == FIRST
+
+
+def test_the_open_catalogs_id_comes_back(settings: FakeSettings) -> None:
+    """**Test steps:**
+
+    * save the id of the open catalog, and verify it loads
+    * save with none, and verify it is cleared
+    """
+    RehucoSettings(current_path=FIRST, current_id=REHUCO_ID).save(settings)  # type: ignore[arg-type]
+    restored = RehucoSettings()
+    restored.load(settings)  # type: ignore[arg-type]
+    assert restored.current_id == REHUCO_ID
+
+    RehucoSettings().save(settings)  # type: ignore[arg-type]
+    restored.load(settings)  # type: ignore[arg-type]
+    assert restored.current_id is None
+
+
+def test_a_damaged_id_reads_as_none(settings: FakeSettings) -> None:
+    """**Test steps:**
+
+    * store an id that is no id beside a path
+    * verify the path loads, with no id
+    """
+    settings.setValue("rehuco/current_path", FIRST.as_posix())
+    settings.setValue("rehuco/current_id", "not an id")
+    restored = RehucoSettings(current_id=REHUCO_ID)
+
+    restored.load(settings)  # type: ignore[arg-type]
+
+    assert (restored.current_path, restored.current_id) == (FIRST, None)

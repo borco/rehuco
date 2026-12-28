@@ -825,4 +825,21 @@ def test_both_backends_total_the_same_tree_identically(mocker: MockerFixture) ->
     assert mediainfo_total == ffprobe_total == 5
 
 
+@mark.parametrize("stored", [10**9 + 1, 1e306, 10**400, float("inf"), float("nan"), -1.0, 0, True, "5"], ids=str)
+def test_a_stored_length_that_is_no_time_reads_as_unknown(stored: object) -> None:
+    """**Test steps:**
+
+    * read an entry with a length no video has, one too large for a float included
+    """
+    assert VideoFacts.from_stored({"duration": stored}) is None
+
+
+def test_the_longest_stored_length_is_read() -> None:
+    """**Test steps:**
+
+    * read an entry with a length at the limit
+    """
+    assert VideoFacts.from_stored({"duration": 10**9}) == VideoFacts(1e9)
+
+
 # endregion

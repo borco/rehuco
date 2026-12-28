@@ -3051,6 +3051,45 @@ def test_a_page_that_cannot_save_has_apply_disabled_and_is_skipped_by_auto_apply
     assert page.save_calls == 1
 
 
+class AutoApplyGatedFakePage(FakePage):
+    """A `FakePage` that is an `AutoApplyGatedPage`, not to be applied on its own while :attr:`settled` is false."""
+
+    def __init__(self, blocks: list[list[str]] | None = None, parent: QWidget | None = None) -> None:
+        super().__init__(blocks, parent)
+        self.settled = False
+
+    def can_auto_apply(self) -> bool:
+        """Whatever :attr:`settled` says."""
+        return self.settled
+
+
+def test_a_page_not_settled_waits_for_auto_apply_but_not_for_apply(qtbot: QtBot) -> None:
+    """The dialog reads ``can_auto_apply`` in auto-apply alone (#798).
+
+    **Test steps:**
+
+    * register such a page that is dirty and not settled, tick auto-apply, and verify it was not saved, and that Apply
+      saves it
+    * edit it again, settle it, and verify auto-apply saves it
+    """
+    dialog = SettingsDialog()
+    qtbot.addWidget(dialog)
+    gated = AutoApplyGatedFakePage([["Block", "term"]])
+    page = register_page(dialog, "Gated", [["Block", "term"]], page=gated)
+    page.dirty = True
+    auto_apply_check_box(dialog).set_checked(True)
+
+    poll_dirty_state(dialog)
+    assert page.save_calls == 0
+    dialog_ui(dialog).apply_all_action.triggered.emit()  # type: ignore[attr-defined]
+    assert page.save_calls == 1
+
+    page.dirty = True
+    gated.settled = True
+    poll_dirty_state(dialog)
+    assert page.save_calls == 2
+
+
 # region A setting also applied from outside the dialog (#457)
 
 

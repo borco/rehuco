@@ -21,8 +21,8 @@ Consolidated list of requirements established across discussion, checked against
   UI and carried between them ([[field-schema#watch-progress]]). Each user's state lives in that user's own sidecar
   beside the record ([[data-model#single-file]]).
 - Track *why* something was deleted/skipped (via tags/notes), to avoid re-buying or re-downloading it later.
-- Users of the web pages log in with a one-time password issued for their name by the node's CLI, with an admin role
-  that sees every user's jobs and borrows ([[discovery-trust-access#user-auth]]).
+- Users of the web pages log in with a one-time password issued for their name, by a QR code the agent shows or by the
+  node's CLI, with an admin role that sees every user's jobs and borrows ([[discovery-trust-access#user-auth]]).
 - No remote/off-LAN access by design; reach home from outside via a VPN ([[appendices.open-questions#still-open]]).
 - Offline use: per-user edits made while the share is unreachable wait as persisted jobs and land when it is back
   ([[offline-editing#overview]]); details are editable only while the file is reachable ([[sync#overview]]).

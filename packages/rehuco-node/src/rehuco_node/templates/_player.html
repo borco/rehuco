@@ -1,0 +1,33 @@
+{% set video = shown.video %}
+{% macro button(name, class) %}
+<button class="player-icon {{ class }}" type="button" aria-label="{{ name }}" title="{{ name }}"></button>
+{% endmacro %}
+{# Without the script the browser's own controls play the video, nothing is recorded, and the buttons stay hidden. #}
+<div id="player" data-key="{{ video.key }}" data-progress="{{ video.progress }}" data-stored="{{ video.stored }}" data-start="{{ video.start }}">
+  {% include "_bar.html" %}
+  <div class="player-notes" role="status">
+    <p class="player-offer" hidden>Watched elsewhere up to <span></span> <button type="button">Jump there</button></p>
+    <p class="player-unsaved" hidden>Progress is not being saved.</p>
+  </div>
+  <div class="player-picture">
+    <video src="{{ shown.media }}{% if video.start %}#t={{ video.start }}{% endif %}" preload="metadata" playsinline controls></video>
+    <p class="player-refused" role="alert" hidden></p>
+    <div class="player-controls" hidden>
+      <div class="player-row">
+        {{ button("Play", "player-play") }}
+        <button class="player-back" type="button" aria-label="10 seconds back" title="10 seconds back">&minus;10</button>
+        <button class="player-forward" type="button" aria-label="10 seconds forward" title="10 seconds forward">+10</button>
+        <input class="player-seek" type="range" min="0" max="0" step="any" value="0" aria-label="Position">
+        <span class="player-clock"></span>
+        {# on a phone, which has no room for one line, these are a second #}
+        <div class="player-rest">
+          {{ button("Faster", "player-faster") }}
+          <span class="player-speed"></span>
+          {{ button("Slower", "player-slower") }}
+          <span class="player-gap"></span>
+          <button class="player-icon player-full" type="button" aria-label="Full screen" title="Full screen" hidden></button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>

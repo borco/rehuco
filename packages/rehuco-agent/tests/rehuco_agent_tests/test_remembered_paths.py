@@ -645,3 +645,63 @@ def test_a_local_preview_that_cannot_be_judged_is_restored(
     lists = Lists(preview=DocumentSessionSettings.Preview(path, "Preview-1", DocumentSessionSettings.Item(open=True)))
 
     assert lists.remembered.documents_to_restore(SessionRestoreSettings()) == ({path}, set())
+
+
+# region another catalog's or user's session (#798)
+
+
+def test_a_session_loaded_during_the_run_is_judged_as_at_start(
+    mocker: MockerFixture, qapp: Any, tmp_path: Path, scan_class: Any
+) -> None:
+    """The documents of the session just loaded are all restored, but the local ones that are gone; those on a share
+    are held until it answers, and the ones held for the session left are waited for no more.
+
+    **Test steps:**
+
+    * start with a document on a share held, and leave the session
+    * load a session of a local document, one that is gone and another share's, and follow it
+    * verify the local one and the share's are to be restored, the share's alone held, and the gone one forgotten
+    * answer for both shares, and verify only the open session's went out
+    """
+    del qapp
+    scan_class.side_effect = lambda *_args: mocker.Mock(stopped=False)
+    there, gone = tmp_path / "there.rehu", tmp_path / "gone.rehu"
+    there.touch()
+    lists = Lists(session_open=(REMOTE,))
+    assert lists.remembered.documents_to_restore(SessionRestoreSettings()) == ({REMOTE}, {REMOTE})
+
+    lists.remembered.leave_session()
+    lists.session.items.clear()
+    for path in (there, gone, OTHER_REMOTE):
+        lists.session.items[path] = DocumentSessionSettings.Item(open=True)
+    now, held = lists.remembered.follow_session()
+
+    assert (now, held) == ({there, OTHER_REMOTE}, {OTHER_REMOTE})
+    assert list(lists.session.items) == [there, OTHER_REMOTE]
+    lists.answer(REMOTE, Presence.PRESENT)
+    lists.answer(OTHER_REMOTE, Presence.PRESENT)
+    assert lists.answers == [(OTHER_REMOTE, Presence.PRESENT)]
+
+
+def test_a_deferred_catalog_that_is_gone_is_said_to_be(qapp: Any, scan_class: Any) -> None:
+    """**Test steps:**
+
+    * defer a catalog on a share, and verify an offline answer says nothing
+    * answer that it is gone, and verify that is said once and the catalog is not the one to reopen
+    """
+    del qapp, scan_class
+    lists = Lists(current=REMOTE_REHUCO)
+    said: list[bool] = []
+    lists.remembered.rehuco_gone.connect(lambda: said.append(True))
+    assert lists.remembered.defer_rehuco(REMOTE_REHUCO)
+
+    lists.answer(REMOTE_REHUCO, Presence.OFFLINE)
+    assert not said
+
+    lists.answer(REMOTE_REHUCO, Presence.GONE)
+
+    assert said == [True]
+    assert lists.rehuco.current_path is None
+
+
+# endregion

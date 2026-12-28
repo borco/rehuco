@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Log in - rehuco{% endblock %}
+{% block content %}
+<h1>Log in</h1>
+<p>{{ text }}</p>
+<form method="post" action="/login">
+  <label>
+    Code
+    <input name="otp" type="text" placeholder="K7QF-3M9T" required autofocus autocomplete="off"
+           autocapitalize="characters" spellcheck="false" aria-describedby="otp-help">
+    <small id="otp-help">Shown by <em>Connect a Device…</em> in rehuco.</small>
+  </label>
+  <button type="submit">Log in</button>
+</form>
+{% endblock %}

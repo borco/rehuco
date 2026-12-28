@@ -70,6 +70,16 @@ class SaveGatedPage(Protocol):  # pylint: disable=too-few-public-methods
 
 
 @runtime_checkable
+class AutoApplyGatedPage(Protocol):  # pylint: disable=too-few-public-methods
+    """The optional hook a page implements to put off being saved while changes are applied as they're made (#798): for
+    a value that does too much to be applied at each letter typed. Apply itself is not held back.
+    """
+
+    def can_auto_apply(self) -> bool:  # pyright: ignore[reportReturnType]
+        """Whether the staged values may be committed without Apply now."""
+
+
+@runtime_checkable
 class FrameRestoringPage(Protocol):
     """The optional hooks a page implements to take over its frames' Apply, Reset and Defaults
     buttons (#342).

@@ -6,8 +6,7 @@ from typing import Final
 from uuid import UUID
 
 from rehuco_core import CatalogMatcher, CatalogQuery, CatalogRecord, CatalogRow, CatalogSearchKey, RecordKind
-
-from .bookmarks_tree import Bookmark, BookmarksTree
+from rehuco_core.bookmarks import Bookmark, BookmarksTree
 
 NO_ROOT: Final = UUID(int=0)
 """The root of a record the catalog does not hold."""

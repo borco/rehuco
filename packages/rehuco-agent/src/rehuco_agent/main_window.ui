@@ -129,6 +129,44 @@
     <string>Cycle theme: follow system, light, dark</string>
    </property>
   </action>
+  <action name="open_persona_browser_action">
+   <property name="text">
+    <string>Open Persona Browser</string>
+   </property>
+   <property name="toolTip">
+    <string>Open the scrapers' browser, to log in to a site by hand</string>
+   </property>
+  </action>
+  <action name="node_toggle_action">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Local Node</string>
+   </property>
+   <property name="toolTip">
+    <string>Turn the local node on or off</string>
+   </property>
+  </action>
+  <action name="web_toggle_action">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Web Server</string>
+   </property>
+   <property name="toolTip">
+    <string>Turn the local node's web pages on or off</string>
+   </property>
+  </action>
+  <action name="connect_device_action">
+   <property name="text">
+    <string>Connect a Device...</string>
+   </property>
+   <property name="toolTip">
+    <string>Show a QR code that logs a tablet or a phone in to the local node's web pages</string>
+   </property>
+  </action>
   <action name="open_rehu_action">
    <property name="text">
     <string>Open &amp;rehu...</string>

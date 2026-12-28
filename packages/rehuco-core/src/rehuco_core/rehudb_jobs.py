@@ -270,7 +270,12 @@ class ScanCatalogRootJob(CatalogRootJob):
             )
             if result.applicable:
                 cache.apply_root_scan(
-                    root_id, result.records, unchanged=result.unchanged, identities=result.identities, effects=effects
+                    root_id,
+                    result.records,
+                    unchanged=result.unchanged,
+                    identities=result.identities,
+                    last_watched=result.last_watched,
+                    effects=effects,
                 )
             else:
                 cache.mark_root_unreachable(root_id)

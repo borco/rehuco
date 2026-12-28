@@ -17,6 +17,7 @@ SETTINGS_PAGE_CLASSES: Final = (
     "ImagesDisplayPage",
     "ImagesFilesPage",
     "LocationReplacementsPage",
+    "LocalNodePage",
     "LocationTemplatesPage",
     "LogsPage",
     "NewRootPresetsPage",
@@ -52,7 +53,7 @@ class StubSettingsPage(QWidget):
     manage_requested = Signal()
     """What `CatalogCachesPage` has, which `MainWindow` connects."""
 
-    def __init__(self, *_args: object) -> None:
+    def __init__(self, *_args: object, **_kwargs: object) -> None:
         super().__init__()
 
     def refresh(self) -> None:

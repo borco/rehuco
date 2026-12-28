@@ -11,12 +11,14 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.bookmarks.bookmark_paths import BookmarkPaths
 from rehuco_agent.bookmarks.bookmark_records import BookmarkRecords
-from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore, default_bookmarks_path
+from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore
 from rehuco_agent.resource_events import ResourceEvents
 from rehuco_agent.settings import state_file
+from rehuco_agent.settings.identity_settings import shared_identity_settings
 from rehuco_agent.settings.root_catalog_settings import RootCatalogSettings
 from rehuco_core import RehucoFile, Relocation
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import MemoryStateFiles
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
@@ -60,7 +62,7 @@ class Rig:
     @property
     def saved(self) -> dict[str, str]:
         """The paths the file holds, by uid."""
-        items = json.loads(self.state_files.files[default_bookmarks_path(self.file.rehuco_id)])["items"]
+        items = json.loads(self.state_files.files[user_bookmarks_path(self.file.rehuco_id)])["items"]
         return {item["uid"]: item["path"] for item in items}
 
     def move(self, *pairs: tuple[Path, Path]) -> None:
@@ -109,8 +111,8 @@ def fixture_rig(qtbot: QtBot, delete_at_teardown: DeleteAtTeardown, state_files:
     """
     file = RehucoFile.new()
     items = [{"type": "bookmark", "uid": uid, "name": uid.upper(), "path": at(uid)} for uid in "abc"]
-    state_files.files[default_bookmarks_path(file.rehuco_id)] = json.dumps(values(*items))
-    store = delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings())))
+    state_files.files[user_bookmarks_path(file.rehuco_id)] = json.dumps(values(*items))
+    store = delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings()), shared_identity_settings()))
     catalog = delete_at_teardown(FakeCatalog())
     events = delete_at_teardown(ResourceEvents())
     store.open_catalog(file)
@@ -199,7 +201,7 @@ def test_a_move_of_something_else_writes_nothing(rig: Rig) -> None:
     * verify nothing was written
     """
     files: dict[Path, str] = rig.state_files.files
-    path = default_bookmarks_path(rig.file.rehuco_id)
+    path = user_bookmarks_path(rig.file.rehuco_id)
     held = json.loads(files[path])
     held["items"][1]["path"] = ""
     files[path] = json.dumps(held)
@@ -313,7 +315,7 @@ def test_another_catalogs_bookmarks_are_not_given_the_scans_paths(
 
     other = RehucoFile.new()
     files: dict[Path, str] = rig.state_files.files
-    files[default_bookmarks_path(other.rehuco_id)] = files[default_bookmarks_path(rig.file.rehuco_id)]
+    files[user_bookmarks_path(other.rehuco_id)] = files[user_bookmarks_path(rig.file.rehuco_id)]
     rig.store.open_catalog(other)
     with qtbot.waitSignal(rig.records.changed, timeout=WAIT_MS):
         go_on.set()
@@ -346,7 +348,7 @@ def test_a_newer_versions_file_is_passed_over_without_a_word(rig: Rig, qtbot: Qt
     * verify nothing was written, and nothing said
     """
     files: dict[Path, str] = rig.state_files.files
-    path = default_bookmarks_path(rig.file.rehuco_id)
+    path = user_bookmarks_path(rig.file.rehuco_id)
     files[path] = json.dumps(json.loads(files[path]) | {"version": 2})
     rig.store.reload()
     refused = Mock()

@@ -1,9 +1,9 @@
 """The local node's process: a heartbeat file and a log, for as long as its host keeps it (#506).
 
 Qt-free. The node runs as the user who runs the agent, started by the agent a little after its window is up and
-stopped when the agent quits; nothing it does yet is visible to anyone but that agent, which reads the heartbeat
-to say whether the node is running. What it will serve -- the web pages, the jobs, the borrow store -- lands on
-this lifecycle later.
+stopped when the agent quits. It serves HTTPS for as long as it runs, unless told not to (#515); the agent reads the
+heartbeat to say whether it is running and where it listens. The jobs and the borrow store land on this lifecycle
+later.
 
 Two things decide the shape of the loop. **The agent holds the node's stdin**: the node stops when that pipe
 reaches EOF, so an agent that quits, or crashes, takes the node down with it and never leaves an orphan behind.
@@ -17,10 +17,10 @@ import os
 import signal
 import sys
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import BinaryIO, Final, Self
+from typing import BinaryIO, Final, Protocol, Self
 
 from borco_core import atomic_write_text
 from borco_core.logging import SharedRotatingFileHandler
@@ -66,6 +66,70 @@ def now_iso() -> str:
 
 
 @dataclass(frozen=True)
+class ListenedAddress:
+    """One address the web server holds.
+
+    :param interface: the interface's name; ``localhost`` for this machine alone.
+    :param address: the address.
+    """
+
+    interface: str
+    address: str
+
+
+@dataclass(frozen=True)
+class WebState:
+    """What the node's web server is doing.
+
+    :param port: the port it is set to; ``None`` when the node serves no web pages.
+    :param addresses: the addresses it listens on.
+    :param problem: why it does not listen as asked, as the user reads it, or ``""``.
+    :param clients: the devices that used the pages in the last minute.
+    """
+
+    port: int | None = None
+    addresses: tuple[ListenedAddress, ...] = ()
+    problem: str = ""
+    clients: int = 0
+
+    @classmethod
+    def from_data(cls, data: object) -> Self:
+        """Read what a heartbeat holds under ``web``; one written without it serves nothing.
+
+        :param data: the parsed value.
+        :returns: the state.
+        :raises KeyError: when an address is missing a field.
+        :raises TypeError: when the value has the wrong shape.
+        :raises ValueError: when a number is not one.
+        """
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise TypeError("web is not an object")
+        port = data.get("port")
+        return cls(
+            port=None if port is None else int(port),
+            addresses=tuple(
+                ListenedAddress(str(entry["interface"]), str(entry["address"])) for entry in data.get("addresses", [])
+            ),
+            problem=str(data.get("problem", "")),
+            clients=int(data.get("clients", 0)),
+        )
+
+
+class WebPart(Protocol):
+    """The node's web server, as the node's loop drives it."""
+
+    def tick(self) -> WebState:
+        """Bring the server to what is wanted now and say what it is doing."""
+        ...  # pylint: disable=unnecessary-ellipsis
+
+    def stop(self) -> None:
+        """Stop serving."""
+        ...  # pylint: disable=unnecessary-ellipsis
+
+
+@dataclass(frozen=True)
 class NodeHeartbeat:
     """What a running node says about itself, every :data:`HEARTBEAT_SECONDS`.
 
@@ -73,12 +137,14 @@ class NodeHeartbeat:
     :param version: the ``rehuco-node`` version running.
     :param started: when the process started, ISO 8601 UTC.
     :param beat: when this heartbeat was written, ISO 8601 UTC.
+    :param web: what the web server is doing.
     """
 
     pid: int
     version: str
     started: str
     beat: str
+    web: WebState = field(default_factory=WebState)
 
     def to_json(self) -> str:
         """The heartbeat as the file's text."""
@@ -95,7 +161,11 @@ class NodeHeartbeat:
         try:
             data = json.loads(text)
             return cls(
-                pid=int(data["pid"]), version=str(data["version"]), started=str(data["started"]), beat=str(data["beat"])
+                pid=int(data["pid"]),
+                version=str(data["version"]),
+                started=str(data["started"]),
+                beat=str(data["beat"]),
+                web=WebState.from_data(data.get("web")),
             )
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
             raise ValueError(f"not a node heartbeat: {error}") from error
@@ -193,9 +263,14 @@ class LocalNode:
 
     :param folders: the app folders the agent and the node share.
     :param heartbeat_seconds: how often the heartbeat is rewritten.
+    :param web: the web server, brought up to date before each heartbeat and stopped with the node; ``None`` serves
+        no web pages.
     """
 
-    def __init__(self, folders: AppFolders, heartbeat_seconds: float = HEARTBEAT_SECONDS) -> None:
+    def __init__(
+        self, folders: AppFolders, heartbeat_seconds: float = HEARTBEAT_SECONDS, web: WebPart | None = None
+    ) -> None:
+        self.__web: Final = web
         self.__folder: Final = node_folder(folders)
         self.__heartbeat_seconds: Final = heartbeat_seconds
         self.__started: Final = now_iso()
@@ -218,12 +293,15 @@ class LocalNode:
             while not stop.wait(self.__heartbeat_seconds):
                 self.__beat()
         finally:
+            if self.__web is not None:
+                self.__web.stop()
             self.__remove_heartbeat()
             LOG.info("node stopped")
 
     def __beat(self) -> None:
         """Rewrite the heartbeat; a failure is logged and the loop goes on, since the next beat may succeed."""
-        heartbeat = NodeHeartbeat(pid=self.__pid, version=__version__, started=self.__started, beat=now_iso())
+        web = WebState() if self.__web is None else self.__web.tick()
+        heartbeat = NodeHeartbeat(pid=self.__pid, version=__version__, started=self.__started, beat=now_iso(), web=web)
         try:
             atomic_write_text(self.__folder / HEARTBEAT_FILE_NAME, heartbeat.to_json())
         except OSError:

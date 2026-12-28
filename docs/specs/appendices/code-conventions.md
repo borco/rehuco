@@ -167,7 +167,9 @@ docstring of `borco_core.path_presence` — read it there, where the code is.
 - **A file a job removes is read by the GUI through `shared_read_open`** (#741): on Windows, any other read can refuse
   the removal.
 - **Reading a SQLite file another process may hold** (#731): `?mode=ro` over a WAL file leaves `-wal` and `-shm` behind;
-  `immutable=1` creates nothing, but skips an uncheckpointed `-wal`.
+  `immutable=1` creates nothing, but skips an uncheckpointed `-wal`. `?mode=rw` with `PRAGMA query_only = ON` reads the
+  `-wal`, refuses a write and leaves nothing new; a `-wal` a crashed writer left is folded into the file on close, and
+  a share's file needs `file:////server/share/…`, as SQLite refuses a host (#440, `CatalogCache.open_to_read`).
 
 ### Qt and PySide behavior
 

@@ -2,6 +2,10 @@
 auto-viewed rules, the ``videos`` and ``progress`` maps, and the derived totals.
 """
 
+# every test here is about what one write changes in a record and its sidecars and what it leaves alone, over the same
+# few helpers, so the module-length cap is lifted here rather than splitting them apart
+# pylint: disable=too-many-lines
+
 import json
 from pathlib import Path
 from typing import Any, Final
@@ -12,6 +16,7 @@ from pytest_mock import MockerFixture
 from rehuco_core import (
     CURRENT_REHUSER_VERSION,
     LAST_VIDEO_KEY,
+    LAST_WATCHED_KEY,
     ContentUnreachableError,
     ProgressEntry,
     RehuDocument,
@@ -25,10 +30,12 @@ from rehuco_core import (
     read_last_video,
     read_progress,
     read_videos,
+    record_notes,
     record_progress,
     record_videos,
     set_progress_entry,
     set_videos,
+    start_position,
     tutorial_video_keys,
     user_sidecar_path,
     user_sidecar_paths,
@@ -36,6 +43,9 @@ from rehuco_core import (
 )
 
 UPDATED: Final = "2026-01-01T00:00:00Z"
+
+NOW: Final = "2026-10-12T10:00:00Z"
+"""When a test that freezes the clock writes."""
 
 
 def make_tutorial(
@@ -117,7 +127,7 @@ def test_a_progress_write_replaces_only_its_own_entry(tmp_path: Path, freezer: F
     )
     record_before = json.loads(path.read_text(encoding="utf-8"))
     bob_before = json.loads(user_sidecar_path(path, "bob").read_text(encoding="utf-8"))
-    freezer.move_to("2026-10-12T10:00:00Z")
+    freezer.move_to(NOW)
 
     record_progress(path, "admin", "a.mp4", 12.5, 100.0)
 
@@ -127,6 +137,7 @@ def test_a_progress_write_replaces_only_its_own_entry(tmp_path: Path, freezer: F
         "admin": {
             "rating": 4,
             "last_video": "a.mp4",
+            "last_watched": NOW,
             "progress": {
                 "a.mp4": {"position": 12.5, "duration": 100.0, "size": 0, "viewed": False},
                 "b.mp4": {"position": 5.0, "viewed": False},
@@ -136,6 +147,7 @@ def test_a_progress_write_replaces_only_its_own_entry(tmp_path: Path, freezer: F
     }
 
 
+@mark.freeze_time(NOW)
 def test_progress_is_recorded_under_the_username_given(tmp_path: Path) -> None:
     """A node records each user's progress on one file under that user's name, not its own.
 
@@ -152,15 +164,18 @@ def test_progress_is_recorded_under_the_username_given(tmp_path: Path) -> None:
     assert users_of(path) == {
         "alice": {
             "last_video": "a.mp4",
+            "last_watched": NOW,
             "progress": {"a.mp4": {"position": 1.0, "duration": 10.0, "size": 0, "viewed": False}},
         },
         "bob": {
             "last_video": "a.mp4",
+            "last_watched": NOW,
             "progress": {"a.mp4": {"position": 2.0, "duration": 10.0, "size": 0, "viewed": False}},
         },
     }
 
 
+@mark.freeze_time(NOW)
 def test_a_progress_write_never_hands_the_owners_legacy_flags_to_another_user(tmp_path: Path) -> None:
     """Opening a record migrates a v0 tutorial block, filing its legacy per-user fields under the identity the
     record is opened as. A progress write opens it as the host's ``current_username``, never as the user whose
@@ -183,6 +198,7 @@ def test_a_progress_write_never_hands_the_owners_legacy_flags_to_another_user(tm
         "owner": {"rating": 4, "viewed": True},
         "bob": {
             "last_video": "a.mp4",
+            "last_watched": NOW,
             "progress": {"a.mp4": {"position": 1.0, "duration": 10.0, "size": 0, "viewed": False}},
         },
     }
@@ -210,6 +226,7 @@ def test_an_unknown_length_keeps_the_one_already_recorded(tmp_path: Path) -> Non
     }
 
 
+@mark.freeze_time(NOW)
 def test_a_standalone_records_progress_is_keyed_without_its_stem(tmp_path: Path) -> None:
     """A standalone ``<stem>.rehu`` keys its one file by its extension, so the entry survives a rename of
     the stem ([[field-schema#watch-progress]]).
@@ -226,6 +243,7 @@ def test_a_standalone_records_progress_is_keyed_without_its_stem(tmp_path: Path)
     assert users_of(path) == {
         "admin": {
             "last_video": ".mp4",
+            "last_watched": NOW,
             "progress": {".mp4": {"position": 60.0, "duration": 60.0, "size": 0, "viewed": True}},
             "viewed": True,
         }
@@ -384,6 +402,7 @@ def test_the_tutorial_is_viewed_when_its_last_file_becomes_viewed(tmp_path: Path
     assert users_of(path)["admin"]["viewed"] is True
 
 
+@mark.freeze_time(NOW)
 def test_with_the_setting_off_the_tutorial_is_left_alone(tmp_path: Path) -> None:
     """The tutorial rule sits behind its own setting.
 
@@ -399,6 +418,7 @@ def test_with_the_setting_off_the_tutorial_is_left_alone(tmp_path: Path) -> None
 
     assert users_of(path)["admin"] == {
         "last_video": "a.mp4",
+        "last_watched": NOW,
         "progress": {"a.mp4": {"position": 10.0, "duration": 10.0, "size": 0, "viewed": True}},
     }
 
@@ -892,6 +912,38 @@ def test_ticking_viewed_by_hand_does_not_make_the_video_the_last_watched(tmp_pat
     assert read_last_video(RehuDocument.load(path), "owner") == "a.mp4"
 
 
+def test_only_a_players_write_says_when_the_tutorial_was_last_watched(
+    tmp_path: Path, freezer: FrozenDateTimeFactory
+) -> None:
+    """A player's write stamps its own user, in UTC to the second, in the same write as the position; ticking *Viewed*
+    by hand, a note and forgetting a video do not (#794).
+
+    **Test steps:**
+
+    * tick a video viewed by hand, and verify nothing says the tutorial was watched
+    * record progress as a player does, for two users at two times, and verify each has their own time
+    * later tick a video viewed, write a note and forget a video as the first user
+    * verify the first user's time is still the player's
+    """
+    path = make_tutorial(tmp_path / "t", ["a.mp4", "b.mp4"])
+    freezer.move_to("2026-10-12T09:00:00Z")
+    record_progress(path, "owner", "b.mp4", 0.0, 100.0, viewed=True)
+    assert LAST_WATCHED_KEY not in users_of(path)["owner"]
+
+    freezer.move_to("2026-10-12T10:00:00.75Z")
+    record_progress(path, "owner", "a.mp4", 5.0, 100.0)
+    freezer.move_to("2026-10-12T11:00:00Z")
+    record_progress(path, "guest", "a.mp4", 5.0, 100.0)
+    freezer.move_to("2026-10-12T12:00:00Z")
+    record_progress(path, "owner", "b.mp4", 0.0, 100.0, viewed=False)
+    record_notes(path, "owner", notes="good")
+    forget_progress(path, "owner", "b.mp4")
+
+    users = users_of(path)
+    assert users["owner"][LAST_WATCHED_KEY] == NOW
+    assert users["guest"][LAST_WATCHED_KEY] == "2026-10-12T11:00:00Z"
+
+
 def test_each_user_has_a_last_video_of_their_own(tmp_path: Path) -> None:
     """**Test steps:**
 
@@ -989,6 +1041,35 @@ def test_a_directory_that_will_not_list_is_an_error_not_a_short_list(tmp_path: P
 
     with raises(ContentUnreachableError):
         tutorial_video_keys(path)
+
+
+# endregion
+
+
+# region start_position -- where a player starts a video
+
+
+@mark.parametrize(
+    ("entry", "length", "expected"),
+    [
+        param(None, None, 0.0, id="never opened"),
+        param(ProgressEntry(0.0), None, 0.0, id="opened and left at the start"),
+        param(ProgressEntry(42.5, 100.0), None, 42.5, id="partly watched"),
+        param(ProgressEntry(99.5, 100.0), None, 0.0, id="left at the end"),
+        param(ProgressEntry(99.5, 100.0), 200.0, 99.5, id="left at the end of another length"),
+        param(ProgressEntry(50.0, 100.0, viewed=True), None, 0.0, id="viewed"),
+        param(ProgressEntry(10.0, None, viewed=True), None, 0.0, id="viewed by hand"),
+    ],
+)
+def test_a_video_resumes_where_it_was_left_unless_it_was_watched(
+    entry: ProgressEntry | None, length: float | None, expected: float
+) -> None:
+    """**Test steps:**
+
+    * ask where a video starts for each kind of progress
+    * verify a partial one resumes, and an unopened, finished or viewed one starts at 0
+    """
+    assert start_position(entry, length) == expected
 
 
 # endregion

@@ -20,8 +20,9 @@ else
 PATHSEP := :
 endif
 PYTHON_PATHS := $(shell find packages -maxdepth 3 -name src -type d | tr '\n' '$(PATHSEP)' | sed 's/$(PATHSEP)$$//')
-UI_FILES   := $(patsubst %.ui,%_ui.py,$(shell find $(SEARCH_DIRS) -name '*.ui'  -print 2>/dev/null))
-QRC_FILES  := $(patsubst %.qrc,%_rc.py,$(shell find $(SEARCH_DIRS) -name '*.qrc' -print 2>/dev/null))
+# build/ is skipped: Briefcase copies the sources there, where a .qrc's relative paths lead nowhere.
+UI_FILES   := $(patsubst %.ui,%_ui.py,$(shell find $(SEARCH_DIRS) -name build -prune -o -name '*.ui'  -print 2>/dev/null))
+QRC_FILES  := $(patsubst %.qrc,%_rc.py,$(shell find $(SEARCH_DIRS) -name build -prune -o -name '*.qrc' -print 2>/dev/null))
 # Brand icons live in a single top-level design/icons/ (issue #29): the Affinity Designer master
 # plus its exports. Consumers reference them in place -- qrc aliases (agent) and CMake (launcher);
 # only the docs site needs copies, since mkdocs can't read outside docs_dir.

@@ -4,7 +4,7 @@ import logging
 from typing import Any
 
 from pytest import LogCaptureFixture, fixture, mark
-from rehuco_agent.bookmarks.bookmarks_tree import Bookmark, BookmarksTree, Folder, Item, ItemKind, ItemRef, Separator
+from rehuco_core.bookmarks import Bookmark, BookmarksTree, Folder, Item, ItemKind, ItemRef, Separator
 
 from .trees import SEPARATOR, bookmark, folder, outline, values
 

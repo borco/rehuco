@@ -11,12 +11,14 @@ from PySide6.QtCore import QThreadPool
 from pytest import LogCaptureFixture, fixture, mark
 from pytestqt.qtbot import QtBot
 from rehuco_agent.bookmarks.bookmark_records import BookmarkRecords
-from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore, default_bookmarks_path
-from rehuco_agent.bookmarks.bookmarks_tree import ItemKind, ItemRef
+from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore
 from rehuco_agent.rehuco.catalog_table_model import CatalogColumn
+from rehuco_agent.settings.identity_settings import shared_identity_settings
 from rehuco_agent.settings.root_catalog_settings import RootCatalogSettings
 from rehuco_core import RehucoFile
+from rehuco_core.bookmarks import ItemKind, ItemRef
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import MemoryStateFiles
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
@@ -50,8 +52,8 @@ def fixture_store(delete_at_teardown: DeleteAtTeardown, state_files: MemoryState
     """
     file = RehucoFile.new()
     text = json.dumps(values(bookmark("a"), bookmark("b")))
-    state_files.files[default_bookmarks_path(file.rehuco_id)] = text  # pylint: disable=unsupported-assignment-operation
-    store = delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings())))
+    state_files.files[user_bookmarks_path(file.rehuco_id)] = text  # pylint: disable=unsupported-assignment-operation
+    store = delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings()), shared_identity_settings()))
     store.open_catalog(file)
     return store
 

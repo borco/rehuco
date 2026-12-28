@@ -115,7 +115,7 @@ def test_a_listed_folder_gives_a_record_with_no_row_its_row_and_the_pane_its_pac
     (folder / "pack.rehu").write_bytes(b"")
     threads = checked_on_the_pool(mocker, catalog)
 
-    def apply(_findings: object) -> tuple[set[int], set[Path]]:
+    def apply(_findings: object, _last_watched: object) -> tuple[set[int], set[Path]]:
         cached_rows.append(
             catalog_row(1, 0, CatalogRecord("my folder/pack.rehu", RecordKind.REHU, type="ReferenceImages"))
         )
@@ -311,6 +311,37 @@ def test_a_write_back_that_changes_nothing_announces_no_row(
     settle(qtbot)
 
     catalog.apply_verify.assert_called_once()
+    rows.assert_not_called()
+
+
+@mark.usefixtures("served")
+def test_a_check_that_found_only_when_a_user_last_watched_is_written_back_quietly(
+    qtbot: QtBot, dock: CatalogDocks, catalog: Mock, folders: Path, mocker: MockerFixture
+) -> None:
+    """A player writes its position every few seconds, and no browser shows it: the write-back runs, and no row change
+    is announced (#794).
+
+    **Test steps:**
+
+    * verify a record whose check finds something in its per-user sidecars alone
+    * verify that was written back, and no row change is announced
+    """
+    dock.catalog.open_rehuco(REHUCO_PATH)
+    settle(qtbot)
+    catalog.plan_verify.return_value = [MagicMock()]
+    finding = MagicMock()
+    mocker.patch(
+        "rehuco_agent.rehuco.record_verify.check_records", return_value=RecordsChecked([], {}, last_watched=[finding])
+    )
+    catalog.apply_verify.reset_mock()
+    catalog.apply_verify.return_value = (set(), set())
+    rows = MagicMock()
+    dock.catalog.rows_changed.connect(rows)
+
+    dock.catalog.verify_records([folders / "alpha" / "info.rehu"], key="probe")
+    settle(qtbot)
+
+    catalog.apply_verify.assert_called_once_with([], [finding])
     rows.assert_not_called()
 
 

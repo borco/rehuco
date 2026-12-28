@@ -428,6 +428,27 @@ so rather than drawing an empty table over it (#245).
 [[[plugins#session-restore]]]
 
 - [#576: feat(agent): restore everything — the Documents preview, each browser's selection, the Root Catalog's current row, every maximized dock, every maximized screenshot or video, what a tutorial and a folder show](https://github.com/borco/rehuco/issues/576)
+- [#798: feat(agent): the open documents are per user and catalog](https://github.com/borco/rehuco/issues/798)
+
+**Each user has a session of open documents for each catalog, and one for no catalog** (#798). Opening another
+`.rehuco`, from the menu, the recent ones, *New…* or a file manager, or applying another *Current user* on *Settings* >
+*Identity*, closes the open documents and opens those that were left open there, laid out as they were. The document
+session alone changes: the window, its docks and the Tasks stay.
+
+- **Unsaved documents are asked about first**, in the dialog quitting shows. Cancel leaves the catalog or the user,
+  and every document, as they were. With *Keep unsaved changes when quitting* on nothing is asked, and the edits come
+  back with their session ([[sync#pending-saves]]).
+- **Documents opened with no catalog open join the next one opened**: they stay, beside its own, and are saved with
+  them from then on. So do the documents of a catalog that closed by itself, its file unreadable after a failed save,
+  and of one found gone or unreadable at start.
+- **Nothing closes before the other catalog is known to open**: a file that cannot be read, or whose cache cannot be
+  opened, leaves everything as it was. The open catalog opened again changes nothing.
+- **At start**, the documents are those of the catalog to reopen, known by the id it had: one on a share has them open
+  before it answers. The *Restore on restart* boxes are about the start alone: a catalog opened by hand always opens
+  its documents.
+- **A document reopened is the new user's**: it is read again under their name ([[field-schema#per-user-shared]]).
+- **A copied `.rehuco` given an id of its own** ([[data-model#local-file-trio]]) starts with the current user's open
+  documents of the original; the two are apart from then on.
 
 **Quitting and restarting brings the app back as it was closed.** The open documents and their layouts have been
 restored since #21; what was still lost at every start is restored too. **What is restored waits for what it needs, and
@@ -1067,13 +1088,20 @@ is kept as typed.
 - [#786: feat: `bookmark:yes` and `bookmark:no` on a browser's search line, and the Bookmarks dock's search line](https://github.com/borco/rehuco/issues/786)
 - [#787: feat(agent): a bookmark's path follows rehuco's moves, renames and scans](https://github.com/borco/rehuco/issues/787)
 - [#788: refactor: the video notes' bookmarks are timestamps](https://github.com/borco/rehuco/issues/788)
+- [#793: feat: bookmarks are per user — `<rehuco id>.user-<name>.bookmarks.json`, its reader in rehuco-core](https://github.com/borco/rehuco/issues/793)
 
-**Bookmarks** are a tree of records, folders and separators **per catalog**, as a web browser's are (Firefox is the
-guideline; the owner's design, 2026-12-21, revised 2026-12-22). The open catalog's tree is the one shown; with no
-catalog open the Bookmarks menu holds only its commands, disabled, and the toolbar and the dock are empty. The tree is a
-file of the catalog's own, kept as its saved searches are ([[plugins#saved-searches]],
-[[appendices.settings-pages#bookmarks-file]]), and is shared by export and import.
+**Bookmarks** are a tree of records, folders and separators **per catalog and user**, as a web browser's are (Firefox is
+the guideline; the owner's design, 2026-12-21, revised 2026-12-22 and 2026-12-25). The tree shown is the open catalog's,
+for the agent's current username ([[field-schema#per-user-shared]]); with no catalog open the Bookmarks menu holds only
+its commands, disabled, and the toolbar and the dock are empty. The tree is a file of its own, kept as the catalog's
+saved searches are ([[plugins#saved-searches]], [[appendices.settings-pages#bookmarks-file]]), and is shared by export
+and import.
 
+- **A user's tree is their own** (#793; the owner's word, 2026-12-25):
+  - changing the username while a catalog is open shows that user's tree;
+  - a user with no file starts with an empty tree. The one tree per catalog that 0.5.2 kept is never read, renamed or
+    deleted: *Import Bookmarks…* brings it in;
+  - the web home page shows the logged-in user's tree, read-only (#440, [[nodes#web-pages]]).
 - **One tree, three surfaces.** The **Bookmarks** menu shows the whole tree under its own commands; the **Bookmarks
   toolbar** shows its top level, a folder as a button with a drop-down and a separator as a line; the **Bookmarks
   dock**, a fourth top-level dock beside Root Catalog, Browsers and the Tag Browser, hidden until its toggle shows

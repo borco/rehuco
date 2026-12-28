@@ -23,6 +23,7 @@ from .access import (
     RootStale,
     SavedRecord,
 )
+from .app_file_names import is_app_file_name
 from .app_folders import APP_FOLDER_NAME, AppFolders, app_folders
 from .archive_facts import ArchiveFacts, read_archive_facts
 from .asset_license import AssetLicense
@@ -82,6 +83,7 @@ from .checksum_seeding import (
     seed_from_legacy_manifest,
 )
 from .checksum_trust import DEFAULT_CHECKSUM_TRUST, ChecksumTrust
+from .clock_text import clock_text
 from .collection_entries import CollectionEntry, collection_entries, collection_records
 from .constants import (
     ARCHIVE_EXTENSIONS,
@@ -98,13 +100,15 @@ from .constants import (
     REHU_SUFFIX,
     REHUCO_SUFFIX,
     REHUDB_SUFFIX,
+    SUBTITLE_EXTENSIONS,
     USER_SIDECAR_SUFFIX,
     VIDEO_EXTENSIONS,
 )
 from .content_digest import digest_content
 from .content_keys import content_key, content_path, is_valid_content_key
 from .content_reading import DEFAULT_CONTENT_CHUNK_SIZE, read_content_chunks
-from .default_username import default_username
+from .content_tree import ContentFile, ContentFolder, shown_content_tree
+from .default_username import clean_username, default_username, usable_username
 from .external_tools import (
     EXTERNAL_TOOLS,
     FFMPEG_LIBRARIES_TOOL,
@@ -416,10 +420,12 @@ from .rehudb import (
     CatalogUidCondition,
     ChangedLicenseGroup,
     HardlinkedRecord,
+    LastWatched,
     LibraryCursor,
     RecordKind,
     RecordSignature,
     RootScanEffects,
+    WatchedRow,
     catalog_path_key,
     catalog_type_fields,
     count_unreachable_roots,
@@ -435,7 +441,14 @@ from .rehudb_jobs import (
     ScanCatalogRootJob,
 )
 from .rehudb_scan import CatalogRecordReader, CatalogRootScan, RootScanOutcome, RootScanResult, ScanProgress
-from .rehudb_updates import CatalogRecordUpdater, RecordCheck, RecordFinding, RecordsChecked, check_records
+from .rehudb_updates import (
+    CatalogRecordUpdater,
+    LastWatchedFinding,
+    RecordCheck,
+    RecordFinding,
+    RecordsChecked,
+    check_records,
+)
 from .rehumove_file import (
     REHUMOVE_SUFFIX,
     RehumoveFileError,
@@ -736,6 +749,7 @@ from .video_note_lines import (
 from .watch_progress import (
     END_TOLERANCE_SECONDS,
     LAST_VIDEO_KEY,
+    LAST_WATCHED_KEY,
     NOTES_KEY,
     VIDEO_FAVORITES_KEY,
     VIDEO_NOTES_KEY,
@@ -758,6 +772,7 @@ from .watch_progress import (
     record_videos,
     set_progress_entry,
     set_videos,
+    start_position,
     take_videos,
     tutorial_video_keys,
     video_data_keys,
@@ -883,6 +898,8 @@ __all__ = [
     "CollectionEntry",
     "ContentEnumeration",
     "ContentExclusionTier",
+    "ContentFile",
+    "ContentFolder",
     "ContentImageEntry",
     "ContentUnreachableError",
     "ConversionBackups",
@@ -979,6 +996,7 @@ __all__ = [
     "KeyRelocation",
     "LANGUAGES",
     "LAST_VIDEO_KEY",
+    "LAST_WATCHED_KEY",
     "LEADING_DOT_PROBLEM",
     "LEGACY_MANIFEST_ALGORITHMS",
     "LEGACY_MANIFEST_RETIRE_KIND",
@@ -990,6 +1008,8 @@ __all__ = [
     "LICENSE_TERMS_KEY",
     "LOCAL_SERVER",
     "LOCK_SUFFIX",
+    "LastWatched",
+    "LastWatchedFinding",
     "LayoutLevels",
     "LayoutProblem",
     "Layouts",
@@ -1154,6 +1174,7 @@ __all__ = [
     "SIDECAR_SUFFIXES",
     "SITE_ID_KEY",
     "STRAY_GROUP_MARKER_PROBLEM",
+    "SUBTITLE_EXTENSIONS",
     "SaveOutcome",
     "SavePayload",
     "SaveRecordJob",
@@ -1246,6 +1267,7 @@ __all__ = [
     "VlcTool",
     "WatchRules",
     "WatchTotals",
+    "WatchedRow",
     "__version__",
     "app_folders",
     "apply_location_replacements",
@@ -1270,6 +1292,8 @@ __all__ = [
     "checksum_report_summary",
     "clamped_limits",
     "classify_directory",
+    "clean_username",
+    "clock_text",
     "collection_entries",
     "collection_records",
     "compiled_screenshot_name_patterns",
@@ -1310,6 +1334,7 @@ __all__ = [
     "held_for_removal",
     "insert_timestamp",
     "inspect_checksums",
+    "is_app_file_name",
     "is_bucket_chain",
     "is_bucketed_template",
     "is_checksum_fresh",
@@ -1469,11 +1494,13 @@ __all__ = [
     "set_videos",
     "settled_temporary_folder",
     "shared_tool_locator",
+    "shown_content_tree",
     "shown_place",
     "split_folders",
     "stage_image",
     "staged_name",
     "staging_origin",
+    "start_position",
     "storage_of",
     "stored_temporary_folder",
     "subtitle_cycle",
@@ -1496,6 +1523,7 @@ __all__ = [
     "ungoverned_reason",
     "unresolve_buckets",
     "update_checksum_record",
+    "usable_username",
     "user_differences",
     "user_sidecar_path",
     "user_sidecar_paths",

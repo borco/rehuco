@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ListenOnEditor</class>
+ <widget class="QWidget" name="ListenOnEditor">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>320</width>
+    <height>120</height>
+   </rect>
+  </property>
+  <layout class="QVBoxLayout" name="main_layout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <widget class="QRadioButton" name="localhost_radio_button">
+     <property name="text">
+      <string>Localhost (127.0.0.1)</string>
+     </property>
+     <property name="toolTip">
+      <string>This computer only; nothing is asked of the firewall</string>
+     </property>
+     <property name="checked">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QVBoxLayout" name="networks_layout"/>
+   </item>
+   <item>
+    <widget class="QRadioButton" name="all_radio_button">
+     <property name="text">
+      <string>All (every address of this machine)</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="typed_layout">
+     <item>
+      <widget class="QRadioButton" name="typed_radio_button">
+       <property name="toolTip">
+        <string>Addresses and subnets, separated by commas</string>
+       </property>
+       <property name="text">
+        <string/>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="typed_edit">
+       <property name="placeholderText">
+        <string>192.168.1.103, 10.0.0.0/24</string>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+   <item>
+    <widget class="QLabel" name="typed_problem_label">
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

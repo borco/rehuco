@@ -21,6 +21,7 @@ from PySide6.QtGui import (
     QShowEvent,
 )
 from PySide6.QtWidgets import QMenu, QStyle, QStyleOptionMenuItem, QWidget
+from rehuco_core.bookmarks import Bookmark, ChangeKind, Folder, ItemKind, ItemRef, Separator, TreeChange
 
 from ..fields.colors import ERROR_COLOR
 from ..svg_icon_cache import SvgIconCache
@@ -29,7 +30,6 @@ from .bookmark_name_delegate import GLYPHS
 from .bookmark_opener import BookmarkOpener
 from .bookmark_records import BookmarkRecords
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import Bookmark, ChangeKind, Folder, ItemKind, ItemRef, Separator, TreeChange
 
 PAINTED_ROLES: Final = (
     QPalette.ColorRole.Text,
@@ -205,8 +205,8 @@ class BookmarkEntriesMenu(QMenu):
 class BookmarkEntries:  # pylint: disable=too-many-instance-attributes
     """The tree's items as the entries of a menu or a toolbar: a bookmark as an action which shows its record in the
     preview, a folder as an action with a :class:`BookmarkEntriesMenu` of its items, a separator as a separator. Each
-    entry's data names its item (:class:`~.bookmarks_tree.ItemRef`), which tells it from what else the host shows; the
-    entries come last there.
+    entry's data names its item (:class:`~rehuco_core.bookmarks.ItemRef`), which tells it from what else the host
+    shows; the entries come last there.
 
     **A change of the tree replaces only the entries it is about** (:meth:`follow`), so a folder's menu that is open
     stays open while others change.

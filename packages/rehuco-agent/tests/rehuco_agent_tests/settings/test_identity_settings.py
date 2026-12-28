@@ -7,7 +7,7 @@ the same rationale) rather than a real one or ``tmp_path``.
 from collections.abc import Iterator
 from typing import Any
 
-from pytest import fixture
+from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from rehuco_agent.settings import identity_settings
 from rehuco_agent.settings.identity_settings import IdentitySettings, shared_identity_settings
@@ -50,6 +50,18 @@ def settings() -> FakeSettings:
 
 
 # pylint: enable=duplicate-code
+
+
+def identity_of(current: str, unknown: str) -> IdentitySettings:
+    """Identity settings holding two names.
+
+    :param current: the current username.
+    :param unknown: the unknown username.
+    :returns: the settings.
+    """
+    settings = IdentitySettings()
+    settings.current_username, settings.unknown_username = current, unknown
+    return settings
 
 
 @fixture(autouse=True)
@@ -100,7 +112,7 @@ def test_save_then_load_round_trips_both_usernames(settings: FakeSettings) -> No
     * load into a fresh instance from the same settings stand-in
     * verify both came back unchanged
     """
-    identity = IdentitySettings(current_username="alice", unknown_username="strangers")
+    identity = identity_of("alice", "strangers")
 
     identity.save(settings)  # type: ignore[arg-type]
 
@@ -119,7 +131,7 @@ def test_both_usernames_may_be_the_same_value(settings: FakeSettings) -> None:
     * set both usernames to the same value and round-trip through save/load
     * verify both come back as that shared value
     """
-    identity = IdentitySettings(current_username="solo", unknown_username="solo")
+    identity = identity_of("solo", "solo")
 
     identity.save(settings)  # type: ignore[arg-type]
 
@@ -225,10 +237,52 @@ def test_shared_instance_loads_from_persistent_settings_on_first_call(mocker: Mo
     * verify the returned instance reflects the pre-populated usernames
     """
     fake = FakeSettings()
-    IdentitySettings(current_username="alice", unknown_username="strangers").save(fake)  # type: ignore[arg-type]
+    identity_of("alice", "strangers").save(fake)  # type: ignore[arg-type]
     mocker.patch.object(identity_settings, "persistent_settings", return_value=fake)
 
     instance = shared_identity_settings()
 
     assert instance.current_username == "alice"
     assert instance.unknown_username == "strangers"
+
+
+@mark.parametrize(
+    ("stored", "current", "unknown"),
+    [
+        ("  Ioan \t\r\n  C\u0103lin\u00a0", "Ioan C\u0103lin", "Ioan C\u0103lin"),
+        ("\u0418\u0432\u0430\u043d", "\u0418\u0432\u0430\u043d", "\u0418\u0432\u0430\u043d"),
+        ("???", "alice", "unknown"),
+    ],
+    ids=["white-space", "cyrillic", "names-no-file"],
+)
+def test_stored_usernames_are_cleaned_and_one_that_names_no_file_is_unset(
+    settings: FakeSettings, mocker: MockerFixture, stored: str, current: str, unknown: str
+) -> None:
+    """**Test steps:**
+
+    * store one name as both usernames, and load
+    * verify each reads with its white space cleaned, or as its default when no file can be named by it
+    """
+    mocker.patch("getpass.getuser", return_value="alice")
+    settings.setValue("identity/username", stored)
+    settings.setValue("identity/unknown_username", stored)
+    identity = IdentitySettings()
+
+    identity.load(settings)  # type: ignore[arg-type]
+
+    assert (identity.current_username, identity.unknown_username) == (current, unknown)
+
+
+def test_a_change_of_the_current_username_is_announced_once() -> None:
+    """**Test steps:**
+
+    * set the current username, then the same again
+    * verify one change was heard, with the name
+    """
+    identity, heard = IdentitySettings(), list[object]()
+    identity.current_username_changed.connect(heard.append)
+
+    identity.current_username = "someone else"
+    identity.current_username = "someone else"
+
+    assert heard == ["someone else"]

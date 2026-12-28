@@ -6,16 +6,16 @@ from typing import Any, Final, override
 
 from PySide6.QtCore import QAbstractItemModel, QMimeData, QModelIndex, QObject, QPersistentModelIndex, Qt
 from PySide6.QtGui import QBrush, QColor
+from rehuco_core.bookmarks import APPEND, Bookmark, ChangeKind, Folder, Item, ItemKind, ItemRef, Separator, TreeChange
 
 from ..fields.colors import ERROR_COLOR
 from ..rehuco.catalog_table_model import COLUMNS, CatalogColumn
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import APPEND, Bookmark, ChangeKind, Folder, Item, ItemKind, ItemRef, Separator, TreeChange
 
 type ModelIndex = QModelIndex | QPersistentModelIndex
 
 BOOKMARKS_MIME_TYPE: Final = "application/x-rehuco-bookmarks"
-"""What a drag of rows carries: the :class:`~.bookmarks_tree.ItemRef` of each."""
+"""What a drag of rows carries: the :class:`~rehuco_core.bookmarks.ItemRef` of each."""
 
 TOP_ROW_NAME: Final = "Bookmarks"
 """What the one top row reads, which everything else is under."""
@@ -32,7 +32,7 @@ still names the same columns."""
 COLUMN_COUNT: Final = FIRST_RECORD_COLUMN + len(RECORD_COLUMNS)
 
 KIND_ROLE: Final = Qt.ItemDataRole.UserRole + 1
-"""What the row is: an :class:`~.bookmarks_tree.ItemKind`."""
+"""What the row is: an :class:`~rehuco_core.bookmarks.ItemKind`."""
 
 
 class BookmarksTreeModel(QAbstractItemModel):

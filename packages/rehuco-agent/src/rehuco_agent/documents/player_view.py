@@ -17,6 +17,7 @@ from PySide6.QtWidgets import QWidget
 from rehuco_core import (
     content_path,
     note_lines,
+    start_position,
     tutorial_video_keys,
 )
 
@@ -492,7 +493,7 @@ class PlayerView(QWidget):  # pylint: disable=too-many-instance-attributes
         measured = self.__model.measured_videos().get(video.key)
         length = measured.duration if measured is not None else (entry.duration if entry is not None else None)
         self.__bar.set_duration(round(length * 1000) if length else 0)
-        start = position if position is not None else PlayerPlaylist.start_position(entry, length)
+        start = position if position is not None else start_position(entry, length)
         self.__position_ms = round(start * 1000)
         self.__show_position(self.__position_ms)
         self.__ui.title_label.set_text(video.key)

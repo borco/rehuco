@@ -20,15 +20,15 @@ from PySide6.QtGui import (
     QPixmap,
 )
 from PySide6.QtWidgets import QApplication, QMenu, QToolBar, QWidget
+from rehuco_core.bookmarks import APPEND, Folder, Item, ItemRef
 from shiboken6 import isValid
 
 from .bookmarks_drop_view import BAND_ALPHA, LINE_WIDTH, DropPlace
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import APPEND, Folder, Item, ItemRef
 from .bookmarks_tree_model import BOOKMARKS_MIME_TYPE, BookmarksTreeModel
 
 type EntriesHost = QMenu | QToolBar
-"""What shows entries, each an action whose data is the :class:`~.bookmarks_tree.ItemRef` of its item."""
+"""What shows entries, each an action whose data is the :class:`~rehuco_core.bookmarks.ItemRef` of its item."""
 
 HOLD_MS: Final = 500
 """How long a drag rests on an entry before a folder's menu opens."""

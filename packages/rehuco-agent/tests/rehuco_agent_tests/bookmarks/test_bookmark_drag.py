@@ -29,13 +29,15 @@ from rehuco_agent.bookmarks.bookmark_opener import BookmarkOpener
 from rehuco_agent.bookmarks.bookmark_records import BookmarkRecords
 from rehuco_agent.bookmarks.bookmarks_drop_view import LINE_WIDTH
 from rehuco_agent.bookmarks.bookmarks_menu import BookmarksMenu
-from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore, default_bookmarks_path
+from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore
 from rehuco_agent.bookmarks.bookmarks_toolbar import BookmarksToolBar
-from rehuco_agent.bookmarks.bookmarks_tree import ItemRef
 from rehuco_agent.bookmarks.bookmarks_tree_model import BookmarksTreeModel
+from rehuco_agent.settings.identity_settings import shared_identity_settings
 from rehuco_agent.settings.root_catalog_settings import RootCatalogSettings
 from rehuco_core import RehucoFile
+from rehuco_core.bookmarks import ItemRef
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import MemoryStateFiles
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
@@ -122,8 +124,8 @@ def fixture_parts(
     """
     file = RehucoFile.new()
     items = values(folder("anatomy", bookmark("a"), folder("heads")), SEPARATOR, bookmark("c"), bookmark("d"))
-    state_files.files[default_bookmarks_path(file.rehuco_id)] = json.dumps(items)  # pylint: disable=unsupported-assignment-operation
-    store = delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings())))
+    state_files.files[user_bookmarks_path(file.rehuco_id)] = json.dumps(items)  # pylint: disable=unsupported-assignment-operation
+    store = delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings()), shared_identity_settings()))
     catalog = delete_at_teardown(FakeCatalog())
     catalog.rows = {uid: [catalog_row(uid)] for uid in "acd"}
     store.open_catalog(file)

@@ -16,8 +16,7 @@ from PySide6.QtWidgets import QAbstractItemView, QTreeView
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore, default_bookmarks_path
-from rehuco_agent.bookmarks.bookmarks_tree import ItemKind, ItemRef
+from rehuco_agent.bookmarks.bookmarks_store import BookmarksStore
 from rehuco_agent.bookmarks.bookmarks_tree_model import (
     BOOKMARKS_MIME_TYPE,
     COLUMN_COUNT,
@@ -29,9 +28,12 @@ from rehuco_agent.bookmarks.bookmarks_tree_model import (
 from rehuco_agent.fields.colors import ERROR_COLOR
 from rehuco_agent.rehuco.catalog_table_model import COLUMNS, CatalogColumn
 from rehuco_agent.settings import state_file
+from rehuco_agent.settings.identity_settings import shared_identity_settings
 from rehuco_agent.settings.root_catalog_settings import RootCatalogSettings
 from rehuco_core import RehucoFile
+from rehuco_core.bookmarks import ItemKind, ItemRef
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import MemoryStateFiles
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
@@ -51,12 +53,12 @@ def store_fixture(delete_at_teardown: DeleteAtTeardown, state_files: MemoryState
     :returns: the store.
     """
     catalog = RehucoFile.new()
-    state_files.files[default_bookmarks_path(catalog.rehuco_id)] = json.dumps(  # pylint: disable=unsupported-assignment-operation
+    state_files.files[user_bookmarks_path(catalog.rehuco_id)] = json.dumps(  # pylint: disable=unsupported-assignment-operation
         values(
             folder("anatomy", bookmark("a"), folder("heads", bookmark("b"))), SEPARATOR, bookmark("c"), bookmark("d")
         )
     )
-    store = delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings())))
+    store = delete_at_teardown(BookmarksStore(delete_at_teardown(RootCatalogSettings()), shared_identity_settings()))
     store.open_catalog(catalog)
     return store
 
@@ -216,7 +218,7 @@ def test_the_rows_follow_every_change_of_the_store(model: BookmarksTreeModel, st
     """
     held = QPersistentModelIndex(at(model, 0, 1, 0))
 
-    store.add("e", "E", default_bookmarks_path(RehucoFile.new().rehuco_id))
+    store.add("e", "E", user_bookmarks_path(RehucoFile.new().rehuco_id))
     store.create_folder("New", "heads", 0)
     assert model.dropMimeData(model.mimeData([at(model, 2), at(model, 0, 0)]), MOVE, 0, 0, at(model, 0, 0)) is False
     assert model.dropMimeData(model.mimeData([at(model, 2), at(model, 0, 0)]), MOVE, 1, 0, at(model, 0, 1))

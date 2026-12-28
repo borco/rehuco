@@ -1,6 +1,6 @@
 """Versioned JSON files for the agent's bulky state, beside the ``.ini`` (#404).
 
-The ``.ini`` keeps preferences. What is large or grows with use -- the document session, the window and dock layout
+The ``.ini`` keeps preferences. What is large or grows with use -- the document sessions, the window and dock layout
 blobs -- lives in a file of its own under :func:`~.persistent_settings.config_folder`, written atomically, the way
 ``task-queue.json`` and ``catalogs/<id>.json`` are. Each file is read once at startup and rewritten whole, so a plain
 file is enough; nothing here needs queries or a second writer.
@@ -77,20 +77,17 @@ def set_aside_unread(path: Path) -> None:
         LOG.warning("The unreadable state %s was kept as %s before being replaced.", path, backup)
 
 
-def read_state_file(path: Path, version: int, *, allow_newer: bool = False) -> dict[str, Any] | None:
+def read_state_file(path: Path, version: int) -> dict[str, Any] | None:
     """Read one state file.
 
     :param path: the file.
     :param version: the schema version this build reads; a file of another one reads as absent.
-    :param allow_newer: answer a file of a later version too, for a caller that tells it by its ``version`` and
-        never writes over it.
     :returns: the file's values (``version`` included), or ``None`` when there is none that can be read.
     """
     values = read_json_file(path)
     if values is None:
         return None
-    found = values.get("version") if isinstance(values, dict) else None
-    if found != version and not (allow_newer and isinstance(found, int) and found > version):
+    if not isinstance(values, dict) or values.get("version") != version:
         LOG.warning("The saved state %s is not in a shape this build reads; it is ignored.", path)
         UNREAD.add(path)
         return None

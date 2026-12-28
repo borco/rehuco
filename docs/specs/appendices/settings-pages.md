@@ -89,7 +89,7 @@ and Tasks docks get.
 
 **Today the tree is a flat list, in alphabetical order, with four groups** (#277, #294, #298, #322, #637, #692):
 "Checksums" (`ChecksumsPage`, #242), "Descriptions" (`DescriptionsPage`), "Files" (`FilesPage`, #226, #291, #298),
-"Identity" (`IdentityPage`, #99), "Images" (a group, below), "Logs" (`LogsPage`, #200, with *Banner lines*, #709),
+"Identity" (`IdentityPage`, #99), "Images" (a group, below), "Local Node" (`LocalNodePage`, #205, #506), "Logs" (`LogsPage`, #200, with *Banner lines*, #709),
 "Roots" (a group, below),
 "Session" (`SessionPage`, #65), "Shortcuts" (`ShortcutsPage`, #344), "System Integration", "Tasks" (`TasksPage`, #202),
 "Tools" (`ToolsPage`, #521) and "Videos" (a group, below). "Images" nests three children: "Display"
@@ -133,14 +133,15 @@ that stages there; a root's own name is edited in the Roots view, never here. A 
 name on every platform, starts with a dot, or is one character long, is refused with the reason under the field, as the
 `.rehuroot`'s own is, and Apply keeps the saved one. A change shows at once on every root whose file names none.
 Stored under `root_catalog/temporary_folder`. Its *Bookmarks file* frame (#780) is where this machine keeps the **open
-catalog's** bookmarks ([[appendices.settings-pages#bookmarks-file]]): empty for the default, which the empty field
-shows, and disabled with no catalog open. A path that is not whole is refused with the reason under the field, and a
-path staged when another catalog opens is dropped, not saved for that one. Stored under `root_catalog/bookmarks_files`
-as JSON text, a path by catalog id. **Roots › Catalog Caches** (#731) holds no setting and has nothing to apply: its
-*Catalog caches* frame is the cache folder as a link, a table of every `.rehudb` in it -- the catalog, size, last use,
-the `.rehuco` it was last opened from and what became of that file -- and a *Manage Caches…* button, the one
-`Tools ▸ Manage Caches…` opens, where the caches are ticked and removed. The table is read on a daemon thread each
-time the page is shown, since a catalog on a share that is off must not hold up the window
+catalog's** bookmarks for the **current user** (#793, [[appendices.settings-pages#bookmarks-file]]): empty for the
+default, which the empty field shows, and disabled with no catalog open. A path that is not whole is refused with the
+reason under the field, and a path staged when another catalog opens, or when the current user changes, is dropped, not
+saved for that one. Stored under `root_catalog/user_bookmarks_files` as JSON text, a path by the default file's name, so
+two names that fold alike share the path as they share the file. **Roots › Catalog Caches** (#731) holds no setting and
+has nothing to apply: its *Catalog caches* frame is the cache folder as a link, a table of every `.rehudb` in it -- the
+catalog, size, last use, the `.rehuco` it was last opened from and what became of that file -- and a *Manage Caches…*
+button, the one `Tools ▸ Manage Caches…` opens, where the caches are ticked and removed. The table is read on a daemon
+thread each time the page is shown, since a catalog on a share that is off must not hold up the window
 ([[data-model#local-file-trio]]). The per-type Locations pages keep their single-name templates: those are in-place
 renames, a root's layout is where a record lives.
 
@@ -155,12 +156,19 @@ would offer no place (an empty placeholder with no fallback, a level that render
 `root_layout_templates/templates` and the sample, a key per field, under `root_layout_try_it`. A root keeps the template
 text it was given: editing the library changes no root.
 
-"System Integration" is one page, `SystemIntegrationPage`, on every platform (#508). It declares the tray
-and local node blocks every platform has, and takes the platform's own blocks as frames inserted ahead of
-them: `RegistrationFrameWindows` and `CrashDumpsFrameWindows` on Windows, `RegistrationFrameLinux` on
-Linux, none on macOS, which registers nothing because the association comes from the app bundle. macOS
-has the page at all only because the tray block lives on it (#205): a setting deciding what the window's
-close button does has to be reachable wherever there is a window.
+"System Integration" is one page, `SystemIntegrationPage` (#508), of the platform's own blocks:
+`RegistrationFrameWindows` and `CrashDumpsFrameWindows` on Windows, `RegistrationFrameLinux` on Linux. macOS
+registers nothing, because the association comes from the app bundle, and so has no such page.
+
+"Local Node" (`LocalNodePage`) is on every platform and holds the tray block (#205), since a setting deciding what
+the window's close button does has to be reachable wherever there is a window, and the local node block.
+
+The local node block (#506, #515, #796, [[discovery-trust-access#remote-admin]]) holds six staged values: the two
+checkboxes (*Run the local node*, *Serve web pages*), the port, the *QR expiration* and *Re-authenticate every* sliders,
+and *Listen on*, which is one value of one widget, `ListenOnEditor`. Text in its typed entry that names no address keeps
+the page from saving (`SaveGatedPage`). The firewall row, on Windows only, and the certificate row act at once and hold
+no settings value; so does *Connect a Device…*, the toolbar's action in another place, which uses the saved expiration
+([[discovery-trust-access#user-auth]]).
 
 **The order is the registration order**, not a rule the dialog applies: `add_page` appends, and
 `MainWindow.__register_settings_pages` makes its calls alphabetically — platform pages included, each
@@ -368,11 +376,10 @@ What "saved" or "dropped" actually *means* is entirely up to each page. Two shap
   looking, and each of those documents then remembers the applied value as if its toggle had been
   clicked by hand. A document with no viewer open resolves the setting afresh whenever it opens one,
   so it is never seeded with a stale default from whenever it happened to be constructed.
-- **Mixed pages** ("System Integration") — its registration buttons (Register/Unregister) already took
-  effect on the OS the moment they were clicked, so nothing of *theirs* is ever staged; the tray checkbox
-  beside them (#205) is staged like any other control. `is_dirty()`/`save_changes()`/`drop_changes()`
-  therefore answer for the tray block alone. The page was purely immediate-effect until #205 merged Tray
-  into it, which is what turned a page that could never be dirty into one that can.
+- **Mixed pages** ("Local Node") — its firewall and certificate buttons take effect the moment they are
+  clicked, so nothing of *theirs* is ever staged; the checkboxes and choices beside them are staged like any
+  other control. `is_dirty()`/`save_changes()`/`drop_changes()` answer for those alone. "System Integration"
+  is wholly immediate-effect, and so is never dirty.
 
 `is_dirty()` is what drives all of the dialog's dirty-state UI — the tree badges, the Apply/Reset
 enablement, and auto-apply ([[appendices.settings-pages#dirty-state-ui]]).
@@ -465,10 +472,9 @@ Videos pages follow a tool changing. The radios and the path text are inside one
 string -- so they are not values of their own, and Apply writes the detections with the paths.
 
 The "System Integration" page has no local settings dataclass of its own: Register/Unregister and the crash
-dump buttons write straight to the OS when clicked (`rehuco_agent.registration_windows` on Windows), so the
-platform frames leave `save_changes()` nothing to do. What it does save is the tray and local node
-checkboxes, through `TrayBlock` (`settings/ui/tray_block.py`, #205) and `NodeBlock` (#506) into their shared
-settings.
+dump buttons write straight to the OS when clicked (`rehuco_agent.registration_windows` on Windows), so its
+`save_changes()` has nothing to do. The "Local Node" page saves the tray and local node choices, through
+`TrayBlock` (`settings/ui/tray_block.py`, #205) and `NodeBlock` (#506) into their shared settings.
 
 `TrayBlock` and `NodeBlock` are **not widgets**, which is the part worth knowing: each block is a plain
 `QFrame` declared once in the page's `.ui`, because `SettingsFrameFilter` counts only exact-`QFrame` direct
@@ -701,6 +707,11 @@ now folded into a group (`"Images"`) finds the group row it became.
   page should also refuse in its own `save_changes`. `ShortcutsPage` answers no while two commands share a
   key in overlapping scopes -- a safety net only, since every edit that would take another command's key
   asks to reassign it first.
+- A page with a value that does too much to be applied at each letter typed implements `can_auto_apply() -> bool`
+  (`AutoApplyGatedPage`, `settings_page.py`; optional). Auto-apply passes the page over while it answers no; Apply is
+  not held back. `IdentityPage` (#798) answers no while the current user's name is being typed, until Enter or the
+  field is left, since another user opens other documents ([[plugins#session-restore]]), and while the question about
+  the unsaved ones is up. A change refused there puts the former name back in the field.
 - Use `WrappingLabel` (`borco_pyside.widgets`) for a paragraph of explanatory text, not a `QLabel` with
   `wordWrap` on. A plain wrapping `QLabel` hints as though its text were one wide line, and the frame
   around it is sized from that hint — so the paragraph paints past the border (#226, fixed in #229).
@@ -779,11 +790,11 @@ not — `isolate_shared_image_viewer_settings` is the second reactive one, and
 
 [[[appendices.settings-pages#state-files]]]
 
-What is large or grows with use does not live in the `.ini`: the document session, the window's geometry and dock
+What is large or grows with use does not live in the `.ini`: the document sessions, the window's geometry and dock
 layout, and the default dock layouts are JSON files under the app's own config folder (`config_folder()`, the
 `rehuco-agent/` folder beside the `.ini`), next to `task-queue.json` ([[appendices.task-queue#lifetime]]).
-`settings/state_file.py` reads and writes them all, the bookmarks included -- which alone are never replaced or set
-aside when they cannot be read ([[appendices.settings-pages#bookmarks-file]]).
+`settings/state_file.py` reads and writes them. The bookmarks files are written by it too, but read by `rehuco-core`,
+and are never replaced or set aside when they cannot be read ([[appendices.settings-pages#bookmarks-file]]).
 
 **Common shape.** One JSON object per file, `"version"` first, then the fields below. A blob (Qt's `saveGeometry()`
 and `saveState()`, a document's dock-layout state) is spelled **base64** so JSON can hold it; a layout *tree*
@@ -797,9 +808,20 @@ is logged, and the app starts. A missing file is not logged. A file that existed
 the first save (#478). Inside a readable file, a field of the wrong type, a damaged base64 blob or a malformed list
 entry costs only itself.
 
-### `document-session.json`
+### `catalogs/<rehuco id>.user-<name>.session.json`
 
-`DocumentSessionSettings`, version `1`. Which `.rehu` files were open, in most-recently-used order.
+[[[appendices.settings-pages#session-file]]]
+
+- [#798: feat(agent): the open documents are per user and catalog](https://github.com/borco/rehuco/issues/798)
+
+`DocumentSessionSettings`, version `1`. Which `.rehu` files one user had open in one catalog, in most-recently-used
+order ([[plugins#session-restore]]); `<name>` is the name the user's sidecar carries ([[data-model#single-file]]), so two
+names that fold alike share a session. With no catalog open the file is `document-session.user-<name>.json`, in the
+config folder itself. It is written at a quit, and as another catalog's or user's documents take over.
+
+**0.5.2 kept one session**, in `document-session.json`. The first start after it takes that as the session of the user
+and the catalog open then; the first save of a session sets `document_session/shared_session_taken` in the `.ini`, and
+the old file is never read again, nor changed.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -850,25 +872,41 @@ A type with no entry has no default: layouts are never inherited across types.
 
 The per-catalog, per-machine file the Browsers dock keeps ([[plugins#browsers]]): each browser's name, filter, header
 state and saved search, and where the browsers' sub-docks sit. [[plugins#session-restore]] (#576) adds each browser's
-`selection`, its rows' keys; `maximized_dock`, the browser's sub-dock filling the dock; `bookmarks_folder`, the id of
-the folder the Bookmarks dock shows, empty for the top level ([[plugins#bookmarks]]); and `roots_current`, the Root
-Catalog's current row as its `root` and the `path` of names down from it — re-selected once the rows and listings load,
-and written back unchanged until they have. The Browsers dock, the Root Catalog and the Bookmarks dock each write their own part of
-the file. `rehuco_path` (#730) is the `.rehuco` the id was last opened from, which tells a copy of the file from a move
+`selection`, its rows' keys; `maximized_dock`, the browser's sub-dock filling the dock; `bookmarks_folders`, the id of
+the folder the Bookmarks dock shows each user, by the name their files carry and empty for the top level
+([[plugins#bookmarks]], #793: no user moves where another's dock opens; the one `bookmarks_folder` of 0.5.2 is not
+read); and `roots_current`, the Root Catalog's current row as its `root` and the `path` of names down from it —
+re-selected once the rows and listings load, and written back unchanged until they have. The Browsers dock, the Root
+Catalog and the Bookmarks dock each write their own part of the file. `rehuco_path` (#730) is the `.rehuco` the id was last opened from, which tells a copy of the file from a move
 ([[data-model#local-file-trio]]). `Tools ▸ Manage Caches…` (#731) removes the file with its catalog's cache when the
 owner ticks its *View state* box, and only then: it holds the browsers and the layout, which a scan does not bring back.
 
-### `catalogs/<rehuco id>.bookmarks.json`
+### `catalogs/<rehuco id>.user-<name>.bookmarks.json`
 
 [[[appendices.settings-pages#bookmarks-file]]]
 
-A catalog's bookmarks tree ([[plugins#bookmarks]]), version `1`, kept as the catalog's saved searches are
+- [#793: feat: bookmarks are per user — `<rehuco id>.user-<name>.bookmarks.json`, its reader in rehuco-core](https://github.com/borco/rehuco/issues/793)
+
+One user's bookmarks tree for one catalog ([[plugins#bookmarks]]), version `1`, kept as the catalog's saved searches are
 ([[plugins#saved-searches]]): by default beside the catalog's state file, and anywhere else the Root Catalog settings
-page's **Bookmarks file** points it — typically one file on the share that every machine names. The setting is per
-machine and per catalog (the owner's word, 2026-12-22): one path for every catalog would give them all one tree. A
-file it names that is not there yet starts an empty tree, and the old file is left as it is. The file is read again
-when the catalog opens, when the Bookmarks dock is shown, and before every change is written (read, apply, write); two
-machines changing it at the same moment means the last write wins.
+page's **Bookmarks file** points it — typically one file on the share that every machine names. `<name>` is the name the
+user's sidecar carries ([[data-model#single-file]]). The setting is per machine, per catalog and per user (the owner's
+word, 2026-12-22 and 2026-12-25): one path for every catalog, or every user, would give them all one tree. A file it
+names that is not there yet starts an empty tree, and the old file is left as it is. The file is read again when the
+catalog opens, when the Bookmarks dock is shown, and before every change is written (read, apply, write); two machines
+changing it at the same moment means the last write wins.
+
+**0.5.2 kept one tree per catalog**, in `catalogs/<rehuco id>.bookmarks.json`, and one path per catalog. Neither is
+carried over: the old file and the path chosen for it are left as they are and never read, a user with no file starts
+empty, and *Import Bookmarks…* brings the old tree in.
+
+**Another current user is another tree at once** (#793): applied on the Identity page with a catalog open, the name
+shows that user's tree in the menu, the toolbar, the dock and the browsers' marks. A name that folds to the same file
+changes nothing.
+
+**`rehuco-core` reads the file, the agent alone writes it** (#793): the format and a read-only reader are in
+`rehuco_core.bookmarks`, Qt-free, so the node reads the file this machine keeps a user's tree in and shows it on the web
+home page (#440, [[nodes#web-pages]]). Every rule of writing below stays the agent's.
 
 **A change that cannot be written is not made** (the owner's word, 2026-12-22): the tree shown stays what is on disk,
 and an error on the window's banner says what failed and why -- *Failed to add the bookmark …*, *Failed to remove the
@@ -893,7 +931,8 @@ file, not here.
 **Nothing but the owner removes it** (the owner's word, 2026-12-22). `Tools ▸ Manage Caches…` leaves it where it is,
 whatever is ticked: a bookmark names a record by the `id` its own file carries, never by the cache's row, so removing
 the cache and scanning again brings every bookmark back as it was. **A copied `.rehuco` given an id of its own** (#730)
-starts with a copy of its original's bookmarks, in its own default file; the two are apart from then on.
+starts with a copy of its original's bookmarks, in its own default file; the two are apart from then on. Only the
+current user's bookmarks are copied, and no other user's (the owner's word, 2026-12-25).
 
 | Field | Type | Meaning |
 | --- | --- | --- |

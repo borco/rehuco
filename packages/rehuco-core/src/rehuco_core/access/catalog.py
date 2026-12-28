@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Final
 from uuid import UUID
 
-from ..rehudb import CatalogCache, CatalogQuery, CatalogRoot, CatalogRow, ChangedLicenseGroup
-from ..rehudb_updates import CatalogRecordUpdater, RecordCheck, RecordFinding
+from ..rehudb import CatalogCache, CatalogQuery, CatalogRoot, CatalogRow, ChangedLicenseGroup, WatchedRow
+from ..rehudb_updates import CatalogRecordUpdater, LastWatchedFinding, RecordCheck, RecordFinding
 from ..rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator
 from ..root_mappings import MappedRoot
 from .catalog_ops import CatalogSession, CatalogUnreadable
@@ -144,6 +144,23 @@ class Catalog:  # pylint: disable=too-many-public-methods  # the reads and upkee
         try:
             with CatalogCache.open(session.cache_path) as cache:
                 return [row for row in cache.find_by_uuid(uuid) if row.root_id in session.root_ids]
+        except (OSError, sqlite3.Error) as error:
+            raise CatalogUnreadable(f"Could not read the catalog {session.cache_path}: {error}") from error
+
+    def last_watched(self, username: str, limit: int) -> list[WatchedRow]:
+        """The tutorials under the view's roots a user watched last (#794, [[nodes#web-pages]]).
+
+        :param username: the user.
+        :param limit: how many at most.
+        :returns: the tutorials, the most recent first; none while nothing is attached.
+        :raises CatalogUnreadable: when the cache cannot be read.
+        """
+        session = self.__session
+        if session is None:
+            return []
+        try:
+            with CatalogCache.open(session.cache_path) as cache:
+                return cache.last_watched(username, limit, session.root_ids)
         except (OSError, sqlite3.Error) as error:
             raise CatalogUnreadable(f"Could not read the catalog {session.cache_path}: {error}") from error
 
@@ -293,21 +310,27 @@ class Catalog:  # pylint: disable=too-many-public-methods  # the reads and upkee
             LOG.error("Could not read the cache %s to verify records: %s", session.cache_path, error)
             return []
 
-    def apply_verify(self, findings: Sequence[RecordFinding]) -> tuple[set[int], set[Path]]:
+    def apply_verify(
+        self, findings: Sequence[RecordFinding], last_watched: Sequence[LastWatchedFinding] = ()
+    ) -> tuple[set[int], set[Path]]:
         """Write what the disk showed into the cache.
 
         :param findings: what :func:`~rehuco_core.check_records` found for the checks :meth:`plan_verify` planned.
+        :param last_watched: what it found in the records' per-user sidecars (#794). They change nothing a row shows, so
+            a record found here alone is in neither answer.
         :returns: the ids of the rows it may have touched and the paths whose rows changed; empty when the cache
             cannot be written -- logged.
         """
         session = self.__session
-        if session is None or not findings:
+        if session is None or not (findings or last_watched):
             return set(), set()
         paths = [finding.check.path for finding in findings]
         try:
             with CatalogCache.open(session.cache_path) as cache:
                 affected = cache.resource_ids(paths)
-                changed = CatalogRecordUpdater(cache, coordinator=self.__coordinator).apply(findings)
+                updater = CatalogRecordUpdater(cache, coordinator=self.__coordinator)
+                changed = updater.apply(findings)
+                updater.apply_last_watched(last_watched)
                 affected |= cache.resource_ids(paths)
         except (OSError, sqlite3.Error) as error:
             LOG.error("Could not update the cache %s: %s", session.cache_path, error)

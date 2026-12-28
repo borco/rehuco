@@ -10,6 +10,43 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 
 ## [Unreleased]
 
+### Added
+
+- **Connect a Device…**, on the main toolbar and on *Settings* > *Local Node*, shows a QR code that logs a tablet or a
+  phone in to the local node as the current user, one code for each network the node listens on, and the same one-time
+  code as text. It closes once it is used. It needs the node on a network, not on localhost alone. **QR expiration**
+  sets how long a code is good for, up to 10 minutes or without end, and **Re-authenticate every** after how many days
+  a device has to log in again. A device that logs in sees one line for now: there are no web pages yet (#796).
+- **Open Persona Browser** on the main toolbar: opens the scrapers' browser to log in to a site by hand, without going
+  to *Settings* > *Scrapers* (#792).
+- **Local node and web server buttons** on the main toolbar turn each on and off, with no trip to *Settings* >
+  *Local Node*. The web server can be changed only while the node is on. While the node runs, the status bar and that
+  page say how many web clients are using it (#795).
+- **The log shows the local node's messages** beside the agent's own, each with the node's name, level and time (#796).
+- **The local node serves HTTPS**, on this computer only unless a network is chosen. *Settings* > *Local Node*
+  has **Serve web pages**, **Listen on**, the **port**, the certificate with *Inspect*, *Recreate* and *Delete*,
+  links to its addresses, and on Windows **Add**, **Remove** and **Verify** for the firewall rule. Choosing a network
+  asks to add the rule, which needs permission once, Windows' prompt showing the commands; the uninstaller asks whether
+  to remove it. There are no web pages to open yet (#515).
+
+### Changed
+
+- **Bookmarks are per user**: each username has a tree of its own for each catalog, and changing *Current user* on
+  *Settings* > *Identity* shows that user's at once. **The bookmarks are empty after this update**: the tree 0.5.2 kept
+  is left as it is, in `catalogs/<catalog id>.bookmarks.json` in the app's config folder. Bring it in with *Bookmarks* >
+  *Import Bookmarks…*. A *Bookmarks file* chosen on *Settings* > *Roots* > *Root Catalog* has to be chosen again, for
+  each user. The folder the Bookmarks dock opens at is remembered for each user too (#793).
+- **The open documents are per user and catalog**: opening another `.rehuco`, or changing *Current user* on *Settings* >
+  *Identity*, closes the open documents, asking about the unsaved ones first, and opens those left open there. Documents
+  opened with no catalog open stay, and join the next one opened. After this update, the documents 0.5.2 left open come
+  back as those of the catalog and the user open then (#798).
+- **The tray icon and the local node have their own settings page**, *Settings* > *Local Node*. *System Integration*
+  keeps the file association and crash dump blocks, and macOS, which has neither, no longer shows it (#515).
+- **The crash dump commands run as administrator can be read**: Windows' permission prompt is given them as text, no
+  longer encoded (#515).
+- **Usernames are cleaned and checked**: runs of spaces and tabs become one space, none is kept at the ends, and a name
+  with no letter or digit, such as `???`, is refused with the reason under the field (#793).
+
 ## [0.5.2] - 2026-12-25
 
 ### Added

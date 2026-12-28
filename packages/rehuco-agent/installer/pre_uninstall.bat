@@ -6,5 +6,8 @@ REM
 REM The MSI sequences this After="InstallInitialize" on REMOVE="ALL", so the exe is still present
 REM when it runs. Same layout and same exit-code contract as post_install.bat: run from
 REM [INSTALLFOLDER]\_installer\, and never fail the uninstall.
+REM The node's firewall rule is kept unless the user says otherwise, and nothing is asked in a silent
+REM uninstall (run_pre_uninstall.bat sets INSTALLER_UNATTENDED).
+if not "%INSTALLER_UNATTENDED%"=="1" "%~dp0..\Rehuco.exe" --ask-remove-firewall-rule
 "%~dp0..\Rehuco.exe" --unregister
 exit /b 0

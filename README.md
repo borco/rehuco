@@ -52,8 +52,9 @@ the rules that keep it trustworthy, the app's panels, and what isn't built.
 - **Catalogs your folders.** A `.rehuco` file names the folders to catalog; a scan records every `.rehu` under them in
   a rebuildable cache, and filterable tables list the result. A column view of the folders shows each record's
   details and checksum state, and selecting anything previews it beside the table.
-- **Bookmarks records.** Each catalog has a tree of bookmarks, folders and separators, as a web browser's: in a menu, on
-  a toolbar and in a dock, arranged by dragging, searched, and exported to a file or imported from one.
+- **Bookmarks records.** Each user has a tree of bookmarks, folders and separators for each catalog, as a web
+  browser's: in a menu, on a toolbar and in a dock, arranged by dragging, searched, and exported to a file or imported
+  from one.
 - **Follows the disk.** Each cataloged folder is watched while its catalog is open: a record saved, renamed or deleted
   anywhere — in the app, on another machine, in a text editor — reaches its row and an open document a moment later,
   with no Scan.
@@ -132,13 +133,17 @@ rehuco/                       # uv virtual-workspace root (no [project] table)
 └── tools/                    # repo tooling (mkdocs hooks, slug checker)
 ```
 
-`rehuco-agent` is the desktop GUI; `rehuco-core` is the library it reads and writes files with.
-`rehuco-node` is the local node: a process the agent starts a few seconds after its window is up, as
-the same user, and stops when it quits — today it keeps a heartbeat file and a log in the folder the two
-share, and the agent's System Integration settings page turns it on or off and shows whether it runs. It also
-ships `rehuco-verify-checksums` (`rvc`), a command that checks `.checksum` records without the app and writes nothing,
-so it can run on the box that holds the disks, and `rehuco-scrape`, which scrapes a list of web pages from a terminal
-into resource folders with the agent's scrapers and settings.
+`rehuco-agent` is the desktop GUI; `rehuco-core` is the library it reads and writes files with. `rehuco-node`
+is the local node: a process the agent starts a few seconds after its window is up, as the same user, and
+stops when it quits — today it keeps a heartbeat file and a log in the folder the two share, answers a status
+request over HTTPS, on this computer only unless a network is chosen, logs a browser in with a one-time
+password, from a QR code the agent shows, typed on the login page or from its command line, shows that browser
+its user's bookmarks, the tutorials they viewed last and each tutorial's details and files, plays its videos
+there from where they left them, and serves it a file of the open catalog by its address, and the agent's Local
+Node settings page turns it on or off, says where it listens and shows whether it runs. It also ships
+`rehuco-verify-checksums` (`rvc`), a command that checks `.checksum` records without the app and writes nothing,
+so it can run on the box that holds the disks, and `rehuco-scrape`, which scrapes a list of
+web pages from a terminal into resource folders with the agent's scrapers and settings.
 
 | Package | Version | Downloads | Python | Changelog |
 | --- | --- | --- | --- | --- |

@@ -427,7 +427,7 @@ def test_login_opens_the_persona_browser_at_the_sites_page(mocker: MockerFixture
     * verify neither click showed a problem
     """
     persona = Mock(spec=PersonaBrowser)
-    mocker.patch(f"{MODULE}.shared_persona_browser", return_value=persona)
+    mocker.patch("rehuco_agent.scraping.persona_action.shared_persona_browser", return_value=persona)
     dialog = build(qtbot, setup)
 
     press_login(dialog)
@@ -459,7 +459,7 @@ def test_a_browser_that_cannot_be_opened_is_reported_in_the_dialog(
     """
     persona = Mock(spec=PersonaBrowser)
     persona.open_for_login.side_effect = FetchError("Could not open Firefox: not found")
-    mocker.patch(f"{MODULE}.shared_persona_browser", return_value=persona)
+    mocker.patch("rehuco_agent.scraping.persona_action.shared_persona_browser", return_value=persona)
     dialog = build(qtbot, setup)
     dialog.show()
 

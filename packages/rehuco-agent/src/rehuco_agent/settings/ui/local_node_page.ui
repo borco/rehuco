@@ -1,0 +1,348 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>LocalNodePage</class>
+ <widget class="QWidget" name="LocalNodePage">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>320</width>
+    <height>120</height>
+   </rect>
+  </property>
+  <layout class="QVBoxLayout" name="main_layout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <widget class="QFrame" name="tray_frame">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="frameShape">
+      <enum>QFrame::Shape::StyledPanel</enum>
+     </property>
+     <property name="frameShadow">
+      <enum>QFrame::Shadow::Raised</enum>
+     </property>
+     <layout class="QVBoxLayout" name="tray_frame_layout">
+      <item>
+       <widget class="QLabel" name="tray_frame_label">
+        <property name="font">
+         <font>
+          <bold>true</bold>
+         </font>
+        </property>
+        <property name="text">
+         <string>Tray</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="enabled_check_box">
+        <property name="text">
+         <string>Show a tray icon; closing the window minimizes to tray instead of quitting</string>
+        </property>
+        <property name="toolTip">
+         <string>Quit becomes explicit (tray menu / File &gt; Quit) while this is on</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="unavailable_label">
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+        <property name="text">
+         <string>No system tray is available on this desktop, so this setting has no effect: closing the window will keep quitting.</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QFrame" name="node_frame">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="frameShape">
+      <enum>QFrame::Shape::StyledPanel</enum>
+     </property>
+     <property name="frameShadow">
+      <enum>QFrame::Shadow::Raised</enum>
+     </property>
+     <layout class="QVBoxLayout" name="node_frame_layout">
+      <item>
+       <widget class="QLabel" name="node_frame_label">
+        <property name="font">
+         <font>
+          <bold>true</bold>
+         </font>
+        </property>
+        <property name="text">
+         <string>Local node</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="node_enabled_check_box">
+        <property name="text">
+         <string>Run the local node while rehuco is running</string>
+        </property>
+        <property name="toolTip">
+         <string>Started a few seconds after the window, as this user, and stopped when rehuco quits; it keeps running while rehuco sits in the tray</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="serve_web_check_box">
+        <property name="text">
+         <string>Serve web pages</string>
+        </property>
+        <property name="toolTip">
+         <string>Off, the node opens no port at all</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QWidget" name="web_widget">
+        <layout class="QVBoxLayout" name="web_layout">
+         <property name="leftMargin">
+          <number>24</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QLabel" name="listen_on_label">
+           <property name="text">
+            <string>Listen on:</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="ListenOnEditor" name="listen_on_editor" native="true"/>
+         </item>
+         <item>
+          <layout class="QHBoxLayout" name="port_layout">
+           <item>
+            <widget class="QLabel" name="port_label">
+             <property name="text">
+              <string>Port:</string>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QSpinBox" name="port_spin_box">
+             <property name="minimum">
+              <number>1</number>
+             </property>
+             <property name="maximum">
+              <number>65535</number>
+             </property>
+             <property name="value">
+              <number>8348</number>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <spacer name="port_spacer">
+             <property name="orientation">
+              <enum>Qt::Orientation::Horizontal</enum>
+             </property>
+             <property name="sizeHint" stdset="0">
+              <size>
+               <width>0</width>
+               <height>0</height>
+              </size>
+             </property>
+            </spacer>
+           </item>
+          </layout>
+         </item>
+         <item>
+          <widget class="NodeFirewallRow" name="firewall_row" native="true"/>
+         </item>
+         <item>
+          <widget class="NodeCertificateRow" name="certificate_row" native="true"/>
+         </item>
+         <item>
+          <layout class="QGridLayout" name="devices_layout" columnstretch="0,0,1,0">
+           <item row="0" column="0">
+            <widget class="QPushButton" name="connect_device_button">
+             <property name="text">
+              <string>Connect a Device...</string>
+             </property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QLabel" name="qr_expiration_label">
+             <property name="text">
+              <string>QR expiration:</string>
+             </property>
+             <property name="buddy">
+              <cstring>qr_expiration_slider</cstring>
+             </property>
+            </widget>
+           </item>
+           <item row="0" column="2">
+            <widget class="QSlider" name="qr_expiration_slider">
+             <property name="toolTip">
+              <string>How long the code is good for; at 0 it never expires, and is good until it is used or canceled</string>
+             </property>
+             <property name="maximum">
+              <number>10</number>
+             </property>
+             <property name="pageStep">
+              <number>1</number>
+             </property>
+             <property name="orientation">
+              <enum>Qt::Orientation::Horizontal</enum>
+             </property>
+             <property name="tickPosition">
+              <enum>QSlider::TickPosition::TicksBelow</enum>
+             </property>
+             <property name="tickInterval">
+              <number>1</number>
+             </property>
+            </widget>
+           </item>
+           <item row="0" column="3">
+            <widget class="QLabel" name="qr_expiration_value_label">
+             <property name="minimumSize">
+              <size>
+               <width>60</width>
+               <height>0</height>
+              </size>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="1">
+            <widget class="QLabel" name="reauthenticate_label">
+             <property name="text">
+              <string>Re-authenticate every:</string>
+             </property>
+             <property name="buddy">
+              <cstring>reauthenticate_slider</cstring>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="2">
+            <widget class="QSlider" name="reauthenticate_slider">
+             <property name="toolTip">
+              <string>How long after its login a device has to log in again; lowering it logs out the devices past it</string>
+             </property>
+             <property name="minimum">
+              <number>1</number>
+             </property>
+             <property name="maximum">
+              <number>30</number>
+             </property>
+             <property name="pageStep">
+              <number>1</number>
+             </property>
+             <property name="orientation">
+              <enum>Qt::Orientation::Horizontal</enum>
+             </property>
+             <property name="tickPosition">
+              <enum>QSlider::TickPosition::TicksBelow</enum>
+             </property>
+             <property name="tickInterval">
+              <number>1</number>
+             </property>
+            </widget>
+           </item>
+           <item row="1" column="3">
+            <widget class="QLabel" name="reauthenticate_value_label">
+             <property name="minimumSize">
+              <size>
+               <width>60</width>
+               <height>0</height>
+              </size>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="node_status_label">
+        <property name="textFormat">
+         <enum>Qt::TextFormat::RichText</enum>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+        <property name="text">
+         <string>The local node is not running.</string>
+        </property>
+        <property name="openExternalLinks">
+         <bool>true</bool>
+        </property>
+        <property name="textInteractionFlags">
+         <set>Qt::TextInteractionFlag::TextBrowserInteraction</set>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <spacer name="bottom_spacer">
+     <property name="orientation">
+      <enum>Qt::Orientation::Vertical</enum>
+     </property>
+     <property name="sizeHint" stdset="0">
+      <size>
+       <width>0</width>
+       <height>0</height>
+      </size>
+     </property>
+    </spacer>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>ListenOnEditor</class>
+   <extends>QWidget</extends>
+   <header>rehuco_agent.settings.ui.listen_on_editor</header>
+  </customwidget>
+  <customwidget>
+   <class>NodeFirewallRow</class>
+   <extends>QWidget</extends>
+   <header>rehuco_agent.settings.ui.node_firewall_row</header>
+  </customwidget>
+  <customwidget>
+   <class>NodeCertificateRow</class>
+   <extends>QWidget</extends>
+   <header>rehuco_agent.settings.ui.node_certificate_row</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

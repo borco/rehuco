@@ -16,12 +16,12 @@ import json
 import logging
 import os
 import re
-import unicodedata
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from anyascii import anyascii
 from borco_core import atomic_write_text
 
 from .constants import USER_SIDECAR_SUFFIX
@@ -80,12 +80,13 @@ def user_slug(username: str) -> str:
     """The name a user's sidecar is filed under: lower-cased ASCII, safe in a file name. Windows and macOS compare names
     without case, so the fold is not optional: ``Ioan`` and ``ioan`` share one sidecar.
 
+    The name is transliterated first, as file names are (#793): ``Иван 2`` is ``ivan_2`` and ``Søren`` is ``soren``.
+
     :param username: a scope of a ``users`` map -- a username, ``public`` or ``unknown``.
     :returns: the slug.
     :raises ValueError: nothing of ``username`` survives the fold.
     """
-    folded = unicodedata.normalize("NFKD", username).encode("ascii", "ignore").decode("ascii").lower()
-    slug = UNSAFE_SLUG_RUN.sub("_", folded).strip(SLUG_TRIMMED)
+    slug = UNSAFE_SLUG_RUN.sub("_", anyascii(username).lower()).strip(SLUG_TRIMMED)
     if not slug:
         raise ValueError(f"{username!r} leaves nothing to name a sidecar by")
     return slug
@@ -126,6 +127,21 @@ def is_user_sidecar_name(filename: str) -> bool:
     return user_sidecar_owner(filename) is not None
 
 
+def user_sidecar_names(filenames: Iterable[str]) -> dict[str, dict[str, str]]:
+    """The sidecars in one folder's listing, by the record they belong to -- one listing for all of the folder's
+    records, where :func:`user_sidecar_paths` lists it for each.
+
+    :param filenames: the file names in the folder.
+    :returns: each sidecar's file name by its slug lower-cased, by its record's stem case-folded.
+    """
+    found: dict[str, dict[str, str]] = {}
+    for name in sorted(filenames):
+        owner = user_sidecar_owner(name)
+        if owner is not None:
+            found.setdefault(owner[0].casefold(), {})[owner[1].lower()] = name
+    return found
+
+
 def user_sidecar_paths(record: Path) -> dict[str, Path]:
     """The sidecars beside a record, as named on disk.
 
@@ -133,17 +149,11 @@ def user_sidecar_paths(record: Path) -> dict[str, Path]:
     :returns: each sidecar's path, by its slug lower-cased; empty when the record's folder is gone.
     :raises OSError: the folder could not be listed.
     """
-    stem = record.stem.casefold()
     try:
-        names = sorted(os.listdir(record.parent))
+        names = user_sidecar_names(os.listdir(record.parent))
     except FileNotFoundError:
         return {}
-    found: dict[str, Path] = {}
-    for name in names:
-        owner = user_sidecar_owner(name)
-        if owner is not None and owner[0].casefold() == stem:
-            found[owner[1].lower()] = record.parent / name
-    return found
+    return {slug: record.parent / name for slug, name in names.get(record.stem.casefold(), {}).items()}
 
 
 def read_user_sidecars(record: Path) -> tuple[list[UserSidecar], list[UnreadableSidecar]]:

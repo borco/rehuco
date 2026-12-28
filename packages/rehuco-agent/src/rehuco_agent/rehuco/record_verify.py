@@ -249,10 +249,10 @@ class RecordVerify(QObject):
         """
         if not self.__is_latest(key, serial, release=True):
             return
-        findings = checked.findings
-        if cache_path != self.__catalog.cache_path or not findings:
+        if cache_path != self.__catalog.cache_path or not (checked.findings or checked.last_watched):
             return
-        affected, changed = self.__catalog.apply_verify(findings)
+        affected, changed = self.__catalog.apply_verify(checked.findings, checked.last_watched)
+        # a user's progress alone changes no row a view shows, and a player writes it every few seconds (#794)
         if not changed:
             return
         self.__rows_changed.emit(affected)

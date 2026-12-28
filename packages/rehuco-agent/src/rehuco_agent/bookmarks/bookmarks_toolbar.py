@@ -15,6 +15,7 @@ from PySide6.QtGui import (
     QPalette,
 )
 from PySide6.QtWidgets import QMenu, QToolBar, QToolButton, QWidget
+from rehuco_core.bookmarks import Item, ItemRef
 
 from ..fields.colors import ERROR_COLOR
 from .bookmark_drag import BookmarkDrag
@@ -23,7 +24,6 @@ from .bookmark_opener import BookmarkOpener
 from .bookmark_operations import BookmarkOperations
 from .bookmark_records import BookmarkRecords
 from .bookmarks_store import BookmarksStore
-from .bookmarks_tree import Item, ItemRef
 
 BOOKMARKS_TOOLBAR_OBJECT_NAME: Final = "bookmarks_toolbar"
 """The toolbar's ``objectName``, which the window's saved toolbar state knows it by."""

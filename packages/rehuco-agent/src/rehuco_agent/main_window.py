@@ -84,18 +84,23 @@ from .commands import (
     CLOSE_ALL,
     CLOSE_DOCUMENT,
     CLOSE_MISSING,
+    CONNECT_DEVICE,
     CYCLE_THEME,
     IMAGE_PREVIEWS,
     IMPORT_LEGACY_CATALOG,
     NEW_REHUCO,
     OPEN_COMPANION,
     OPEN_FOLDER,
+    OPEN_PERSONA_BROWSER,
     OPEN_REHU,
     OPEN_REHUCO,
     QUIT,
     SAVE_ALL,
+    TOGGLE_LOCAL_NODE,
+    TOGGLE_WEB_SERVER,
     shared_command_registry,
 )
+from .connect_device import ConnectDevice
 from .dialogs.balance_buckets_dialog import BalanceBucketsDialog
 from .dialogs.catalog_caches_dialog import CatalogCachesDialog
 from .dialogs.conversion_backups_dialog import ConversionBackupsDialog
@@ -106,6 +111,12 @@ from .documents.app_move_host import AppMoveHost
 from .documents.confirm_and_save_dirty import confirm_and_save_dirty
 from .documents.document_command_router import DocumentCommandRouter
 from .documents.document_registry import DocumentRegistry
+from .documents.document_sessions import (
+    PLAYBACK_WRITE_TIMEOUT,
+    DocumentSessions,
+    DocumentSessionsHost,
+    load_first_session,
+)
 from .documents.document_sub_docks import LOG_DOCK_MIN_HEIGHT
 from .documents.document_widget import DocumentWidget
 from .documents.documents_dock import DocumentsDock
@@ -121,7 +132,9 @@ from .glyphs import TAB_CLOSE_GLYPH
 from .logged_banner import LoggedBanner, Notice
 from .main_window_ui import Ui_MainWindow
 from .node_host import NodeHost
+from .node_network_access import NodeNetworkAccess
 from .node_status_indicator import NodeStatusIndicator
+from .node_toggle import NodeToggle
 from .recycle_bin_deleter import configured_deleter
 from .rehuco import BrowsersDock, RootCatalog, RootsPanel
 from .rehuco.catalog_table_model import RowKey
@@ -136,11 +149,12 @@ from .rehuco.table_browser import TableBrowser
 from .remembered_paths import RememberedPaths
 from .resource_events import ResourceEvents
 from .scraping.library_scan_job import LibraryScanTarget
+from .scraping.persona_browser_button import PersonaBrowserButton
 from .scraping.scraper_wizard import ScraperWizard
 from .scraping.scraper_wizard_registry import register_library_scan_kind, shared_scraper_wizard_registry
 from .settings.checksum_settings import shared_checksum_settings
 from .settings.checksum_trust_store import checksum_trust_path
-from .settings.document_session_settings import DocumentSessionSettings
+from .settings.document_session_settings import DocumentSessionSettings, SessionKey
 from .settings.excluded_files_settings import shared_excluded_files_settings
 from .settings.identity_settings import shared_identity_settings
 from .settings.image_viewer_settings import shared_image_viewer_settings
@@ -166,6 +180,7 @@ from .settings.ui.files_page import FilesPage
 from .settings.ui.identity_page import IdentityPage
 from .settings.ui.images_display_page import ImagesDisplayPage
 from .settings.ui.images_files_page import ImagesFilesPage
+from .settings.ui.local_node_page import LocalNodePage
 from .settings.ui.location_replacements_page import LocationReplacementsPage
 from .settings.ui.location_templates_page import LocationTemplatesPage
 from .settings.ui.logs_page import LogsPage
@@ -293,10 +308,6 @@ TRAY_ICON_RESOURCE: Final = ":/icons/rehuco-agent.svg"
 as the window icon; a tray icon distinguishing itself from every other running app is `QSystemTrayIcon`'s
 whole point, and no dedicated asset says anything a second icon design would."""
 
-PLAYBACK_WRITE_TIMEOUT: Final = 2.0
-"""How long quitting waits, in seconds, for the progress a stopped video recorded to be written (#317): as long as a
-write inside the rename barrier may wait for holders, so a share gone silent cannot hold the quit up."""
-
 THEME_DEFAULT_ICON: Final = ":/icons/theme_auto.svg"
 """Shown for the follow-system theme mode (``Qt.ColorScheme.Unknown``) -- on the toolbar's
 3-state cycling action (:class:`~borco_pyside.theming.ThemeManager`) and the ``View`` menu's
@@ -389,6 +400,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # document never wait for it; stopped first thing in closeEvent once the guards have passed
         self.__node_host: Final = NodeHost(shared_node_settings(), parent=self)
         self.__node_host.start_later()
+        self.__node_network_access: Final = self.__make_node_network_access()
 
         # under the window's banner rather than the window's own central widget, so what concerns the whole window
         # -- roots that overlap (#498) -- shows whichever docks are open, floating or pinned
@@ -493,10 +505,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             resource_events=self.__resource_events,
             catalog=self.__catalog,
             notifiers=RootNotifiers(changes, self.__rename_coordinator),
-            # looked up when asked, so a test replaces the question on the instance
-            ask_split_copy=lambda copy, original: self.ask_split_catalog_copy(  # pylint: disable=unnecessary-lambda
-                copy, original
-            ),
+            ask_split_copy=self.__may_split_copy,
+            # asked long after the window has built what answers
+            confirm_switch=lambda file: self.__sessions.may_switch(file),  # pylint: disable=unnecessary-lambda
         )
         # the bookmarks are the open catalog's, in a file of their own (#780)
         self.__root_catalog.opened.connect(shared_bookmarks_store().open_catalog)
@@ -558,6 +569,12 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # a root added or removed changes which documents are under no root
         self.__root_catalog.roots_changed.connect(self.__document_registry.watch_loose_folders)
         self.__move_host.follow_catalog(self.__root_catalog)  # type: ignore[arg-type]
+        # **Open Persona Browser** on the toolbar (#792), its failure one more notice on the window's banner
+        self.__persona_browser: Final = PersonaBrowserButton(self.__ui.open_persona_browser_action, parent=self)
+        self.__persona_browser.changed.connect(self.__show_window_banners)
+        # the node's and its web server's toggles on the toolbar (#795), which parent themselves to this window
+        NodeToggle(self.__ui.node_toggle_action, self.__ui.web_toggle_action, shared_node_settings(), parent=self)
+        self.__connect_device: Final = self.__make_connect_device()
         self.__root_catalog.overlaps.changed.connect(self.__show_window_banners)
         self.__roots_panel: Final = RootsPanel(
             self.__root_catalog,
@@ -670,13 +687,15 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__theme_model: Final = ThemeModel(self.__theme_settings.mode)
 
         self.__session: Final = DocumentSessionSettings()
-        self.__session.load()
+        first_session = self.__first_session_key()
+        load_first_session(self.__session, first_session)
         # which remembered files are still there (#464): a fixed local drive is judged right here, anything else
         # is asked on daemon threads and reaches the handlers below once it answers -- the start waits for nothing
         self.__remembered: Final = RememberedPaths(self.__recent_files, self.__rehuco_settings, self.__session, self)
         self.__remembered.storage_answered.connect(self.__documents_dock.storage_answered)
         self.__documents_dock.storage_wanted.connect(self.__remembered.recheck)
         self.__remembered.rehuco_arrived.connect(self.__on_rehuco_arrived)
+        self.__sessions: Final = self.__make_document_sessions(first_session)
         self.__root_catalog.rehuco_path_changed.connect(self.__remembered.clear_deferred_rehuco)
         self.__root_catalog.rehuco_path_changed.connect(self.__on_rehuco_path_changed)
         # a catalog reopened at start is asked about once the event loop runs, never from inside the start
@@ -685,8 +704,6 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__mapping_timer.timeout.connect(self.__ask_unmapped_roots)
         self.__asking_mappings = False
         self.__restore_session_if_enabled()
-        # whether or not the session was restored: the setting that kept them is about quitting, not the session
-        self.__unsaved_changes.reopen()
         self.__remembered.start()
 
         self.__setup_view_menu()
@@ -741,12 +758,15 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
     def __show_window_banners(self) -> None:
         """Say on the window's banner which roots of the open ``.rehuco`` overlap, and which records a scan found
         under two names -- whether or not the Root Catalog dock is showing (#498) -- then what the last *Refresh
-        License* found changed at the store (#724), and that a newer version saved the bookmarks (#780); nothing once
-        all is clean."""
+        License* found changed at the store (#724), that a newer version saved the bookmarks (#780), why **Open
+        Persona Browser** could not open it (#792), and what kept **Connect a Device…** from its code (#796); nothing
+        once all is clean."""
         self.__logged_banner.show(
             [Notice(MessageBannerSeverity.WARNING, line) for line in self.__root_catalog.overlaps.messages]
             + self.__license_refresh.notices
             + self.__bookmarks_notices.notices
+            + self.__persona_browser.notices
+            + self.__connect_device.notices
         )
 
     def __on_status_message(self, text: str) -> None:
@@ -963,6 +983,10 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             (ui.close_all_action, CLOSE_ALL),
             (ui.save_all_action, SAVE_ALL),
             (ui.import_legacy_catalog_action, IMPORT_LEGACY_CATALOG),
+            (ui.open_persona_browser_action, OPEN_PERSONA_BROWSER),
+            (ui.node_toggle_action, TOGGLE_LOCAL_NODE),
+            (ui.web_toggle_action, TOGGLE_WEB_SERVER),
+            (ui.connect_device_action, CONNECT_DEVICE),
             (ui.quit_action, QUIT),
             (ui.theme_action, CYCLE_THEME),
             (ui.image_previews_action, IMAGE_PREVIEWS),
@@ -1129,7 +1153,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
                 return
         if self.__root_catalog.new_rehuco(path):
             self.__rehuco_opened(path)
-        else:
+        elif not self.__sessions.take_refusal():
             QMessageBox.critical(self, "New Root Catalog", self.__root_catalog.load_error)
 
     def confirm_overwrite(self, path: Path) -> bool:
@@ -1162,7 +1186,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
 
         :param path: the ``.rehuco`` file.
         """
-        if not self.open_rehuco_path(path):
+        if not self.open_rehuco_path(path) and not self.__sessions.take_refusal():
             QMessageBox.critical(self, "Open Root Catalog", self.__root_catalog.load_error)
 
     def open_rehuco_path(self, path: Path | str) -> bool:
@@ -1220,6 +1244,21 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             QMessageBox.StandardButton.Yes,
         )
         return answer == QMessageBox.StandardButton.Yes
+
+    def __may_split_copy(self, copy: Path, original: Path) -> bool:
+        """Ask whether to give a copied ``.rehuco`` an id of its own (:meth:`ask_split_catalog_copy`); a copy of the
+        open one starts with the documents open now (#798).
+
+        :param copy: the file being opened.
+        :param original: the file it was copied from.
+        :returns: whether to give it one.
+        """
+        if not self.ask_split_catalog_copy(copy, original):
+            return False
+        current = self.__root_catalog.rehuco_path
+        if current is not None and path_key(current) == path_key(original):
+            self.__sessions.expect_copy(copy)
+        return True
 
     def __ask_unmapped_roots(self) -> None:
         """Ask about the open catalog's unmapped roots, if it has any, and apply the answer (#514).
@@ -1409,6 +1448,13 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__ui.scan_library_action.setEnabled(path is not None)
         self.__ui.balance_buckets_action.setEnabled(path is not None)
         self.__catalog_caches_page.on_catalog_changed()
+        # saved now rather than at close: the node reads which catalog is open from the settings file (#515)
+        self.__rehuco_settings.current_path = path
+        file = self.__root_catalog.file
+        self.__rehuco_settings.current_id = None if file is None else file.rehuco_id
+        self.__rehuco_settings.save(persistent_settings())
+        if path is None:
+            self.__sessions.on_catalog_lost()
 
     def ask_library_scan(self) -> tuple[ScraperWizard, LibraryScanTarget] | None:
         """Ask which store to scan into which root of the open catalog (#685).
@@ -1621,14 +1667,15 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         on the page, alongside the excluded-file-patterns editor (formerly the standalone "Excluded
         Files", #226) it shares that top-level subject with.
 
-        The "System Integration" page is one `SystemIntegrationPage` on **every** platform (#508): the tray
-        block (#205) and the local node block (#506) every platform has, behind the platform's own frames.
-        Windows adds `RegistrationFrameWindows` (``winreg``-backed HKCU registration, #47) and
-        `CrashDumpsFrameWindows` (HKLM-backed crash-dump retention, #363), Linux adds
-        `RegistrationFrameLinux` (the XDG desktop entry / MIME type / icon, #209), and macOS adds nothing,
-        since there the association comes from the app bundle itself ([[packaging-deployment#app-identity]]).
-        macOS has the page at all because the tray block lives on it, and a setting that decides what the
-        window's close button does must be reachable wherever there is a window.
+        "Local Node" (`LocalNodePage`) holds the tray block (#205), which decides what the window's close
+        button does and so must be reachable wherever there is a window, and the local node block (#506).
+
+        The "System Integration" page is one `SystemIntegrationPage` (#508) of the platform's own frames:
+        Windows has `RegistrationFrameWindows` (``winreg``-backed HKCU registration, #47) and
+        `CrashDumpsFrameWindows` (HKLM-backed crash-dump retention, #363), Linux has
+        `RegistrationFrameLinux` (the XDG desktop entry / MIME type / icon, #209), and macOS has none,
+        since there the association comes from the app bundle itself ([[packaging-deployment#app-identity]]),
+        and so no such page.
 
         The platform frames are imported lazily, only here: the Windows ones *must* be, mirroring the gate
         ``rehuco_agent.registration_windows`` (and the ``borco_core.platforms.windows.*`` modules
@@ -1640,11 +1687,19 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__settings_dialog.add_page("Checksums", ChecksumsPage())
         self.__settings_dialog.add_page("Descriptions", DescriptionsPage())
         self.__settings_dialog.add_page("Files", FilesPage())
-        self.__settings_dialog.add_page("Identity", IdentityPage())
+        self.__settings_dialog.add_page("Identity", IdentityPage(self.__confirm_user_change))
         # a group's pages keep the order they are added in: Display stays first, ahead of the alphabet
         self.__settings_dialog.add_page("Images", "Display", ImagesDisplayPage())
         self.__settings_dialog.add_page("Images", "Content Extensions", ImagesFilesPage())
         self.__settings_dialog.add_page("Images", "Sidecar Names", ScreenshotPatternsPage())
+        self.__settings_dialog.add_page(
+            "Local Node",
+            LocalNodePage(
+                self.__node_host,
+                network_access=self.__node_network_access,
+                connect_action=self.__ui.connect_device_action,
+            ),
+        )
         self.__settings_dialog.add_page("Location Replacements", LocationReplacementsPage())
         # one page per *installed* plugin main key, not a fixed enumeration (#322): a plugin declared
         # later needs no edit here, unlike every other group above. The group holds pages, so each
@@ -1668,8 +1723,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__settings_dialog.add_page("Session", SessionPage())
         self.__settings_dialog.add_page("Shortcuts", ShortcutsPage(self.__command_registry))
 
-        # the System Integration page, registered here, between Session and Tasks, where its title sorts; the
-        # platform's own blocks go in ahead of the ones every platform has
+        # the System Integration page, registered here, between Session and Tasks, where its title sorts
         platform_frames: list[QFrame] = []
         if sys.platform == "win32":
             # pylint: disable-next=import-outside-toplevel
@@ -1687,7 +1741,8 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
 
             platform_frames.append(RegistrationFrameLinux().frame)
 
-        self.__settings_dialog.add_page("System Integration", SystemIntegrationPage(self.__node_host, platform_frames))
+        if platform_frames:
+            self.__settings_dialog.add_page("System Integration", SystemIntegrationPage(platform_frames))
         self.__settings_dialog.add_page("Tasks", TasksPage())
         self.__settings_dialog.add_page("Tools", ToolsPage())
         # a group's pages keep the order they are added in: the probe first, the page with the most on it last
@@ -1761,7 +1816,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         ) = self.__add_task_queue_indicators()
         # pylint: enable=unused-private-member
         # the local node's word, rightmost (#506): "Local Node: Running", or "Local Node: Stopped" grayed out
-        self.__node_status_indicator = NodeStatusIndicator(self.__node_host)
+        self.__node_status_indicator = NodeStatusIndicator(self.__node_host, self.__node_network_access)
         self.statusBar().addPermanentWidget(self.__node_status_indicator)
 
         # image_previews_toggle_action/image_previews_action follow the same primary/companion split
@@ -1836,6 +1891,10 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # pushes theme/settings to the bottom of the vertical action_bar (#59)
         self.__ui.action_bar.addWidget(ToolBarStretch())
         self.__ui.action_bar.addAction(self.__ui.theme_action)
+        self.__ui.action_bar.addActions(
+            [self.__ui.node_toggle_action, self.__ui.web_toggle_action, self.__ui.connect_device_action]
+        )
+        self.__ui.action_bar.addAction(self.__ui.open_persona_browser_action)
         self.__ui.action_bar.addAction(self.__ui.image_previews_toggle_action)
         self.__ui.action_bar.addAction(settings_dock.toggleViewAction())
 
@@ -2145,6 +2204,20 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         menu.failed.connect(self.__bookmarks_notices.report)
         self.__ui.menu_bar.insertMenu(self.__ui.view_menu.menuAction(), menu)
 
+    def __make_node_network_access(self) -> NodeNetworkAccess:
+        """The firewall side of the local node (#515), with a first check of what the settings ask for."""
+        access = NodeNetworkAccess(shared_node_settings(), self.__node_host, self, parent=self)
+        access.check_later()
+        return access
+
+    def __make_connect_device(self) -> ConnectDevice:
+        """**Connect a Device…** (#796), a failure of its one more notice on the window's banner."""
+        connect_device = ConnectDevice(
+            self.__ui.connect_device_action, self.__node_host, shared_node_settings(), self, parent=self
+        )
+        connect_device.changed.connect(self.__show_window_banners)
+        return connect_device
+
     def __make_browsers_dock(self) -> BrowsersDock:
         """Build what the Browsers dock shows, over the open catalog, its bookmarked records marked (#785).
 
@@ -2379,7 +2452,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             return
 
         # every guard has passed, so the session is captured while the players still hold their videos and stages (#576)
-        self.__capture_session()
+        self.__sessions.capture()
         # and a video still playing is stopped where it is and what it recorded is written before the process goes:
         # the thread that writes it is a daemon (#317)
         self.__documents_dock.stop_playback(PLAYBACK_WRITE_TIMEOUT)
@@ -2422,7 +2495,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # sends its pin button back there rather than to the default (#279)
         for handler in self.__pin_side_handlers:
             handler.save(persistent_settings())
-        self.__session.save()
+        self.__sessions.save()
         self.__documents_dock.save_preview_layouts()
         self.__settings_dialog.save_filter_state()
         shared_tools_settings().save(persistent_settings())
@@ -2446,11 +2519,48 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             app.quit()
         super().closeEvent(event)
 
+    def __first_session_key(self) -> SessionKey:
+        """Whose documents this start opens (#798): the current user's, in the catalog about to be reopened. Its id is
+        the remembered one, since a catalog on a share is opened only once its device answers."""
+        restore = SessionRestoreSettings()
+        restore.load(persistent_settings())
+        reopened = restore.restore_root_catalog and self.__rehuco_settings.current_path is not None
+        catalog_id = self.__rehuco_settings.current_id if reopened else None
+        return SessionKey(catalog_id, shared_identity_settings().current_username)
+
+    def __make_document_sessions(self, first: SessionKey) -> DocumentSessions:
+        """What keeps the open documents apart for each catalog and user (#798), following both.
+
+        :param first: whose session was loaded.
+        :returns: it, before any catalog is opened.
+        """
+        host = DocumentSessionsHost(
+            self,
+            self.__documents_dock,
+            self.__session,
+            self.__remembered,
+            self.__unsaved_changes,
+            self.__pending_saves,
+            self.__reveal_documents_dock,
+        )
+        sessions = DocumentSessions(host, first, self)
+        self.__root_catalog.opened.connect(sessions.on_catalog_opened)
+        self.__remembered.rehuco_gone.connect(sessions.on_catalog_lost)
+        shared_identity_settings().current_username_changed.connect(sessions.on_username_changed)
+        return sessions
+
+    def __confirm_user_change(self) -> bool:
+        """Whether the current user may become another, asking about the unsaved documents first (#798).
+
+        :returns: ``False`` when the user canceled.
+        """
+        return self.__sessions.may_change_user()
+
     def __restore_session_if_enabled(self) -> None:
         """Apply the loaded session (#65) and reopen the ``.rehuco`` (#377), each unless its own toggle on
         the Session page has turned that off (#408).
 
-        Only the *apply* step is gated: the session is still loaded, and ``__capture_session`` still
+        Only the *apply* step is gated: the session is still loaded, and ``DocumentSessions.capture`` still
         runs on every close, so a run with the toggle off ends by recording its own open set -- the
         skipped session's documents survive only as closed entries under the LRU cap, and
         re-enabling the toggle restores the most recent close, not the pre-toggle session.
@@ -2458,6 +2568,11 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         session_restore_settings = SessionRestoreSettings()
         session_restore_settings.load(persistent_settings())
         self.__restore_session(session_restore_settings)
+        # whether or not the documents were restored: the setting that kept the edits is about quitting. Before the
+        # catalog, so that edits kept with one that does not open are not left behind with it (#798)
+        self.__unsaved_changes.reopen(self.__sessions.key.path.name)
+        if self.__rehuco_settings.current_path is None:
+            self.__sessions.on_catalog_lost()  # the one to reopen was found gone
         if session_restore_settings.restore_root_catalog:
             self.__restore_rehuco()
 
@@ -2475,21 +2590,26 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         path = self.__rehuco_settings.current_path
         if path is None or self.__remembered.defer_rehuco(path):
             return
-        if self.__root_catalog.open_rehuco(path):
-            self.__reveal_catalog_docks()
-            self.__mapping_timer.start(0)
-        else:
-            self.__rehuco_settings.current_path = None
+        self.__reopen_rehuco(path)
 
     def __on_rehuco_arrived(self, path: Path) -> None:
         """The deferred ``.rehuco`` is there (#464): open it, unless the user opened another catalog meanwhile."""
-        if self.__root_catalog.rehuco_path is not None:
-            return
+        if self.__root_catalog.rehuco_path is None:
+            self.__reopen_rehuco(path)
+
+    def __reopen_rehuco(self, path: Path) -> None:
+        """Open the last run's ``.rehuco``, or forget it when it does not open: the documents restored for it stay open
+        with no catalog (#798).
+
+        :param path: the catalog.
+        """
         if self.__root_catalog.open_rehuco(path):
             self.__reveal_catalog_docks()
             self.__mapping_timer.start(0)
         else:
             self.__rehuco_settings.current_path = None
+            self.__sessions.take_refusal()
+            self.__sessions.on_catalog_lost()
 
     def __restore_session(self, restore: SessionRestoreSettings) -> None:
         """Reopen the documents the last session left open that are there, restoring their dock layout and focus --
@@ -2560,61 +2680,6 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         :param dock: the dock the layout left out.
         """
         dock.toggleView(dock is self.__documents_dock_widget)
-
-    def __capture_session(self) -> None:
-        """Snapshot every open document's dock layout, maximized view and focus, and the open-file set -- before the
-        players are stopped, which is what puts a maximized one back and lets go of its video (#576).
-
-        Currently open documents always count as the most-recently-used ones (moved to the end of
-        the LRU order); everything else keeps its prior state but is marked closed. A brand-new
-        document not yet written to its path (``saved_on_disk`` false) is skipped -- there is nothing
-        on disk to restore, and reopening it via the load path would materialize a locked ``MISSING``
-        stub for a file that never existed, resurrecting edits the user discarded (#175, #147). The preview (#39) is
-        an entry of its own, so it stays out of the list ``Open recents`` is not.
-        """
-        preview = self.__documents_dock.preview_document_widget()
-        open_widgets = {
-            widget.model.path: widget
-            for widget in self.__documents_dock.open_document_widgets()
-            if widget is not preview and widget.model.path is not None and widget.model.saved_on_disk
-        }
-
-        for path in open_widgets:
-            self.__session.items.pop(path, None)
-        for item in self.__session.items.values():
-            item.open = False
-        for path, widget in open_widgets.items():
-            self.__session.items[path] = self.__captured_item(widget)  # pylint: disable=unsupported-assignment-operation
-        preview_focused = preview is not None and self.__documents_dock.focused_document_widget() is preview
-        self.__session.focused_path = None if preview_focused else self.__documents_dock.focused_document_path()
-        # a document whose device never answered is among them: it has its dock, locked, in its place (#698)
-        self.__session.docks_layout = self.__documents_dock.save_state()
-        self.__session.maximized_dock = self.__documents_dock.maximized_dock_name
-        self.__capture_preview(preview)
-
-    def __capture_preview(self, preview: DocumentWidget | None) -> None:
-        """Snapshot the preview as the session's entry of it.
-
-        :param preview: the preview's widget, or ``None`` with no preview.
-        """
-        if preview is None or preview.model.path is None or not preview.model.saved_on_disk:
-            self.__session.preview = None
-            return
-        name = self.__documents_dock.preview_dock_name()
-        self.__session.preview = DocumentSessionSettings.Preview(
-            preview.model.path, name, self.__captured_item(preview)
-        )
-
-    @staticmethod
-    def __captured_item(widget: DocumentWidget) -> DocumentSessionSettings.Item:
-        """An open document's session entry. What it has maximized is put back first, for the docks to be captured as
-        they are under it (owner).
-
-        :param widget: the document's widget.
-        :returns: its entry.
-        """
-        maximized = widget.capture_maximized()
-        return DocumentSessionSettings.Item(open=True, state=widget.save_state(), maximized=maximized)
 
     def open_path(self, path: Path | str) -> None:
         """Open ``path``, dispatching to :meth:`open_file`, :meth:`open_folder`, or

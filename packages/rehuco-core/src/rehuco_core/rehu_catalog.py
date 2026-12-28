@@ -17,7 +17,7 @@ Core-side and GUI-free: no setting is read here, and a folder to start from is a
 
 import logging
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +31,7 @@ from .rename_coordination import RenameCoordinator, ResourceLocation
 from .resource_scoping import is_legacy_record_name, is_record_name
 from .root_fence import RootFence
 from .temporary_folders import PassedOverFolders
+from .user_sidecars import is_user_sidecar_name, user_sidecar_names
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -110,11 +111,14 @@ class CatalogDirectory:
     :param record_locations: the records in it, in path order.
     :param listed: whether it listed at all; one that would not has no records, and is named rather than
         read as empty (#245).
+    :param user_sidecars: each record's per-user sidecars in the same listing, in the records' order: their file
+        names, by their user's slug (#794).
     """
 
     location: ResourceLocation
     record_locations: tuple[ResourceLocation, ...] = ()
     listed: bool = True
+    user_sidecars: tuple[Mapping[str, str], ...] = ()
 
     @property
     def path(self) -> Path:
@@ -240,13 +244,19 @@ class CatalogScanner:
             if self.__checkpoint is not None:
                 self.__checkpoint()
             subdirectories: list[Path] = []
+            sidecar_names: list[str] = []
             # tracked before the hold ends: a rename waiting on it must find every path it would move
             with self.__holding():
                 current = pending.pop()
-                records = self.__read_directory(current.path, subdirectories)
+                records = self.__read_directory(current.path, subdirectories, sidecar_names)
                 pending.extend(self.__located(subdirectory) for subdirectory in subdirectories)
                 found = tuple(self.__located(record) for record in records or ())
-            yield CatalogDirectory(current, found, listed=records is not None)
+            by_stem = user_sidecar_names(sidecar_names)
+            sidecars = tuple(
+                {} if is_legacy_record_name(record.name) else by_stem.get(record.stem.casefold(), {})
+                for record in records or ()
+            )
+            yield CatalogDirectory(current, found, listed=records is not None, user_sidecars=sidecars)
 
     def __located(self, path: Path) -> ResourceLocation:
         """A directory still to visit, followed across renames when there is a coordinator to follow it.
@@ -280,7 +290,9 @@ class CatalogScanner:
             if not is_legacy_record_name(name) or os.path.splitext(name)[0].casefold() not in rehu_stems
         ]
 
-    def __read_directory(self, directory: Path, subdirectories: list[Path]) -> tuple[Path, ...] | None:
+    def __read_directory(
+        self, directory: Path, subdirectories: list[Path], sidecar_names: list[str]
+    ) -> tuple[Path, ...] | None:
         """Read one directory, appending its subdirectories to ``subdirectories`` for later.
 
         :func:`os.scandir` rather than :meth:`~pathlib.Path.iterdir`, and for the reason
@@ -294,6 +306,7 @@ class CatalogScanner:
 
         :param directory: the directory to read.
         :param subdirectories: where its subdirectories go, appended to in place.
+        :param sidecar_names: where the names of the per-user sidecars in it go, appended to in place.
         :returns: the records in that one directory, sorted, or ``None`` when it would not list.
         """
         names: list[str] = []
@@ -304,6 +317,8 @@ class CatalogScanner:
                         self.__queue(directory / entry.name, subdirectories)
                     elif is_plain_file(entry) and self.__is_wanted(entry.name):
                         names.append(entry.name)
+                    elif is_user_sidecar_name(entry.name):
+                        sidecar_names.append(entry.name)
         except OSError:
             subdirectories.clear()
             return None

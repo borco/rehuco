@@ -135,6 +135,11 @@ class DocumentSessionRestore:  # pylint: disable=too-few-public-methods  # one e
         focused_dock = next((dock for dock in opened if host.widget_of(dock).model.path == session.focused_path), None)
         if focused_dock is not None:
             host.activate(focused_dock)  # loads it now (#66) -- it is the first thing shown
+        # opened during the run, over a window already on screen (#798): what is in front there was shown while the
+        # restore was not listening, and will not be shown again
+        for dock in opened:
+            if dock.isVisible():
+                host.pending.load(dock)
         # a surface wider than its document shows whichever tab is in front, so it is read as it is shown
         for dock, item in opened.items():
             if item.maximized is not None and is_wide(item.maximized.mode):

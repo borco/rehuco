@@ -59,6 +59,24 @@ IMPORT_LEGACY_CATALOG: Final = Command(
     (),
     WINDOW,
 )
+OPEN_PERSONA_BROWSER: Final = Command(
+    "app.open_persona_browser",
+    "Open Persona Browser",
+    "Open the scrapers' browser, to log in to a site by hand",
+    (),
+    WINDOW,
+)
+TOGGLE_LOCAL_NODE: Final = Command("app.local_node", "Local Node", "Turn the local node on or off", (), WINDOW)
+TOGGLE_WEB_SERVER: Final = Command(
+    "app.web_server", "Web Server", "Turn the local node's web pages on or off", (), WINDOW
+)
+CONNECT_DEVICE: Final = Command(
+    "app.connect_device",
+    "Connect a Device",
+    "Show a QR code that logs a tablet or a phone in to the local node's web pages",
+    (),
+    WINDOW,
+)
 QUIT: Final = Command("app.quit", "Quit", "Quit the app", ("Ctrl+Q",), WINDOW)
 CYCLE_THEME: Final = Command("view.cycle_theme", "Cycle theme", "Cycle theme: follow system, light, dark", (), WINDOW)
 IMAGE_PREVIEWS: Final = Command(
@@ -349,6 +367,10 @@ COMMANDS: Final = (
     CLOSE_ALL,
     SAVE_ALL,
     IMPORT_LEGACY_CATALOG,
+    OPEN_PERSONA_BROWSER,
+    TOGGLE_LOCAL_NODE,
+    TOGGLE_WEB_SERVER,
+    CONNECT_DEVICE,
     QUIT,
     CYCLE_THEME,
     IMAGE_PREVIEWS,

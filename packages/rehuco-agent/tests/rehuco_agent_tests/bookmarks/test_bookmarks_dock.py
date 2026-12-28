@@ -12,14 +12,16 @@ from pytestqt.qtbot import QtBot
 from rehuco_agent.bookmarks import bookmarks_dock
 from rehuco_agent.bookmarks.bookmarks_dock import COLUMNS_STATE_KEY
 from rehuco_agent.bookmarks.bookmarks_store import default_bookmarks_path
-from rehuco_agent.bookmarks.bookmarks_tree import ItemKind, ItemRef
 from rehuco_agent.bookmarks.bookmarks_tree_model import COLUMN_COUNT, FIRST_RECORD_COLUMN, RECORD_COLUMNS
 from rehuco_agent.fields.path_field import REVEAL_HINT
 from rehuco_agent.fields.widgets import LocationLine
 from rehuco_agent.rehuco.catalog_table_model import DEFAULT_HIDDEN, CatalogColumn
 from rehuco_agent.settings.catalog_state_store import CatalogState
-from rehuco_core import RehucoFile
+from rehuco_agent.settings.identity_settings import shared_identity_settings
+from rehuco_core import RehucoFile, user_slug
+from rehuco_core.bookmarks import ItemKind, ItemRef
 
+from rehuco_agent_tests.bookmarks_isolation import user_bookmarks_path
 from rehuco_agent_tests.conftest import MemoryCatalogStateStore, MemoryStateFiles
 
 from .dock_parts import WAIT_MS, DockParts, fixture_parts  # noqa: F401  # pylint: disable=unused-import
@@ -80,7 +82,7 @@ def test_a_double_click_enters_a_folder_or_opens_a_bookmark(
     parts.open_bookmark.assert_called_once_with("c")
     assert parts.names == ["A", "Heads"]
     assert parts.folders_view.currentIndex() == parts.folder(0)
-    assert catalog_store.states[parts.file.rehuco_id].bookmarks_folder == "anatomy"
+    assert catalog_store.states[parts.file.rehuco_id].bookmarks_folder(parts.store.username) == "anatomy"
 
 
 def test_the_folder_chosen_on_the_left_is_shown(parts: DockParts) -> None:
@@ -117,7 +119,7 @@ def test_a_folder_that_goes_leaves_the_one_above_it_shown(
 
     assert parts.names == ["A", "Hands"]
     assert parts.folders_view.currentIndex() == parts.folder(0)
-    assert catalog_store.states[parts.file.rehuco_id].bookmarks_folder == "heads"
+    assert catalog_store.states[parts.file.rehuco_id].bookmarks_folder(parts.store.username) == "heads"
 
 
 def test_a_folder_that_moves_is_still_the_one_shown(parts: DockParts) -> None:
@@ -152,7 +154,7 @@ def test_a_change_by_another_machine_keeps_the_folder_and_what_is_open(
     parts.folders_view.expand(parts.folder())
     parts.folders_view.setCurrentIndex(parts.folder(0))
     changed = values(bookmark("c"), folder("anatomy", bookmark("z"), folder("heads")))
-    state_files.files[default_bookmarks_path(parts.file.rehuco_id)] = json.dumps(changed)  # pylint: disable=unsupported-assignment-operation
+    state_files.files[user_bookmarks_path(parts.file.rehuco_id)] = json.dumps(changed)  # pylint: disable=unsupported-assignment-operation
 
     parts.dock.show()
     qtbot.waitExposed(parts.dock)
@@ -360,21 +362,56 @@ def test_a_catalog_opens_at_the_folder_it_was_left_at(
     """
     rehuco_id: UUID = parts.file.rehuco_id
     parts.store.close_catalog()
-    catalog_store.save(rehuco_id, CatalogState(bookmarks_folder="heads"))
+    catalog_store.save(rehuco_id, CatalogState(bookmarks_folders={user_slug(parts.store.username): "heads"}))
     parts.store.open_catalog(parts.file)
     assert not parts.splitter.isHidden()
     assert parts.names == ["B"]
 
     parts.store.close_catalog()
-    catalog_store.save(rehuco_id, CatalogState(bookmarks_folder="later"))
+    catalog_store.save(rehuco_id, CatalogState(bookmarks_folders={user_slug(parts.store.username): "later"}))
     parts.store.open_catalog(parts.file)
     assert parts.names == ["Anatomy", None, "C", "D"]
-    assert catalog_store.states[rehuco_id].bookmarks_folder == "later"
+    assert catalog_store.states[rehuco_id].bookmarks_folder(parts.store.username) == "later"
 
     changed = values(folder("later", bookmark("a")))
-    state_files.files[default_bookmarks_path(rehuco_id)] = json.dumps(changed)  # pylint: disable=unsupported-assignment-operation
+    state_files.files[user_bookmarks_path(rehuco_id)] = json.dumps(changed)  # pylint: disable=unsupported-assignment-operation
     parts.store.reload()
     assert parts.names == ["A"]
+
+
+def test_each_user_is_shown_the_folder_they_left_their_own_bookmarks_at(
+    parts: DockParts, catalog_store: MemoryCatalogStateStore, state_files: MemoryStateFiles
+) -> None:
+    """The folder shown is remembered for each user, so no user moves where another's dock opens (#793).
+
+    **Test steps:**
+
+    * enter a folder, then change the current user, who has a folder of their own
+    * verify their top level is shown, and enter their folder
+    * change back, and verify the first user's folder is shown, with each user's remembered
+    * change again, and verify the other user's folder is shown
+    """
+    identity = shared_identity_settings()
+    first, rehuco_id = identity.current_username, parts.file.rehuco_id
+    theirs = default_bookmarks_path(rehuco_id, "someone else")
+    state_files.files[theirs] = json.dumps(values(folder("mine", bookmark("b"))))  # pylint: disable=unsupported-assignment-operation
+    parts.items_view.doubleClicked.emit(parts.item(0))
+    assert parts.names == ["A", "Heads"]
+
+    identity.current_username = "someone else"
+
+    assert parts.names == ["Mine"]
+    parts.items_view.doubleClicked.emit(parts.item(0))
+    assert parts.names == ["B"]
+
+    identity.current_username = first
+
+    assert parts.names == ["A", "Heads"]
+    assert catalog_store.states[rehuco_id].bookmarks_folders == {user_slug(first): "anatomy", "someone_else": "mine"}
+
+    identity.current_username = "someone else"
+
+    assert parts.names == ["B"]
 
 
 def test_another_catalog_opens_at_its_own_place(parts: DockParts) -> None:

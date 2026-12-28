@@ -126,7 +126,7 @@ def test_a_scan_applies_what_it_found(mocker: MockerFixture, cache: MagicMock) -
     job.run(control)
 
     cache.apply_root_scan.assert_called_once_with(
-        ROOT_ID, records, unchanged=("same.rehu",), identities={}, effects=RootScanEffects()
+        ROOT_ID, records, unchanged=("same.rehu",), identities={}, last_watched={}, effects=RootScanEffects()
     )
     cache.mark_root_unreachable.assert_not_called()
     assert control.reports == [(0, None), (1, None)]

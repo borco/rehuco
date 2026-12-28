@@ -21,14 +21,15 @@ moved.
 
 import logging
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final
 
-from .rehudb import CatalogCache, CatalogLocation, CatalogRecord, CatalogRoot, RecordSignature
+from .rehudb import CatalogCache, CatalogLocation, CatalogRecord, CatalogRoot, LastWatched, RecordSignature
+from .rehudb_last_watched import LastWatchedReader
 from .rehudb_scan import CatalogRecordReader
 from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator, ResourceLocation
-from .resource_scoping import is_record_name
+from .resource_scoping import is_legacy_record_name, is_record_name
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -62,32 +63,56 @@ class RecordFinding:
 
 
 @dataclass(frozen=True, slots=True)
+class LastWatchedFinding:
+    """What a check found in a record's per-user sidecars that the cache does not say (#794) -- apart from a
+    :class:`RecordFinding`, since a player's write changes them and nothing a browser shows.
+
+    :param check: the check it answers.
+    :param watched: what the sidecars hold.
+    """
+
+    check: RecordCheck
+    watched: LastWatched
+
+
+@dataclass(frozen=True, slots=True)
 class RecordsChecked:
     """What :func:`check_records` found (#487).
 
     :param findings: what the cache does not say, for :meth:`CatalogRecordUpdater.apply`.
     :param seen: every record that could be read, by its planned path, with the ``(modification time in ns, size)``
         it has on disk now -- changed or not, for whatever shows a record to compare with what it showed.
+    :param last_watched: what the records' per-user sidecars hold that the cache does not say, for
+        :meth:`CatalogRecordUpdater.apply_last_watched` (#794).
     """
 
     findings: list[RecordFinding]
     seen: dict[Path, tuple[int, int]]
+    last_watched: list[LastWatchedFinding] = field(default_factory=list)
 
 
 def check_records(checks: Iterable[RecordCheck], coordinator: RenameCoordinator) -> RecordsChecked:
     """Compare each record with its row's signature, reading it when they differ -- on any thread, the cache unseen.
 
     Each record is one chunk under the rename coordinator's hold, as in a scan. A record whose row still matches
-    costs one ``stat`` and finds nothing; one missing under a root that is offline finds nothing either.
+    costs one ``stat`` and finds nothing; one missing under a root that is offline finds nothing either. Its per-user
+    sidecars are compared apart, by their own signature, each folder listed once per call (#794).
 
     :param checks: what :meth:`CatalogRecordUpdater.plan` planned.
     :param coordinator: the rename barrier every read goes through.
     :returns: the findings, and what every record looks like on disk.
     """
     checked = RecordsChecked([], {})
+    reader = LastWatchedReader()
     for check in checks:
         with coordinator.holding():
             _check(check, checked)
+            path = check.tracked.path
+            if check.path in checked.seen and not is_legacy_record_name(path.name):
+                known = check.signature.sidecars if check.signature is not None else ""
+                watched = reader.read_beside(path, known)
+                if watched is not None:
+                    checked.last_watched.append(LastWatchedFinding(check, watched))
     return checked
 
 
@@ -151,7 +176,10 @@ class CatalogRecordUpdater:
         :param path: the record's absolute path.
         :returns: whether the record was reintegrated -- re-read, or its row removed because it is gone.
         """
-        return bool(self.apply(check_records(self.plan([path]), self.__coordinator).findings))
+        checked = check_records(self.plan([path]), self.__coordinator)
+        changed = self.apply(checked.findings)
+        self.apply_last_watched(checked.last_watched)
+        return bool(changed)
 
     def plan(self, paths: Iterable[Path]) -> list[RecordCheck]:
         """What :func:`check_records` is to compare, read from the cache alone -- no disk (#487).
@@ -203,6 +231,25 @@ class CatalogRecordUpdater:
             if written:
                 changed.add(check.path)
         return changed
+
+    def apply_last_watched(self, findings: Iterable[LastWatchedFinding]) -> None:
+        """Write what :func:`check_records` found in the records' per-user sidecars (#794) -- after :meth:`apply`, so a
+        record new to the cache has its row.
+
+        A finding the cache has moved past is dropped, as :meth:`apply` drops one: its record was renamed, its row is
+        gone, or its sidecars were read again meanwhile.
+
+        :param findings: the findings.
+        """
+        for finding in findings:
+            check = finding.check
+            root_id, relative = check.location.root.root_id, check.location.relative
+            current = self.__cache.signature(root_id, relative)
+            planned = check.signature.sidecars if check.signature is not None else ""
+            if check.tracked.path != check.path or current is None or current.sidecars != planned:
+                LOG.debug("%s changed in the cache while its sidecars were read; they are left.", check.path)
+                continue
+            self.__cache.write_last_watched(root_id, relative, finding.watched)
 
     def __located(self, path: Path, roots: Sequence[CatalogRoot] | None = None) -> CatalogLocation | None:
         """Where ``path`` is in the cache, when it is a record under a root at all."""

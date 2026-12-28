@@ -11,7 +11,6 @@ from borco_pyside.file_browser import reveal_in_file_browser
 from borco_pyside.widgets import ElidedLabel, RowBandDelegate
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
-from rehuco_core.scraping.browser_fetcher import shared_persona_browser
 from rehuco_core.scraping.scrapers_settings import Browser
 
 from ...scraping.persona_action import PersonaAction
@@ -173,10 +172,7 @@ class ScrapersPage(QWidget):
             reported as clicked.
         """
         browser = self.__staged_browser()
-        folder = shared_scrapers_settings().persona_folder(browser)
-        self.__run_persona_action(
-            lambda: shared_persona_browser().open_for_login(browser, folder, href), self.__on_open_finished
-        )
+        self.__run_persona_action(lambda: self.__persona_action.open_for_login(browser, href), self.__on_open_finished)
 
     def __staged_browser(self) -> Browser:
         """Which `Browser` the combo box currently shows, by its position among :data:`BROWSER_LABELS`."""
@@ -231,10 +227,7 @@ class ScrapersPage(QWidget):
         not freeze for them.
         """
         browser = self.__staged_browser()
-        folder = shared_scrapers_settings().persona_folder(browser)
-        self.__run_persona_action(
-            lambda: shared_persona_browser().open_for_login(browser, folder), self.__on_open_finished
-        )
+        self.__run_persona_action(lambda: self.__persona_action.open_for_login(browser), self.__on_open_finished)
 
     def __on_open_finished(self, error: object) -> None:
         """Report Open the browser's outcome -- see :meth:`__run_persona_action`."""
@@ -249,12 +242,11 @@ class ScrapersPage(QWidget):
         process it is quitting has stopped responding -- the state a reset is often reached for.
         """
         browser = self.__staged_browser()
-        folder = shared_scrapers_settings().persona_folder(browser)
         label = next(name for candidate, name in BROWSER_LABELS if candidate is browser)
         answer = QMessageBox.question(self, "Reset persona", RESET_PERSONA_QUESTION.format(browser=label))
         if answer != QMessageBox.StandardButton.Yes:
             return
-        self.__run_persona_action(lambda: shared_persona_browser().reset(browser, folder), self.__on_reset_finished)
+        self.__run_persona_action(lambda: self.__persona_action.reset(browser), self.__on_reset_finished)
 
     def __on_reset_finished(self, error: object) -> None:
         """Report Reset persona's outcome -- see :meth:`__run_persona_action`."""
@@ -262,13 +254,13 @@ class ScrapersPage(QWidget):
         if error is not None:
             QMessageBox.warning(self, "Reset persona", str(error))
 
-    def __run_persona_action(self, action: Callable[[], None], finished: Callable[[object], None]) -> None:
-        """Run ``action`` on the page's `~rehuco_agent.scraping.persona_action.PersonaAction`, on its pool
+    def __run_persona_action(self, start: Callable[[], None], finished: Callable[[object], None]) -> None:
+        """Start an action of the page's `~rehuco_agent.scraping.persona_action.PersonaAction`, on its pool
         thread, disabling the controls it could race with meanwhile -- so one action runs at a time, and
         ``finished`` is the only one waiting. A site link in the table, which stays enabled, asks while one
         runs and is refused: the one action's outcome would otherwise be reported as the other's.
 
-        :param action: the persona call to make.
+        :param start: starts the persona call on the page's runner.
         :param finished: what to report the outcome to, on the GUI thread.
         """
         if self.__persona_running:
@@ -277,7 +269,7 @@ class ScrapersPage(QWidget):
         self.__persona_running = True
         self.__set_persona_controls_enabled(False)
         self.__persona_finished = finished
-        self.__persona_action.start(action)
+        start()
 
     def __on_persona_action_finished(self, error: object) -> None:
         """Hand the persona action's outcome to the report :meth:`__run_persona_action` was given last -- the one

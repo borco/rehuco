@@ -48,6 +48,8 @@ dependencies = [
     # HEIC decode for content images (#650); BSD-3-Clause, bundles libheif + libde265 (both LGPL). Never
     # `pillow-heif`: its wheels bundle x265 (GPL-2), which [[packaging-deployment#licensing-policy]] forbids.
     "pi-heif>=1.0",
+    # the QR codes of Connect a Device (#796): BSD-3-Clause, pure Python
+    "segno>=1.6.6",
 ]
 
 [project.urls]
@@ -110,7 +112,7 @@ formal_name = "Rehuco"
 # `make icons` from the single PNG master, [[packaging-deployment#design-resources]]).
 icon = "../../design/icons/rehuco-agent"
 sources = ["src/rehuco_agent"]
-# Briefcase pip-installs `requires` into the bundle and cannot see the uv workspace, so the three
+# Briefcase pip-installs `requires` into the bundle and cannot see the uv workspace, so the four
 # workspace packages -- which arrive from [project].dependencies as bare names -- need a direct
 # reference each. pip resolves a name that has a direct reference to that reference, so the bare
 # names never reach PyPI (where `borco-*` do not exist and `rehuco-core` is a 0.0.0 stub).
@@ -119,6 +121,7 @@ requires = [
     "../rehuco-core",
     "../borco-core",
     "../borco-pyside",
+    "../rehuco-node",
 ]
 
 [tool.briefcase.app.rehuco-agent.macOS]

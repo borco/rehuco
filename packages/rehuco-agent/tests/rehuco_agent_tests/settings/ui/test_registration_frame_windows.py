@@ -191,7 +191,7 @@ def test_the_page_adopts_the_frame_as_a_block_the_filter_finds_and_hides(qtbot: 
     """
     mocker.patch(f"{WINDOWS_REGISTRATION}.is_running_from_exe", return_value=True)
     frame = RegistrationFrameWindows((".zip",))
-    page = SystemIntegrationPage(None, [frame.frame])
+    page = SystemIntegrationPage([frame.frame])
     qtbot.addWidget(page)
     frame_filter = SettingsFrameFilter(page, "System Integration")
 

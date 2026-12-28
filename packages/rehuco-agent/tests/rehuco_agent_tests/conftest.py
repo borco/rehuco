@@ -32,12 +32,15 @@ from pytest_mock import MockerFixture
 from rehuco_agent import (  # pylint: disable=unused-import  # main_rc registers :/icons/... resources
     main_rc,  # noqa: F401
     node_host,
+    node_network_access,
+    node_toggle,
 )
 from rehuco_agent.app_logging import shared_log_bridge, shared_log_link_relay, shared_window_log
 from rehuco_agent.bookmarks import bookmarks_dock
 from rehuco_agent.commands import shared_command_registry
 from rehuco_agent.dialogs import conversion_backups_dialog
 from rehuco_agent.fields.widgets.markdown_view import render_markdown
+from rehuco_agent.node_firewall_windows import RuleState
 from rehuco_agent.rehuco import browsers_dock, root_catalog, roots_panel
 from rehuco_agent.rehuco.license_update_relay import shared_license_update_relay
 from rehuco_agent.run_log import shared_run_log
@@ -854,7 +857,12 @@ def isolate_shared_node_settings(mocker: MockerFixture) -> Iterator[None]:
     fake = FakeSettings()
     mocker.patch.object(node_settings, "persistent_settings", return_value=fake)
     mocker.patch.object(node_block, "persistent_settings", return_value=fake)
+    mocker.patch.object(node_toggle, "persistent_settings", return_value=fake)
     mocker.patch.object(node_host.NodeHost, "start_later")
+    # nor may one reach the real firewall: no test reads or changes it, whatever it sets the node to
+    mocker.patch.object(node_network_access, "rule_states", return_value=(RuleState.UNKNOWN, RuleState.UNKNOWN))
+    mocker.patch.object(node_network_access, "add_rule")
+    mocker.patch.object(node_network_access, "remove_rule")
     yield
     drop_shared(shared_node_settings)
 

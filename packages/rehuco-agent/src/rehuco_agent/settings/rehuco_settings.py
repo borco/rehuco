@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 from PySide6.QtCore import QSettings
 
@@ -10,6 +11,7 @@ from .recent_files_settings import RecentFilesSettings
 
 GROUP: Final = "rehuco"
 CURRENT_PATH_KEY: Final = "current_path"
+CURRENT_ID_KEY: Final = "current_id"
 RECENT_GROUP: Final = f"{GROUP}/recent"
 """Where the recently opened root catalogs live: a :class:`RecentFilesSettings` of their own, nested under this
 section's group."""
@@ -26,6 +28,10 @@ class RehucoSettings:
 
     current_path: Path | None = None
     """The ``.rehuco`` open at the last save, or ``None`` when none was."""
+
+    current_id: UUID | None = None
+    """The id :attr:`current_path` held when it was last open, which names its documents' session before its device has
+    answered (#798); ``None`` when none was open, or the path was saved by a version that kept no id."""
 
     recent: Final[RecentFilesSettings] = field(default_factory=lambda: RecentFilesSettings(group=RECENT_GROUP))
     """The recently opened root catalogs."""
@@ -60,8 +66,13 @@ class RehucoSettings:
         """
         settings.beginGroup(GROUP)
         current = str(settings.value(CURRENT_PATH_KEY, ""))
+        current_id = str(settings.value(CURRENT_ID_KEY, ""))
         settings.endGroup()
         self.current_path = Path(current) if current else None
+        try:
+            self.current_id = UUID(current_id)
+        except ValueError:
+            self.current_id = None
         self.recent.load(settings)
 
     def save(self, settings: QSettings) -> None:
@@ -71,5 +82,6 @@ class RehucoSettings:
         """
         settings.beginGroup(GROUP)
         settings.setValue(CURRENT_PATH_KEY, self.current_path.as_posix() if self.current_path is not None else "")
+        settings.setValue(CURRENT_ID_KEY, str(self.current_id) if self.current_id is not None else "")
         settings.endGroup()
         self.recent.save(settings)

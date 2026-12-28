@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}{{ tutorial.title }} - rehuco{% endblock %}
+{% block head %}
+  <script src="/static/tutorial_bar.js" defer></script>
+  {% if tutorial.shown and tutorial.shown.video %}
+  <script src="/static/player.js" defer></script>
+  {% else %}
+  <script src="/static/gallery.js" defer></script>
+  {% endif %}
+  {# without the script that drops them down, the files stand in the page #}
+  <noscript><style>#files[hidden] { display: block !important; position: static; max-height: none; }</style></noscript>
+{% endblock %}
+{# The tutorial's bar has what is in it. #}
+{% block header %}{% endblock %}
+{% block content %}
+{% set shown = tutorial.shown %}
+{% if not (shown and shown.video) %}{% include "_bar.html" %}{% endif %}
+<div class="{{ "video-page" if shown and shown.video else "tutorial" }}">
+  <div class="heading">
+    <h1>{% if shown %}<a href="{{ tutorial.address }}">{{ tutorial.title }}</a>{% else %}{{ tutorial.title }}{% endif %}</h1>
+    {% if tutorial.offline %}
+    <p>The root {{ tutorial.root }} is offline.</p>
+    {% endif %}
+    {% if tutorial.problem %}
+    <p>{{ tutorial.problem }}</p>
+    {% endif %}
+  </div>
+  <section>
+    {% if shown %}
+    <h2 id="file-name">{{ shown.name }}</h2>
+    {% if shown.video %}
+    {% include "_player.html" %}
+    {% elif shown.image %}
+    <a href="{{ shown.media }}"><img src="{{ shown.media }}" alt="{{ shown.name }}"></a>
+    {% elif shown.problem %}
+    <p>{{ shown.problem }} <a href="{{ shown.media }}">Open the file itself</a></p>
+    {% else %}
+    <div class="rendered">{{ shown.text }}</div>
+    {% endif %}
+    {% else %}
+    {% if tutorial.details and tutorial.details.screenshots %}{% include "_gallery.html" %}{% endif %}
+    {% include "_details.html" %}
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

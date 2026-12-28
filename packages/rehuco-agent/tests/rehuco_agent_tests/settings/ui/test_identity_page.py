@@ -3,20 +3,23 @@
 from collections.abc import Iterator
 from typing import Any
 
-from pytest import fixture
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLineEdit
+from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.settings import identity_settings
 from rehuco_agent.settings.identity_settings import IdentitySettings, shared_identity_settings
 from rehuco_agent.settings.ui import identity_page
-from rehuco_agent.settings.ui.identity_page import IdentityPage
+from rehuco_agent.settings.ui.identity_page import USERNAME_PROBLEM, IdentityPage
 from rehuco_agent.settings.ui.settings_frame_filter import SettingsFrameFilter
 
 
 # region fixtures
 # Mirrors test_identity_settings.py's (and conftest.py's) FakeSettings exactly -- kept as a
 # separate copy rather than a shared import, matching this codebase's settings-test convention.
-# pylint: disable=duplicate-code
+# unsupported-assignment-operation: a false positive on the plain dict below, seen once this module imports QtCore
+# pylint: disable=duplicate-code,unsupported-assignment-operation
 class FakeSettings:  # pylint: disable=invalid-name,missing-function-docstring,redefined-builtin
     """A minimal in-memory stand-in for the ``QSettings`` group/value API (see
     ``test_identity_settings.py`` for the full rationale)."""
@@ -39,7 +42,7 @@ class FakeSettings:  # pylint: disable=invalid-name,missing-function-docstring,r
         return self.__data.get(self.__group + key, default)
 
 
-# pylint: enable=duplicate-code
+# pylint: enable=duplicate-code,unsupported-assignment-operation
 
 
 @fixture(autouse=True)
@@ -272,3 +275,194 @@ def test_frame_filter_discovers_the_pages_frame_and_its_text(qtbot: QtBot) -> No
 
     frame_filter.apply("no-such-term", show_full_on_title_match=False)
     assert ui.identity_frame.isVisibleTo(page) is False
+
+
+@mark.parametrize("field", ["current_username", "unknown_username"])
+def test_a_name_that_names_no_file_says_why_and_is_never_saved(qtbot: QtBot, field: str) -> None:
+    """Such a user would have no sidecar and no bookmarks file (#793).
+
+    **Test steps:**
+
+    * type ``???`` in a field and save
+    * verify the reason is shown under that field alone, the page cannot be saved, and the saved name is as it was
+    * type a name in Cyrillic, one with an accent, and none: verify the reason is gone each time
+    """
+    page = IdentityPage()
+    qtbot.addWidget(page)
+    ui = page._IdentityPage__ui  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    labels = {name: getattr(ui, f"{name}_problem_label") for name in ("current_username", "unknown_username")}
+    assert page.can_save() and all(label.isHidden() for label in labels.values())
+    before = getattr(shared_identity_settings(), field)
+    edit = getattr(ui, f"{field}_edit")
+    edit.setText("???")
+
+    assert labels[field].text() == USERNAME_PROBLEM
+    assert [name for name, label in labels.items() if not label.isHidden()] == [field]
+    assert page.is_dirty() and not page.can_save()
+    page.save_changes()
+    assert getattr(shared_identity_settings(), field) == before
+    assert edit.text() == "???"
+
+    for name in ("\u0418\u0432\u0430\u043d", "Ioan C\u0103lin", " "):
+        edit.setText(name)
+        assert page.can_save() and labels[field].isHidden()
+
+
+def test_a_names_white_space_is_cleaned_as_it_is_saved(qtbot: QtBot) -> None:
+    """**Test steps:**
+
+    * type a name with a tab and runs of spaces, and save
+    * verify it is saved and shown with single spaces and none at the ends
+    * add spaces to it, and verify that is no edit
+    """
+    page = IdentityPage()
+    qtbot.addWidget(page)
+    ui = page._IdentityPage__ui  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    ui.current_username_edit.setText("  Ioan \t  C\u0103lin ")
+
+    page.save_changes()
+
+    assert shared_identity_settings().current_username == "Ioan C\u0103lin"
+    assert ui.current_username_edit.text() == "Ioan C\u0103lin"
+    ui.current_username_edit.setText(" Ioan   C\u0103lin")
+    assert not page.is_dirty()
+
+
+# region another current user (#798)
+
+
+def edits_of(page: IdentityPage) -> tuple[QLineEdit, QLineEdit]:
+    """The page's two name fields.
+
+    :param page: the page.
+    :returns: the current user's, and the unknown one's.
+    """
+    ui = page._IdentityPage__ui  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    return ui.current_username_edit, ui.unknown_username_edit
+
+
+def test_another_current_user_is_confirmed_before_it_is_saved(qtbot: QtBot) -> None:
+    """Both names are saved by the time the change of the current one is heard: the new user's documents, opened then,
+    read both.
+
+    **Test steps:**
+
+    * build a page whose question is accepted, and note both names as the current one changes
+    * edit both fields and save
+    * verify the question was asked once, before anything was saved, and both new names were there at the change
+    """
+    settings = shared_identity_settings()
+    first = settings.current_username
+    asked: list[str] = []
+
+    def confirm() -> bool:
+        """Note the name still saved, and accept."""
+        asked.append(settings.current_username)
+        return True
+
+    heard: list[tuple[str, str]] = []
+    page = IdentityPage(confirm)
+    qtbot.addWidget(page)
+    settings.current_username_changed.connect(lambda name: heard.append((name, settings.unknown_username)))
+    current, unknown = edits_of(page)
+    current.setText("ana")
+    unknown.setText("someone")
+
+    page.save_changes()
+
+    assert asked == [first]
+    assert heard == [("ana", "someone")]
+
+
+def test_a_refused_change_puts_the_former_name_back(qtbot: QtBot) -> None:
+    """**Test steps:**
+
+    * build a page whose question is refused, edit both fields and save
+    * verify the current name and its field are as they were, and the unknown name was saved
+    """
+    before = shared_identity_settings().current_username
+    page = IdentityPage(lambda: False)
+    qtbot.addWidget(page)
+    current, unknown = edits_of(page)
+    current.setText("ana")
+    unknown.setText("someone")
+
+    page.save_changes()
+
+    assert shared_identity_settings().current_username == before
+    assert current.text() == before
+    assert shared_identity_settings().unknown_username == "someone"
+    assert not page.is_dirty()
+
+
+def test_only_another_current_user_is_asked_about(qtbot: QtBot) -> None:
+    """**Test steps:**
+
+    * build a page whose question fails the test, edit the unknown name and save
+    * verify it was saved
+    """
+
+    def confirm() -> bool:
+        """Fail: nothing is to be asked."""
+        raise AssertionError("asked about the unknown user")
+
+    page = IdentityPage(confirm)
+    qtbot.addWidget(page)
+    _current, unknown = edits_of(page)
+    unknown.setText("someone")
+
+    page.save_changes()
+
+    assert shared_identity_settings().unknown_username == "someone"
+
+
+def test_the_current_name_is_applied_on_its_own_only_once_typed(qtbot: QtBot) -> None:
+    """**Test steps:**
+
+    * verify a page nothing was typed in may be applied on its own
+    * type in the current name, and verify it may not until Enter is pressed
+    * type in the unknown name, and verify it may all along
+    """
+    page = IdentityPage()
+    qtbot.addWidget(page)
+    current, unknown = edits_of(page)
+    assert page.can_auto_apply()
+
+    qtbot.keyClicks(current, "a")
+    assert not page.can_auto_apply()
+    qtbot.keyClick(current, Qt.Key.Key_Return)
+    assert page.can_auto_apply()
+
+    qtbot.keyClicks(unknown, "a")
+    assert page.can_auto_apply()
+
+
+def test_nothing_is_saved_again_while_the_question_is_up(qtbot: QtBot) -> None:
+    """The question runs an event loop, in which the settings dialog's timer goes on.
+
+    **Test steps:**
+
+    * build a page whose question saves again and notes whether the page may be applied on its own
+    * edit the current name and save
+    * verify it was asked once, that it might not, and that it may again
+    """
+    allowed: list[bool] = []
+
+    def confirm() -> bool:
+        """Try to save again, as the timer would."""
+        allowed.append(page.can_auto_apply())
+        page.save_changes()
+        return True
+
+    page = IdentityPage(confirm)
+    qtbot.addWidget(page)
+    edits_of(page)[0].setText("ana")
+
+    page.save_changes()
+
+    assert allowed == [False]
+    assert page.can_auto_apply()
+    assert shared_identity_settings().current_username == "ana"
+
+
+# endregion

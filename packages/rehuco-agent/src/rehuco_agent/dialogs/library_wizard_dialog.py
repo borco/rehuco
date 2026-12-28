@@ -9,7 +9,6 @@ from typing import Final, override
 from PySide6.QtGui import QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QPushButton, QWidget
 from rehuco_core import ASSET_PLUGIN, MappedRoot, layout_templates
-from rehuco_core.scraping.browser_fetcher import shared_persona_browser
 
 from ..scraping.library_scan_job import LibraryScanTarget
 from ..scraping.persona_action import PersonaAction
@@ -186,11 +185,7 @@ class LibraryWizardDialog(QDialog):
         wizard = self.wizard
         url = getattr(wizard, "site_url", None)
         settings = shared_scrapers_settings()
-        browser, folder = settings.browser, settings.persona_folder(settings.browser)
-        persona = shared_persona_browser()
-        self.__action.start(
-            lambda: persona.open_for_login(browser, folder, url if isinstance(url, str) and url else None)
-        )
+        self.__action.open_for_login(settings.browser, url if isinstance(url, str) and url else None)
 
     def __on_login_finished(self, error: object) -> None:
         """Say in the dialog why the browser could not be opened.

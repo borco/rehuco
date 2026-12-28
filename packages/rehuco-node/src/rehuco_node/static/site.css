@@ -1,0 +1,730 @@
+/* The few rules the pages need beyond Pico's own. */
+
+.muted {
+  color: var(--pico-muted-color);
+}
+
+/* Pico grows the text with the window, to 131% on a wide one. Here it is the size chosen in the header. */
+:root {
+  --pico-font-size: var(--text-size, 100%);
+}
+
+button[hidden] {
+  display: none !important;
+}
+
+.text-size::after {
+  font-size: 0.7em;
+  content: "A";
+}
+
+/* The app's own icons, in the page's text color. */
+nav li button:is(.theme, .text-size) {
+  display: block;
+  width: 2.75rem;
+  height: 2.75rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+}
+
+.theme::before {
+  display: block;
+  height: 100%;
+  background: currentColor;
+  -webkit-mask: var(--theme-icon) center / 1.75rem no-repeat;
+  mask: var(--theme-icon) center / 1.75rem no-repeat;
+  content: "";
+}
+
+.theme[data-shows="auto"] {
+  --theme-icon: url("theme_auto.svg");
+}
+
+.theme[data-shows="light"] {
+  --theme-icon: url("theme_light.svg");
+}
+
+.theme[data-shows="dark"] {
+  --theme-icon: url("theme_dark.svg");
+}
+
+/* A tree of folders and what they hold: the bookmarks, a tutorial's files. */
+.tree {
+  --pico-accordion-open-summary-color: var(--pico-color);
+  --pico-accordion-close-summary-color: var(--pico-color);
+}
+
+.tree,
+.tree ul {
+  padding-left: 0;
+}
+
+.tree li {
+  margin-bottom: 0;
+  padding: 0.25rem 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.tree [aria-current] {
+  font-weight: bold;
+}
+
+.tree details {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.tree details > ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.5rem;
+}
+
+/* Pico puts the arrow at the far edge in a fixed gray, lost on a dark page, and grays an open folder as if it could not
+   be used. Here the arrow is before the name, on its first line, and in its color. */
+.tree summary {
+  display: flex;
+  gap: 0.5rem;
+  line-height: 1.25;
+}
+
+.tree summary::after {
+  flex: none;
+  order: -1;
+  margin: 0.125rem 0;
+  background: currentColor;
+  /* not Pico's picture as a mask, which leaves a line at the box's edge at some text sizes */
+  clip-path: polygon(36% 18%, 68% 50%, 36% 82%, 28% 74%, 52% 50%, 28% 26%);
+  transform: none;
+}
+
+.tree details[open] > summary {
+  margin-bottom: 0;
+}
+
+.tree details[open] > summary::after {
+  transform: rotate(90deg);
+}
+
+.tree hr {
+  margin: 0.5rem 0;
+}
+
+/* Watched to the end, a video or all of a folder's. */
+.tree .watched {
+  color: light-dark(#2e7d32, #81c784);
+  font-weight: bold;
+  font-size: 1em;
+}
+
+/* The details, or an image or a text in their place, in the middle of the window. */
+.tutorial {
+  max-width: 50rem;
+  margin: 0 auto;
+}
+
+/* A file's name starts where the folders' names do, past their arrows. */
+.files-panel .tree li > :is(a, span) {
+  display: block;
+  margin-left: 1.5rem;
+  line-height: 1.25;
+}
+
+/* The screenshots: one picture over its thumbnails, on the page and, in a dialog, over the whole window. */
+.gallery {
+  max-width: 40rem;
+  margin: 0 auto var(--pico-spacing);
+}
+
+.gallery a {
+  display: block;
+}
+
+.stage {
+  position: relative;
+  height: 25rem;
+  max-height: 60vh;
+  background: #1e1e1e;
+}
+
+.stage a,
+.stage img {
+  width: 100%;
+  height: 100%;
+}
+
+.stage img {
+  object-fit: contain;
+}
+
+.stage button {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  width: 20%;
+  height: 100%;
+  margin: 0;
+  padding: 0 0.75rem;
+  border: none;
+  background: transparent;
+  opacity: 0;
+}
+
+.stage .previous {
+  left: 0;
+  justify-content: flex-start;
+}
+
+.stage .next {
+  right: 0;
+  justify-content: flex-end;
+}
+
+.stage button:is(:hover, :focus-visible) {
+  opacity: 1;
+}
+
+/* Pico rings a button that was clicked, too. */
+.gallery button:not(:focus-visible),
+.lightbox .close:not(:focus-visible) {
+  box-shadow: none;
+}
+
+/* No pointer to show the arrows by. */
+@media (hover: none) {
+  .stage button {
+    opacity: 0.7;
+  }
+}
+
+/* Drawn, not typed: a font puts its arrows and its cross off the middle of the line. */
+.stage button::before,
+.lightbox .close::before {
+  display: block;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  background: var(--gallery-icon) center / 1.5rem no-repeat rgb(0 0 0 / 60%);
+  content: "";
+}
+
+.previous {
+  --gallery-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 6l-6 6 6 6'/%3E%3C/svg%3E");
+}
+
+.next {
+  --gallery-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 6l6 6-6 6'/%3E%3C/svg%3E");
+}
+
+.lightbox .close {
+  --gallery-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6L6 18'/%3E%3C/svg%3E");
+}
+
+.thumbnails {
+  position: relative;
+  display: flex;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+  overflow-x: auto;
+}
+
+.thumbnails a {
+  flex: none;
+  border: 2px solid transparent;
+  opacity: 0.6;
+}
+
+.thumbnails a:is(:hover, [aria-current]) {
+  opacity: 1;
+}
+
+.thumbnails a[aria-current] {
+  border-color: var(--pico-primary);
+}
+
+/* A width before the picture is there, so that the row does not load them all at once. */
+.thumbnails img {
+  min-width: 3rem;
+  max-width: none;
+  height: 4rem;
+}
+
+.lightbox[open] {
+  display: block;
+  padding: 0.5rem;
+  overflow: hidden;
+  background: #1e1e1e;
+}
+
+html:has(.lightbox[open]) {
+  overflow: hidden;
+}
+
+.lightbox .gallery {
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+  height: calc(100dvh - 1rem);
+  margin: 0;
+}
+
+.lightbox .stage {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+.lightbox .thumbnails {
+  flex: none;
+  justify-content: safe center;
+}
+
+.lightbox .close {
+  position: absolute;
+  z-index: 1;
+  top: 0.75rem;
+  right: 0.75rem;
+  width: 2.5rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.details th {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.details td {
+  overflow-wrap: anywhere;
+}
+
+.rendered {
+  overflow-x: auto;
+  overflow-wrap: break-word;
+}
+
+.viewed progress {
+  width: 5rem;
+  margin: 0 0.5rem 0 0;
+}
+
+.viewed td.nowrap {
+  white-space: nowrap;
+}
+
+/* The bar of a tutorial's pages, always at the top of the window. */
+:root {
+  --bar: 3.25rem;
+}
+
+/* Room for it. */
+body:has(.page-bar) {
+  padding-top: var(--bar);
+}
+
+/* Three parts, the middle one in the middle of the window whatever the others hold. */
+.page-bar {
+  position: fixed;
+  z-index: 4;
+  top: 0;
+  right: 0;
+  left: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  height: var(--bar);
+  padding: 0 0.5rem;
+  border-bottom: 1px solid var(--pico-muted-border-color);
+  background: var(--pico-background-color);
+}
+
+.page-bar > div {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.page-bar .bar-end {
+  justify-content: flex-end;
+}
+
+.bar-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The title opens the details. */
+:is(.bar-title, h1) a {
+  color: inherit;
+}
+
+:is(.bar-title, h1) a:not(:hover, :focus-visible) {
+  text-decoration: none;
+}
+
+.bar-title small {
+  margin-left: 0.5rem;
+}
+
+.page-bar .player-icon,
+.page-bar button,
+.player-row button {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.5rem;
+  height: 2.5rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+}
+
+/* Their pictures are not laid out as the player's own are. */
+.page-bar button:is(.text-size, .theme) {
+  display: block;
+}
+
+.page-bar .bar-play {
+  gap: 0.25rem;
+  padding: 0 0.5rem;
+  text-decoration: none;
+}
+
+.bar-user {
+  overflow: hidden;
+  max-width: 10rem;
+  margin: 0 0.5rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A phone has no room for the title, which is on the page, and with a large text not for whole buttons either. */
+@media (max-width: 600px) {
+  .page-bar {
+    grid-template-columns: auto auto minmax(0, auto);
+    justify-content: space-between;
+  }
+
+  .page-bar > div {
+    gap: 0;
+  }
+
+  .page-bar :is(.player-icon:not(.bar-play), button) {
+    width: min(2.5rem, 10.5vw);
+    min-width: 0;
+  }
+
+  .bar-title {
+    display: none;
+  }
+
+  .bar-user {
+    max-width: 5rem;
+  }
+}
+
+.page-bar button:not(:focus-visible),
+.player-row button:not(:focus-visible) {
+  box-shadow: none;
+}
+
+/* The first video has none before it, the last none after. */
+.page-bar a:not([href]),
+.player-row button[aria-disabled="true"] {
+  opacity: 0.3;
+}
+
+.player-continuous[aria-pressed="false"] {
+  opacity: 0.45;
+}
+
+.player-continuous[aria-pressed="true"] {
+  color: var(--pico-primary);
+}
+
+/* Drawn in the color of the text around them. */
+.player-icon::before {
+  width: 1.5rem;
+  height: 1.5rem;
+  background: currentColor;
+  -webkit-mask: var(--player-icon) center / contain no-repeat;
+  mask: var(--player-icon) center / contain no-repeat;
+  content: "";
+}
+
+.files-button {
+  --player-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 6h16M8 12h12M8 18h12M4 12h.01M4 18h.01'/%3E%3C/svg%3E");
+}
+
+.player-play {
+  --player-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7 4l13 8-13 8z'/%3E%3C/svg%3E");
+}
+
+.player-pause {
+  --player-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 4h4v16H6zM14 4h4v16h-4z'/%3E%3C/svg%3E");
+}
+
+.player-previous {
+  --player-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 5h3v14H5zM20 5v14L9 12z'/%3E%3C/svg%3E");
+}
+
+.player-next {
+  --player-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16 5h3v14h-3zM4 5v14l11-7z'/%3E%3C/svg%3E");
+}
+
+.player-continuous {
+  --player-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 6h16M4 12h8M4 18h8'/%3E%3Cpath d='M16 11l5 4-5 4z' fill='black'/%3E%3C/svg%3E");
+}
+
+.player-faster {
+  --player-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M12 6v12M6 12h12'/%3E%3C/svg%3E");
+}
+
+.player-slower {
+  --player-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E");
+}
+
+.player-full {
+  --player-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5'/%3E%3C/svg%3E");
+}
+
+.player-full.player-exit {
+  --player-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5'/%3E%3C/svg%3E");
+}
+
+.files-shade {
+  position: fixed;
+  z-index: 4;
+  inset: var(--bar) 0 0;
+}
+
+.files-home {
+  display: block;
+  padding: 0.25rem 0;
+}
+
+.files-panel {
+  position: fixed;
+  z-index: 5;
+  top: var(--bar);
+  left: 0;
+  width: min(26rem, 100vw);
+  max-height: calc(100dvh - var(--bar));
+  padding: 0.5rem 1rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--pico-muted-border-color);
+  background: var(--pico-background-color);
+  box-shadow: 0 0.5rem 1rem rgb(0 0 0 / 40%);
+}
+
+.files-panel .tree {
+  margin-bottom: 0;
+}
+
+/* The video player: the window under the bar, black in any colors, with the picture in its middle and the controls over
+   the picture's bottom edge. */
+#player {
+  --ratio: 1.7778;
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+html:has(#player) {
+  background: #000;
+}
+
+.video-page {
+  min-height: calc(100dvh - var(--bar));
+  color: #fff;
+}
+
+/* These keep the page's own colors. */
+.video-page :is(.page-bar, .files-panel) {
+  color: var(--pico-color);
+}
+
+.video-page,
+.video-page section {
+  display: flex;
+  flex-direction: column;
+}
+
+#player [hidden] {
+  display: none !important;
+}
+
+main:has(#player) {
+  max-width: none;
+  padding: 0;
+}
+
+.video-page section {
+  flex: 1;
+  margin: 0;
+}
+
+/* The bar has both, but on a phone. */
+.video-page :is(h1, h2) {
+  display: none;
+}
+
+.video-page .heading p {
+  margin: 0;
+  padding: 0.5rem 1rem;
+}
+
+@media (max-width: 600px) {
+  .video-page :is(h1, h2) {
+    display: block;
+    margin: 0;
+    padding: 0.5rem 1rem;
+    color: inherit;
+  }
+}
+
+.player-picture {
+  position: relative;
+  flex: none;
+  width: 100%;
+  max-height: calc(100dvh - var(--bar));
+  aspect-ratio: var(--ratio);
+  background: #000;
+  /* a second tap is a tap, not a zoom */
+  touch-action: manipulation;
+}
+
+.player-picture video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.player-refused {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  margin: 0;
+  padding: 0 1rem;
+  color: #fff;
+  text-align: center;
+}
+
+.player-controls {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 0.25rem 0.5rem;
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
+}
+
+.player-controls .player-seek {
+  /* all the room its line has left */
+  flex: 999 1 3rem;
+  width: auto;
+  min-width: 0;
+  margin: 0 0.25rem;
+  --pico-range-border-color: rgb(255 255 255 / 40%);
+  --pico-range-active-border-color: rgb(255 255 255 / 60%);
+}
+
+.player-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.player-rest {
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+}
+
+.player-clock {
+  margin: 0 0.5rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.player-speed {
+  min-width: 3rem;
+  text-align: center;
+}
+
+.player-gap {
+  flex: 1;
+}
+
+.bare .player-controls {
+  display: none;
+}
+
+/* Over the picture, which stays where it is. */
+.player-notes {
+  position: absolute;
+  z-index: 3;
+  top: 0.5rem;
+  border-radius: var(--pico-border-radius);
+  background: rgb(0 0 0 / 75%);
+}
+
+.player-notes p {
+  color: #fff;
+  margin: 0;
+  padding: 0.5rem 1rem;
+}
+
+.player-notes button {
+  width: auto;
+  margin: 0 0 0 0.5rem;
+  padding: 0.25rem 0.75rem;
+}
+
+/* The full screen: the picture on black. */
+#player.filled {
+  position: fixed;
+  z-index: 3;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #000;
+}
+
+html:has(#player.filled) {
+  overflow: hidden;
+}
+
+.filled .player-picture {
+  width: min(100vw, calc(100dvh * var(--ratio)));
+  max-height: none;
+}
+
+.filled .player-notes {
+  top: calc(var(--bar) + 0.5rem);
+}
+
+.filled.bare :is(.page-bar, .player-notes) {
+  display: none;
+}
