@@ -9,6 +9,8 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-28
+
 ### Added
 
 - **`rehuco_core.bookmarks`**: the bookmarks tree (`BookmarksTree`), the name of a user's file for a catalog

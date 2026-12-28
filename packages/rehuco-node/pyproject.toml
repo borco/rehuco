@@ -22,7 +22,7 @@ requires-python = ">=3.14"
 # only what the node process and the two commands import (rehuco-scrape's scrapers and browser come with
 # rehuco-core); zeroconf joins this list the day the first advert is written
 dependencies = [
-    "rehuco-core>=0.5.1",
+    "rehuco-core>=0.5.3",
     "borco-core>=0.5.0",
     # the web server (#515): FastAPI is MIT, uvicorn BSD-3-Clause
     "fastapi>=0.115",

@@ -87,8 +87,7 @@ one URL's result as JSON instead of writing it, and `--schema` prints the JSON s
 
 ## What it is meant to become
 
-The place where the web pages for a tablet, the long jobs such as checksum runs, and the store for borrowed copies
-live. The [design specs](https://borco.github.io/rehuco/specs/nodes/) describe that shape; they are a design, not a
+The place where the long jobs such as checksum runs, and the store for borrowed copies live, beside the web pages. The [design specs](https://borco.github.io/rehuco/specs/nodes/) describe that shape; they are a design, not a
 description of released software.
 
 ## Installation

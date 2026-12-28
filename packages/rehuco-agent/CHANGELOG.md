@@ -10,13 +10,16 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-28
+
 ### Added
 
 - **Connect a Device…**, on the main toolbar and on *Settings* > *Local Node*, shows a QR code that logs a tablet or a
   phone in to the local node as the current user, one code for each network the node listens on, and the same one-time
   code as text. It closes once it is used. It needs the node on a network, not on localhost alone. **QR expiration**
   sets how long a code is good for, up to 10 minutes or without end, and **Re-authenticate every** after how many days
-  a device has to log in again. A device that logs in sees one line for now: there are no web pages yet (#796).
+  a device has to log in again. The device gets the user's bookmarks and last viewed tutorials, and
+  each tutorial's page, where its videos play (#796, #440, #797, #441).
 - **Open Persona Browser** on the main toolbar: opens the scrapers' browser to log in to a site by hand, without going
   to *Settings* > *Scrapers* (#792).
 - **Local node and web server buttons** on the main toolbar turn each on and off, with no trip to *Settings* >
@@ -27,7 +30,7 @@ released becomes the body of the GitHub Release, so each entry is written to be 
   has **Serve web pages**, **Listen on**, the **port**, the certificate with *Inspect*, *Recreate* and *Delete*,
   links to its addresses, and on Windows **Add**, **Remove** and **Verify** for the firewall rule. Choosing a network
   asks to add the rule, which needs permission once, Windows' prompt showing the commands; the uninstaller asks whether
-  to remove it. There are no web pages to open yet (#515).
+  to remove it (#515).
 
 ### Changed
 

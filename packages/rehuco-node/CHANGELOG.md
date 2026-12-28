@@ -9,6 +9,8 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-28
+
 ### Added
 
 - **A tutorial's videos play in its page**, from where the user left them, in the agent or on another device. The

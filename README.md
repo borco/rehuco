@@ -73,6 +73,9 @@ the rules that keep it trustworthy, the app's panels, and what isn't built.
   opens there next time. The Files panel shows how much of each video and folder you have watched, and the video tree
   each folder's length and the time watched and remaining.
 - **Takes notes.** Markdown notes per video with timestamps that seek the player, and favorite videos.
+- **Plays in a web browser too, in a basic form.** Scan the QR code the app shows with a tablet or a phone on your
+  network: it lists your bookmarks and the tutorials you viewed last, and each tutorial's page shows its details,
+  screenshots and files and plays its videos from where you left them. It works while the app runs.
 
 ### Reference images
 
