@@ -228,7 +228,8 @@ the earlier live-inline-for-now deferral):
   (#622), leaving values at a new record's defaults out, so a `.tc` with none off its defaults writes no sidecar.
   Both are editable on
   the settings identity page, and setting them to the same value (collapsing back to one identity) is
-  supported — no uniqueness constraint. **A username must be able to name a file** (#793): one with no letter or digit
+  supported — no uniqueness constraint. An open document keeps the names it was opened with, so another current user
+  closes the open documents and opens that user's (#798, [[plugins#session-restore]]). **A username must be able to name a file** (#793): one with no letter or digit
   left after the fold ([[data-model#single-file]]), as `???`, is refused with the reason under its field, and one
   already stored reads as unset. Accents and other scripts are fine, since only the file's name is folded. Its white
   space is cleaned wherever it comes in: every run, tabs and line ends included, is one space, with none at the ends.

@@ -215,14 +215,19 @@ A conflict there shows the differences; a save that cannot land asks **Try Again
 the row lands later — or **Cancel**.
 
 **Unsaved changes can outlive a quit.** With the Session setting *Keep unsaved changes when quitting* on, quitting asks
-nothing about dirty documents: their edits, and each one's dock layout, are kept in `unsaved-changes.json` in the
-config folder, and the next start reopens those documents dirty with those edits, whether or not the session is
-restored — at once on a local drive, once the share answers otherwise, and one whose share does not answer stays kept
-for the start after. A never-saved document comes back new, bound to its path; one whose file changed meanwhile shows
-the changed-on-disk banner, and its save is checked against the file; one whose file or folder is gone reopens with its edits
-and the *gone* banner rather than being dropped. With the setting off, quitting asks as before; closing one document by
-hand always asks Save / Discard / Cancel. What was saved is never in question at a quit: a save not landed is written
-down with the queue, and comes back as the record's saved state ([[sync#unlanded-save]]).
+nothing about dirty documents: their edits, and each one's dock layout, are kept in `unsaved-changes.json` in the config
+folder, and the next start reopens those documents dirty with those edits, whether or not opened documents are restored
+— at once on a local drive, once the share answers otherwise, and one whose share does not answer stays kept for the
+start after. **The edits belong to the session their document was open in** ([[plugins#session-restore]], #798): each
+entry names it, opening another catalog or changing the current user keeps them as a quit does, and they come back with
+that catalog and user, whatever other sessions were open and quit meanwhile. A catalog not reopened at the start brings
+them back when it is opened; one that is gone leaves them, with its documents, to the session with no catalog. A
+document open with newer unsaved edits by then keeps those, and the log says the kept ones were dropped. A never-saved
+document comes back new, bound to its path; one whose file changed meanwhile shows the changed-on-disk banner, and its
+save is checked against the file; one whose file or folder is gone reopens with its edits and the *gone* banner rather
+than being dropped. With the setting off, quitting asks as before; closing one document by hand always asks Save /
+Discard / Cancel. What was saved is never in question at a quit: a save not landed is written down with the queue, and
+comes back as the record's saved state ([[sync#unlanded-save]]).
 
 ## §7.5 Library-wide rename
 

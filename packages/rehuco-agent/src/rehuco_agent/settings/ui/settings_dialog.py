@@ -20,7 +20,7 @@ from .settings_block_column import SettingsBlockColumn
 from .settings_dialog_ui import Ui_SettingsDialog
 from .settings_frame_filter import SettingsFrameFilter
 from .settings_frame_header import SettingsFrameHeader, header_label_of
-from .settings_page import ExternallySavedPage, FrameRestoringPage, SaveGatedPage, SettingsPage
+from .settings_page import AutoApplyGatedPage, ExternallySavedPage, FrameRestoringPage, SaveGatedPage, SettingsPage
 
 DIRTY_POLL_INTERVAL_MS: Final = 200
 """How often the dialog re-derives dirty state (#77) -- page badges, frame highlights, Apply/Reset
@@ -791,6 +791,8 @@ class SettingsDialog(QWidget):  # pylint: disable=too-many-instance-attributes
         """
         if self.__auto_apply_check_box.is_checked():
             for _, page in self.__page_items():
+                if isinstance(page, AutoApplyGatedPage) and not page.can_auto_apply():
+                    continue
                 if page.is_dirty() and self.__can_save(page):
                     self.__commit_page(page, save=True)
         self.__refresh_dirty_ui()

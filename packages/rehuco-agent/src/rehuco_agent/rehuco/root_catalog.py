@@ -108,6 +108,7 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
     :param ask_split_copy: asked, with the file being opened and the one it was copied from, before the cache is
         touched, whether to give the copy an id of its own (#730): without one the copy would share its original's
         cache. ``None`` never asks, and a copy opens sharing it.
+    :param confirm_switch: asked, before the cache is touched, whether a file may replace the open one (#798).
     """
 
     rehuco_path_changed: Signal = Signal(object)
@@ -146,10 +147,12 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
         catalog: Catalog | None = None,
         notifiers: RootNotifiers | None = None,
         ask_split_copy: Callable[[Path, Path], bool] | None = None,
+        confirm_switch: Callable[[RehucoFile], bool] | None = None,
     ) -> None:
         super().__init__(parent)
         self.__copies: Final = CatalogCopies(CatalogStateStore())
         self.__ask_split_copy: Final = ask_split_copy
+        self.__confirm_switch: Final = confirm_switch
         self.__catalog: Final = catalog if catalog is not None else Catalog(rename_coordinator)
         self.__rename_coordinator: Final = rename_coordinator
         self.__events: Final = resource_events
@@ -221,7 +224,7 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
 
         :param path: where to write it.
         :returns: whether it was created and opened; ``False`` leaves the open file as it was, with
-            :attr:`load_error` saying why.
+            :attr:`load_error` saying why, unless the switch was refused.
         """
         mappings = self.__load_mappings()
         if mappings is None:
@@ -248,7 +251,7 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
 
         :param path: the file to open.
         :returns: whether it was opened; ``False`` leaves the open file as it was, with :attr:`load_error`
-            saying why -- also when a copy's new id could not be saved.
+            saying why, unless the switch was refused -- also when a copy's new id could not be saved.
         """
         try:
             file = RehucoFile.load(path)
@@ -316,8 +319,10 @@ class RootCatalog(QObject):  # pylint: disable=too-many-instance-attributes,too-
 
         :param file: the file whose cache to open.
         :param mappings: this machine's mappings.
-        :returns: what the catalog is to read, or ``None`` with :attr:`load_error` saying why.
+        :returns: what the catalog is to read; ``None`` when it cannot be read, or the file may not be switched to.
         """
+        if self.__confirm_switch is not None and not self.__confirm_switch(file):
+            return None
         try:
             path = rehudb_path(cache_folder(), file.rehuco_id)
             return self.__catalog.prepare(path, mappings.mapped(file), file.unreadable_files)

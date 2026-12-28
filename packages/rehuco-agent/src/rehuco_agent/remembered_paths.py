@@ -12,7 +12,8 @@ reopen), and the documents the session left open. This object judges every one o
   a root catalog is not opened and stays the one to reopen.
 - **A session document on a device that has to be asked is restored with the window all the same** (#698), in its
   place, locked and unread (:meth:`documents_to_restore`); what its device says, at start or when it is asked again
-  (:meth:`recheck`), goes out through :attr:`storage_answered`. The start never waits for it.
+  (:meth:`recheck`), goes out through :attr:`storage_answered`. The start never waits for it. The documents of another
+  catalog or user, opened during the run, are judged the same way (:meth:`follow_session`, #798).
 - **A remote catalog that is there arrives late**, through :attr:`rehuco_arrived`, the moment its device answers.
 
 Holds no thread and no Qt job of its own: the asking is :class:`~rehuco_agent.startup_presence.StartupPresence`'s, and
@@ -51,6 +52,9 @@ class RememberedPaths(QObject):
     rehuco_arrived: Signal = Signal(object)
     """The remote ``.rehuco`` to reopen is there; open it, unless the user has opened another meanwhile."""
 
+    rehuco_gone: Signal = Signal()
+    """The remote ``.rehuco`` to reopen is not there, its device having answered: no catalog is coming (#798)."""
+
     def __init__(
         self,
         recent_files: RecentFilesSettings,
@@ -73,8 +77,7 @@ class RememberedPaths(QObject):
             *recent_files.paths,
             *rehuco.recent.paths,
             *([rehuco.current_path] if rehuco.current_path is not None else []),
-            *(path for path, item in session.items.items() if item.open),
-            *([session.preview.path] if session.preview is not None else []),
+            *session.open_paths,
         ]
         self.__presence: Final = StartupPresence(remembered, self)
         """Asks about every remote remembered path, and judges the fixed local ones at once."""
@@ -96,11 +99,8 @@ class RememberedPaths(QObject):
         :returns: the paths to hand to :meth:`DocumentsDock.restore_session`, the preview's among them when it is one,
             and those of them to hold.
         """
-        paths = [path for path, item in self.__session.items.items() if item.open]
-        if self.__session.preview is not None:
-            paths.append(self.__session.preview.path)
         now: set[Path] = set()
-        for path in paths:
+        for path in self.__session.open_paths:
             if self.__presence.is_remote(path):
                 if restore.restore_remote_documents:
                     now.add(path)
@@ -108,6 +108,26 @@ class RememberedPaths(QObject):
             elif restore.restore_local_documents:
                 now.add(path)
         return now, set(self.__held)
+
+    def leave_session(self) -> None:
+        """Wait for no storage any more on behalf of the session's documents: they are closing, and another catalog's or
+        user's take their place (#798)."""
+        self.__held.clear()
+
+    def follow_session(self) -> tuple[set[Path], set[Path]]:
+        """Judge the documents of the session just loaded into the shared settings (#798), as the start judges the last
+        run's: a local one that is gone is forgotten, a remote one held until its device answers.
+
+        Every one of them is to be restored: the Session page's choices are about the start only.
+
+        :returns: the paths to restore and those of them to hold, as :meth:`documents_to_restore` gives them.
+        """
+        paths = self.__session.open_paths
+        self.__presence.add(paths)
+        for path in paths:
+            if self.__presence.local_presence(path) is Presence.GONE:
+                self.forget(path)
+        return self.documents_to_restore(SessionRestoreSettings())
 
     def recheck(self, path: Path) -> bool:
         """Check a held session document on its device once more (:meth:`StartupPresence.recheck`).
@@ -165,6 +185,7 @@ class RememberedPaths(QObject):
 
     def __on_answered(self, path: Path, presence: Presence) -> None:
         """A remote path was judged, on the GUI thread."""
+        is_deferred_rehuco = path == self.__deferred_rehuco
         if path in self.__held:
             LOG.info("Session: the storage of %s answered: %s", path, presence.value)
             if presence is Presence.GONE:
@@ -174,6 +195,10 @@ class RememberedPaths(QObject):
             self.storage_answered.emit(path, presence)
         elif presence is Presence.GONE:
             self.forget(path)
-        if presence is Presence.PRESENT and path == self.__deferred_rehuco:
+        if not is_deferred_rehuco:
+            return
+        if presence is Presence.PRESENT:
             self.__deferred_rehuco = None
             self.rehuco_arrived.emit(path)
+        elif presence is Presence.GONE:
+            self.rehuco_gone.emit()

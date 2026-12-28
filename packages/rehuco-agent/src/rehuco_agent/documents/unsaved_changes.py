@@ -1,4 +1,5 @@
-"""Unsaved edits kept across a quit, and the documents holding them reopened with them on the next start (#497)."""
+"""Unsaved edits kept across a quit, or a switch to another catalog or user (#798), and the documents holding them
+reopened with them (#497)."""
 
 import logging
 from collections.abc import Iterable
@@ -27,6 +28,9 @@ UNSAVED_CHANGES_FILENAME: Final = "unsaved-changes.json"
 UNSAVED_CHANGES_VERSION: Final = 1
 """The shape of the file this build reads and writes."""
 
+ANY_SESSION: Final = ""
+"""The session of an entry that names none, as 0.5.2 wrote them: whichever is opened first (#798)."""
+
 
 @dataclass(frozen=True, slots=True)
 class UnsavedEntry:
@@ -43,9 +47,16 @@ class UnsavedEntry:
 class UnsavedChanges(QObject):
     """Keeps the open documents' unsaved edits when the app quits, and reopens them on the next start.
 
+    **Edits belong to the session their document was open in** (#798): a catalog's and user's, named by its file. They
+    are kept too when another session takes its place, reopen with their own, and are still there after a run that
+    never opened it, whether or not that run kept any.
+
     **Nothing is dropped for being gone**: an entry whose file or folder is not there -- its device having answered --
     reopens all the same, with its edits and the document's *gone* banner, and the decision is the user's. One whose
     device does not answer at start is kept for the next, and so is never lost because a server was off.
+
+    **Edits being made now are never replaced by kept ones** (#798): a document open with unsaved edits when its
+    session is opened keeps them, and the kept ones are dropped, which the log says.
 
     :param dock: the Documents dock the documents reopen in.
     :param reader: what a reopened document's file is read through, off the GUI thread (#564).
@@ -61,32 +72,69 @@ class UnsavedChanges(QObject):
         self.__reader: Final = reader
         self.__path: Final = path if path is not None else config_folder() / UNSAVED_CHANGES_FILENAME
         self.__waiting: Final[dict[Path, UnsavedEntry]] = {}
-        """The entries whose folder has not been heard from yet, by folder."""
-        self.__presence: StartupPresence | None = None
+        """The open session's entries not reopened yet, their folder not heard from or their file still being read, by
+        record."""
+        self.__session = ANY_SESSION
+        """The open session's name, which its entries are kept under."""
+        self.__others: dict[str, list[UnsavedEntry]] | None = None
+        """The other sessions' entries, by session; ``None`` until the file has been read."""
+        self.__presences: Final[list[StartupPresence]] = []
+        """What the open session's entries' folders were asked through."""
 
-    def reopen(self) -> None:
-        """Reopen every kept document with its edits: at once on a local drive, as its device answers otherwise."""
-        entries = self.__read()
+    def reopen(self, session: str) -> None:
+        """Reopen every document kept for a session with its edits: at once on a local drive, as its device answers
+        otherwise. Entries that name no session, as 0.5.2 kept them, go to the first one opened. An entry of the session
+        open until now that is not reopened yet becomes this one's; :meth:`leave` it first to have it stay behind.
+
+        :param session: the session's name.
+        """
+        others = self.__other_sessions()
+        self.__session = session
+        entries = [*others.pop(session, []), *others.pop(ANY_SESSION, [])]
         if not entries:
             return
         for entry in entries:
             self.__waiting[entry.payload.path] = entry  # pylint: disable=unsupported-assignment-operation
-        presence = StartupPresence((path.parent for path in self.__waiting), self)
-        self.__presence = presence
+        presence = StartupPresence([entry.payload.path.parent for entry in entries], self)
+        self.__presences.append(presence)
         for folder, verdict in presence.local_paths.items():
             self.__arrived(folder, verdict)
         presence.answered.connect(self.__arrived)
         presence.start()
 
     def stop(self) -> None:
-        """Deliver no more answers, before the window goes."""
-        if self.__presence is not None:
-            self.__presence.stop()
+        """Deliver no more answers, before the window goes or another session takes this one's place."""
+        for presence in self.__presences:
+            presence.stop()
+
+    def leave(self, widgets: Iterable[DocumentWidget]) -> None:
+        """Set the open session's edits aside, before its documents close for another's (#798): the dirty ones' among
+        ``widgets``, and those not reopened yet.
+
+        :param widgets: the open documents whose edits are kept; none when the user was asked about them instead.
+        """
+        entries = self.__collect(widgets)
+        self.stop()
+        for presence in self.__presences:
+            presence.deleteLater()
+        self.__presences.clear()
+        self.__waiting.clear()
+        if entries:
+            self.__other_sessions()[self.__session] = entries
+        self.__write([])
 
     def keep(self, widgets: Iterable[DocumentWidget]) -> None:
         """Write down the edits of every dirty document among ``widgets``, with those not reopened yet this run.
 
         :param widgets: the open documents.
+        """
+        self.__write(self.__collect(widgets))
+
+    def __collect(self, widgets: Iterable[DocumentWidget]) -> list[UnsavedEntry]:
+        """The edits of every dirty document among ``widgets``, behind those not reopened yet.
+
+        :param widgets: the open documents.
+        :returns: the entries.
         """
         entries = list(self.__waiting.values())
         kept = {entry.payload.path for entry in entries}
@@ -101,10 +149,10 @@ class UnsavedChanges(QObject):
                 continue
             entries.append(UnsavedEntry(payload, widget.save_state()))
             kept.add(model.path)
-        self.__write(entries)
+        return entries
 
     def forget(self) -> None:
-        """Keep nothing: quitting asked about the edits instead."""
+        """Keep nothing of the open session: quitting asked about its edits instead. The other sessions' stay."""
         self.__write([])
 
     def __arrived(self, folder: Path, presence: Presence) -> None:
@@ -118,13 +166,24 @@ class UnsavedChanges(QObject):
         for path, entry in list(self.__waiting.items()):
             if path.parent != folder:
                 continue
-            del self.__waiting[path]  # pylint: disable=unsupported-delete-operation
             if presence is Presence.GONE:
-                self.__open(entry, None)
+                self.__on_read(entry, None)
             else:
                 # read once, off the GUI thread: what the edits are compared with is also what the document is built
                 # from
-                self.__reader.read(ResourceKey(path), partial(self.__open, entry))
+                self.__reader.read(ResourceKey(path), partial(self.__on_read, entry))
+
+    def __on_read(self, entry: UnsavedEntry, record: LoadedRecord | None) -> None:
+        """Reopen a kept document whose file was read, unless its session was left meanwhile, or it was reopened.
+
+        :param entry: the kept edits.
+        :param record: as :meth:`__open` takes it.
+        """
+        path = entry.payload.path
+        if self.__waiting.get(path) is not entry:
+            return
+        del self.__waiting[path]  # pylint: disable=unsupported-delete-operation
+        self.__open(entry, record)
         if not self.__waiting:
             self.__write([])
 
@@ -136,6 +195,9 @@ class UnsavedChanges(QObject):
             folder is gone.
         """
         payload = entry.payload
+        if any(model.path == payload.path and model.dirty for model in self.__dock.open_document_models()):
+            LOG.warning("%s is open with newer unsaved edits: those it was left with were dropped", payload.path)
+            return
         key = ResourceKey(payload.path)
         folder_gone = record is None
         file_there = record is not None and not any(
@@ -159,34 +221,48 @@ class UnsavedChanges(QObject):
             model.gone = f"The file is gone: {payload.path}"
         LOG.info("Reopened %s with the edits it was left with", payload.path)
 
-    def __read(self) -> list[UnsavedEntry]:
+    def __other_sessions(self) -> dict[str, list[UnsavedEntry]]:
+        """The entries of the sessions not open, read from the file the first time.
+
+        :returns: them, by session.
+        """
+        if self.__others is None:
+            self.__others = self.__read()
+        return self.__others
+
+    def __read(self) -> dict[str, list[UnsavedEntry]]:
         """Read the kept edits; an entry this build cannot read is logged and dropped.
 
-        :returns: the entries.
+        :returns: the entries, by session.
         """
         values = read_state_file(self.__path, UNSAVED_CHANGES_VERSION)
         documents = [] if values is None else values.get("documents")
-        entries: list[UnsavedEntry] = []
+        entries: dict[str, list[UnsavedEntry]] = {}
         for item in documents if isinstance(documents, list) else []:
             try:
                 payload = SavePayload.from_json(item.get("payload") if isinstance(item, dict) else None)
             except ValueError as error:
                 LOG.warning("Kept unsaved edits could not be read and were dropped: %s", error)
                 continue
-            entries.append(UnsavedEntry(payload, decode_bytes(item.get("layout"))))
+            session = item.get("session")
+            entry = UnsavedEntry(payload, decode_bytes(item.get("layout")))
+            entries.setdefault(session if isinstance(session, str) else ANY_SESSION, []).append(entry)
         return entries
 
     def __write(self, entries: list[UnsavedEntry]) -> None:
-        """Write the kept edits whole.
+        """Write the kept edits whole, the other sessions' with them.
 
-        :param entries: what to keep.
+        :param entries: what to keep of the open session.
         """
+        kept = [(session, entry) for session, others in self.__other_sessions().items() for entry in others]
+        kept += [(self.__session, entry) for entry in entries]
         write_state_file(
             self.__path,
             UNSAVED_CHANGES_VERSION,
             {
                 "documents": [
-                    {"payload": entry.payload.to_json(), "layout": encode_bytes(entry.layout)} for entry in entries
+                    {"session": session, "payload": entry.payload.to_json(), "layout": encode_bytes(entry.layout)}
+                    for session, entry in kept
                 ]
             },
         )

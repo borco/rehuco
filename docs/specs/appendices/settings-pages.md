@@ -707,6 +707,11 @@ now folded into a group (`"Images"`) finds the group row it became.
   page should also refuse in its own `save_changes`. `ShortcutsPage` answers no while two commands share a
   key in overlapping scopes -- a safety net only, since every edit that would take another command's key
   asks to reassign it first.
+- A page with a value that does too much to be applied at each letter typed implements `can_auto_apply() -> bool`
+  (`AutoApplyGatedPage`, `settings_page.py`; optional). Auto-apply passes the page over while it answers no; Apply is
+  not held back. `IdentityPage` (#798) answers no while the current user's name is being typed, until Enter or the
+  field is left, since another user opens other documents ([[plugins#session-restore]]), and while the question about
+  the unsaved ones is up. A change refused there puts the former name back in the field.
 - Use `WrappingLabel` (`borco_pyside.widgets`) for a paragraph of explanatory text, not a `QLabel` with
   `wordWrap` on. A plain wrapping `QLabel` hints as though its text were one wide line, and the frame
   around it is sized from that hint — so the paragraph paints past the border (#226, fixed in #229).
@@ -785,7 +790,7 @@ not — `isolate_shared_image_viewer_settings` is the second reactive one, and
 
 [[[appendices.settings-pages#state-files]]]
 
-What is large or grows with use does not live in the `.ini`: the document session, the window's geometry and dock
+What is large or grows with use does not live in the `.ini`: the document sessions, the window's geometry and dock
 layout, and the default dock layouts are JSON files under the app's own config folder (`config_folder()`, the
 `rehuco-agent/` folder beside the `.ini`), next to `task-queue.json` ([[appendices.task-queue#lifetime]]).
 `settings/state_file.py` reads and writes them. The bookmarks files are written by it too, but read by `rehuco-core`,
@@ -803,9 +808,20 @@ is logged, and the app starts. A missing file is not logged. A file that existed
 the first save (#478). Inside a readable file, a field of the wrong type, a damaged base64 blob or a malformed list
 entry costs only itself.
 
-### `document-session.json`
+### `catalogs/<rehuco id>.user-<name>.session.json`
 
-`DocumentSessionSettings`, version `1`. Which `.rehu` files were open, in most-recently-used order.
+[[[appendices.settings-pages#session-file]]]
+
+- [#798: feat(agent): the open documents are per user and catalog](https://github.com/borco/rehuco/issues/798)
+
+`DocumentSessionSettings`, version `1`. Which `.rehu` files one user had open in one catalog, in most-recently-used
+order ([[plugins#session-restore]]); `<name>` is the name the user's sidecar carries ([[data-model#single-file]]), so two
+names that fold alike share a session. With no catalog open the file is `document-session.user-<name>.json`, in the
+config folder itself. It is written at a quit, and as another catalog's or user's documents take over.
+
+**0.5.2 kept one session**, in `document-session.json`. The first start after it takes that as the session of the user
+and the catalog open then; the first save of a session sets `document_session/shared_session_taken` in the `.ini`, and
+the old file is never read again, nor changed.
 
 | Field | Type | Meaning |
 | --- | --- | --- |

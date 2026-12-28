@@ -462,9 +462,17 @@ class DocumentsDock(QMainWindow):  # pylint: disable=too-many-instance-attribute
         # and nothing left to remove either: the loop below runs over an already-empty mapping.
         if not confirm_and_save_dirty(self, dirty_models, self.__pending_saves):
             return
+        self.close_unasked()
 
-        for dock in list(self.__document_docks):
-            self.__remove_dock(dock)
+    def close_unasked(self) -> None:
+        """Close every open document without a question, dropping what is unsaved: the caller has asked, or has kept it
+        (#798). A document not read yet stays so as the tabs beside it close and it comes to the front."""
+        self.__pending.restoring = True
+        try:
+            for dock in list(self.__document_docks):
+                self.__remove_dock(dock)
+        finally:
+            self.__pending.restoring = False
 
     def close_focused_document(self) -> None:
         """Close the currently focused document, prompting first if it is dirty (``File`` >

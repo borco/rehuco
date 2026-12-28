@@ -27,6 +27,8 @@ from rehuco_core.access import LoadedRecord, ResourceKey
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 
+SESSION: Final = "one.session.json"
+OTHER_SESSION: Final = "two.session.json"
 USERNAME: Final = "someone"
 LAYOUT: Final = b"the document's own layout"
 BASE: Final = RecordVersion("meta", "base", ())
@@ -76,6 +78,16 @@ def kept_paths(store: Path) -> list[str]:
     return [document["payload"]["path"] for document in values["documents"]]
 
 
+def kept_sessions(store: Path) -> list[str]:
+    """The sessions the kept edits file holds edits of, one for each document.
+
+    :param store: the file.
+    :returns: their names.
+    """
+    values = json.loads(store.read_text(encoding="utf-8"))
+    return [document["session"] for document in values["documents"]]
+
+
 def record_file(folder: Path) -> Path:
     """A record's file, written in ``folder``.
 
@@ -107,6 +119,7 @@ class Rig:
         self.model: Final = mocker.Mock(spec=RehuDocumentModel)
         self.model.gone = ""
         self.dock.open_document.return_value.model = self.model
+        self.dock.open_document_models.return_value = []
         self.reader: Final = mocker.Mock(spec=RecordReader)
         self.presence_class: Final = mocker.patch.object(module, "StartupPresence")
         self.presence: Final = self.presence_class.return_value
@@ -231,7 +244,7 @@ def test_kept_edits_reopen_on_the_next_start(rig: Rig, tmp_path: Path, mocker: M
     rig.presence.local_paths = {path.parent: Presence.PRESENT}
     current = rig.read_as(mocker, BASE)
 
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     rig.dock.open_document.assert_called_once_with(ResourceKey(path), state=LAYOUT, new=False, record=current)
     rig.reader.read.assert_called_once()
@@ -283,7 +296,7 @@ def test_a_quit_keeps_the_edits_not_reopened_yet(rig: Rig, tmp_path: Path, mocke
     other = tmp_path / "other" / "res.rehu"
     write_entries(rig.store, [entry_of(payload_at(waiting))])
     owner = rig.build()
-    owner.reopen()
+    owner.reopen(SESSION)
     rig.answer(waiting.parent, Presence.OFFLINE)
 
     reopened_by_hand = edited_widget(mocker, waiting)
@@ -310,7 +323,7 @@ def test_forgetting_keeps_nothing(rig: Rig, tmp_path: Path, mocker: MockerFixtur
     owner.keep([edited_widget(mocker, tmp_path / "res" / "res.rehu")])
 
     owner.forget()
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     assert not kept_paths(rig.store)
     rig.presence_class.assert_not_called()
@@ -347,7 +360,7 @@ def test_nothing_kept_reopens_nothing(rig: Rig) -> None:
     * reopen with no file
     * verify no presence was asked and nothing opened
     """
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     rig.presence_class.assert_not_called()
     rig.dock.open_document.assert_not_called()
@@ -366,7 +379,7 @@ def test_an_unreadable_entry_is_dropped(rig: Rig, caplog: LogCaptureFixture, doc
     del differences
     write_entries(rig.store, documents)
 
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     rig.dock.open_document.assert_not_called()
     assert ("could not be read and were dropped" in caplog.text) is isinstance(documents, list)
@@ -389,7 +402,7 @@ def test_a_readable_entry_beside_an_unreadable_one_reopens(
     rig.presence.local_paths = {path.parent: Presence.PRESENT}
     read = rig.read_as(mocker, BASE)
 
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     rig.dock.open_document.assert_called_once_with(ResourceKey(path), state=LAYOUT, new=False, record=read)
     rig.model.adopt_unsaved.assert_called_once()
@@ -417,7 +430,7 @@ def test_a_local_folder_reopens_at_once_and_empties_the_store(
     rig.presence.local_paths = {path.parent: Presence.PRESENT}
     rig.read_as(mocker, BASE)
 
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     assert rig.asked == [path.parent]
     rig.presence.start.assert_called_once_with()
@@ -441,7 +454,7 @@ def test_a_remote_folder_reopens_once_it_answers(
     path = record_file(tmp_path / "share")
     write_entries(rig.store, [entry_of(payload_at(path))])
     rig.read_as(mocker, BASE)
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
     rig.dock.open_document.assert_not_called()
     assert kept_paths(rig.store) == [str(path)]
 
@@ -462,7 +475,7 @@ def test_an_offline_folder_keeps_its_edits_for_the_next_start(rig: Rig, tmp_path
     """
     path = tmp_path / "share" / "res.rehu"
     write_entries(rig.store, [entry_of(payload_at(path))])
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     rig.answer(path.parent, Presence.OFFLINE)
 
@@ -486,7 +499,7 @@ def test_the_store_empties_only_once_every_folder_answered(
     second = record_file(tmp_path / "second")
     write_entries(rig.store, [entry_of(payload_at(first)), entry_of(payload_at(second))])
     read = rig.read_as(mocker, BASE)
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     rig.answer(first.parent, Presence.PRESENT)
     rig.dock.open_document.assert_called_once_with(ResourceKey(first), state=LAYOUT, new=False, record=read)
@@ -508,7 +521,7 @@ def test_a_gone_folder_reopens_with_its_banner(rig: Rig, tmp_path: Path, differe
     """
     path = tmp_path / "gone" / "res.rehu"
     write_entries(rig.store, [entry_of(payload_at(path))])
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     rig.answer(path.parent, Presence.GONE)
 
@@ -536,7 +549,7 @@ def test_a_gone_file_reopens_with_its_banner(rig: Rig, tmp_path: Path, mocker: M
     rig.presence.local_paths = {folder: Presence.PRESENT}
     missing = rig.read_missing(mocker)
 
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     rig.dock.open_document.assert_called_once_with(ResourceKey(path), state=LAYOUT, new=False, record=missing)
     rig.model.adopt_unsaved.assert_called_once_with(payload_at(path), None)
@@ -560,7 +573,7 @@ def test_a_never_saved_document_reopens_new(rig: Rig, tmp_path: Path, mocker: Mo
     rig.presence.local_paths = {folder: Presence.PRESENT}
     missing = rig.read_missing(mocker)
 
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     rig.dock.open_document.assert_called_once_with(ResourceKey(path), state=LAYOUT, new=True, record=missing)
     rig.model.adopt_unsaved.assert_called_once_with(payload_at(path, base=None, first_save=True), None)
@@ -584,7 +597,7 @@ def test_edits_the_file_already_holds_are_not_adopted(
     rig.presence.local_paths = {path.parent: Presence.PRESENT}
     rig.read_as(mocker, BASE)
 
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     rig.dock.open_document.assert_called_once()
     rig.model.adopt_unsaved.assert_not_called()
@@ -605,7 +618,7 @@ def test_a_file_with_nothing_to_compare_with_takes_the_edits_against_nothing(
     rig.presence.local_paths = {path.parent: Presence.PRESENT}
     rig.read_as(mocker, None)
 
-    rig.build().reopen()
+    rig.build().reopen(SESSION)
 
     differences.assert_not_called()
     rig.model.adopt_unsaved.assert_called_once_with(payload_at(path), None)
@@ -623,11 +636,123 @@ def test_stopping_stops_the_presence_once_there_is_one(rig: Rig, tmp_path: Path)
     owner.stop()
     rig.presence.stop.assert_not_called()
     write_entries(rig.store, [entry_of(payload_at(tmp_path / "share" / "res.rehu"))])
-    owner.reopen()
+    owner.reopen(SESSION)
 
     owner.stop()
 
     rig.presence.stop.assert_called_once_with()
+
+
+# endregion
+
+# region the edits of each catalog and user (#798)
+
+
+def test_edits_reopen_with_the_session_they_were_left_in(
+    rig: Rig, tmp_path: Path, mocker: MockerFixture, differences: Any
+) -> None:
+    """Edits set aside as another session takes over stay behind, and come back with theirs in the same run.
+
+    **Test steps:**
+
+    * open one session, and leave it with a dirty document
+    * open another, and verify nothing reopened and the edits are in the file under the first one's name
+    * leave that one with nothing, open the first again, and verify the document reopened with its edits
+    """
+    del differences
+    path = record_file(tmp_path / "res")
+    rig.presence.local_paths = {path.parent: Presence.PRESENT}
+    rig.read_as(mocker, BASE)
+    owner = rig.build()
+    owner.reopen(SESSION)
+
+    owner.leave([edited_widget(mocker, path)])
+    owner.reopen(OTHER_SESSION)
+
+    rig.dock.open_document.assert_not_called()
+    assert kept_sessions(rig.store) == [SESSION]
+
+    owner.leave([])
+    owner.reopen(SESSION)
+
+    rig.dock.open_document.assert_called_once()
+    rig.model.adopt_unsaved.assert_called_once()
+    assert not kept_paths(rig.store)
+
+
+def test_edits_being_made_are_not_replaced_by_kept_ones(
+    rig: Rig, tmp_path: Path, mocker: MockerFixture, caplog: LogCaptureFixture, differences: Any
+) -> None:
+    """**Test steps:**
+
+    * keep the edits of two documents, and have both open, one with unsaved edits
+    * reopen, and verify the clean one alone took its kept edits, and the log names the other
+    """
+    del differences
+    edited, clean = record_file(tmp_path / "edited"), record_file(tmp_path / "clean")
+    write_entries(rig.store, [entry_of(payload_at(edited)), entry_of(payload_at(clean))])
+    rig.presence.local_paths = {edited.parent: Presence.PRESENT, clean.parent: Presence.PRESENT}
+    rig.read_as(mocker, BASE)
+    rig.dock.open_document_models.return_value = [
+        mocker.Mock(path=edited, dirty=True),
+        mocker.Mock(path=clean, dirty=False),
+    ]
+
+    rig.build().reopen(SESSION)
+
+    assert [open_call.args[0] for open_call in rig.dock.open_document.call_args_list] == [ResourceKey(clean)]
+    assert f"{edited} is open with newer unsaved edits" in caplog.text
+
+
+def test_a_quit_from_one_session_leaves_the_others_edits(rig: Rig, tmp_path: Path, mocker: MockerFixture) -> None:
+    """Whether a quit keeps its own edits or asked about them, those of a session not open this run are still there.
+
+    **Test steps:**
+
+    * keep a document's edits in one session
+    * in a new run open another session and forget, and verify the first one's are kept
+    * keep a document's edits there, and verify both are, each under its session
+    """
+    first, second = tmp_path / "first" / "res.rehu", tmp_path / "second" / "res.rehu"
+    owner = rig.build()
+    owner.reopen(SESSION)
+    owner.keep([edited_widget(mocker, first)])
+
+    later = rig.build()
+    later.reopen(OTHER_SESSION)
+    later.forget()
+    assert kept_paths(rig.store) == [str(first)]
+
+    later.keep([edited_widget(mocker, second)])
+
+    assert kept_paths(rig.store) == [str(first), str(second)]
+    assert kept_sessions(rig.store) == [SESSION, OTHER_SESSION]
+
+
+def test_edits_still_waiting_are_left_with_their_session(rig: Rig, tmp_path: Path, mocker: MockerFixture) -> None:
+    """Edits on a share that has not answered are set aside with their session, and a late answer or read opens
+    nothing in the next one.
+
+    **Test steps:**
+
+    * reopen edits on a share, have it answer without the file being read yet, and leave the session with nothing
+    * verify what was asking about the share was stopped, and open another session
+    * deliver the read, and verify nothing opened and the edits are still their session's
+    """
+    path = tmp_path / "share" / "res.rehu"
+    write_entries(rig.store, [entry_of(payload_at(path))])
+    owner = rig.build()
+    owner.reopen(SESSION)
+    rig.answer(path.parent, Presence.PRESENT)
+    ((_key, deliver), _keywords) = rig.reader.read.call_args
+
+    owner.leave([])
+    rig.presence.stop.assert_called_once_with()
+    owner.reopen(OTHER_SESSION)
+    deliver(mocker.Mock(spec=LoadedRecord))
+
+    rig.dock.open_document.assert_not_called()
+    assert kept_sessions(rig.store) == [SESSION]
 
 
 # endregion

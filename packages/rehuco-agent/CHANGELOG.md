@@ -36,6 +36,10 @@ released becomes the body of the GitHub Release, so each entry is written to be 
   is left as it is, in `catalogs/<catalog id>.bookmarks.json` in the app's config folder. Bring it in with *Bookmarks* >
   *Import Bookmarks…*. A *Bookmarks file* chosen on *Settings* > *Roots* > *Root Catalog* has to be chosen again, for
   each user. The folder the Bookmarks dock opens at is remembered for each user too (#793).
+- **The open documents are per user and catalog**: opening another `.rehuco`, or changing *Current user* on *Settings* >
+  *Identity*, closes the open documents, asking about the unsaved ones first, and opens those left open there. Documents
+  opened with no catalog open stay, and join the next one opened. After this update, the documents 0.5.2 left open come
+  back as those of the catalog and the user open then (#798).
 - **The tray icon and the local node have their own settings page**, *Settings* > *Local Node*. *System Integration*
   keeps the file association and crash dump blocks, and macOS, which has neither, no longer shows it (#515).
 - **The crash dump commands run as administrator can be read**: Windows' permission prompt is given them as text, no
