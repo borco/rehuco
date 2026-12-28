@@ -866,8 +866,9 @@ browsers, and drop and rescan each other's roots on every switch. Each open reme
 path that is still there and still holds it is a copy, and the agent asks, before the cache is opened, whether to give
 it an id of its own. Yes saves the new id into the copy as any save of a `.rehuco` goes (under its lock, refusing
 another machine's change; if that fails the file is not opened), copies the original's remembered browsers and the
-current user's bookmarks ([[appendices.settings-pages#bookmarks-file]], #780, #793) to the new id, and starts an empty
-cache, so its roots are scanned once. No opens it as before, and asks again at the next open. A remembered path that is
+current user's bookmarks ([[appendices.settings-pages#bookmarks-file]], #780, #793) and open documents
+([[appendices.settings-pages#session-file]], #798) to the new id, and starts an empty cache, so its roots are scanned
+once. No opens it as before, and asks again at the next open. A remembered path that is
 gone, or holds another id now, is a move or a rename and is followed without a question.
 
 **A cache outlives the `.rehuco` it was built for** (#731): the file deleted, or given another id, leaves its `.rehudb`

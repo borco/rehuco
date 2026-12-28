@@ -348,3 +348,72 @@ def test_stopping_stops_a_scan_that_asks_again_too(qtbot: QtBot, mocker: MockerF
 
 
 # endregion
+
+
+# region paths added during the run (#798)
+
+
+def test_an_added_local_path_is_judged_at_once_and_afresh(qtbot: QtBot, tmp_path: Path, scan_class: Any) -> None:
+    """**Test steps:**
+
+    * construct over a local file that is not there, make it, and add it with another that is not there
+    * verify the first reads present now and the second gone, and that no scan was made for them
+    """
+    del qtbot
+    path, gone = tmp_path / "there.rehu", tmp_path / "gone.rehu"
+    presence = StartupPresence([path])
+    assert presence.local_presence(path) is Presence.GONE
+    path.touch()
+
+    presence.add([path, gone])
+
+    assert presence.local_paths == {path: Presence.PRESENT, gone: Presence.GONE}
+    scan_class.assert_called_once()
+
+
+def test_added_remote_paths_are_asked_in_one_scan(qtbot: QtBot, mocker: MockerFixture, scan_class: Any) -> None:
+    """**Test steps:**
+
+    * make each scan built a recorder of its own, and add two remote paths
+    * verify one scan was handed both and started, and that they read unavailable until it answers
+    * deliver an answer, and verify it went out; stop, and verify both scans were stopped
+    """
+    first, added = mocker.Mock(stopped=False), mocker.Mock(stopped=False)
+    scan_class.side_effect = [first, added]
+    presence = StartupPresence([])
+    heard: list[tuple[Path, Presence]] = []
+    presence.answered.connect(lambda *args: heard.append(args))
+
+    presence.add([REMOTE, OTHER_REMOTE])
+
+    assert list(scan_class.call_args.args[0]) == [REMOTE, OTHER_REMOTE]
+    added.start.assert_called_once_with()
+    assert presence.is_remote(REMOTE) and presence.unavailable(REMOTE)
+    deliver(scan_class, REMOTE, Presence.PRESENT)
+    qtbot.waitUntil(lambda: heard == [(REMOTE, Presence.PRESENT)])
+    assert not presence.unavailable(REMOTE)
+    presence.stop()
+    first.stop.assert_called_once_with()
+    added.stop.assert_called_with()
+
+
+def test_a_path_is_not_asked_about_while_its_answer_is_out_nor_after_a_stop(qtbot: QtBot, scan_class: Any) -> None:
+    """**Test steps:**
+
+    * construct over a remote path, add it again, and verify no other scan was made
+    * stop, add another, and verify none was made either
+    """
+    del qtbot
+    scan_class.return_value.stopped = False
+    presence = StartupPresence([REMOTE])
+
+    presence.add([REMOTE])
+    scan_class.assert_called_once()
+
+    presence.stop()
+    scan_class.return_value.stopped = True
+    presence.add([OTHER_REMOTE])
+    scan_class.assert_called_once()
+
+
+# endregion

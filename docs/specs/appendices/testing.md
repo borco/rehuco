@@ -288,7 +288,7 @@ macOS/Linux uic couldn't resolve a `.ui`'s `.qrc` to its package and emitted a b
   `CatalogCache.open(rehudb_path(cache_folder(), id))` (#577); a player is found by `QApplication.allWidgets()`, and
   maximized its stage has left the view (#613). Close a probe window by `WM_CLOSE`; never kill VLC or the agent by
   name. A native surface needs a screen grab; offscreen draws no video.
-- **A crash from a real session** (#630): copy its records and `document-session.json` into a scratch folder, repoint
+- **A crash from a real session** (#630): copy its records and its session file ([[appendices.settings-pages#session-file]]) into a scratch folder, repoint
   the paths and drop the catalog; a `QObject` event filter on the application names the event a change happened in.
   **Is a crash new?** Run master from a detached worktree over a copy of `.local_settings` and repeat the clicks
   (#631).

@@ -21,10 +21,12 @@ from .unsaved_changes_dialog_ui import Ui_UnsavedChangesDialog
 class UnsavedChangesDialog(QDialog):
     """Lists dirty documents with a checkbox each (checked by default) and Save Selected/Discard All/Cancel.
 
-    **Save Selected** saves every checked document; the unchecked ones are left dirty (and, since
-    this dialog only appears from the whole-app close guard, their edits are discarded along with
-    the close). **Discard All** closes without saving anything, regardless of the checkboxes.
-    **Cancel** aborts the app close entirely -- see :meth:`MainWindow.closeEvent`.
+    Shown before several documents close at once: at a quit, by *Close All*, and as another catalog's or user's
+    documents take over (#798).
+
+    **Save Selected** saves every checked document; the unchecked ones are left dirty, their edits discarded along
+    with the close. **Discard All** closes without saving anything, regardless of the checkboxes. **Cancel** closes
+    nothing -- see :meth:`MainWindow.closeEvent`.
 
     Geometry (size/position) is persisted across runs (#38): restored in :meth:`__init__` and
     captured in :meth:`done`, the one hook every exit path (Save Selected, Discard All, Cancel,

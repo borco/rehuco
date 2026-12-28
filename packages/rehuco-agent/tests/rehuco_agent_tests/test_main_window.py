@@ -71,7 +71,7 @@ from rehuco_agent.settings.checksum_settings import shared_checksum_settings
 from rehuco_agent.settings.document_session_settings import (
     SESSION_VERSION,
     DocumentSessionSettings,
-    document_session_path,
+    SessionKey,
 )
 from rehuco_agent.settings.identity_settings import shared_identity_settings
 from rehuco_agent.settings.image_viewer_settings import PREVIEWS_VISIBLE_KEY, shared_image_viewer_settings
@@ -196,6 +196,7 @@ def mock_persistent_settings(mocker: MockerFixture) -> Any:
     broken = AppFolders(settings=session.settings, data=Path(__file__) / "app", cache=session.cache)
     mocker.patch("rehuco_agent.settings.persistent_settings.app_folders", return_value=broken)
     mocker.patch("rehuco_agent.settings.persistent_settings.persistent_settings", return_value=settings)
+    mocker.patch("rehuco_agent.documents.document_sessions.persistent_settings", return_value=settings)
     return mocker.patch("rehuco_agent.main_window.persistent_settings", return_value=settings)
 
 
@@ -3285,8 +3286,8 @@ def test_close_event_saves_the_toolbars_state(mocker: MockerFixture, qtbot: QtBo
 def test_closing_the_window_writes_the_window_and_session_files(
     mocker: MockerFixture, qtbot: QtBot, state_files: MemoryStateFiles
 ) -> None:
-    """Closing the app leaves ``main-window.json`` and ``document-session.json`` at the paths their settings name
-    (#404, #483), with the geometry the window had and a window state a fresh load reads back.
+    """Closing the app leaves ``main-window.json`` and the user's session file at the paths their settings name
+    (#404, #483, #798), with the geometry the window had and a window state a fresh load reads back.
 
     **Test steps:**
 
@@ -3303,9 +3304,10 @@ def test_closing_the_window_writes_the_window_and_session_files(
 
     window.closeEvent(QCloseEvent())
 
-    assert {main_window_state_path(), document_session_path()} <= set(state_files.files)
+    session_path = SessionKey(None, shared_identity_settings().current_username).path
+    assert {main_window_state_path(), session_path} <= set(state_files.files)
     window_file = json.loads(state_files.files[main_window_state_path()])
-    session_file = json.loads(state_files.files[document_session_path()])
+    session_file = json.loads(state_files.files[session_path])
     assert window_file["version"] == WINDOW_VERSION
     assert session_file["version"] == SESSION_VERSION
     assert base64.b64decode(window_file["geometry"]) == b"new-geometry"
@@ -8600,7 +8602,7 @@ def test_a_document_whose_server_never_answers_is_saved_open_and_in_its_place(
     window = MainWindow()
     qtbot.addWidget(window)
     answer(window, remote, Presence.OFFLINE)
-    window._MainWindow__capture_session()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    window._MainWindow__sessions.capture()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
 
     documents = documents_dock_of(window)
     held = next(widget for widget in documents.open_document_widgets() if widget.model.path == remote)
@@ -8708,7 +8710,7 @@ def test_a_document_the_user_opened_by_hand_is_not_marked_open_a_second_time(
     widget.save_state.return_value = b"from-the-dock"
     widget.capture_maximized.return_value = None
     mocker.patch("rehuco_agent.main_window.DocumentsDock.open_document_widgets", return_value=[widget])
-    window._MainWindow__capture_session()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    window._MainWindow__sessions.capture()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
 
     assert window._MainWindow__session.items[remote].state == b"from-the-dock"  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access,no-member,useless-suppression
 
@@ -8797,7 +8799,7 @@ def test_closing_stops_the_presence_scan_before_anything_else_is_saved(mocker: M
     qtbot.addWidget(window)
     scan = remembered_of(window)._RememberedPaths__presence._StartupPresence__scan  # pylint: disable=protected-access
     scan.stop.side_effect = lambda: calls.append("stop")
-    mocker.patch.object(DocumentSessionSettings, "save", lambda self: calls.append("save"))  # noqa: ARG005
+    mocker.patch.object(DocumentSessionSettings, "save", lambda self, path: calls.append("save"))  # noqa: ARG005
 
     window.closeEvent(QCloseEvent())
 
@@ -8984,7 +8986,7 @@ def test_a_document_open_when_its_file_is_deleted_locks_as_missing_and_stays_in_
 
     path.unlink()
     widget.model.revert()
-    window._MainWindow__capture_session()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    window._MainWindow__sessions.capture()  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
 
     assert [reason.kind for reason in widget.model.lock_reasons] == [LockReasonKind.MISSING]
     assert documents.has_missing_documents()
@@ -9112,11 +9114,13 @@ def test_a_preview_still_waiting_for_its_device_stays_in_the_session(
     treat_as_remote(mocker, remote)
     preview = DocumentSessionSettings.Preview(remote, "Preview-1", DocumentSessionSettings.Item(open=True))
 
-    def load(self: DocumentSessionSettings) -> None:
+    def load(self: DocumentSessionSettings, path: Path) -> None:
         """Answer with the preview.
 
         :param self: the session.
+        :param path: its file.
         """
+        del path
         self.preview = preview
 
     mocker.patch.object(DocumentSessionSettings, "load", load)

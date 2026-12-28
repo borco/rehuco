@@ -17,6 +17,8 @@ from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.pending_saves import PendingSaves
 from rehuco_agent.documents.unsaved_changes import UnsavedChanges
 from rehuco_agent.main_window import MainWindow
+from rehuco_agent.settings.document_session_settings import SessionKey
+from rehuco_agent.settings.identity_settings import shared_identity_settings
 from rehuco_agent.settings.session_restore_settings import SessionRestoreSettings
 from rehuco_agent.tasks import TaskQueueWidget
 from rehuco_core.access import ResourceKey
@@ -176,12 +178,13 @@ def test_the_kept_edits_are_reopened_at_start(qtbot: QtBot, store: Any) -> None:
     **Test steps:**
 
     * build the window
-    * verify the store was asked to reopen them, once
+    * verify the store was asked to reopen them, once, as the current user's with no catalog open (#798)
     """
     window = MainWindow()
     qtbot.addWidget(window)
 
-    store.reopen.assert_called_once_with()
+    session = SessionKey(None, shared_identity_settings().current_username)
+    store.reopen.assert_called_once_with(session.path.name)
 
 
 # endregion

@@ -428,6 +428,27 @@ so rather than drawing an empty table over it (#245).
 [[[plugins#session-restore]]]
 
 - [#576: feat(agent): restore everything — the Documents preview, each browser's selection, the Root Catalog's current row, every maximized dock, every maximized screenshot or video, what a tutorial and a folder show](https://github.com/borco/rehuco/issues/576)
+- [#798: feat(agent): the open documents are per user and catalog](https://github.com/borco/rehuco/issues/798)
+
+**Each user has a session of open documents for each catalog, and one for no catalog** (#798). Opening another
+`.rehuco`, from the menu, the recent ones, *New…* or a file manager, or applying another *Current user* on *Settings* >
+*Identity*, closes the open documents and opens those that were left open there, laid out as they were. The document
+session alone changes: the window, its docks and the Tasks stay.
+
+- **Unsaved documents are asked about first**, in the dialog quitting shows. Cancel leaves the catalog or the user,
+  and every document, as they were. With *Keep unsaved changes when quitting* on nothing is asked, and the edits come
+  back with their session ([[sync#pending-saves]]).
+- **Documents opened with no catalog open join the next one opened**: they stay, beside its own, and are saved with
+  them from then on. So do the documents of a catalog that closed by itself, its file unreadable after a failed save,
+  and of one found gone or unreadable at start.
+- **Nothing closes before the other catalog is known to open**: a file that cannot be read, or whose cache cannot be
+  opened, leaves everything as it was. The open catalog opened again changes nothing.
+- **At start**, the documents are those of the catalog to reopen, known by the id it had: one on a share has them open
+  before it answers. The *Restore on restart* boxes are about the start alone: a catalog opened by hand always opens
+  its documents.
+- **A document reopened is the new user's**: it is read again under their name ([[field-schema#per-user-shared]]).
+- **A copied `.rehuco` given an id of its own** ([[data-model#local-file-trio]]) starts with the current user's open
+  documents of the original; the two are apart from then on.
 
 **Quitting and restarting brings the app back as it was closed.** The open documents and their layouts have been
 restored since #21; what was still lost at every start is restored too. **What is restored waits for what it needs, and

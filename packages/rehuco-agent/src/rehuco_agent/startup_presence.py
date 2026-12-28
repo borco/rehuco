@@ -53,28 +53,56 @@ class StartupPresence(QObject):
         self.__local: Final[dict[Path, Presence]] = {}
         self.__remote: Final[dict[Path, Presence | None]] = {}
         """Each remote path's verdict, ``None`` until it is heard."""
-        mounts = read_mounts() if sys.platform != "win32" else ()
-        for path in dict.fromkeys(paths):
-            device: Device = device_of(path, mounts)
-            if device.is_local:
-                self.__local[path] = presence_of(path, mounts, device=device)  # pylint: disable=unsupported-assignment-operation
-            else:
-                self.__remote[path] = None  # pylint: disable=unsupported-assignment-operation
+        self.__judge_local(paths)
         self.__checking: Final[set[Path]] = set(self.__remote)
         """The remote paths whose answer is out, or will be once :meth:`start` asks: none of them is asked twice at
         once."""
         self.__scan: Final = PresenceScan(self.__remote, self.__relay)
         scans: dict[Path | None, PresenceScan] = {None: self.__scan}
         self.__scans: Final = scans
-        """Every scan that may still answer: the start's under ``None``, and the latest :meth:`recheck` of each
-        path under it."""
+        """Every scan that may still answer: the start's under ``None``, and the latest :meth:`recheck` or :meth:`add`
+        of each path under it."""
         # a window torn down without a close (a test, a crash path) must not be emitted into from a scan thread
         # after its C++ object is gone: this stops plain Python objects, so it is safe to run from here
         self.destroyed.connect(partial(stop_scans, scans))
 
+    def __judge_local(self, paths: Iterable[Path]) -> list[Path]:
+        """Judge the paths on a fixed local drive, and start tracking the others, keeping what was last heard of each.
+
+        :param paths: the paths; duplicates are judged once.
+        :returns: the others, which have to be asked about.
+        """
+        mounts = read_mounts() if sys.platform != "win32" else ()
+        remote: list[Path] = []
+        for path in dict.fromkeys(paths):
+            device: Device = device_of(path, mounts)
+            if device.is_local:
+                self.__local[path] = presence_of(path, mounts, device=device)  # pylint: disable=unsupported-assignment-operation
+            else:
+                self.__remote.setdefault(path, None)
+                remote.append(path)
+        return remote
+
+    def add(self, paths: Iterable[Path]) -> None:
+        """Judge more paths during the run -- the documents of another catalog just opened (#798): a local one at once,
+        read afresh, the others through :attr:`answered`, all in one scan. A path whose answer is still out is not asked
+        about again, and nothing is asked after :meth:`stop`.
+
+        :param paths: the paths.
+        """
+        asked = [path for path in self.__judge_local(paths) if path not in self.__checking]
+        if not asked or self.__scan.stopped:
+            return
+        self.__checking.update(asked)
+        scan = PresenceScan(asked, self.__relay)
+        for path in asked:
+            self.__scans[path] = scan  # pylint: disable=unsupported-assignment-operation
+        scan.start()
+
     @property
     def local_paths(self) -> dict[Path, Presence]:
-        """The verdict on every path on a fixed local drive. It is final: a local drive's answer is one ``stat``."""
+        """The verdict on every path on a fixed local drive: a local drive's answer is one ``stat``, asked again only by
+        :meth:`add`."""
         return dict(self.__local)
 
     def local_presence(self, path: Path) -> Presence | None:

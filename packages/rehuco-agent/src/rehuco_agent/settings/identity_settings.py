@@ -12,10 +12,10 @@ Two distinct usernames, so per-user state carries honest provenance:
 Read by the document-open and ``.tc``-conversion call sites (`DocumentsDock`), which thread the **current**
 name into core's ``username=`` where UI edits land and the **unknown** name where imports land -- a document
 keeps the username it was **opened** with for its whole life (`RehuDocument`'s ``username`` is fixed at
-construction), so editing these settings affects only documents opened or converted afterward, never ones
-already open. The open catalog's bookmarks are the **current** user's too, and follow a change of it at once
-([[plugins#bookmarks]], #793). Setting both to the same value is a supported configuration -- there is no uniqueness
-constraint.
+construction). So another **current** user closes the open documents and opens that user's
+([[plugins#session-restore]], #798), as the open catalog's bookmarks change with it ([[plugins#bookmarks]], #793); a
+change of the **unknown** one affects only documents opened or converted afterward. Setting both to the same value is a
+supported configuration -- there is no uniqueness constraint.
 """
 
 from functools import lru_cache
@@ -40,7 +40,7 @@ class IdentitySettings(QObject):
     unknown_username_changed = Signal(object)
 
     current_username = SimpleProperty[str](default_factory=default_username)
-    """Who this install's own edits are filed under, and whose bookmarks are shown."""
+    """Who this install's own edits are filed under, and whose bookmarks and open documents are shown."""
 
     unknown_username = SimpleProperty(DEFAULT_UNKNOWN_USERNAME)
     """Who per-user state imported from a ``.tc`` is filed under."""

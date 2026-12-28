@@ -4,17 +4,27 @@ The session lives in a JSON file (#404); conftest's autouse ``state_files`` keep
 exercised end-to-end without ever touching real storage.
 """
 
+# unsupported-assignment-operation: a false positive on plain dicts, seen once a module imports QtCore
+# pylint: disable=unsupported-assignment-operation
+
 import json
+from collections import OrderedDict
 from pathlib import Path
 from typing import Final
 from unittest.mock import patch
+from uuid import UUID
 
+from PySide6.QtCore import QSettings
 from pytest import mark
 from rehuco_agent.settings.document_session_settings import (
     MAXIMUM_REMEMBERED_FILES,
     SESSION_VERSION,
     DocumentSessionSettings,
-    document_session_path,
+    SessionKey,
+    copy_session,
+    is_shared_session_taken,
+    set_shared_session_taken,
+    shared_session_path,
 )
 from rehuco_agent.settings.maximized_view import CURATED_SET, LIGHTBOX_KIND, PLAYER_KIND, MaximizedView
 
@@ -24,8 +34,123 @@ FIRST: Final = Path.cwd() / "fake" / "first.rehu"
 SECOND: Final = Path.cwd() / "fake" / "second.rehu"
 THIRD: Final = Path.cwd() / "fake" / "third.rehu"
 
+CATALOG: Final = UUID("11111111-1111-4111-8111-111111111111")
+OTHER_CATALOG: Final = UUID("22222222-2222-4222-8222-222222222222")
+SESSION: Final = SessionKey(CATALOG, "ana")
 
-# region fixtures
+
+# region whose session it is (#798)
+
+
+def test_each_catalog_and_user_has_a_file_of_its_own() -> None:
+    """A session's file is named by the catalog and the user, and by the user alone with no catalog open.
+
+    **Test steps:**
+
+    * ask for the files of two users in one catalog, of one in another catalog, and of one with no catalog
+    * verify each is a different file, the catalog ones beside the catalogs' own state
+    * verify a name that folds alike names the same one
+    """
+    folder = shared_session_path().parent
+
+    assert SESSION.path == folder / "catalogs" / f"{CATALOG}.user-ana.session.json"
+    assert SessionKey(CATALOG, "bob").path == folder / "catalogs" / f"{CATALOG}.user-bob.session.json"
+    assert SessionKey(OTHER_CATALOG, "ana").path == folder / "catalogs" / f"{OTHER_CATALOG}.user-ana.session.json"
+    assert SessionKey(None, "ana").path == folder / "document-session.user-ana.json"
+    assert SessionKey(CATALOG, "Ana").path == SESSION.path
+
+
+def test_a_copied_session_is_apart_from_the_original() -> None:
+    """A copy holds what the original held, and keeps it whatever the original does next (#730).
+
+    **Test steps:**
+
+    * save a session, copy it, and save the original empty
+    * verify the copy still holds the document
+    """
+    copied = SessionKey(OTHER_CATALOG, "ana")
+    session = DocumentSessionSettings()
+    session.items[FIRST] = DocumentSessionSettings.Item(open=True, state=b"first")
+    session.save(SESSION.path)
+
+    copy_session(SESSION, copied)
+    DocumentSessionSettings().save(SESSION.path)
+
+    loaded = DocumentSessionSettings()
+    loaded.load(copied.path)
+    assert loaded.items == session.items
+
+
+def test_copying_a_session_never_saved_writes_nothing(state_files: MemoryStateFiles) -> None:
+    """**Test steps:**
+
+    * copy a session with no file
+    * verify none was written
+    """
+    copy_session(SESSION, SessionKey(OTHER_CATALOG, "ana"))
+
+    assert not state_files.files
+
+
+def test_the_shared_session_is_taken_once(tmp_path: Path) -> None:
+    """That the one session of 0.5.2 was taken is a setting, so a later start does not read it again.
+
+    **Test steps:**
+
+    * verify new settings say it was not, say it was, and verify settings read from the same file agree
+    """
+    file = str(tmp_path / "settings.ini")
+    settings = QSettings(file, QSettings.Format.IniFormat)
+    assert not is_shared_session_taken(settings)
+
+    set_shared_session_taken(settings)
+    settings.sync()
+
+    assert is_shared_session_taken(QSettings(file, QSettings.Format.IniFormat))
+
+
+def test_the_open_paths_end_with_the_preview() -> None:
+    """**Test steps:**
+
+    * seed an open document, a closed one and a preview
+    * verify the open one and the preview's are named, in that order
+    """
+    session = DocumentSessionSettings()
+    session.items[FIRST] = DocumentSessionSettings.Item(open=True)
+    session.items[SECOND] = DocumentSessionSettings.Item(open=False)
+    assert session.open_paths == (FIRST,)
+
+    session.preview = DocumentSessionSettings.Preview(THIRD, "Preview-1", DocumentSessionSettings.Item(open=True))
+
+    assert session.open_paths == (FIRST, THIRD)
+
+
+def test_another_sessions_documents_are_remembered_as_closed_and_behind() -> None:
+    """Documents remembered for a session give up their places to this one's own, which keep their layouts.
+
+    **Test steps:**
+
+    * seed a session of one document, and remember two others' as closed: that one with another layout, and one new
+    * verify the new one is first in line to be dropped, closed with its layout, and the own one unchanged
+    """
+    session = DocumentSessionSettings()
+    session.items[FIRST] = DocumentSessionSettings.Item(open=True, state=b"own")
+
+    session.remember_closed(
+        OrderedDict(
+            {
+                FIRST: DocumentSessionSettings.Item(open=True, state=b"theirs"),
+                SECOND: DocumentSessionSettings.Item(open=True, state=b"second"),
+            }
+        )
+    )
+
+    assert list(session.items.items()) == [
+        (SECOND, DocumentSessionSettings.Item(open=False, state=b"second")),
+        (FIRST, DocumentSessionSettings.Item(open=True, state=b"own")),
+    ]
+
+
 # endregion
 
 
@@ -84,10 +209,10 @@ def test_save_then_load_round_trips_items() -> None:
     session.items[FIRST] = DocumentSessionSettings.Item(open=True, state=b"first-state")
     session.items[SECOND] = DocumentSessionSettings.Item(open=False, state=b"second-state")
 
-    session.save()
+    session.save(SESSION.path)
 
     restored = DocumentSessionSettings()
-    restored.load()
+    restored.load(SESSION.path)
 
     assert restored.items[FIRST.resolve()] == DocumentSessionSettings.Item(open=True, state=b"first-state")
     assert restored.items[SECOND.resolve()] == DocumentSessionSettings.Item(open=False, state=b"second-state")
@@ -105,10 +230,10 @@ def test_save_prunes_before_writing() -> None:
     for i in range(MAXIMUM_REMEMBERED_FILES + 5):
         session.items[Path.cwd() / "fake" / f"{i}.rehu"] = DocumentSessionSettings.Item(open=False)
 
-    session.save()
+    session.save(SESSION.path)
 
     restored = DocumentSessionSettings()
-    restored.load()
+    restored.load(SESSION.path)
     assert len(restored.items) == MAXIMUM_REMEMBERED_FILES
 
 
@@ -125,10 +250,10 @@ def test_save_then_load_round_trips_the_focused_document() -> None:
     session.items[FIRST] = DocumentSessionSettings.Item(open=True)
     session.focused_path = FIRST
 
-    session.save()
+    session.save(SESSION.path)
 
     restored = DocumentSessionSettings()
-    restored.load()
+    restored.load(SESSION.path)
 
     assert restored.focused_path == FIRST.resolve()
     assert FIRST.resolve() in restored.items
@@ -143,10 +268,10 @@ def test_load_defaults_to_no_focused_document_when_the_file_holds_none(state_fil
     * load the file
     * verify the focused document is ``None``
     """
-    state_files.files[document_session_path()] = json.dumps({"version": SESSION_VERSION})
+    state_files.files[SESSION.path] = json.dumps({"version": SESSION_VERSION})
     session = DocumentSessionSettings(focused_path=FIRST)
 
-    session.load()
+    session.load(SESSION.path)
 
     assert session.focused_path is None
 
@@ -161,11 +286,11 @@ def test_load_clears_prior_items() -> None:
     """
     session = DocumentSessionSettings()
     session.items[FIRST] = DocumentSessionSettings.Item(open=True)
-    session.save()
+    session.save(SESSION.path)
 
     restored = DocumentSessionSettings()
     restored.items[THIRD] = DocumentSessionSettings.Item(open=True)
-    restored.load()
+    restored.load(SESSION.path)
 
     assert THIRD not in restored.items
     assert FIRST.resolve() in restored.items
@@ -184,7 +309,7 @@ def test_load_with_no_file_leaves_an_empty_session() -> None:
     session.focused_path = FIRST
     session.docks_layout = {"format": 1, "main": {"area": [{"name": "stale", "closed": False}]}}
 
-    session.load()
+    session.load(SESSION.path)
 
     assert not session.items
     assert session.focused_path is None
@@ -200,7 +325,7 @@ def test_a_file_of_another_version_reads_as_an_empty_session(state_files: Memory
     * load it into an instance already holding an item, a focus and a layout
     * verify the session is empty, and nothing of the file's was taken
     """
-    state_files.files[document_session_path()] = json.dumps(
+    state_files.files[SESSION.path] = json.dumps(
         {
             "version": SESSION_VERSION + 1,
             "focused_path": FIRST.as_posix(),
@@ -211,7 +336,7 @@ def test_a_file_of_another_version_reads_as_an_empty_session(state_files: Memory
     session = DocumentSessionSettings(focused_path=SECOND, docks_layout={"format": 1})
     session.items[THIRD] = DocumentSessionSettings.Item(open=True)
 
-    session.load()
+    session.load(SESSION.path)
 
     assert not session.items
     assert session.focused_path is None
@@ -228,7 +353,7 @@ def test_an_open_flag_that_is_not_a_bool_reads_as_closed(state_files: MemoryStat
     * load it
     * verify the odd one reads closed, the real ``true`` open, and both are kept
     """
-    state_files.files[document_session_path()] = json.dumps(
+    state_files.files[SESSION.path] = json.dumps(
         {
             "version": SESSION_VERSION,
             "items": [{"path": FIRST.as_posix(), "open": stored}, {"path": SECOND.as_posix(), "open": True}],
@@ -236,7 +361,7 @@ def test_an_open_flag_that_is_not_a_bool_reads_as_closed(state_files: MemoryStat
     )
 
     session = DocumentSessionSettings()
-    session.load()
+    session.load(SESSION.path)
 
     assert session.items[FIRST].open is False
     assert session.items[SECOND].open is True
@@ -263,10 +388,10 @@ def test_the_documents_docks_layout_round_trips() -> None:
     }
     session = DocumentSessionSettings()
     session.docks_layout = layout
-    session.save()
+    session.save(SESSION.path)
 
     restored = DocumentSessionSettings()
-    restored.load()
+    restored.load(SESSION.path)
 
     assert restored.docks_layout == layout
 
@@ -281,10 +406,10 @@ def test_a_stored_docks_layout_that_is_not_a_tree_loads_as_none(state_files: Mem
     * load it
     * verify it has no layout
     """
-    state_files.files[document_session_path()] = json.dumps({"version": 1, "docks_layout": "AAE="})
+    state_files.files[SESSION.path] = json.dumps({"version": 1, "docks_layout": "AAE="})
 
     restored = DocumentSessionSettings()
-    restored.load()
+    restored.load(SESSION.path)
 
     assert restored.docks_layout is None
 
@@ -299,10 +424,10 @@ def test_an_open_item_with_no_layout_survives_a_round_trip() -> None:
     """
     session = DocumentSessionSettings()
     session.items[FIRST] = DocumentSessionSettings.Item(open=True)
-    session.save()
+    session.save(SESSION.path)
 
     restored = DocumentSessionSettings()
-    restored.load()
+    restored.load(SESSION.path)
 
     assert restored.items[FIRST] == DocumentSessionSettings.Item(open=True, state=b"")
 
@@ -316,7 +441,7 @@ def test_a_file_entry_that_is_not_a_document_is_skipped(state_files: MemoryState
       with ``..`` -- neither of which a key can name (#414)
     * verify only the good one is loaded
     """
-    state_files.files[document_session_path()] = json.dumps(
+    state_files.files[SESSION.path] = json.dumps(
         {
             "version": 1,
             "items": [
@@ -331,7 +456,7 @@ def test_a_file_entry_that_is_not_a_document_is_skipped(state_files: MemoryState
     )
 
     session = DocumentSessionSettings()
-    session.load()
+    session.load(SESSION.path)
 
     assert list(session.items) == [FIRST]
 
@@ -458,11 +583,11 @@ def test_load_does_not_resolve_the_stored_paths() -> None:
     saved = DocumentSessionSettings()
     saved.items[FIRST] = DocumentSessionSettings.Item(open=True)
     saved.focused_path = FIRST
-    saved.save()
+    saved.save(SESSION.path)
     loaded = DocumentSessionSettings()
 
     with patch.object(Path, "resolve", side_effect=AssertionError("resolve() must not run on load")):
-        loaded.load()
+        loaded.load(SESSION.path)
 
     assert list(loaded.items) == [FIRST]
     assert loaded.focused_path == FIRST
@@ -487,10 +612,10 @@ def test_a_maximized_view_and_the_preview_survive_a_save(state_files: MemoryStat
     session.preview = DocumentSessionSettings.Preview(
         SECOND, "Preview-7", DocumentSessionSettings.Item(open=True, state=b"second", maximized=VIEW)
     )
-    session.save()
+    session.save(SESSION.path)
 
     loaded = DocumentSessionSettings()
-    loaded.load()
+    loaded.load(SESSION.path)
 
     assert loaded.items[FIRST] == session.items[FIRST]
     assert loaded.maximized_dock == "Preview-7"
@@ -505,7 +630,7 @@ def test_a_session_of_an_older_build_restores_as_it_did(state_files: MemoryState
     * write a session as an older build wrote it
     * verify its document is open and nothing else is there
     """
-    state_files.files[document_session_path()] = json.dumps(
+    state_files.files[SESSION.path] = json.dumps(
         {
             "version": SESSION_VERSION,
             "focused_path": "",
@@ -514,7 +639,7 @@ def test_a_session_of_an_older_build_restores_as_it_did(state_files: MemoryState
     )
 
     session = DocumentSessionSettings()
-    session.load()
+    session.load(SESSION.path)
 
     assert session.items[FIRST].open is True
     assert session.items[FIRST].maximized is None
@@ -540,12 +665,12 @@ def test_a_malformed_preview_costs_only_itself(state_files: MemoryStateFiles, pr
     * write a session with a good item and a bad preview
     * verify there is no preview, and the item is there
     """
-    state_files.files[document_session_path()] = json.dumps(
+    state_files.files[SESSION.path] = json.dumps(
         {"version": SESSION_VERSION, "preview": preview, "items": [{"path": SECOND.as_posix(), "open": True}]}
     )
 
     session = DocumentSessionSettings()
-    session.load()
+    session.load(SESSION.path)
 
     assert session.preview is None
     assert SECOND in session.items

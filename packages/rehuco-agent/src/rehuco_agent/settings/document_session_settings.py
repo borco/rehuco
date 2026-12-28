@@ -1,33 +1,92 @@
-"""Per-file session state: which `.rehu` files were open, LRU-capped on save (#21).
+"""Per-file session state: which `.rehu` files were open, LRU-capped on save (#21), one session per catalog and user
+(#798).
 
-Kept in ``document-session.json`` in the config folder, not the ``.ini`` (#404): every remembered document carries a
+Each session is a JSON file in the config folder, not in the ``.ini`` (#404): every remembered document carries a
 dock-layout blob, so the group was most of the ``.ini``. The old ``[documents]`` group is neither read nor removed.
 """
 
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
+from uuid import UUID
+
+from PySide6.QtCore import QSettings
+from rehuco_core import user_slug
 
 from . import state_file
+from .catalog_state_store import CATALOG_STATE_FOLDER
 from .maximized_view import MaximizedView
 from .persistent_settings import config_folder
 
 MAXIMUM_REMEMBERED_FILES: Final = 10
 """LRU cap on remembered closed files. Configurable later in settings; a constant for now."""
 
-SESSION_FILENAME: Final = "document-session.json"
-"""What the session is called, in the app's own config folder."""
+SHARED_SESSION_FILENAME: Final = "document-session.json"
+"""What 0.5.2 called the one session every catalog and user had, in the app's own config folder. Read once, by the first
+start that finds sessions kept apart, and never written, renamed or deleted (#798)."""
+
+SHARED_SESSION_TAKEN_KEY: Final = "document_session/shared_session_taken"
+"""The setting that says the shared session has been taken as a catalog's and user's first."""
+
 SESSION_VERSION: Final = 1
 """Schema version of the file. A file of another version reads as no session."""
 
 
-def document_session_path() -> Path:
-    """Where the session lives: :func:`~.persistent_settings.config_folder`, beside ``task-queue.json``.
+def shared_session_path() -> Path:
+    """Where 0.5.2 kept its one session: :func:`~.persistent_settings.config_folder`, beside ``task-queue.json``.
 
     :returns: the file's path, whether or not it exists.
     """
-    return config_folder() / SESSION_FILENAME
+    return config_folder() / SHARED_SESSION_FILENAME
+
+
+def is_shared_session_taken(settings: QSettings) -> bool:
+    """Whether 0.5.2's one session was taken as a first session already, and is not to be read again.
+
+    :param settings: the ``QSettings`` to read from.
+    :returns: whether it was.
+    """
+    return cast(bool, settings.value(SHARED_SESSION_TAKEN_KEY, False, type=bool))
+
+
+def set_shared_session_taken(settings: QSettings) -> None:
+    """Never read 0.5.2's one session again: what it held is in a session of its own now.
+
+    :param settings: the ``QSettings`` to write to.
+    """
+    settings.setValue(SHARED_SESSION_TAKEN_KEY, True)
+
+
+@dataclass(frozen=True, slots=True)
+class SessionKey:
+    """Whose open documents a session holds: a user's, in a catalog or with none open (#798)."""
+
+    catalog_id: UUID | None
+    """The open catalog's id; ``None`` for the documents opened with none open."""
+
+    username: str
+    """The user. Two names that fold alike share one session, as they share a sidecar."""
+
+    @property
+    def path(self) -> Path:
+        """The session's file, whether or not it exists: beside the catalog's state file and named as the user's
+        bookmarks are, or in the config folder itself for the one with no catalog."""
+        slug = user_slug(self.username)
+        if self.catalog_id is None:
+            return config_folder() / f"document-session.user-{slug}.json"
+        return config_folder() / CATALOG_STATE_FOLDER / f"{self.catalog_id}.user-{slug}.session.json"
+
+
+def copy_session(source: SessionKey, target: SessionKey) -> None:
+    """Give a session what another's file holds, as a copied catalog starts out (#730). The two are apart from then on.
+
+    :param source: the session to copy; one never saved copies nothing.
+    :param target: the session to write.
+    """
+    values = state_file.read_state_file(source.path, SESSION_VERSION)
+    if values is not None:
+        state_file.write_state_file(target.path, SESSION_VERSION, values)
 
 
 @dataclass
@@ -120,7 +179,7 @@ class DocumentSessionSettings:
             open_others = [other for other in order if other != path and self.items[other].open]
             after = [other for other in open_others if order.index(other) > position]
             self.focused_path = after[0] if after else open_others[-1] if open_others else None
-        del self.items[path]
+        del self.items[path]  # pylint: disable=unsupported-delete-operation
 
     def forget_preview(self, path: Path) -> None:
         """Drop the preview's entry when it names ``path``: its file is gone.
@@ -130,13 +189,33 @@ class DocumentSessionSettings:
         if self.preview is not None and self.preview.path == path:
             self.preview = None
 
-    def load(self, path: Path | None = None) -> None:
+    @property
+    def open_paths(self) -> tuple[Path, ...]:
+        """The documents that were open, the preview's last."""
+        opened = tuple(path for path, item in self.items.items() if item.open)
+        return opened if self.preview is None else (*opened, self.preview.path)
+
+    def remember_closed(self, items: OrderedDict[Path, DocumentSessionSettings.Item]) -> None:
+        """Remember another session's documents behind this one's, as closed: their layouts, should they be opened
+        again. One this session remembers itself is left as it is.
+
+        :param items: the other session's.
+        """
+        own = OrderedDict(self.items)
+        self.items.clear()
+        for path, item in items.items():
+            if path not in own:
+                # pylint: disable-next=unsupported-assignment-operation
+                self.items[path] = DocumentSessionSettings.Item(open=False, state=item.state)
+        self.items.update(own)
+
+    def load(self, path: Path) -> None:
         """Replace the current items (and focused path) with what is in the session file.
 
         Paths are not resolved here (#464): each was when saved, and resolving one under an unreachable share blocks
         the start ([[appendices.code-conventions#worker-threads]], :mod:`borco_core.path_presence`).
 
-        :param path: the session file; :func:`document_session_path` unless a test says otherwise. A missing or
+        :param path: the session file (:attr:`SessionKey.path`, or :func:`shared_session_path`). A missing or
             unreadable one leaves an empty session.
         """
         self.items.clear()
@@ -144,16 +223,15 @@ class DocumentSessionSettings:
         self.docks_layout = None
         self.maximized_dock = ""
         self.preview = None
-        values = state_file.read_state_file(path if path is not None else document_session_path(), SESSION_VERSION)
+        values = state_file.read_state_file(path, SESSION_VERSION)
         if values is not None:
             self.__read(values)
 
-    def save(self, path: Path | None = None) -> None:
+    def save(self, path: Path) -> None:
         """Save the focused path and the LRU-pruned items to the session file.
 
-        :param path: the session file; :func:`document_session_path` unless a test says otherwise.
+        :param path: the session file (:attr:`SessionKey.path`).
         """
-        path = path if path is not None else document_session_path()
         values = {
             "focused_path": self.focused_path.as_posix() if self.focused_path else "",
             "docks_layout": self.docks_layout,
@@ -245,4 +323,4 @@ class DocumentSessionSettings:
         for entry in entries if isinstance(entries, list) else []:
             path = self.__read_path(entry) if isinstance(entry, dict) else None
             if path is not None:
-                self.items[path] = self.__read_item(entry)
+                self.items[path] = self.__read_item(entry)  # pylint: disable=unsupported-assignment-operation

@@ -1,6 +1,6 @@
 """Versioned JSON files for the agent's bulky state, beside the ``.ini`` (#404).
 
-The ``.ini`` keeps preferences. What is large or grows with use -- the document session, the window and dock layout
+The ``.ini`` keeps preferences. What is large or grows with use -- the document sessions, the window and dock layout
 blobs -- lives in a file of its own under :func:`~.persistent_settings.config_folder`, written atomically, the way
 ``task-queue.json`` and ``catalogs/<id>.json`` are. Each file is read once at startup and rewritten whole, so a plain
 file is enough; nothing here needs queries or a second writer.

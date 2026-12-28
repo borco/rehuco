@@ -10,8 +10,9 @@ from PySide6.QtWidgets import QApplication, QPushButton
 from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.documents.document_sessions import PLAYBACK_WRITE_TIMEOUT
 from rehuco_agent.documents.documents_dock import DocumentsDock
-from rehuco_agent.main_window import PLAYBACK_WRITE_TIMEOUT, MainWindow
+from rehuco_agent.main_window import MainWindow
 from rehuco_agent.node_host import NodeHost
 from rehuco_agent.tasks import QuitChoice, QuitCountdown, QuitQuestion
 from rehuco_agent.tasks.quit_job import COUNTING_DOWN_STEP, QUIT_JOB_LABEL

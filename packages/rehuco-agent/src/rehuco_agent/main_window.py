@@ -111,6 +111,12 @@ from .documents.app_move_host import AppMoveHost
 from .documents.confirm_and_save_dirty import confirm_and_save_dirty
 from .documents.document_command_router import DocumentCommandRouter
 from .documents.document_registry import DocumentRegistry
+from .documents.document_sessions import (
+    PLAYBACK_WRITE_TIMEOUT,
+    DocumentSessions,
+    DocumentSessionsHost,
+    load_first_session,
+)
 from .documents.document_sub_docks import LOG_DOCK_MIN_HEIGHT
 from .documents.document_widget import DocumentWidget
 from .documents.documents_dock import DocumentsDock
@@ -148,7 +154,7 @@ from .scraping.scraper_wizard import ScraperWizard
 from .scraping.scraper_wizard_registry import register_library_scan_kind, shared_scraper_wizard_registry
 from .settings.checksum_settings import shared_checksum_settings
 from .settings.checksum_trust_store import checksum_trust_path
-from .settings.document_session_settings import DocumentSessionSettings
+from .settings.document_session_settings import DocumentSessionSettings, SessionKey
 from .settings.excluded_files_settings import shared_excluded_files_settings
 from .settings.identity_settings import shared_identity_settings
 from .settings.image_viewer_settings import shared_image_viewer_settings
@@ -301,10 +307,6 @@ TRAY_ICON_RESOURCE: Final = ":/icons/rehuco-agent.svg"
 """qrc path to the tray icon (#205) -- the app's own icon, the same one `Application.__init__` sets
 as the window icon; a tray icon distinguishing itself from every other running app is `QSystemTrayIcon`'s
 whole point, and no dedicated asset says anything a second icon design would."""
-
-PLAYBACK_WRITE_TIMEOUT: Final = 2.0
-"""How long quitting waits, in seconds, for the progress a stopped video recorded to be written (#317): as long as a
-write inside the rename barrier may wait for holders, so a share gone silent cannot hold the quit up."""
 
 THEME_DEFAULT_ICON: Final = ":/icons/theme_auto.svg"
 """Shown for the follow-system theme mode (``Qt.ColorScheme.Unknown``) -- on the toolbar's
@@ -503,10 +505,9 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             resource_events=self.__resource_events,
             catalog=self.__catalog,
             notifiers=RootNotifiers(changes, self.__rename_coordinator),
-            # looked up when asked, so a test replaces the question on the instance
-            ask_split_copy=lambda copy, original: self.ask_split_catalog_copy(  # pylint: disable=unnecessary-lambda
-                copy, original
-            ),
+            ask_split_copy=self.__may_split_copy,
+            # asked long after the window has built what answers
+            confirm_switch=lambda file: self.__sessions.may_switch(file),  # pylint: disable=unnecessary-lambda
         )
         # the bookmarks are the open catalog's, in a file of their own (#780)
         self.__root_catalog.opened.connect(shared_bookmarks_store().open_catalog)
@@ -686,13 +687,15 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__theme_model: Final = ThemeModel(self.__theme_settings.mode)
 
         self.__session: Final = DocumentSessionSettings()
-        self.__session.load()
+        first_session = self.__first_session_key()
+        load_first_session(self.__session, first_session)
         # which remembered files are still there (#464): a fixed local drive is judged right here, anything else
         # is asked on daemon threads and reaches the handlers below once it answers -- the start waits for nothing
         self.__remembered: Final = RememberedPaths(self.__recent_files, self.__rehuco_settings, self.__session, self)
         self.__remembered.storage_answered.connect(self.__documents_dock.storage_answered)
         self.__documents_dock.storage_wanted.connect(self.__remembered.recheck)
         self.__remembered.rehuco_arrived.connect(self.__on_rehuco_arrived)
+        self.__sessions: Final = self.__make_document_sessions(first_session)
         self.__root_catalog.rehuco_path_changed.connect(self.__remembered.clear_deferred_rehuco)
         self.__root_catalog.rehuco_path_changed.connect(self.__on_rehuco_path_changed)
         # a catalog reopened at start is asked about once the event loop runs, never from inside the start
@@ -701,8 +704,6 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__mapping_timer.timeout.connect(self.__ask_unmapped_roots)
         self.__asking_mappings = False
         self.__restore_session_if_enabled()
-        # whether or not the session was restored: the setting that kept them is about quitting, not the session
-        self.__unsaved_changes.reopen()
         self.__remembered.start()
 
         self.__setup_view_menu()
@@ -1152,7 +1153,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
                 return
         if self.__root_catalog.new_rehuco(path):
             self.__rehuco_opened(path)
-        else:
+        elif not self.__sessions.take_refusal():
             QMessageBox.critical(self, "New Root Catalog", self.__root_catalog.load_error)
 
     def confirm_overwrite(self, path: Path) -> bool:
@@ -1185,7 +1186,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
 
         :param path: the ``.rehuco`` file.
         """
-        if not self.open_rehuco_path(path):
+        if not self.open_rehuco_path(path) and not self.__sessions.take_refusal():
             QMessageBox.critical(self, "Open Root Catalog", self.__root_catalog.load_error)
 
     def open_rehuco_path(self, path: Path | str) -> bool:
@@ -1243,6 +1244,21 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             QMessageBox.StandardButton.Yes,
         )
         return answer == QMessageBox.StandardButton.Yes
+
+    def __may_split_copy(self, copy: Path, original: Path) -> bool:
+        """Ask whether to give a copied ``.rehuco`` an id of its own (:meth:`ask_split_catalog_copy`); a copy of the
+        open one starts with the documents open now (#798).
+
+        :param copy: the file being opened.
+        :param original: the file it was copied from.
+        :returns: whether to give it one.
+        """
+        if not self.ask_split_catalog_copy(copy, original):
+            return False
+        current = self.__root_catalog.rehuco_path
+        if current is not None and path_key(current) == path_key(original):
+            self.__sessions.expect_copy(copy)
+        return True
 
     def __ask_unmapped_roots(self) -> None:
         """Ask about the open catalog's unmapped roots, if it has any, and apply the answer (#514).
@@ -1434,7 +1450,11 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__catalog_caches_page.on_catalog_changed()
         # saved now rather than at close: the node reads which catalog is open from the settings file (#515)
         self.__rehuco_settings.current_path = path
+        file = self.__root_catalog.file
+        self.__rehuco_settings.current_id = None if file is None else file.rehuco_id
         self.__rehuco_settings.save(persistent_settings())
+        if path is None:
+            self.__sessions.on_catalog_lost()
 
     def ask_library_scan(self) -> tuple[ScraperWizard, LibraryScanTarget] | None:
         """Ask which store to scan into which root of the open catalog (#685).
@@ -1667,7 +1687,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__settings_dialog.add_page("Checksums", ChecksumsPage())
         self.__settings_dialog.add_page("Descriptions", DescriptionsPage())
         self.__settings_dialog.add_page("Files", FilesPage())
-        self.__settings_dialog.add_page("Identity", IdentityPage())
+        self.__settings_dialog.add_page("Identity", IdentityPage(self.__confirm_user_change))
         # a group's pages keep the order they are added in: Display stays first, ahead of the alphabet
         self.__settings_dialog.add_page("Images", "Display", ImagesDisplayPage())
         self.__settings_dialog.add_page("Images", "Content Extensions", ImagesFilesPage())
@@ -2432,7 +2452,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             return
 
         # every guard has passed, so the session is captured while the players still hold their videos and stages (#576)
-        self.__capture_session()
+        self.__sessions.capture()
         # and a video still playing is stopped where it is and what it recorded is written before the process goes:
         # the thread that writes it is a daemon (#317)
         self.__documents_dock.stop_playback(PLAYBACK_WRITE_TIMEOUT)
@@ -2475,7 +2495,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # sends its pin button back there rather than to the default (#279)
         for handler in self.__pin_side_handlers:
             handler.save(persistent_settings())
-        self.__session.save()
+        self.__sessions.save()
         self.__documents_dock.save_preview_layouts()
         self.__settings_dialog.save_filter_state()
         shared_tools_settings().save(persistent_settings())
@@ -2499,11 +2519,48 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             app.quit()
         super().closeEvent(event)
 
+    def __first_session_key(self) -> SessionKey:
+        """Whose documents this start opens (#798): the current user's, in the catalog about to be reopened. Its id is
+        the remembered one, since a catalog on a share is opened only once its device answers."""
+        restore = SessionRestoreSettings()
+        restore.load(persistent_settings())
+        reopened = restore.restore_root_catalog and self.__rehuco_settings.current_path is not None
+        catalog_id = self.__rehuco_settings.current_id if reopened else None
+        return SessionKey(catalog_id, shared_identity_settings().current_username)
+
+    def __make_document_sessions(self, first: SessionKey) -> DocumentSessions:
+        """What keeps the open documents apart for each catalog and user (#798), following both.
+
+        :param first: whose session was loaded.
+        :returns: it, before any catalog is opened.
+        """
+        host = DocumentSessionsHost(
+            self,
+            self.__documents_dock,
+            self.__session,
+            self.__remembered,
+            self.__unsaved_changes,
+            self.__pending_saves,
+            self.__reveal_documents_dock,
+        )
+        sessions = DocumentSessions(host, first, self)
+        self.__root_catalog.opened.connect(sessions.on_catalog_opened)
+        self.__remembered.rehuco_gone.connect(sessions.on_catalog_lost)
+        shared_identity_settings().current_username_changed.connect(sessions.on_username_changed)
+        return sessions
+
+    def __confirm_user_change(self) -> bool:
+        """Whether the current user may become another, asking about the unsaved documents first (#798).
+
+        :returns: ``False`` when the user canceled.
+        """
+        return self.__sessions.may_change_user()
+
     def __restore_session_if_enabled(self) -> None:
         """Apply the loaded session (#65) and reopen the ``.rehuco`` (#377), each unless its own toggle on
         the Session page has turned that off (#408).
 
-        Only the *apply* step is gated: the session is still loaded, and ``__capture_session`` still
+        Only the *apply* step is gated: the session is still loaded, and ``DocumentSessions.capture`` still
         runs on every close, so a run with the toggle off ends by recording its own open set -- the
         skipped session's documents survive only as closed entries under the LRU cap, and
         re-enabling the toggle restores the most recent close, not the pre-toggle session.
@@ -2511,6 +2568,11 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         session_restore_settings = SessionRestoreSettings()
         session_restore_settings.load(persistent_settings())
         self.__restore_session(session_restore_settings)
+        # whether or not the documents were restored: the setting that kept the edits is about quitting. Before the
+        # catalog, so that edits kept with one that does not open are not left behind with it (#798)
+        self.__unsaved_changes.reopen(self.__sessions.key.path.name)
+        if self.__rehuco_settings.current_path is None:
+            self.__sessions.on_catalog_lost()  # the one to reopen was found gone
         if session_restore_settings.restore_root_catalog:
             self.__restore_rehuco()
 
@@ -2528,21 +2590,26 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         path = self.__rehuco_settings.current_path
         if path is None or self.__remembered.defer_rehuco(path):
             return
-        if self.__root_catalog.open_rehuco(path):
-            self.__reveal_catalog_docks()
-            self.__mapping_timer.start(0)
-        else:
-            self.__rehuco_settings.current_path = None
+        self.__reopen_rehuco(path)
 
     def __on_rehuco_arrived(self, path: Path) -> None:
         """The deferred ``.rehuco`` is there (#464): open it, unless the user opened another catalog meanwhile."""
-        if self.__root_catalog.rehuco_path is not None:
-            return
+        if self.__root_catalog.rehuco_path is None:
+            self.__reopen_rehuco(path)
+
+    def __reopen_rehuco(self, path: Path) -> None:
+        """Open the last run's ``.rehuco``, or forget it when it does not open: the documents restored for it stay open
+        with no catalog (#798).
+
+        :param path: the catalog.
+        """
         if self.__root_catalog.open_rehuco(path):
             self.__reveal_catalog_docks()
             self.__mapping_timer.start(0)
         else:
             self.__rehuco_settings.current_path = None
+            self.__sessions.take_refusal()
+            self.__sessions.on_catalog_lost()
 
     def __restore_session(self, restore: SessionRestoreSettings) -> None:
         """Reopen the documents the last session left open that are there, restoring their dock layout and focus --
@@ -2613,61 +2680,6 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         :param dock: the dock the layout left out.
         """
         dock.toggleView(dock is self.__documents_dock_widget)
-
-    def __capture_session(self) -> None:
-        """Snapshot every open document's dock layout, maximized view and focus, and the open-file set -- before the
-        players are stopped, which is what puts a maximized one back and lets go of its video (#576).
-
-        Currently open documents always count as the most-recently-used ones (moved to the end of
-        the LRU order); everything else keeps its prior state but is marked closed. A brand-new
-        document not yet written to its path (``saved_on_disk`` false) is skipped -- there is nothing
-        on disk to restore, and reopening it via the load path would materialize a locked ``MISSING``
-        stub for a file that never existed, resurrecting edits the user discarded (#175, #147). The preview (#39) is
-        an entry of its own, so it stays out of the list ``Open recents`` is not.
-        """
-        preview = self.__documents_dock.preview_document_widget()
-        open_widgets = {
-            widget.model.path: widget
-            for widget in self.__documents_dock.open_document_widgets()
-            if widget is not preview and widget.model.path is not None and widget.model.saved_on_disk
-        }
-
-        for path in open_widgets:
-            self.__session.items.pop(path, None)
-        for item in self.__session.items.values():
-            item.open = False
-        for path, widget in open_widgets.items():
-            self.__session.items[path] = self.__captured_item(widget)  # pylint: disable=unsupported-assignment-operation
-        preview_focused = preview is not None and self.__documents_dock.focused_document_widget() is preview
-        self.__session.focused_path = None if preview_focused else self.__documents_dock.focused_document_path()
-        # a document whose device never answered is among them: it has its dock, locked, in its place (#698)
-        self.__session.docks_layout = self.__documents_dock.save_state()
-        self.__session.maximized_dock = self.__documents_dock.maximized_dock_name
-        self.__capture_preview(preview)
-
-    def __capture_preview(self, preview: DocumentWidget | None) -> None:
-        """Snapshot the preview as the session's entry of it.
-
-        :param preview: the preview's widget, or ``None`` with no preview.
-        """
-        if preview is None or preview.model.path is None or not preview.model.saved_on_disk:
-            self.__session.preview = None
-            return
-        name = self.__documents_dock.preview_dock_name()
-        self.__session.preview = DocumentSessionSettings.Preview(
-            preview.model.path, name, self.__captured_item(preview)
-        )
-
-    @staticmethod
-    def __captured_item(widget: DocumentWidget) -> DocumentSessionSettings.Item:
-        """An open document's session entry. What it has maximized is put back first, for the docks to be captured as
-        they are under it (owner).
-
-        :param widget: the document's widget.
-        :returns: its entry.
-        """
-        maximized = widget.capture_maximized()
-        return DocumentSessionSettings.Item(open=True, state=widget.save_state(), maximized=maximized)
 
     def open_path(self, path: Path | str) -> None:
         """Open ``path``, dispatching to :meth:`open_file`, :meth:`open_folder`, or
