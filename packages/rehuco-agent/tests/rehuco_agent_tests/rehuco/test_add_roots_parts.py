@@ -5,6 +5,7 @@ delegate, a folder's editors, and *New layout…*.
 import os
 from dataclasses import replace
 from pathlib import Path
+from typing import Final
 
 from PySide6.QtCore import QEvent, QItemSelectionModel, QModelIndex, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QMouseEvent, QPainter
@@ -23,6 +24,10 @@ from rehuco_core import CandidateKind, RootCandidate, RootPick
 pytestmark = mark.usefixtures("real_path_stat")
 
 PRESETS = (*DEFAULT_ROOT_LAYOUTS, RootLayout("By title", {"tutorial": ("{title}",)}, {}))
+
+LISTING_WAIT_MS: Final = 60_000
+"""How long a folder's listing may take: ``QFileSystemModel`` lists on a thread below normal priority, which Windows
+starves while every core is busy (10.6 s measured, against 0.1 s idle) (#800)."""
 
 
 def mouse_release(point: QPoint) -> QMouseEvent:
@@ -81,7 +86,10 @@ def file_line(path: Path, **changes: object) -> RootCandidate:
 
 @fixture(name="browser")
 def fixture_browser(qtbot: QtBot, tmp_path: Path) -> RootsBrowser:
-    """A browser showing ``tmp_path``, which holds two folders and a root file, its rows listed.
+    """A browser showing ``tmp_path``, which holds two folders, a root file and a file that is neither.
+
+    Its listing is not waited for: it may take seconds on a loaded machine, and :meth:`RootsBrowser.index_of` adds the
+    row it is asked for at once (#800).
 
     :param qtbot: pytest-qt fixture.
     :param tmp_path: pytest's temporary directory.
@@ -95,23 +103,27 @@ def fixture_browser(qtbot: QtBot, tmp_path: Path) -> RootsBrowser:
     qtbot.addWidget(built)
     built.resize(400, 300)
     built.show_folder(tmp_path)
-    model = built.tree_view.model()
-    qtbot.waitUntil(lambda: model.rowCount(built.tree_view.rootIndex()) == 3, timeout=5000)
     return built
 
 
-def test_the_browser_lists_folders_and_root_files_only_and_goes_up(browser: RootsBrowser, tmp_path: Path) -> None:
+def test_the_browser_lists_folders_and_root_files_only_and_goes_up(
+    browser: RootsBrowser, qtbot: QtBot, tmp_path: Path
+) -> None:
     """Other files are left out; the up button shows the folder above, and a path that is no folder changes nothing.
 
     **Test steps:**
 
-    * read the rows; show a file's path; go up
+    * wait for the folder's listing and read its rows; show a file's path; go up
     * verify the names, the folder kept, the parent shown
     """
     tree = browser.tree_view
     model = tree.model()
-    names = sorted(model.index(row, 0, tree.rootIndex()).data() for row in range(model.rowCount(tree.rootIndex())))
-    assert names == ["a", "b", "x.rehuroot"]
+
+    def listed() -> None:
+        names = sorted(model.index(row, 0, tree.rootIndex()).data() for row in range(model.rowCount(tree.rootIndex())))
+        assert names == ["a", "b", "x.rehuroot"]
+
+    qtbot.waitUntil(listed, timeout=LISTING_WAIT_MS)
 
     browser.show_folder(tmp_path / "notes.txt")
     assert browser.folder == tmp_path

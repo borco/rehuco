@@ -365,6 +365,9 @@ macOS/Linux uic couldn't resolve a `.ui`'s `.qrc` to its package and emitted a b
   Text can draw no ink once an icon font has loaded: assert on `drawText` calls through a `QPainter` subclass (keep the
   `QImage`). `QIcon.paint` never reaches a Python `drawPixmap`: read pixels. Skip ink-dependent tests where text draws
   nothing (#465).
+- **A `QFileSystemModel` listing can take over 10 s on a loaded Windows machine** (#800): its thread runs below normal
+  priority and starves while every core is busy, and `directoryLoaded` comes from it too. `index(path)` adds its row at
+  once: wait for the listing only where the listing is what is tested.
 - **Text does not scale linearly** (#462): enlarge until the part overflows, and assert that.
 - **Once an icon font has loaded, letters also measure almost nothing** (#742): a test of eliding patches
   `QFontMetrics.elidedText` and checks the call.
