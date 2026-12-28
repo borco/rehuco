@@ -9,6 +9,7 @@ Windows-only. Every call here waits on PowerShell, for seconds, so none belongs 
 
 import json
 import logging
+import ntpath
 import os
 import subprocess  # nosec B404  # only ever runs PowerShell with a script built here
 from collections.abc import Sequence
@@ -70,7 +71,7 @@ class FirewallRule:  # pylint: disable=too-many-instance-attributes
 
         :param program: the program's path.
         """
-        return os.path.normcase(self.program) == os.path.normcase(program)
+        return ntpath.normcase(self.program) == ntpath.normcase(program)
 
     def covers(self, port: int) -> bool:
         """Whether this rule applies to what comes in to ``port`` over TCP on a private network.

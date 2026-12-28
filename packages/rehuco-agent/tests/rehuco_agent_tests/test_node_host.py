@@ -48,6 +48,18 @@ def wait_for(qtbot: QtBot, host: NodeHost, state: NodeState) -> None:
         qtbot.waitUntil(lambda: host.state == state, timeout=15000)
 
 
+def replace_heartbeat(folder: Path, heartbeat: NodeHeartbeat) -> None:
+    """Replace the heartbeat file, as the node does: on Linux a folder's watcher hears nothing of a file rewritten in
+    place.
+
+    :param folder: the node's folder.
+    :param heartbeat: what to write.
+    """
+    written = folder / f"{HEARTBEAT_FILE_NAME}.new"
+    written.write_text(heartbeat.to_json(), encoding="utf-8")
+    written.replace(folder / HEARTBEAT_FILE_NAME)
+
+
 def test_node_command_runs_the_launched_executable_with_node(mocker: MockerFixture) -> None:
     """Launched as an executable, the node is that executable with ``--node``; a settings dir is passed on.
 
@@ -545,12 +557,12 @@ def test_the_heartbeat_says_what_the_node_serves(qtbot: QtBot, settings: NodeSet
     folder = node_folder(folders())
     web = WebState(8348, (ListenedAddress("localhost", "127.0.0.1"),))
     old = NodeHeartbeat(1, "0", "2000-01-01T00:00:00+00:00", now_iso(), web)
-    (folder / HEARTBEAT_FILE_NAME).write_text(old.to_json(), encoding="utf-8")
+    replace_heartbeat(folder, old)
     qtbot.wait(100)
     assert host.web_state is None
 
     new = NodeHeartbeat(1, "0", now_iso(), now_iso(), web)
-    (folder / HEARTBEAT_FILE_NAME).write_text(new.to_json(), encoding="utf-8")
+    replace_heartbeat(folder, new)
     qtbot.waitUntil(lambda: host.web_state == web, timeout=15000)
     host.stop()
 
