@@ -1,9 +1,10 @@
-"""Tests for ImagesFilesPage: the Images/Files settings page (#47, #222, #294)."""
+"""Tests for ImagesFilesPage: the Images/Content Extensions settings page (#47, #222, #294, #323)."""
 
 from collections.abc import Iterator
 from typing import Any
 
 from borco_pyside.widgets import StringListEditor
+from PySide6.QtWidgets import QSpinBox
 from pytest import fixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -18,7 +19,12 @@ from rehuco_agent.settings.reference_images_settings import ReferenceImagesSetti
 from rehuco_agent.settings.ui import images_files_page
 from rehuco_agent.settings.ui.images_files_page import ImagesFilesPage
 from rehuco_agent.settings.ui.settings_frame_filter import SettingsFrameFilter
-from rehuco_core import CONTENT_IMAGE_EXTENSIONS
+from rehuco_core import (
+    CONTENT_IMAGE_EXTENSIONS,
+    DEFAULT_WORKING_IMAGE_SIZE,
+    MAX_WORKING_IMAGE_SIZE,
+    MIN_WORKING_IMAGE_SIZE,
+)
 
 
 # region fixtures
@@ -40,7 +46,7 @@ class FakeSettings:  # pylint: disable=invalid-name,missing-function-docstring,r
         self.__group = ""
 
     def setValue(self, key: str, value: Any) -> None:  # noqa: N802
-        self.__data[self.__group + key] = value
+        self.__data[self.__group + key] = value  # pylint: disable=unsupported-assignment-operation
 
     def value(self, key: str, default: Any = None, type: Any = None) -> Any:  # noqa: A002, N802
         del type
@@ -365,3 +371,71 @@ def test_the_extensions_block_is_a_filterable_frame_of_its_own(page: ImagesFiles
     frame_filter.apply("content image extensions", show_full_on_title_match=False)
 
     assert ui.reference_images_frame.isVisibleTo(page) is True
+
+
+# region the working image size (#323)
+
+
+def size_spin_box(page: ImagesFilesPage) -> QSpinBox:
+    """The page's working image size.
+
+    :param page: the page under test.
+    :returns: the spin box.
+    """
+    spin_box = page.findChild(QSpinBox, "working_image_size_spin_box")
+    assert isinstance(spin_box, QSpinBox)
+    return spin_box
+
+
+def test_the_working_image_size_is_staged_saved_and_persisted(
+    page: ImagesFilesPage, fake_persistent_settings: FakeSettings
+) -> None:
+    """The page opens on the default within the range a scan takes; a change is dirt until it is saved.
+
+    **Test steps:**
+
+    * verify the default and the range on a fresh page
+    * stage another size, verify the page is dirty and the shared settings are not changed yet
+    * save, and verify the shared settings, a fresh load and a clean page
+    """
+    spin_box = size_spin_box(page)
+    assert spin_box.value() == DEFAULT_WORKING_IMAGE_SIZE
+    assert (spin_box.minimum(), spin_box.maximum()) == (MIN_WORKING_IMAGE_SIZE, MAX_WORKING_IMAGE_SIZE)
+
+    spin_box.setValue(256)
+    assert page.is_dirty()
+    assert shared_reference_images_settings().working_image_size == DEFAULT_WORKING_IMAGE_SIZE
+
+    page.save_changes()
+
+    assert not page.is_dirty()
+    assert shared_reference_images_settings().working_image_size == 256
+    reloaded = ReferenceImagesSettings()
+    reloaded.load(fake_persistent_settings)  # type: ignore[arg-type]
+    assert reloaded.working_image_size == 256
+
+
+def test_the_working_image_size_is_dropped_and_reset_with_the_page(qtbot: QtBot) -> None:
+    """Dropping the changes brings the saved size back; the page's defaults stage the shipped one.
+
+    **Test steps:**
+
+    * build the page over a saved 256, stage 640 and drop the changes
+    * seed the defaults
+    * verify 256 and a clean page, then the default and a dirty one
+    """
+    shared_reference_images_settings().working_image_size = 256
+    built = ImagesFilesPage()
+    qtbot.addWidget(built)
+    size_spin_box(built).setValue(640)
+
+    built.drop_changes()
+    assert size_spin_box(built).value() == 256
+    assert not built.is_dirty()
+
+    built.seed_defaults()
+    assert size_spin_box(built).value() == DEFAULT_WORKING_IMAGE_SIZE
+    assert built.is_dirty()
+
+
+# endregion

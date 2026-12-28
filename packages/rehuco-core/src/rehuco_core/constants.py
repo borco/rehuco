@@ -23,6 +23,13 @@ LICENSE_SIDECAR_SUFFIX: Final = ".rehuterms"
 """A license sidecar's file extension ([[assets#licenses]], #677) -- ``<stem>.rehuterms`` beside a record, holding the
 terms it was got under (:mod:`rehuco_core.license_terms`)."""
 
+SCAN_SIDECAR_SUFFIX: Final = ".rehuimg"
+"""A scan sidecar's file extension ([[reference-images#scan-sidecar]], #323) -- ``<stem>.rehuimg`` beside a record,
+holding what a scan found in its content images (:mod:`rehuco_core.scan_sidecar`)."""
+
+SCAN_JOURNAL_SUFFIX: Final = f"{SCAN_SIDECAR_SUFFIX}-journal"
+"""What SQLite names a scan sidecar's rollback journal by: there during a write, and after a crash in one."""
+
 LEGACY_SUFFIX: Final = ".tc"
 """A legacy tc4 record's file extension -- the source format a conversion consumes
 ([[acquisition-tooling#convert-mechanics]]), and the second thing that makes a file *a resource*

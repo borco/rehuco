@@ -5,7 +5,7 @@ from typing import Any, Final
 
 from pytest import mark, param
 from rehuco_agent.tasks.task_progress_renderers import progress_text, step_text, time_left_text
-from rehuco_core import PROGRESS_UNIT_BYTES, PROGRESS_UNIT_RESOURCES, JobState, JobStatus
+from rehuco_core import PROGRESS_UNIT_BYTES, PROGRESS_UNIT_IMAGES, PROGRESS_UNIT_RESOURCES, JobState, JobStatus
 
 UNKNOWN_UNIT: Final = "furlongs"
 """A unit no renderer is registered for, which is what exercises the fallback."""
@@ -65,6 +65,26 @@ def test_resources_are_counted_and_named(done: int, total: int | None, expected:
     * verify each reads as a named count agreeing in number
     """
     assert progress_text(status(done, total, PROGRESS_UNIT_RESOURCES)) == expected
+
+
+@mark.parametrize(
+    ("done", "total", "expected"),
+    [
+        (12, 40, "12 / 40 images"),
+        (0, 1, "0 / 1 image"),
+        (12, None, "12 images"),
+        (1, None, "1 image"),
+    ],
+)
+def test_images_are_counted_and_named(done: int, total: int | None, expected: str) -> None:
+    """An image scan says what it is counting, as a resource-counting job does (#323).
+
+    **Test steps:**
+
+    * render an image-counting job at each of four done/total pairs
+    * verify each reads as a named count agreeing in number
+    """
+    assert progress_text(status(done, total, PROGRESS_UNIT_IMAGES)) == expected
 
 
 @mark.parametrize(

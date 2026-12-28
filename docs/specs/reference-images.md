@@ -7,14 +7,18 @@
 [[[reference-images#overview]]]
 
 - [#221: feat: browse a reference-images resource's content images (read-only viewer)](https://github.com/borco/rehuco/issues/221)
+- [#323: feat(core): scan sidecar skeleton — .rehuimg with application_id and migration chain; tier 0 and working images via a resumable task-queue job](https://github.com/borco/rehuco/issues/323)
 - [#581: feat(core): the cross-pack index — tag bitmaps, ANN over embeddings, text over tags, built from sidecars](https://github.com/borco/rehuco/issues/581)
 
 This document is the full treatment of what [[plugins#refimages-plugin]] lists in four bullets: tagging the
 images inside a reference-images resource's archives, using those tags to browse and search them, the
-non-destructive blur of intimate regions, and a timed practice mode. **Nothing in it is built.** It is an
-overview and wish-list, written so that the parts already decided by other specs are named as such, and the
-parts still open are marked open rather than quietly designed. Each section opens with its status:
+non-destructive blur of intimate regions, and a timed practice mode. **Two parts of it are built**: the Content
+Images dock ([[reference-images#modes]], #221) and the scan sidecar with the stages that need no model
+([[reference-images#scan-sidecar]], #323). The rest is an overview and wish-list, written so that the parts already
+decided by other specs are named as such, and the parts still open are marked open rather than quietly designed. Each
+section opens with its status:
 
+- **built** — runs today, as the section says.
 - **decided** — follows from an existing spec, or was settled here; a later change is a change to this document.
 - **proposed** — a recommended shape with its reasoning, expected to hold but not yet exercised by code.
 - **wish-list** — what is wanted, in the user's terms, with no design attached.
@@ -126,6 +130,10 @@ All three layers key an image the same way, and there are **two keys, for two co
   every re-pack. A container fingerprint's 32 bits are far too collision-prone at ten million images to carry
   that role: they only ever say "probably unchanged", and XXH3 confirms.
 
+Both keys are recorded by the image scan (#323). The tier-0 key does not say which archive holds an image, so two
+images alike in all four parts share one row, and with it one working image. A loose image is known by its date, so a
+copy to a disk that rounds dates makes the scan read it again.
+
 Sort order for the zip-order browse is **natural** (`image9` before `image11`), not lexical; the zip's own
 member order is otherwise preserved.
 
@@ -161,8 +169,8 @@ The timer, next/skip, and full-screen presentation are the **shared timed-presen
 
 [[[reference-images#scan-sidecar]]]
 
-**Status: proposed.** The file's name, container and schema are the things most likely to change once code
-exists; what is firm is that it is one per-resource file of machine output, beside the `.rehu`.
+**Status: built for the stages that need no model (#323); the others proposed.** What runs today is under *As built*
+at the end of this section.
 
 - **Name:** `<stem>.rehuimg` — `info.rehu` → `info.rehuimg`, the same stem rule as `info.checksum`. It joins
   the `.rehu*` family ([[architecture-design#overview]]) because it is a rehuco-owned format; `.checksum`
@@ -170,12 +178,12 @@ exists; what is firm is that it is one per-resource file of machine output, besi
   never counted in a size ([[data-model#checksums]]).
 - **Container: SQLite, one file.** Chosen over a JSON or NDJSON-plus-blobs directory because re-running one
   stage is an `UPDATE` rather than a rewrite, a transaction leaves an interrupted scan valid, one file is what
-  copies and syncs cleanly, `mode=ro&immutable=1` works on a read-only mount, and a stored image is read by
+  copies and syncs cleanly, `mode=ro` works on a read-only mount, and a stored image is read by
   offset without materializing rows — `Connection.blobopen()` locates the row by id and streams only that
-  blob's pages, so a grid costs one open handle and a few page reads per cell. Stored images live in **their
+  blob's pages, so a grid costs one short open and a few page reads per cell. Stored images live in **their
   own table**, so reading tags never drags image pages through the cache. The costs are accepted and named: it is opaque binary,
-  so a `dump` command must exist; and it carries its **own schema version and migration chain** exactly as
-  `.checksum` does (`rehuco_core.migrations`), stamped with an `application_id` so that a foreign file at that
+  so a `dump` command must exist; and it carries its **own schema version and migration chain** as
+  `.rehudb` does (`rehuco_core.migrations`), stamped with an `application_id` so that a foreign file at that
   path is recognized and never written into or deleted — the `.rehu`'s own claim rule, applied to a sibling.
 - **Stages are tiered so a pack is useful long before it is fully scanned**, and each stage is independently
   re-runnable, its model recorded per row ([[reference-images#model-contracts]]):
@@ -206,7 +214,8 @@ exists; what is firm is that it is one per-resource file of machine output, besi
     re-inflating the archives. This is the "swap the tagger in two years" case of
     [[reference-images#model-contracts]], made cheap.
   - **Offline fallback** — a pack whose archive sits on an offline mount stays browsable from its sidecar
-    ([[mounts-and-storage#offline-mounts]]); only "open full size" reports offline.
+    ([[mounts-and-storage#offline-mounts]]); only "open full size" reports offline. Today only for images already
+    listed: the dock lists them from the archives, never from the sidecar.
 
   Tier 2 runs on the working image too, not on a crop. For posture and head angle the full frame at 512 px is
   enough; a hand's or foot's **box** comes from the wrist and elbow, or ankle and knee, keypoints, and the head
@@ -224,6 +233,37 @@ exists; what is firm is that it is one per-resource file of machine output, besi
   nothing on screen can use it, above roughly 512 px the store stops being a store of working images. Blobs
   sync as one sequential read per pack rather than thousands of stat calls over SMB; the storage budget and
   any eviction remain open ([[reference-images#open-questions]]).
+
+**As built (#323)** — tier 0, and of tier 1 the XXH3 and the working image:
+
+- **Two tables**: `images`, a row per image with its tier-0 key, its size, its XXH3 or why it could not be read; and
+  `working_images`, one WebP per row with the size setting it was made at. A stage to come adds its own tables through
+  the migration chain, as #324 will with its queue of work and its models.
+- **Upright.** Sizes and working images are turned as the app shows the image: a photo's EXIF orientation is applied, a
+  PNG's or a WebP's is not, because Qt, which shows them, passes it over.
+- **A rollback journal, never WAL**, which does not work over a share. A crash in the middle of a write leaves
+  `<stem>.rehuimg-journal` beside the file. The next write rolls it back; until then a reader takes the record as not
+  scanned.
+- **Every open is short** — one batch of results, one read of the rows, one working image — and inside the rename barrier
+  ([[appendices.task-queue#job-responsibility]]), so the file never keeps its folder from being renamed. Measured on a
+  share: about 0.35 s to write a batch of 64 images, under 1 ms to open the file and read one working image.
+- **A file that is not a scan is left as it is**: another program's, a damaged one, a newer version's. The scan fails
+  with the reason, and the dock shows the originals.
+- **The scan is a task** (`ScanImagesJob`), one per record over all its archives and loose images, on the disks' chain.
+  It reads the sizes first, then each image once. **The sidecar is its cursor**: results are written every 64 images or
+  5 seconds, and what is finished is passed over, so a run that was paused, canceled or cut off goes on. A changed
+  setting makes only the working images again that were made at another size.
+- **A broken image is a result**, kept with its reason and not read again until the file changes. **A row goes only when
+  its image is known to be gone**: while an archive or a folder of the resource cannot be read, none is dropped.
+- **Scan Images**, on the Content Images dock's toolbar and an image's context menu, starts it; nothing scans by itself.
+  *Settings* > *Images* > *Content Extensions* has the **Working image size**, 512 px by default, 128 to 1024.
+- **The dock** takes every stored size as it lists the images, so it is laid out at once, and again when a scan of its
+  record stops. A thumbnail is drawn from the working image where that is tall enough, or as large as the image itself,
+  and where the image cannot be read; the full view always reads the original.
+- **`rehuco-dump-scan PATH`**, shipped with `rehuco-node`, prints the file as JSON: its header and its rows, a working
+  image as its size only.
+- **HEIC** is read through `pi-heif`, never `pillow-heif`, whose wheels bundle a GPL encoder
+  ([[packaging-deployment#licensing-policy]]).
 
 The web-session handover that seeded this document carried a fuller schema sketch and model table; they are
 deliberately not reproduced. What survives of them is above; the rest is implementation.
@@ -337,17 +377,18 @@ themselves or a node that has them.
 
 **Status: proposed.** Revised with the 2026-10-16 redesign ([[nodes#node-status]]): there is no owning node and no
 grading; a scan runs in the agent, or on a node whose machine holds the archive on local disk, and whoever runs it
-writes the sidecar under the record's lock like any save ([[sync#overview]]).
+writes the sidecar under the record's lock like any save ([[sync#overview]]). **Built so far (#323)**: the agent's own
+scan of one record ([[reference-images#scan-sidecar]]), which needs no inference and so takes its turn on the disks'
+chain; the lane below comes with the inference (#324).
 
 - **The node's machine says whether it may scan** (it has the inference package; optionally a GPU) — machine-local
   configuration, never set from elsewhere ([[discovery-trust-access#remote-admin]]): "this box has a GPU" is a fact
   about a box.
 - **A scan is a claimable, resumable work unit** keyed on the resource UUID and the archive's tier-0 identity, run as
-  a persistable task-queue job ([[appendices.task-queue#home]]) on a **second queue** — the inference lane, alongside
-  the disk lane, exactly the "a second queue over a different resource, never a concurrency count" rule of
-  [[appendices.task-queue#serial]]. Claimable units are designed in from the first single-worker version, because
-  farming a backfill across two or three machines is a use case worth keeping open, and retrofitting claimability is
-  far worse than building it.
+  a persistable task-queue job ([[appendices.task-queue#home]]) on a **chain of its own** — the inference lane, beside
+  the disks' chain, since it is another resource its jobs would hammer ([[appendices.task-queue#serial]]). Claimable
+  units are designed in from the first single-worker version, because farming a backfill across two or three machines is
+  a use case worth keeping open, and retrofitting claimability is far worse than building it.
 - **Dispatch order for a resource:**
   1. **The agent's own machine**, if scan-capable and the archive is on a local disk or a fast mount.
   2. **A node that advertises local-disk access to that root** ([[nodes#node-status]]): it reads the archive locally,
@@ -376,8 +417,8 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   **no sidecar and no model**: `ContentImageScanner` already enumerates the members, the lightbox already shows
   one image with prev/next, and what is missing is a grid over the entries with asynchronous decode (image in
   a worker, pixmap on the GUI thread, newest request first so a fast scroll never decodes rows already gone)
-  and an image-source seam in place of the lightbox's `list[Path]`, since an archive member has no path. The
-  sidecar's working images follow immediately after, because a first grid over a 20 000-image pack otherwise
+  and an image-source seam in place of the lightbox's `list[Path]`, since an archive member has no path. A scanned
+  pack's grid is laid out and drawn from its sidecar (#323), because a first grid over a 20 000-image pack otherwise
   decodes for the better part of an hour.
 - **Where pixels come from, by surface** — the rule tutorials already follow for video. Grids, Pinterest
   walls, similar-image views, practice history and the region sub-dock's overview render the sidecar's
@@ -864,7 +905,6 @@ Local to this document; the global list is [[appendices.open-questions#still-ope
 
 - The sub-dock's interaction design ([[reference-images#region-editor]]), and whether an admin edits the
   shared layer directly or promotes an override.
-- The sidecar's final name and whether SQLite holds; the `dump` command's format.
 - Tag-vocabulary mapping for a user-supplied tagger ([[reference-images#model-contracts]]) — a mapping file
   per model with the built-ins' shipped, unmapped tags kept raw and searchable, is the likely floor.
 - Mixed-model embeddings: the index either refuses to merge them or keeps one index per embedding model.

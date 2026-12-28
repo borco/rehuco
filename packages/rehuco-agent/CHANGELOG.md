@@ -10,6 +10,14 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 
 ## [Unreleased]
 
+### Added
+
+- **Scan Images**, on the *Content Images* toolbar and an image's context menu, reads a reference pack's images once, as
+  a task, and keeps their sizes and a small working image of each in a `.rehuimg` file beside the resource. The dock
+  then lays out at once and draws its thumbnails from the working images; a maximized image is still the original. A
+  stopped scan goes on where it was, and a broken image is kept with its reason. *Settings* > *Images* > *Content
+  Extensions* has the **Working image size** (#323).
+
 ## [0.5.3] - 2026-12-28
 
 ### Added

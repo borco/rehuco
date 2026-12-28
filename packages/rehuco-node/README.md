@@ -85,6 +85,10 @@ The same command tests a scraper script: `--scrapers-folder DIR` loads scripts f
 one URL's result as JSON instead of writing it, and `--schema` prints the JSON schema every result is checked against
 (`rehuco-scrape --schema > schema.json`). `--help` lists the rest.
 
+`rehuco-dump-scan PATH` prints as JSON what the app's *Scan Images* stored of a resource: a row per image with its size,
+its XXH3 or why it could not be read, and how large its working image is. `PATH` is the `.rehu` record or the `.rehuimg`
+beside it, which is only read.
+
 ## What it is meant to become
 
 The place where the long jobs such as checksum runs, and the store for borrowed copies live, beside the web pages. The [design specs](https://borco.github.io/rehuco/specs/nodes/) describe that shape; they are a design, not a

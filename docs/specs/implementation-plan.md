@@ -213,8 +213,9 @@ progress reconciled.
 
 Viewing and editing a reference-images resource is done and genuinely usable: the resource type, its
 fields, checksums, and the **Content Images** dock (#221 — a grid over a pack's archive members and, since #392,
-its loose images, a decode-on-demand lightbox) all shipped. What's unbuilt is the *richness* layer on top:
-the `.rehuimg` sidecar skeleton, a `rehuco-vision` inference package, redaction (blur, per-user overrides,
+its loose images, a decode-on-demand lightbox) all shipped; so is the `.rehuimg` sidecar with sizes, hashes and working
+images (#323, [[reference-images#scan-sidecar]]). What's unbuilt is the *richness* layer on top:
+a `rehuco-vision` inference package, redaction (blur, per-user overrides,
 a region sub-dock, the scope cascade, a cover/inpainting effect), tagging and embeddings, a Pinterest-style
 in-pack and cross-pack search, and pose-driven ranking ([[reference-images]]). This is its own wave of GH
 issues (category `reference images`); the current sequencing lives in the work queue and on those issues

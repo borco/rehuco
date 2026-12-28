@@ -70,6 +70,7 @@ MTIME: Final = 1_700_000_000.0
 FOLDER: Final = (
     DirectoryEntry("info.rehu", FileKind.OWN_RECORD, FileType.RECORD, 10, MTIME),
     DirectoryEntry("info.checksum", FileKind.OWN_MANIFEST, FileType.MANIFEST, 10, MTIME),
+    DirectoryEntry("info.rehuimg", FileKind.OWN_SCAN, FileType.GENERIC, 10, MTIME),
     DirectoryEntry("info00.jpg", FileKind.OWN_SCREENSHOT, FileType.IMAGE, 10, MTIME),
     DirectoryEntry("info.tc.orig", FileKind.CONVERSION_BACKUP, FileType.BACKUP, 10, MTIME),
     DirectoryEntry("lesson01.mp4", FileKind.CONTENT, FileType.VIDEO, 10, MTIME),
@@ -224,6 +225,7 @@ def rows(mocker: MockerFixture) -> dict[str, FileRow]:
     ("name", "enabled"),
     [
         ("info.rehu", False),
+        ("info.rehuimg", False),
         ("other00.jpg", False),
         ("other.zip", False),
         ("info.checksum", True),
@@ -238,8 +240,8 @@ def rows(mocker: MockerFixture) -> dict[str, FileRow]:
 def test_a_row_is_actionable_only_where_this_resource_can_speak_for_it(
     rows: dict[str, FileRow], name: str, enabled: bool
 ) -> None:
-    """Three refusals, each deliberate (#266): the document already on screen, and the two kinds that
-    belong to a resource this document cannot speak for.
+    """Four refusals, each deliberate (#266): the document already on screen, its image scan, which nothing else opens
+    (#323), and the two kinds that belong to a resource this document cannot speak for.
 
     **Test steps:**
 

@@ -12,6 +12,8 @@ from rehuco_core import is_app_file_name
         "info.tc",
         "info.user-ioan.rehuser",
         "info.rehuterms",
+        "info.rehuimg",
+        "info.rehuimg-journal",
         "info.checksum",
         "info.rehu.lock",
         "info.checksum.lock",

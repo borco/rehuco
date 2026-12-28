@@ -1,13 +1,13 @@
 """The Content Images dock's model: the entries, their dimensions on demand, and the image source the
 lightbox and the thumbnail loader decode through, over archive members and loose images alike (#221, #392).
 
-Nothing here is persisted: dimensions are read off each member's header the first time a row needs
-them and held in memory, keyed by the tier-0 key ([[reference-images#image-identity]]) -- the shape
-the scan sidecar ([[reference-images#scan-sidecar]]) can later sit in front of without a change.
+Dimensions are held in memory, keyed by the tier-0 key ([[reference-images#image-identity]]): the ones a scan stored
+([[reference-images#scan-sidecar]], #323) as the images are listed, the others off each member's header the first time
+a row needs them. Nothing here writes the sidecar; only a scan does.
 """
 
 import threading
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, cast, override
 
@@ -24,12 +24,20 @@ from PySide6.QtCore import (
     Slot,
 )
 from PySide6.QtGui import QImage
-from rehuco_core import EXCLUDED_FILE_PATTERNS, ContentImageEntry, RenameCoordinator, enumerate_content_images
+from rehuco_core import (
+    EXCLUDED_FILE_PATTERNS,
+    ContentImageEntry,
+    ImageScan,
+    RenameCoordinator,
+    ScanKey,
+    enumerate_content_images,
+)
 
 from ...fields.widgets.image_source import ImageDescription, decode_image, image_size
 from .archive_cache import ArchiveCache
 from .banners import archive_relative_path
 from .jpeg_header import jpeg_header_is_cut
+from .scan_reader import ScanReader
 
 type ModelIndex = QModelIndex | QPersistentModelIndex
 type TierZeroKey = tuple[str, str, int, int]
@@ -37,18 +45,26 @@ type TierZeroKey = tuple[str, str, int, int]
 
 class ArchiveImageSource:
     """An `ImageSource` over a pack's content images -- archive members and loose files (#392) -- read
-    through an `ArchiveCache` (#221).
+    through an `ArchiveCache` (#221), or a thumbnail of one from its working image (#323).
 
     :param entries: the images, in browse order.
     :param cache: the open-handle cache to read them through.
     :param rehu_directory: the ``.rehu`` file's directory, which the description names archives
         relative to.
+    :param scan: what a scan stored of them; ``None`` reads every image itself.
     """
 
-    def __init__(self, entries: Sequence[ContentImageEntry], cache: ArchiveCache, rehu_directory: Path) -> None:
+    def __init__(
+        self,
+        entries: Sequence[ContentImageEntry],
+        cache: ArchiveCache,
+        rehu_directory: Path,
+        scan: ScanReader | None = None,
+    ) -> None:
         self.__entries: Final = list(entries)
         self.__cache: Final = cache
         self.__rehu_directory: Final = rehu_directory
+        self.__scan: Final = scan if scan is not None else ScanReader()
 
     def __len__(self) -> int:
         return len(self.__entries)
@@ -72,13 +88,27 @@ class ArchiveImageSource:
         return ImageDescription(f"{archive}/{entry.name}", entry.size)
 
     def pixel_size(self, index: int) -> QSize:
-        """The member's pixel size off its header, through the cache (#321)."""
-        return member_pixel_size(self.__cache, self.__entries[index])
+        """The member's pixel size as a scan stored it, else off its header, through the cache (#321)."""
+        entry = self.__entries[index]
+        stored = self.__scan.size(entry)
+        return stored if stored is not None else member_pixel_size(self.__cache, entry)
 
     def load(self, index: int, max_height: int | None) -> QImage:
-        """Decode the image through the cache; null when it cannot be read."""
-        data = self.__cache.read(self.__entries[index])
-        return decode_image(data, max_height) if data is not None else QImage()
+        """Decode the image through the cache; null when it cannot be read.
+
+        A thumbnail comes from the working image where that is sharp enough, and where the image itself cannot be read
+        (#323). The full size always comes from the image itself.
+        """
+        entry = self.__entries[index]
+        if max_height is not None and self.__scan.is_sharp_at(entry, max_height):
+            image = self.__scan.working_image(entry, max_height)
+            if not image.isNull():
+                return image
+        data = self.__cache.read(entry)
+        image = decode_image(data, max_height) if data is not None else QImage()
+        if image.isNull() and max_height is not None:
+            return self.__scan.working_image(entry, max_height)
+        return image
 
     def read(self, index: int) -> bytes | None:
         """The image's bytes as the archive or the file holds them, through the cache; ``None`` when they cannot
@@ -126,8 +156,11 @@ class JobSignals(QObject):
     :param pool: the pool the job runs on, which owns the sender.
     """
 
-    enumerated = Signal(int, list)
-    """An `EnumerateJob`'s generation and entries."""
+    enumerated = Signal(int, list, object)
+    """An `EnumerateJob`'s generation, entries and `ScanReader`."""
+
+    scan_read = Signal(object, object)
+    """A `ScanRowsJob`'s `ScanReader` and the rows read for it."""
 
     header_read = Signal(object, QSize)
     """A `HeaderJob`'s tier-0 key and pixel size (invalid when unreadable)."""
@@ -137,7 +170,8 @@ class JobSignals(QObject):
 
 
 class EnumerateJob(QRunnable):
-    """Enumerates a resource's content images off the GUI thread -- it opens every archive.
+    """Enumerates a resource's content images off the GUI thread -- it opens every archive -- and reads what a scan
+    stored of them (#323), so the grid has their sizes as it is first laid out.
 
     :param signals: the sender to report through, already wired; released when the job is done.
     :param generation: which request this answers; a stale answer is dropped.
@@ -169,7 +203,34 @@ class EnumerateJob(QRunnable):
             entries = enumerate_content_images(
                 self.__path, self.__extensions, self.__coordinator, self.__excluded_patterns
             )
-            self.__signals.enumerated.emit(self.__generation, entries)
+            rows = ScanReader.read_rows(self.__path, self.__coordinator)
+            scan = ScanReader(self.__path, rows, self.__coordinator)
+            self.__signals.enumerated.emit(self.__generation, entries, scan)
+        finally:
+            self.__signals.deleteLater()
+
+
+class ScanRowsJob(QRunnable):
+    """Reads again what a scan stored, for a listing already shown, off the GUI thread (#323).
+
+    :param signals: the sender to report through, already wired; released when the job is done.
+    :param scan: the listing's reader, which the rows are for.
+    :param record: the ``.rehu``.
+    :param coordinator: the rename barrier to read inside, or ``None`` for the process-wide one.
+    """
+
+    def __init__(
+        self, signals: JobSignals, scan: ScanReader, record: Path, coordinator: RenameCoordinator | None
+    ) -> None:
+        super().__init__()
+        self.__signals: Final = signals
+        self.__scan: Final = scan
+        self.__record: Final = record
+        self.__coordinator: Final = coordinator
+
+    def run(self) -> None:
+        try:
+            self.__signals.scan_read.emit(self.__scan, ScanReader.read_rows(self.__record, self.__coordinator))
         finally:
             self.__signals.deleteLater()
 
@@ -205,29 +266,34 @@ class HeaderJob(QRunnable):
 
 
 class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instance-attributes
-    """The content images of one resource, with each one's pixel size read on demand (#221).
+    """The content images of one resource, with each one's pixel size as a scan stored it (#323), or read on demand
+    (#221).
 
     :param coordinator: the rename barrier every archive read takes part in (#347) -- the document's
         own, so browsing never blocks renaming it -- or ``None`` for none.
     :param parent: optional Qt parent.
     """
 
-    enumerated = Signal(int, list)
-    """Where an `EnumerateJob`'s generation and entries land on the GUI thread, relayed from
+    enumerated = Signal(int, list, object)
+    """Where an `EnumerateJob`'s generation, entries and `ScanReader` land on the GUI thread, relayed from
     `JobSignals`. Internal."""
+
+    scan_read = Signal(object, object)
+    """Where a `ScanRowsJob`'s `ScanReader` and its rows land on the GUI thread, relayed from `JobSignals`. Internal."""
 
     header_read = Signal(object, QSize)
     """Where a member's tier-0 key and pixel size (invalid when unreadable) land on the GUI thread,
     relayed from `JobSignals`. Internal."""
 
     dimensions_changed = Signal()
-    """Fires after a header read lands, so a view can re-pack -- coalesced by the view, not here."""
+    """Fires after a header read or a scan's rows land, so a view can re-pack -- coalesced by the view, not here."""
 
     def __init__(self, coordinator: RenameCoordinator | None = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.__coordinator: Final = coordinator
         self.__cache: Final = ArchiveCache(coordinator)
         self.__entries: list[ContentImageEntry] = []
+        self.__scan = ScanReader()
         self.__rehu_directory: Path | None = None
         self.__dimensions: Final[dict[TierZeroKey, QSize]] = {}
         self.__pending: Final[set[TierZeroKey]] = set()
@@ -248,6 +314,7 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         # runs. The connection holds a closure strongly, so this runs with intact state on every path
         self.destroyed.connect(on_destroyed)
         self.enumerated.connect(self.__on_enumerated)
+        self.scan_read.connect(self.__on_scan_read)
         self.header_read.connect(self.__on_header_read)
 
     @property
@@ -274,7 +341,7 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
     @property
     def source(self) -> ArchiveImageSource:
         """The `ImageSource` over the current entries."""
-        return ArchiveImageSource(self.__entries, self.__cache, self.__rehu_directory or Path())
+        return ArchiveImageSource(self.__entries, self.__cache, self.__rehu_directory or Path(), self.__scan)
 
     def refresh(
         self,
@@ -302,6 +369,17 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         job.setAutoDelete(True)
         pool.start(job)
 
+    def refresh_scan(self) -> None:
+        """Read again what a scan stored of the images listed, on the pool: a scan of this resource has just stopped
+        (#323). The listing stays as it is, so nothing scrolls and nothing is deselected."""
+        record = self.__scan.record
+        if record is None:
+            return
+        pool = self.__pool()
+        job = ScanRowsJob(self.__job_signals(pool), self.__scan, record, self.__coordinator)
+        job.setAutoDelete(True)
+        pool.start(job)
+
     def release_archives(self) -> None:
         """Close every archive handle held open, for a resource whose path just changed (#347).
 
@@ -318,16 +396,32 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         """
         self.__cache.close_idle_handles()
 
-    def set_entries(self, entries: Sequence[ContentImageEntry], rehu_directory: Path | None) -> None:
+    def set_entries(
+        self, entries: Sequence[ContentImageEntry], rehu_directory: Path | None, scan: ScanReader | None = None
+    ) -> None:
         """Replace the entries wholesale.
 
         :param entries: the content images, in browse order.
         :param rehu_directory: the ``.rehu`` file's directory.
+        :param scan: what a scan stored of them, or ``None`` for nothing.
         """
         self.beginResetModel()
         self.__entries = list(entries)
         self.__rehu_directory = rehu_directory
+        self.__scan = scan if scan is not None else ScanReader()
+        self.__take_stored_sizes()
         self.endResetModel()
+
+    def __take_stored_sizes(self) -> bool:
+        """Hold the sizes a scan stored of the images listed, so no header is read for them.
+
+        :returns: whether any was not held already.
+        """
+        stored = {entry.key: size for entry in self.__entries if (size := self.__scan.size(entry)) is not None}
+        with self.__lock:
+            new = any(self.__dimensions.get(key) != size for key, size in stored.items())
+            self.__dimensions.update(stored)
+        return new
 
     def aspect(self, index: int) -> float | None:
         """The width/height of the image at ``index``, or ``None`` while its header is unread or
@@ -402,18 +496,33 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         signals = JobSignals(pool)
         signals.enumerated.connect(self.enumerated)
         signals.header_read.connect(self.header_read)
+        signals.scan_read.connect(self.scan_read)
         return signals
 
-    @Slot(int, list)
-    def __on_enumerated(self, generation: int, entries: list) -> None:
+    @Slot(int, list, object)
+    def __on_enumerated(self, generation: int, entries: list, scan: object) -> None:
         """Adopt an enumeration's result, unless a newer request has since gone out.
 
         :param generation: which request this answers.
         :param entries: the entries found.
+        :param scan: the `ScanReader` over what a scan stored of them.
         """
         if generation != self.__generation:
             return
-        self.set_entries(entries, self.__rehu_directory)
+        self.set_entries(entries, self.__rehu_directory, cast(ScanReader, scan))
+
+    @Slot(object, object)
+    def __on_scan_read(self, scan: object, rows: object) -> None:
+        """Take the rows a scan has written since the images were listed.
+
+        :param scan: the `ScanReader` they were read for; one of a listing since replaced is dropped.
+        :param rows: the rows.
+        """
+        if scan is not self.__scan:
+            return
+        self.__scan.adopt(cast(Mapping[ScanKey, ImageScan], rows))
+        if self.__take_stored_sizes():
+            self.dimensions_changed.emit()
 
     @Slot(object, QSize)
     def __on_header_read(self, key: object, size: QSize) -> None:

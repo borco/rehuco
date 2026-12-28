@@ -19,7 +19,7 @@ from rehuco_core import (
     migrate_block_data,
     migrate_rehu_data,
 )
-from rehuco_core.migrations import BLOCK_TARGETS, Chain, rehudb, run, validate_chain
+from rehuco_core.migrations import BLOCK_TARGETS, Chain, rehudb, rehuimg, run, validate_chain
 from rehuco_core.migrations.runner import chain_head
 
 # A format-v1 document: the common fields still at the top level, beside the plugin blocks
@@ -1125,6 +1125,20 @@ def test_the_cache_schema_chain_is_validated_and_its_head_derived() -> None:
 
     assert rehudb.BASE_VERSION == 0
     assert rehudb.CURRENT_VERSION == chain_head(rehudb.CHAIN, rehudb.BASE_VERSION) == 17
+
+
+def test_the_scan_sidecar_schema_chain_is_validated_and_its_head_derived() -> None:
+    """The ``.rehuimg`` chain is of the cache's kind (#323).
+
+    **Test steps:**
+
+    * validate the scan sidecar's chain from its base
+    * verify its current version is its head, starting from an empty file's ``user_version`` of 0
+    """
+    validate_chain(rehuimg.CHAIN, rehuimg.BASE_VERSION)
+
+    assert rehuimg.BASE_VERSION == 0
+    assert rehuimg.CURRENT_VERSION == chain_head(rehuimg.CHAIN, rehuimg.BASE_VERSION) == 1
 
 
 def test_every_block_migration_target_names_a_real_plugin() -> None:

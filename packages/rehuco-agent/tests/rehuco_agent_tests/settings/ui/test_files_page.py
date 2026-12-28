@@ -558,8 +558,8 @@ def test_the_structural_exclusions_are_shown_but_not_offered(page: FilesPage) ->
     **Test steps:**
 
     * build the page
-    * verify the summary names the record, the screenshots, the manifest, the per-user sidecars and the conversion
-      backups, written from the constants
+    * verify the summary names the record, the screenshots, the manifest, the per-user sidecars, the image scan and
+      the conversion backups, written from the constants
     * verify none of those shapes appears in the editable list
     """
     summary = page_ui(page).structural_patterns_label.text()
@@ -567,6 +567,7 @@ def test_the_structural_exclusions_are_shown_but_not_offered(page: FilesPage) ->
     assert "<record>NN with .jpg, .jpeg, .png, .gif, .webp" in summary
     assert "<record> with .checksum, .md5, .sfv, .sha1, .sha224, .sha256, .sha384, .sha512" in summary
     assert "<record>.user-<name>.rehuser — each user's own state for it" in summary
+    assert "<record>.rehuimg — what a scan found in its images" in summary
     assert "anything ending in .orig — the backups a conversion keeps" in summary
     assert not any("rehu" in pattern or "sfv" in pattern for pattern in listed_patterns(page))
 

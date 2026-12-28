@@ -1,4 +1,5 @@
-"""Tests for ReferenceImagesSettings: the recognized content-image extension list (#222, #231).
+"""Tests for ReferenceImagesSettings: the recognized content-image extension list (#222, #231) and the working image
+size (#323).
 
 Uses a hand-rolled in-memory stand-in for ``QSettings`` (see ``test_main_window_settings.py`` for
 the same rationale) rather than a real one or ``tmp_path``.
@@ -9,16 +10,25 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 
-from pytest import fixture, mark
+from pytest import fixture, mark, param
 from pytest_mock import MockerFixture
 from rehuco_agent.settings import reference_images_settings
 from rehuco_agent.settings.reference_images_settings import (
     ReferenceImagesSettings,
     normalize_extensions,
     read_extensions,
+    read_working_image_size,
     shared_reference_images_settings,
 )
-from rehuco_core import CONTENT_IMAGE_EXTENSIONS, ContentEnumeration, ContentImageEntry, enumerate_content_images
+from rehuco_core import (
+    CONTENT_IMAGE_EXTENSIONS,
+    DEFAULT_WORKING_IMAGE_SIZE,
+    MAX_WORKING_IMAGE_SIZE,
+    MIN_WORKING_IMAGE_SIZE,
+    ContentEnumeration,
+    ContentImageEntry,
+    enumerate_content_images,
+)
 
 DIRECTORY: Final = Path("/fake/refimages")
 FILE_SCOPED_PATH: Final = DIRECTORY / "foo.rehu"
@@ -308,6 +318,49 @@ def test_load_falls_back_to_the_shipped_set_when_nothing_was_saved(settings: Fak
 
     assert not section.extensions
     assert section.content_image_extensions == CONTENT_IMAGE_EXTENSIONS
+
+
+# endregion
+
+# region the working image size (#323)
+
+
+def test_the_working_image_size_round_trips(settings: FakeSettings) -> None:
+    """The size is saved and loaded with the extensions; a store that never held one yields the default.
+
+    **Test steps:**
+
+    * load from an empty store, then save 256 and load it into a fresh instance
+    * verify the default, then 256
+    """
+    section = ReferenceImagesSettings(working_image_size=300)
+    section.load(settings)  # type: ignore[arg-type]
+    assert section.working_image_size == DEFAULT_WORKING_IMAGE_SIZE
+
+    ReferenceImagesSettings(working_image_size=256).save(settings)  # type: ignore[arg-type]
+    section.load(settings)  # type: ignore[arg-type]
+    assert section.working_image_size == 256
+
+
+@mark.parametrize(
+    ("stored", "expected"),
+    [
+        param("640", 640, id="as the ini backend hands it back"),
+        param(5, MIN_WORKING_IMAGE_SIZE, id="too small"),
+        param(99999, MAX_WORKING_IMAGE_SIZE, id="too large"),
+        param("large", DEFAULT_WORKING_IMAGE_SIZE, id="no number"),
+        param(None, DEFAULT_WORKING_IMAGE_SIZE, id="nothing"),
+    ],
+)
+def test_a_stored_size_is_read_into_the_range_the_page_offers(stored: object, expected: int) -> None:
+    """A hand-edited or damaged value never reaches a scan as it is.
+
+    **Test steps:**
+
+    * read each stored value
+    * verify the size it resolves to
+    """
+    assert read_working_image_size(stored) == expected
 
 
 # endregion

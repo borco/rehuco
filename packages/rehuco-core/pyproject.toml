@@ -32,6 +32,9 @@ dependencies = [
     # a rendered name made one a filesystem keeps ([[mounts-and-storage#rehuroot]], #577): the rename suggestions and
     # a root's layouts share one sanitize step. MIT, pure Python.
     "pathvalidate>=3.3.1",
+    # HEIC decode for the image scan ([[reference-images#scan-sidecar]], #323). BSD-3-Clause, bundling libheif and
+    # libde265 (both LGPL). Never `pillow-heif`: its wheels bundle x265 (GPL-2).
+    "pi-heif>=1.0",
     "pillow",
     # the bundled duration probe (#224). Its wheels carry libmediainfo itself for Windows, macOS and
     # Linux, so the three installers gain a probe rather than a runtime dependency on an FFmpeg the

@@ -210,6 +210,28 @@ def test_file_scoped_carries_its_license_sidecar(mocker: MockerFixture) -> None:
     ]
 
 
+def test_file_scoped_carries_its_scan_sidecar(mocker: MockerFixture) -> None:
+    """``<stem>.rehuimg`` goes along with a rename, and so does the journal a crashed scan left, without which the
+    sidecar could not be recovered (#323).
+
+    **Test steps:**
+
+    * list a `.rehu` beside its `.rehuimg` and that file's journal
+    * rename
+    * verify all three moved, each keeping its tail
+    """
+    names = ("old_file.rehuimg", "old_file.rehuimg-journal")
+    mock_rename = mock_environment(mocker, siblings=[FILE_PATH, *(DIRECTORY / name for name in names)])
+
+    rename_rehu_resource(FILE_PATH, NEW_NAME)
+
+    assert renames(mock_rename) == [
+        (FILE_PATH, DIRECTORY / f"{NEW_NAME}.rehu"),
+        (DIRECTORY / "old_file.rehuimg", DIRECTORY / f"{NEW_NAME}.rehuimg"),
+        (DIRECTORY / "old_file.rehuimg-journal", DIRECTORY / f"{NEW_NAME}.rehuimg-journal"),
+    ]
+
+
 def test_file_scoped_leaves_a_coincidental_prefix_alone(mocker: MockerFixture) -> None:
     """A name that merely *starts* like the resource is a different name, not one of its files: what
     follows the stem must be an extension separator or a digit, never more letters.

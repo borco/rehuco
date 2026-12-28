@@ -14,8 +14,11 @@ from rehuco_core import (
     INFO_REHU_FILENAME,
     INFO_TC_FILENAME,
     ContentImageEntry,
+    ContentImageScanner,
     RenameCoordinator,
     enumerate_content_images,
+    list_archive_images,
+    read_archive_images,
     scan_rehu_screenshot_files,
 )
 
@@ -791,6 +794,29 @@ def test_an_archive_zipfile_cannot_read_reports_empty_without_raising(mocker: Mo
     mock_archives(mocker, {DIRECTORY / "foo.zip": error})
 
     assert not enumerate_content_images(FILE_SCOPED_PATH)
+
+
+def test_a_listing_names_what_could_not_be_read(mocker: MockerFixture) -> None:
+    """A listing tells an archive or a loose image that could not be read from one that holds nothing (#323).
+
+    **Test steps:**
+
+    * mock a pack that reads, one that does not, an empty one, and a loose image that cannot be measured
+    * verify the listing holds the readable pack's image and names the other pack and the loose image
+    * verify an unreadable archive lists as none, and as empty to a caller that does not care
+    """
+    readable, broken, empty = (DIRECTORY / name for name in ("a.zip", "b.zip", "c.zip"))
+    mock_tree(mocker, [readable, broken, empty, DIRECTORY / "gone.jpg"])
+    mock_archives(mocker, {readable: [zip_info("x.jpg", 1, 2)], broken: zipfile.BadZipFile(), empty: []})
+    mock_stats(mocker, {})
+
+    listing = ContentImageScanner(DIRECTORY_SCOPED_PATH, (".jpg",)).listing()
+
+    assert listing.entries == (entry(readable, "x.jpg", 1, 2),)
+    assert set(listing.unreadable) == {broken, DIRECTORY / "gone.jpg"}
+    assert read_archive_images(broken, (".jpg",)) is None
+    assert read_archive_images(empty, (".jpg",)) == []
+    assert not list_archive_images(broken, (".jpg",))
 
 
 def test_zero_image_archive_reports_empty_without_raising(mocker: MockerFixture) -> None:

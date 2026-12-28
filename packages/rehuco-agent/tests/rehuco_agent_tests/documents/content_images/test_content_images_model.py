@@ -9,6 +9,7 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.content_images import ArchiveCache, ArchiveImageSource, ContentImagesModel
 from rehuco_agent.documents.content_images import content_images_model as model_module
+from rehuco_agent.documents.content_images.scan_reader import ScanReader
 from rehuco_core import EXCLUDED_FILE_PATTERNS, ContentImageEntry, RenameCoordinator
 from shiboken6 import isValid
 
@@ -266,7 +267,7 @@ def test_a_stale_enumeration_is_dropped(content_model: ContentImagesModel, mocke
     mocker.patch.object(QThreadPool, "start")
     content_model.refresh(REHU_DIRECTORY / "info.rehu", (".jpg",))
 
-    content_model.enumerated.emit(0, [entry(PACK, "stale.jpg")])
+    content_model.enumerated.emit(0, [entry(PACK, "stale.jpg")], ScanReader())
 
     assert content_model.entries == []
 

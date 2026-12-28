@@ -107,11 +107,14 @@ PROGRESS_UNIT_BYTES: Final = "bytes"
 """What a job counting the bytes it has read or written declares (#248).
 
 **Names rather than an enumeration**, so that a job this package has never heard of can declare a unit
-of its own and a surface that does not recognize it still draws something honest. The two below are
+of its own and a surface that does not recognize it still draws something honest. This and the two below are
 what the jobs shipped here count, and they exist so that neither side spells the string by hand."""
 
 PROGRESS_UNIT_RESOURCES: Final = "resources"
 """What a job counting whole resources declares (#248)."""
+
+PROGRESS_UNIT_IMAGES: Final = "images"
+"""What a job counting a resource's images declares (#323)."""
 
 DISK_CHAIN: Final = DISK_FAMILY.chain()
 """The chain every job that has not thought about it runs in (#563, [[appendices.task-queue#serial]]).

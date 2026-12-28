@@ -121,7 +121,21 @@ def list_archive_images(
     :param extensions: the recognized image extensions, matched case-insensitively.
     :param coordinator: the rename barrier to read inside, or ``None`` for none.
     :returns: one :class:`ContentImageEntry` per recognized member, or empty when ``archive`` is absent, not a zip,
-        truncated, or otherwise unreadable -- reported as empty rather than raised.
+        truncated, or otherwise unreadable -- reported as empty rather than raised; :func:`read_archive_images` tells
+        the two apart.
+    """
+    return read_archive_images(archive, extensions, coordinator) or []
+
+
+def read_archive_images(
+    archive: Path, extensions: tuple[str, ...], coordinator: RenameCoordinator | None = None
+) -> list[ContentImageEntry] | None:
+    """:func:`list_archive_images`, for a caller to whom *no images* and *could not be read* differ (#323).
+
+    :param archive: the archive file to read.
+    :param extensions: the recognized image extensions, matched case-insensitively.
+    :param coordinator: the rename barrier to read inside, or ``None`` for none.
+    :returns: the recognized members in pack order, or ``None`` when the archive could not be read.
     """
     wanted = tuple(extension.lower() for extension in extensions)
     hold = coordinator.holding() if coordinator is not None else nullcontext()
@@ -131,7 +145,7 @@ def list_archive_images(
     except OSError, zipfile.BadZipFile, UnicodeDecodeError, NotImplementedError:
         # UnicodeDecodeError: a member name flagged UTF-8 that is not; NotImplementedError: an extract version above
         # the 6.3 zipfile supports
-        return []
+        return None
     entries = [
         ContentImageEntry(archive, info.filename, info.file_size, info.CRC)
         for info in infolist
@@ -140,7 +154,20 @@ def list_archive_images(
     return sorted(entries, key=image_order)
 
 
-class ContentImageScanner:  # pylint: disable=too-few-public-methods
+@dataclass(frozen=True, slots=True)
+class ContentImageListing:
+    """A resource's content images, and what could not be looked into for them (#323).
+
+    :param entries: the images, in :meth:`ContentImageScanner.scan`'s order.
+    :param unreadable: the archives, loose images and folders that could not be read, in no promised order: an image
+        missing from :attr:`entries` may be in one of them.
+    """
+
+    entries: tuple[ContentImageEntry, ...]
+    unreadable: tuple[Path, ...] = ()
+
+
+class ContentImageScanner:
     """Enumerates one reference-images resource's content images ([[data-model#resource-scoping]]).
 
     **Which files are the resource's is asked, not decided here** (#392). The content walk
@@ -189,21 +216,36 @@ class ContentImageScanner:  # pylint: disable=too-few-public-methods
         :returns: one :class:`ContentImageEntry` per recognized image; see :func:`enumerate_content_images`
             for the full order/failure-handling contract.
         """
+        return list(self.listing().entries)
+
+    def listing(self) -> ContentImageListing:
+        """:meth:`scan`, saying also what could not be read.
+
+        :returns: the images, and every archive, loose image and folder that could not be read.
+        """
         directory = self.__rehu_path.parent
         groups: dict[str, list[ContentImageEntry]] = {}
-        for path in enumerate_content_files(self.__rehu_path, self.__excluded_patterns).files:
+        content = enumerate_content_files(self.__rehu_path, self.__excluded_patterns)
+        unreadable = list(content.unreadable)
+        for path in content.files:
             relative = PurePosixPath(path.relative_to(directory).as_posix())
             if path.suffix.lower() in ARCHIVE_EXTENSIONS:
-                groups[relative.as_posix()] = list_archive_images(path, self.__extensions, self.__coordinator)
+                members = read_archive_images(path, self.__extensions, self.__coordinator)
+                if members is None:
+                    unreadable.append(path)
+                else:
+                    groups[relative.as_posix()] = members
             elif is_content_image(relative, self.__extensions):
                 loose = self.__loose_image(path, relative)
-                if loose is not None:
+                if loose is None:
+                    unreadable.append(path)
+                else:
                     folder = relative.parent.as_posix()
                     groups.setdefault("" if folder == "." else folder, []).append(loose)
         entries: list[ContentImageEntry] = []
         for group in sorted(groups, key=self.__group_order):
             entries.extend(sorted(groups[group], key=image_order))
-        return entries
+        return ContentImageListing(tuple(entries), tuple(unreadable))
 
     @staticmethod
     def __group_order(group: str) -> tuple[tuple[NaturalRun, ...], ...]:
