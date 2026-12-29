@@ -41,6 +41,7 @@ from rehuco_core import (
     ServerGates,
     TaskQueue,
     read_sidecar,
+    scan_key,
     scan_sidecar_path,
 )
 from rehuco_core.archive_cache import HEADER_BYTES
@@ -480,20 +481,25 @@ def test_a_changed_image_is_scanned_again_and_the_old_one_dropped(record: Path, 
     assert (found["a.jpg"].width, found["a.jpg"].height) == (80, 20)
 
 
-def test_an_image_the_settings_leave_out_is_kept(record: Path) -> None:
-    """Another machine's settings may show what this one's leave out, so its row stays (#801).
+def test_an_image_a_scan_leaves_out_is_kept(record: Path) -> None:
+    """A viewer may have shown what a scan leaves out, a thumbnail in a pack zipped on a NAS: its row stays while the
+    file is there (#801, #804).
 
     **Test steps:**
 
-    * scan a pack and a loose PNG, then scan again with PNGs excluded
-    * verify the outcome counts the pack only, and the PNG's row is still there
+    * have such an image's row in the sidecar, and scan
+    * verify the outcome counts the others only, and the row is still there
     """
-    (record.parent / "loose.png").write_bytes(encoded(20, 10, "PNG"))
-    run(ScanImagesJob(record))
+    write_pack(record.parent / "pack.zip", {**PACK, "@eaDir/a.jpg": b"no image"})
+    (thumbnail,) = [
+        entry for entry in ContentImageScanner(record, (".jpg",)).listing().entries if entry.name.startswith("@eaDir")
+    ]
+    with ScanSidecar.open_to_write(scan_sidecar_path(record)) as sidecar:
+        sidecar.write([ScannedImage(scan_key(thumbnail), error="no image")])
 
-    assert run(ScanImagesJob(record, excluded_patterns=("*.png",))) == JobOutcome("Images scanned: 3 of 3", True)
+    assert run(ScanImagesJob(record)) == JobOutcome("Images scanned: 3 of 3", True)
 
-    assert sorted(scans(record)) == ["a.jpg", "b.jpg", "c.jpg", "loose.png"]
+    assert sorted(scans(record)) == ["@eaDir/a.jpg", "a.jpg", "b.jpg", "c.jpg"]
 
 
 def test_every_known_extension_is_scanned_whatever_the_settings_show(record: Path) -> None:
@@ -898,16 +904,14 @@ def test_a_saved_scan_comes_back_as_it_was(record: Path) -> None:
     * capture a job's state, pass it through JSON, and restore it by its kind
     * verify each part, and that it runs
     """
-    job = ScanImagesJob(
-        record, resource_id=RECORD_ID, extensions=(".jpg",), excluded_patterns=("*.bak",), working_size=256
-    )
+    job = ScanImagesJob(record, resource_id=RECORD_ID, extensions=(".jpg",), working_size=256)
     state = json.loads(json.dumps(job.capture_state()))
 
     restored = DEFAULT_TASK_JOB_REGISTRY.create(SCAN_IMAGES_KIND, state)
     assert isinstance(restored, ScanImagesJob)
 
     assert (restored.source, restored.resource_id, restored.label) == (record, RECORD_ID, "Scan images - pack one")
-    assert (restored.extensions, restored.excluded_patterns, restored.working_size) == ((".jpg",), ("*.bak",), 256)
+    assert (restored.extensions, restored.working_size) == ((".jpg",), 256)
     assert run(restored).clean
     restored.reset()
     assert restored.outcome is None
@@ -934,7 +938,7 @@ def test_a_job_with_no_record_is_written_down_as_such() -> None:
         {"path": 5},
         {"extensions": "jpg"},
         {"extensions": [1]},
-        {"excluded_patterns": None},
+        {"extensions": None},
         {"working_size": 0},
         {"working_size": "big"},
     ],

@@ -117,7 +117,7 @@
       <item row="2" column="0" colspan="2">
        <widget class="WrappingLabel" name="image_scan_note_label">
         <property name="text">
-         <string>Scan Images keeps a small working image of every content image in a .rehuimg file beside the resource, so its images show without reading the originals again. After a change here, the next scan of a resource makes its working images again.</string>
+         <string>Viewing a resource's content images, or Scan Images, keeps a small working image of each in a .rehuimg file beside the resource, so they show without reading the originals again. After a change here, only Scan Images makes the working images a resource already has again.</string>
         </property>
         <property name="wordWrap">
          <bool>true</bool>

@@ -159,6 +159,7 @@ from .image_scanning import (
     MAX_WORKING_IMAGE_SIZE,
     MIN_WORKING_IMAGE_SIZE,
 )
+from .known_trash import is_known_trash
 from .learning_path_entries import (
     LearningPathEntry,
     learning_path_records_by_scope,
@@ -651,6 +652,7 @@ from .tasks import (
     PACE_SMOOTHING_SECONDS,
     PRIORITY_BACKGROUND,
     PRIORITY_DEFAULT,
+    PRIORITY_IDLE,
     PRIORITY_LOW,
     PRIORITY_URGENT,
     PROGRESS_UNIT_BYTES,
@@ -1132,6 +1134,7 @@ __all__ = [
     "PROBE_FLAG",
     "PRIORITY_BACKGROUND",
     "PRIORITY_DEFAULT",
+    "PRIORITY_IDLE",
     "PRIORITY_LOW",
     "PRIORITY_URGENT",
     "PROGRESS_UNIT_BYTES",
@@ -1426,6 +1429,7 @@ __all__ = [
     "inherit_made",
     "is_directory_scoped",
     "is_directory_scoped_name",
+    "is_known_trash",
     "is_language",
     "is_legacy_record_name",
     "is_legacy_screenshot",

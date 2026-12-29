@@ -141,6 +141,9 @@ PRIORITY_LOW: Final = 10
 PRIORITY_BACKGROUND: Final = 15
 """For a job the app queues by itself, that nobody waits on (#763): a root scan after a catalog opened."""
 
+PRIORITY_IDLE: Final = 20
+"""For what is done when there is nothing else to do (#804): the scan of a record closed with images left."""
+
 
 class JobCanceled(Exception):
     """Raised out of a job to report that it obeyed a cancel.

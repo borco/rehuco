@@ -663,6 +663,56 @@ def test_pausing_waits_for_a_write_that_is_running(store: PreviewStore, mocker: 
     pauser.join(10)
 
 
+def test_the_gui_pauses_without_waiting(record: Path, store: PreviewStore, mocker: MockerFixture) -> None:
+    """A write can wait for the record's lock, which the GUI thread never does: it has the pause at once, and only
+    writes that have not begun are stopped (#804).
+
+    **Test steps:**
+
+    * hold a write in the middle on another thread, and pause without waiting
+    * verify the pause returned with the write still held, and that a flush after it writes nothing
+    """
+    writing, release = Event(), Event()
+    opened = ScanSidecar.open_to_write
+
+    def held(path: Path) -> ScanSidecar:
+        writing.set()
+        assert release.wait(10)
+        return opened(path)
+
+    mocker.patch.object(ScanSidecar, "open_to_write", side_effect=held)
+    store.put([result(1)])
+    writer = Thread(target=store.flush, daemon=True)
+    writer.start()
+    assert writing.wait(10)
+
+    store.pause_writes(wait=False)
+
+    assert writer.is_alive()
+    release.set()
+    writer.join(10)
+    store.put([result(2)])
+    store.flush()
+    assert written(record) == [key(1)]
+
+
+def test_a_store_says_that_its_writes_are_refused(store: PreviewStore, mocker: MockerFixture) -> None:
+    """Whoever extracts what nobody asked to see stops when nothing of it is kept (#804).
+
+    **Test steps:**
+
+    * verify a new store refuses nothing
+    * have a quiet write refused, and verify it says so
+    """
+    assert not store.writes_refused
+    mocker.patch.object(ScanSidecar, "open_to_write", side_effect=PermissionError("read-only"))
+    store.put([result(1)])
+
+    store.flush()
+
+    assert store.writes_refused
+
+
 def test_a_move_with_nothing_gathered_starts_no_timer(store: PreviewStore, timer: MagicMock) -> None:
     """The end of a move is no reason to write by itself.
 

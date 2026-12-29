@@ -390,16 +390,17 @@ asked for by the user or queued by a wizard, and wait differently.
 | --- | --- |
 | 0 | a checksum verify or generate asked for from a document or the Roots view; a record's move within one volume, a rename run as a task ([[mounts-and-storage#safe-move-rename]]) |
 | 5 | every job not given another: a copying move, a sweep over a folder, a library scan, a rebalance, a save, a root scan the user asks for with *Scan* |
-| 10 | what the import wizard queues: the conversions and the checks that follow them; a record's image scan (#802) |
+| 10 | what the import wizard queues: the conversions and the checks that follow them; an image scan the user asks for (#802) |
 | 15 | a root scan the app queues by itself: a catalog opened, a root added or mapped elsewhere, a notifier that lost events |
-| 20 | an image scan queued by closing a record with images left to extract (#804, not built) |
+| 20 | an image scan queued by closing a record with images left to extract (#804) |
 
 The numbers in between, and above, are for jobs to come. A move within one volume is 0 because it is usually over at
 once, and would otherwise wait behind another record's copy; one that turns out to cross devices becomes a copy in its
 own row and keeps its 0.
 
 An image scan is a 10 because it is long and nobody waits for it: what a viewer needs is extracted ahead of it whatever
-its number ([[reference-images#extraction]]).
+its number ([[reference-images#extraction]]). One asked for while a 20 of the record is queued makes that one a 10; a
+record closed again adds nothing to either.
 
 **A dropped URL needs none of this.** Its fetch is not on the queue ([[acquisition-tooling#scrape-job]]), so it never
 waits behind a job.

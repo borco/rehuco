@@ -1,13 +1,17 @@
 """The Content Images dock's model: the entries, their dimensions on demand, and the image source the
 lightbox and the thumbnail loader decode through, over archive members and loose images alike (#221, #392).
 
-Dimensions are held in memory, keyed by the tier-0 key ([[reference-images#image-identity]]): the ones a scan stored
+Dimensions are held in memory, keyed by the tier-0 key ([[reference-images#image-identity]]): the ones stored
 ([[reference-images#scan-sidecar]], #323) as the images are listed, the others off each member's header the first time
-a row needs them. Nothing here writes the sidecar; only a scan does.
+a row needs them.
+
+**A record that may be written is read through the one extractor** ([[reference-images#extraction]], #804): each
+listing has a :class:`~.pack_extraction.PackExtraction`, which fills the sidecar with what is looked at and then with
+the rest. Any other is read here, beside the extractor, and keeps nothing.
 """
 
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, cast, override
 
@@ -25,19 +29,23 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QImage
 from rehuco_core import (
+    DEFAULT_IMAGE_EXTRACTOR,
+    DEFAULT_RENAME_COORDINATOR,
     EXCLUDED_FILE_PATTERNS,
     ArchiveCache,
     ContentImageEntry,
-    ImageScan,
+    ImageExtractor,
+    PreviewStore,
     RenameCoordinator,
-    ScanKey,
     enumerate_content_images,
 )
 
 from ...fields.widgets.image_source import ImageDescription, decode_image, image_size
 from .banners import archive_relative_path
 from .jpeg_header import jpeg_header_is_cut
+from .pack_extraction import PackExtraction
 from .scan_reader import ScanReader
+from .screen_images import ScreenImages
 
 type ModelIndex = QModelIndex | QPersistentModelIndex
 type TierZeroKey = tuple[str, str, int, int]
@@ -45,13 +53,15 @@ type TierZeroKey = tuple[str, str, int, int]
 
 class ArchiveImageSource:
     """An `ImageSource` over a pack's content images -- archive members and loose files (#392) -- read
-    through an `ArchiveCache` (#221), or a thumbnail of one from its working image (#323).
+    through the one extractor (#804) or an `ArchiveCache` (#221), or a thumbnail of one from its working image (#323).
 
     :param entries: the images, in browse order.
     :param cache: the open-handle cache to read them through.
     :param rehu_directory: the ``.rehu`` file's directory, which the description names archives
         relative to.
-    :param scan: what a scan stored of them; ``None`` reads every image itself.
+    :param scan: what is stored of them; ``None`` reads every image itself.
+    :param images: what has them extracted as they are drawn; ``None`` reads them through ``cache``, and so does one
+        closed since, for a viewer still open over a listing that was replaced.
     """
 
     def __init__(
@@ -60,11 +70,13 @@ class ArchiveImageSource:
         cache: ArchiveCache,
         rehu_directory: Path,
         scan: ScanReader | None = None,
+        images: ScreenImages | None = None,
     ) -> None:
         self.__entries: Final = list(entries)
         self.__cache: Final = cache
         self.__rehu_directory: Final = rehu_directory
         self.__scan: Final = scan if scan is not None else ScanReader()
+        self.__images: Final = images
 
     def __len__(self) -> int:
         return len(self.__entries)
@@ -94,21 +106,36 @@ class ArchiveImageSource:
         return stored if stored is not None else member_pixel_size(self.__cache, entry)
 
     def load(self, index: int, max_height: int | None) -> QImage:
-        """Decode the image through the cache; null when it cannot be read.
+        """Decode the image; null when it cannot be read.
 
         A thumbnail comes from the working image where that is sharp enough, and where the image itself cannot be read
-        (#323). The full size always comes from the image itself.
+        (#323). The full size always comes from the image itself, read before every thumbnail that waits (#804).
         """
         entry = self.__entries[index]
-        if max_height is not None and self.__scan.is_sharp_at(entry, max_height):
+        if max_height is None:
+            data = self.__original(entry)
+            return decode_image(data, None) if data is not None else QImage()
+        if self.__images is not None and (image := self.__images.thumbnail(entry, max_height)) is not None:
+            return image
+        if self.__scan.is_sharp_at(entry, max_height):
             image = self.__scan.working_image(entry, max_height)
             if not image.isNull():
                 return image
         data = self.__cache.read(entry)
         image = decode_image(data, max_height) if data is not None else QImage()
-        if image.isNull() and max_height is not None:
-            return self.__scan.working_image(entry, max_height)
-        return image
+        return self.__scan.working_image(entry, max_height) if image.isNull() else image
+
+    def __original(self, entry: ContentImageEntry) -> bytes | None:
+        """The bytes an image is shown at its full size from.
+
+        :param entry: the image.
+        :returns: them, or ``None`` when they cannot be read.
+        """
+        images = self.__images
+        data = None if images is None else images.original(entry)
+        if data is None and (images is None or images.closed):
+            return self.__cache.read(entry)
+        return data
 
     def read(self, index: int) -> bytes | None:
         """The image's bytes as the archive or the file holds them, through the cache; ``None`` when they cannot
@@ -157,10 +184,7 @@ class JobSignals(QObject):
     """
 
     enumerated = Signal(int, list, object)
-    """An `EnumerateJob`'s generation, entries and `ScanReader`."""
-
-    scan_read = Signal(object, object)
-    """A `ScanRowsJob`'s `ScanReader` and the rows read for it."""
+    """An `EnumerateJob`'s generation, entries and `~rehuco_core.PreviewStore`."""
 
     header_read = Signal(object, QSize)
     """A `HeaderJob`'s tier-0 key and pixel size (invalid when unreadable)."""
@@ -170,8 +194,8 @@ class JobSignals(QObject):
 
 
 class EnumerateJob(QRunnable):
-    """Enumerates a resource's content images off the GUI thread -- it opens every archive -- and reads what a scan
-    stored of them (#323), so the grid has their sizes as it is first laid out.
+    """Enumerates a resource's content images off the GUI thread -- it opens every archive -- and reads what is stored
+    of them (#323), so the grid has their sizes as it is first laid out.
 
     :param signals: the sender to report through, already wired; released when the job is done.
     :param generation: which request this answers; a stale answer is dropped.
@@ -203,34 +227,9 @@ class EnumerateJob(QRunnable):
             entries = enumerate_content_images(
                 self.__path, self.__extensions, self.__coordinator, self.__excluded_patterns
             )
-            rows = ScanReader.read_rows(self.__path, self.__coordinator)
-            scan = ScanReader(self.__path, rows, self.__coordinator)
-            self.__signals.enumerated.emit(self.__generation, entries, scan)
-        finally:
-            self.__signals.deleteLater()
-
-
-class ScanRowsJob(QRunnable):
-    """Reads again what a scan stored, for a listing already shown, off the GUI thread (#323).
-
-    :param signals: the sender to report through, already wired; released when the job is done.
-    :param scan: the listing's reader, which the rows are for.
-    :param record: the ``.rehu``.
-    :param coordinator: the rename barrier to read inside, or ``None`` for the process-wide one.
-    """
-
-    def __init__(
-        self, signals: JobSignals, scan: ScanReader, record: Path, coordinator: RenameCoordinator | None
-    ) -> None:
-        super().__init__()
-        self.__signals: Final = signals
-        self.__scan: Final = scan
-        self.__record: Final = record
-        self.__coordinator: Final = coordinator
-
-    def run(self) -> None:
-        try:
-            self.__signals.scan_read.emit(self.__scan, ScanReader.read_rows(self.__record, self.__coordinator))
+            store = PreviewStore.of(self.__path, self.__coordinator)
+            store.load()
+            self.__signals.enumerated.emit(self.__generation, entries, store)
         finally:
             self.__signals.deleteLater()
 
@@ -265,35 +264,45 @@ class HeaderJob(QRunnable):
             self.__signals.deleteLater()
 
 
-class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instance-attributes
-    """The content images of one resource, with each one's pixel size as a scan stored it (#323), or read on demand
-    (#221).
+class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instance-attributes,too-many-public-methods
+    """The content images of one resource, with each one's pixel size as it is stored (#323), or read on demand (#221),
+    and their extraction while they are listed (#804).
 
     :param coordinator: the rename barrier every archive read takes part in (#347) -- the document's
         own, so browsing never blocks renaming it -- or ``None`` for none.
     :param parent: optional Qt parent.
+    :param extractor: who reads the images of a record that may be written.
     """
 
     enumerated = Signal(int, list, object)
-    """Where an `EnumerateJob`'s generation, entries and `ScanReader` land on the GUI thread, relayed from
-    `JobSignals`. Internal."""
-
-    scan_read = Signal(object, object)
-    """Where a `ScanRowsJob`'s `ScanReader` and its rows land on the GUI thread, relayed from `JobSignals`. Internal."""
+    """Where an `EnumerateJob`'s generation, entries and `~rehuco_core.PreviewStore` land on the GUI thread, relayed
+    from `JobSignals`. Internal."""
 
     header_read = Signal(object, QSize)
     """Where a member's tier-0 key and pixel size (invalid when unreadable) land on the GUI thread,
     relayed from `JobSignals`. Internal."""
 
     dimensions_changed = Signal()
-    """Fires after a header read or a scan's rows land, so a view can re-pack -- coalesced by the view, not here."""
+    """Fires after a header read or a scan's sizes land, so a view can re-pack -- coalesced by the view, not here."""
 
-    def __init__(self, coordinator: RenameCoordinator | None = None, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        coordinator: RenameCoordinator | None = None,
+        parent: QObject | None = None,
+        extractor: ImageExtractor = DEFAULT_IMAGE_EXTRACTOR,
+    ) -> None:
         super().__init__(parent)
         self.__coordinator: Final = coordinator
+        self.__extractor: Final = extractor
         self.__cache: Final = ArchiveCache(coordinator)
         self.__entries: list[ContentImageEntry] = []
         self.__scan = ScanReader()
+        self.__store: PreviewStore | None = None
+        self.__extraction: PackExtraction | None = None
+        """What has the images listed extracted; ``None`` when nothing may be kept of them."""
+        self.__working_size: int | None = None
+        self.__active = False
+        self.__moving = False
         self.__rehu_directory: Path | None = None
         self.__dimensions: Final[dict[TierZeroKey, QSize]] = {}
         self.__pending: Final[set[TierZeroKey]] = set()
@@ -314,13 +323,12 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         # runs. The connection holds a closure strongly, so this runs with intact state on every path
         self.destroyed.connect(on_destroyed)
         self.enumerated.connect(self.__on_enumerated)
-        self.scan_read.connect(self.__on_scan_read)
         self.header_read.connect(self.__on_header_read)
 
     @property
     def archive_cache(self) -> ArchiveCache:
-        """The cache every read of this resource's content images goes through -- an archive's kept-open
-        handle, or a loose file opened for the one read."""
+        """The cache this resource's content images are read through where the extractor does not read them -- an
+        archive's kept-open handle, or a loose file opened for the one read."""
         return self.__cache
 
     @property
@@ -341,13 +349,24 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
     @property
     def source(self) -> ArchiveImageSource:
         """The `ImageSource` over the current entries."""
-        return ArchiveImageSource(self.__entries, self.__cache, self.__rehu_directory or Path(), self.__scan)
+        images = None if self.__extraction is None else self.__extraction.images
+        return ArchiveImageSource(self.__entries, self.__cache, self.__rehu_directory or Path(), self.__scan, images)
+
+    @property
+    def record_left_over(self) -> Path | None:
+        """The record listed, where it is now, if leaving it would leave images to extract that a scan could keep:
+        ``None`` for a pack that is finished, one nothing is kept of or may not be written, and one being moved."""
+        extraction = self.__extraction
+        if extraction is None or self.__moving or not extraction.images_left:
+            return None
+        return extraction.record
 
     def refresh(
         self,
         path: Path | None,
         extensions: tuple[str, ...],
         excluded_patterns: tuple[str, ...] = EXCLUDED_FILE_PATTERNS,
+        working_size: int | None = None,
     ) -> None:
         """Re-enumerate ``path``'s content images on the pool, replacing the entries when it lands.
 
@@ -356,8 +375,11 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         :param extensions: the recognized image extensions.
         :param excluded_patterns: the junk globs the content walk leaves out (#226), the user's -- the
             same set the checksums are handed, so the grid never shows an image they skip.
+        :param working_size: how long the working images it leaves beside the record may be; ``None`` for a record
+            that may not be written, of which nothing is kept.
         """
         self.__generation += 1
+        self.__working_size = working_size
         if path is None:
             self.set_entries([], None)
             return
@@ -370,15 +392,73 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         pool.start(job)
 
     def refresh_scan(self) -> None:
-        """Read again what a scan stored of the images listed, on the pool: a scan of this resource has just stopped
-        (#323). The listing stays as it is, so nothing scrolls and nothing is deselected."""
-        record = self.__scan.record
-        if record is None:
+        """Take the sizes a scan of this resource has found, as it has just stopped (#323): it shares the record's
+        store. The listing stays as it is, so nothing scrolls and nothing is deselected."""
+        if self.__take_stored_sizes():
+            self.dimensions_changed.emit()
+
+    def set_active(self, active: bool) -> None:
+        """Say whether this is the active document's pack, whose images are read before every other viewer's (#804).
+
+        :param active: whether it is.
+        """
+        self.__active = active
+        if self.__extraction is not None:
+            self.__extraction.set_active(active)
+
+    def set_moving(self, moving: bool) -> None:
+        """Say whether a move of the record is unfinished: nothing is written then, and the rest of the pack waits
+        (#804).
+
+        :param moving: whether one is.
+        """
+        self.__moving = moving
+        if self.__store is None or self.__extraction is None:
             return
-        pool = self.__pool()
-        job = ScanRowsJob(self.__job_signals(pool), self.__scan, record, self.__coordinator)
-        job.setAutoDelete(True)
-        pool.start(job)
+        if moving:
+            # not waited for: a write under way can wait for the record's lock, and the job waits for it itself
+            self.__store.pause_writes(wait=False)
+        else:
+            self.__store.resume_writes()
+        self.__extraction.hold_rest(moving)
+
+    def withdraw_screen(self) -> None:
+        """Take back what was asked for to be shown and still waits: the dock is hidden, or its document is not the
+        active one any more, or has become it. Whatever is still shown is to be asked for again.
+
+        The loader's requests are withdrawn first, so that none of those released here is taken for a broken image.
+        """
+        if self.__extraction is None:
+            return
+        self.__extraction.withdraw_screen()
+        with self.__lock:
+            # never answered now; one being read is, and asking for it twice costs nothing
+            self.__pending.clear()
+
+    def flush(self) -> None:
+        """Have what was extracted and not written yet written now, on a thread of its own: it can wait for the
+        record's lock."""
+        if self.__store is not None:
+            threading.Thread(target=self.__store.flush, name="previews-flush", daemon=True).start()
+
+    def close(self) -> None:
+        """Let go of the record listed, which is being closed or left for another: its extraction ends, what that found
+        is written, and a listing under way is dropped. The images stay listed until the next one."""
+        self.__generation += 1
+        if self.__extraction is None:
+            return
+        self.flush()
+        self.__drop_extraction()
+        self.__store = None
+
+    def __drop_extraction(self) -> None:
+        """End the listing's extraction, if it has one."""
+        extraction, self.__extraction = self.__extraction, None
+        if extraction is not None:
+            extraction.close()
+            extraction.deleteLater()
+            with self.__lock:
+                self.__pending.clear()
 
     def release_archives(self) -> None:
         """Close every archive handle held open, for a resource whose path just changed (#347).
@@ -395,25 +475,44 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         closes that one once its read is done.
         """
         self.__cache.close_idle_handles()
+        if self.__extraction is not None:
+            self.__extraction.close_idle_archives()
 
     def set_entries(
-        self, entries: Sequence[ContentImageEntry], rehu_directory: Path | None, scan: ScanReader | None = None
+        self,
+        entries: Sequence[ContentImageEntry],
+        rehu_directory: Path | None,
+        store: PreviewStore | None = None,
+        working_size: int | None = None,
     ) -> None:
-        """Replace the entries wholesale.
+        """Replace the entries wholesale, and have them extracted if they are to be.
 
         :param entries: the content images, in browse order.
         :param rehu_directory: the ``.rehu`` file's directory.
-        :param scan: what a scan stored of them, or ``None`` for nothing.
+        :param store: what is stored of them, or ``None`` for nothing.
+        :param working_size: see :meth:`refresh`.
         """
+        # the old one first: what it had asked for is not on screen any more
+        self.__drop_extraction()
         self.beginResetModel()
         self.__entries = list(entries)
         self.__rehu_directory = rehu_directory
-        self.__scan = scan if scan is not None else ScanReader()
+        self.__store = store
+        self.__scan = ScanReader(store)
         self.__take_stored_sizes()
+        if store is not None and working_size is not None:
+            coordinator = self.__coordinator if self.__coordinator is not None else DEFAULT_RENAME_COORDINATOR
+            self.__extraction = PackExtraction(
+                store, self.__entries, working_size, coordinator, self.__extractor, self.__active, self
+            )
+            self.__extraction.measured.connect(self.__on_header_read)
         self.endResetModel()
+        # after the reset, so what the views ask for as they take the new listing comes before the rest
+        if self.__extraction is not None:
+            self.set_moving(self.__moving)
 
     def __take_stored_sizes(self) -> bool:
-        """Hold the sizes a scan stored of the images listed, so no header is read for them.
+        """Hold the sizes stored of the images listed, so no header is read for them.
 
         :returns: whether any was not held already.
         """
@@ -449,16 +548,25 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
 
         :param indices: the positions a view is about to lay out.
         """
-        pool = self.__pool()
-        jobs: list[HeaderJob] = []
+        wanted: list[ContentImageEntry] = []
         with self.__lock:
             for index in indices:
                 entry = self.__entries[index]
                 if entry.key in self.__dimensions or entry.key in self.__pending:
                     continue
                 self.__pending.add(entry.key)
-                jobs.append(HeaderJob(self.__job_signals(pool), self.__cache, self.__stopped, entry))
-        for job in jobs:
+                wanted.append(entry)
+        pool = self.__pool()
+        for entry in wanted:
+            if self.__extraction is not None and self.__extraction.measure(entry):
+                continue
+            stored = self.__scan.size(entry)
+            if stored is not None:
+                # found since the images were listed, by a scan or another view of this record
+                self.__on_header_read(entry.key, stored)
+                continue
+            # nothing to extract it into, or known to be broken: Qt may still show some of it
+            job = HeaderJob(self.__job_signals(pool), self.__cache, self.__stopped, entry)
             job.setAutoDelete(True)
             pool.start(job)
 
@@ -496,33 +604,19 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         signals = JobSignals(pool)
         signals.enumerated.connect(self.enumerated)
         signals.header_read.connect(self.header_read)
-        signals.scan_read.connect(self.scan_read)
         return signals
 
     @Slot(int, list, object)
-    def __on_enumerated(self, generation: int, entries: list, scan: object) -> None:
+    def __on_enumerated(self, generation: int, entries: list, store: object) -> None:
         """Adopt an enumeration's result, unless a newer request has since gone out.
 
         :param generation: which request this answers.
         :param entries: the entries found.
-        :param scan: the `ScanReader` over what a scan stored of them.
+        :param store: the `~rehuco_core.PreviewStore` with what is stored of them.
         """
         if generation != self.__generation:
             return
-        self.set_entries(entries, self.__rehu_directory, cast(ScanReader, scan))
-
-    @Slot(object, object)
-    def __on_scan_read(self, scan: object, rows: object) -> None:
-        """Take the rows a scan has written since the images were listed.
-
-        :param scan: the `ScanReader` they were read for; one of a listing since replaced is dropped.
-        :param rows: the rows.
-        """
-        if scan is not self.__scan:
-            return
-        self.__scan.adopt(cast(Mapping[ScanKey, ImageScan], rows))
-        if self.__take_stored_sizes():
-            self.dimensions_changed.emit()
+        self.set_entries(entries, self.__rehu_directory, cast(PreviewStore, store), self.__working_size)
 
     @Slot(object, QSize)
     def __on_header_read(self, key: object, size: QSize) -> None:

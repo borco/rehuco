@@ -311,9 +311,18 @@ def decode_pillow_image(data: bytes, name: bytes, max_height: int | None) -> QIm
                 upright = upright.resize(
                     (round(upright.width * max_height / upright.height), max_height), Image.Resampling.LANCZOS
                 )
-            rgba = upright.convert("RGBA")
+            return pillow_qimage(upright)
     except OSError, ValueError, SyntaxError, Image.DecompressionBombError:
         return QImage()
+
+
+def pillow_qimage(image: Image.Image) -> QImage:
+    """A Pillow image's pixels as Qt has them.
+
+    :param image: the image, decoded; not changed.
+    :returns: a copy of its pixels.
+    """
+    rgba = image.convert("RGBA")
     # copied: the QImage would otherwise point into the bytes this function is about to drop
     return QImage(rgba.tobytes(), rgba.width, rgba.height, rgba.width * 4, QImage.Format.Format_RGBA8888).copy()
 

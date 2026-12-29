@@ -26,6 +26,7 @@ from PySide6.QtGui import QAction, QColor, QDesktopServices, QDropEvent, QIcon
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolBar, QWidget, QWidgetAction
 from rehuco_core import (
     ASSET_PLUGIN,
+    DEFAULT_IMAGE_EXTRACTOR,
     IMAGE_EXTENSIONS,
     REFERENCE_IMAGES_PLUGIN,
     TUTORIAL_PLUGIN,
@@ -80,6 +81,7 @@ from ..settings.maximized_view import (
 )
 from ..settings.persistent_settings import staging_folder
 from ..settings.reference_images_settings import shared_reference_images_settings
+from .active_viewer import ACTIVE_VIEWER
 from .catalog_roots import CatalogRoots
 from .checksum_actions import ChecksumActions
 from .checksum_view import ChecksumView
@@ -713,10 +715,11 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         """This document's maximized image viewer while one is open (#160), so becoming the current
         document can hand it the keyboard -- see :meth:`take_focus`."""
 
-        self.__thumbnail_loader: Final = ThumbnailLoader(self)
+        self.__thumbnail_loader: Final = ThumbnailLoader(self, workers=DEFAULT_IMAGE_EXTRACTOR.workers)
         """The one decode pool this document's lazy thumbnail surfaces share (#221): the Content Images
         grid and every lightbox row it opens. Per document rather than per surface, so a thumbnail the
-        grid decoded is the one the lightbox's row paints."""
+        grid decoded is the one the lightbox's row paints. As wide as the extractor is, whose turns a pack's
+        thumbnails wait for (#804)."""
 
         self.__image_exporter: Final = ImageExporter(staging_folder(), self.__staging_origin, self.__record_folder)
         """What stages an image dragged or copied out of this document (#395) -- from the Content Images grid and
@@ -921,6 +924,11 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         # these is Final
         self.__content_images_model: ContentImagesModel | None = None
         self.__content_images_read_in_load = False
+        self.__content_images_kept = False
+        """Whether what is seen of the images listed is kept beside the record (#804): it may be written."""
+        self.__content_images_id = ""
+        """The id of the record they are listed for: a preview that moved on shows another by the time its scan is
+        queued."""
         self.__content_images_view: ContentImagesView | None = None
         self.__content_images_dock: QtAds.CDockWidget | None = None
         self.__player_view: PlayerView | None = None
@@ -934,6 +942,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         # the archives are found relative to the path, so a path change re-enumerates them; connected
         # once here rather than by the dock that needs it, which a type change removes and rebuilds
         self.__connect(model.path_changed, self.__on_content_images_path_changed)  # type: ignore[attr-defined]
+        if self.__record_moves is not None:
+            self.__record_moves.pending_changed.connect(self.__on_record_move_changed)
 
         # unlike the checksum pair, these need no queue: both operations are a handful of renames over
         # one directory, run inline the way `RehuDocumentModel.convert` -- their exact mirror -- is
@@ -1006,6 +1016,11 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         # record loaded in place of another moves none of the signals above when its lock reasons, its rename
         # error and its upgrade offer happen to equal the last one's (#381)
         self.__connect(model.reloaded, self.__on_reloaded)
+        # after the handlers above, which list the images again for reasons of their own: a record that becomes a
+        # move's staged copy, or is gone, keeps nothing of what is seen from then on (#804)
+        self.__connect(model.lock_reasons_changed, self.__on_content_images_writable)  # type: ignore[attr-defined]
+        self.__connect(model.gone_changed, self.__on_content_images_writable)  # type: ignore[attr-defined]
+        self.__connect(model.reloaded, self.__on_content_images_writable)
 
         self.__apply_default_layout_action: Final = QAction("Apply Default Layout", host.widget)
         self.__apply_default_layout_action.setToolTip(APPLY_DEFAULT_LAYOUT_TOOLTIP)
@@ -1180,9 +1195,12 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         runs work off the GUI thread and would otherwise touch a deleted ``QObject`` once that work
         reports back. Work already under way is untouched either way -- closing a document does not
         cancel a checksum run already enqueued (its row stays in the Tasks dock) or a scrape already
-        dispatched; each simply stops mattering to this document once it lands.
+        dispatched; each simply stops mattering to this document once it lands. A pack whose images are not
+        all extracted yet leaves a scan for the rest (#804); quitting closes no document, so it leaves none.
         """
         self.stop_playback()
+        ACTIVE_VIEWER.release(self)
+        self.__leave_content_images()
         if self.__checksums is not None:
             self.__checksums.detach()
         if self.__image_scans is not None:
@@ -1288,9 +1306,14 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         an open viewer: it covers this document, but ESC would still be delivered to whatever holds
         focus elsewhere in the window.
 
-        Deliberately a no-op when no viewer is open, rather than focusing something arbitrary inside
-        the document -- where focus sits in an ordinary document is not this slice's business to change.
+        Deliberately leaves the focus alone when no viewer is open, rather than focusing something arbitrary
+        inside the document -- where focus sits in an ordinary document is not this slice's business to change.
+
+        Its content images are read before every other document's from here on (#804), whether or not it has any: the
+        one before gives the place up either way.
         """
+        if ACTIVE_VIEWER.claim(self, self.__on_another_is_active):
+            self.__set_content_images_active(True)
         if self.__image_viewer is not None:
             self.__image_viewer.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
         elif self.__player_view is not None and self.__player_view.overlay is not None:
@@ -1467,9 +1490,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             dock = self.__content_images_dock
             if not self.__held_set_asked and dock is not None and dock.isClosed():
                 self.__held_set_asked = True
-                extensions = shared_reference_images_settings().content_image_extensions
-                excluded = shared_excluded_files_settings().excluded_file_patterns
-                model.refresh(self.__model.path, extensions, excluded)
+                self.__list_content_images(model)
             return
         try:
             key = tuple(json.loads(view.key))
@@ -2079,6 +2100,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             dock.deleteLater()
             if name == CONTENT_IMAGES_DOCK_NAME:
                 if self.__content_images_model is not None:
+                    self.__content_images_model.close()
                     self.__content_images_model.deleteLater()
                 self.__content_images_model = None
                 self.__content_images_view = None
@@ -2124,6 +2146,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         docks: dict[str, QtAds.CDockWidget] = {}
         if CONTENT_IMAGES_DOCK_NAME in names:
             self.__content_images_model = ContentImagesModel(self.__model.rename_coordinator, self)
+            self.__content_images_model.set_active(ACTIVE_VIEWER.is_held_by(self))
+            self.__content_images_model.set_moving(self.__is_record_moving())
             self.__content_images_view = self.__build_content_images_view(self.__content_images_model)
             # connected after the view is built, so the view has taken the new source by the time this asks it
             self.__content_images_model.modelReset.connect(self.__open_held_view)
@@ -3377,21 +3401,26 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
 
         Nothing reads the archives while the grid is off screen, so the handles close then rather than
         after the cache's own idle period (#355) -- a folder is renameable from Explorer the moment
-        the dock goes.
+        the dock goes. The rest of an open pack is still extracted (#804), and opens them again until it is done.
 
         :param visible: whether the dock is now shown.
         """
         if visible:
             self.__refresh_content_images()
-        else:
-            self.__let_go_of_archives(wait_for_readers=False)
+            return
+        self.__withdraw_content_images()
+        self.__let_go_of_archives(wait_for_readers=False)
 
     def __on_content_images_path_changed(self) -> None:
         """Let go of the archives at the old path and re-enumerate at the new one (#347).
 
         The handles are released whether or not the dock is up to show anything: a closed dock's cache
         still holds whatever it last read, and those are exactly the files that moved.
+
+        A preview moving on to another record changes the path as well, and leaves the one before (#804).
         """
+        if self.__model.loading:
+            self.__leave_content_images()
         self.__let_go_of_archives(wait_for_readers=True)
         self.__refresh_content_images()
         # a preview moving to another file changes the path and reloads in one go; the reload need not open every
@@ -3426,9 +3455,90 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             return
         if self.__content_images_dock.isClosed():
             return
-        extensions = shared_reference_images_settings().content_image_extensions
-        excluded = shared_excluded_files_settings().excluded_file_patterns
-        self.__content_images_model.refresh(self.__model.path, extensions, excluded)
+        self.__list_content_images(self.__content_images_model)
+
+    def __list_content_images(self, content_model: ContentImagesModel) -> None:
+        """Enumerate this resource's content images, with the settings as they are now. What is seen of them is kept
+        beside a record that may be written (#804).
+
+        :param content_model: the images' model.
+        """
+        settings = shared_reference_images_settings()
+        self.__content_images_kept = self.__image_scans is not None and self.__image_scans.writable
+        self.__content_images_id = self.__model.document.id
+        content_model.refresh(
+            self.__model.path,
+            settings.content_image_extensions,
+            shared_excluded_files_settings().excluded_file_patterns,
+            settings.working_image_size if self.__content_images_kept else None,
+        )
+
+    def __on_content_images_writable(self) -> None:
+        """List the images again when the record may be written that could not be, or the other way round; a load in
+        progress is waited for."""
+        content_model = self.__content_images_model
+        if content_model is None or self.__image_scans is None or self.__model.loading:
+            return
+        writable = self.__image_scans.writable
+        if writable == self.__content_images_kept:
+            return
+        self.__content_images_kept = writable
+        if not writable:
+            # at once: whatever comes before the images are listed again is not to be kept either
+            content_model.close()
+        self.__refresh_content_images()
+
+    def __is_record_moving(self) -> bool:
+        """Whether a move of this record is unfinished: waiting, running or paused."""
+        pending = None if self.__record_moves is None else self.__record_moves.pending
+        return pending is not None and not pending.stopped
+
+    def __on_record_move_changed(self) -> None:
+        """Have nothing written beside a record while a move of it is unfinished (#804): the move compares the
+        original's files, and one that changed fails it."""
+        if self.__model.loading:
+            # another record's moves are told already, and the one shown before is to be left as it stands: its own
+            # move may be under way
+            self.__leave_content_images()
+        if self.__content_images_model is not None:
+            self.__content_images_model.set_moving(self.__is_record_moving())
+
+    def __leave_content_images(self) -> None:
+        """Let go of the pack listed, for a document being closed or a preview moving on: what is left of it to extract
+        is queued as a scan nobody asked for, behind every other job (#804). Nothing when it was left already."""
+        content_model = self.__content_images_model
+        if content_model is None:
+            return
+        record = content_model.record_left_over
+        if record is not None and self.__image_scans is not None:
+            self.__image_scans.scan_what_is_left(record, self.__content_images_id)
+        self.__withdraw_content_images()
+        content_model.close()
+
+    def __withdraw_content_images(self) -> None:
+        """Take back what this document's viewers wait for of its content images, and have what was found so far written
+        (#804); what is on screen still is asked for again."""
+        if self.__content_images_model is None or self.__content_images_view is None:
+            return
+        # the loader first: nothing released below is to be taken for a broken image
+        self.__thumbnail_loader.withdraw_all()
+        self.__content_images_model.withdraw_screen()
+        self.__content_images_model.flush()
+        self.__content_images_view.viewport().update()
+
+    def __set_content_images_active(self, active: bool) -> None:
+        """Have this document's content images read before every other document's, or after the active one's (#804).
+        What waits is asked for again, since it keeps the place in line it was given.
+
+        :param active: whether it is the active document.
+        """
+        if self.__content_images_model is not None:
+            self.__content_images_model.set_active(active)
+        self.__withdraw_content_images()
+
+    def __on_another_is_active(self) -> None:
+        """Give the first place up to another document."""
+        self.__set_content_images_active(False)
 
     def __on_log_scope_changed(self, path: Path | None) -> None:
         """Re-scope this resource's log surface when its path changes (#52's landmine, for a log).

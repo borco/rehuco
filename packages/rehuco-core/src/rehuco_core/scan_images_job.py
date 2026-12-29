@@ -17,8 +17,15 @@ A step that fails costs the run its clean outcome and is tried again by the next
 earlier run, or by a viewer meanwhile, is passed over, so a run that was paused, canceled or cut off by a crash goes on
 where the last batch ended.
 
+**The images are everyone's, not this machine's**: every extension known and every folder, whatever the settings here
+show or exclude, but for what is trash on every machine (:mod:`~rehuco_core.known_trash`, #804).
+
+**An idle scan is one nobody asked for** (#804): what is queued for a record closed with images left. It makes what is
+missing and leaves a working image made at another size as it is, where a scan the user asks for makes those again. And
+it keeps the archives open while it steps aside for a viewer, so that going on opens none of them again.
+
 **A row goes only when its image is known to be gone**: when every archive and folder of the resource could be read and
-none holds it, not even one this machine's settings leave out. An archive that could not be opened keeps what is known
+none holds it. An archive that could not be opened keeps what is known
 of its images. The sidecar goes through the record's :class:`~rehuco_core.PreviewStore`, shared with whoever else has
 the record's images (#801).
 
@@ -43,10 +50,11 @@ from borco_core import Presence, device_of, presence_of
 
 from .analysis_steps import AnalysisWish
 from .archive_cache import ContentUnreadableError
-from .constants import CONTENT_IMAGE_EXTENSIONS, EXCLUDED_FILE_PATTERNS, REHU_SUFFIX
+from .constants import CONTENT_IMAGE_EXTENSIONS, REHU_SUFFIX
 from .image_analysis import DEFAULT_IMAGE_ANALYZER, Analysis, AnalysisAsker, ImageAnalyzer
 from .image_extractor import DEFAULT_IMAGE_EXTRACTOR, Extraction, ImageAsker, ImageExtractor
 from .image_scanning import DEFAULT_WORKING_IMAGE_SIZE
+from .known_trash import is_known_trash
 from .preview_store import PreviewStore, RecordMovingError
 from .record_file_lock import RecordLockedError
 from .rehu_content_images import ContentImageEntry, ContentImageListing, ContentImageScanner
@@ -86,9 +94,9 @@ BATCH_SECONDS: Final = 5.0
 STATE_PATH_KEY: Final = "path"
 STATE_RESOURCE_ID_KEY: Final = "resource_id"
 STATE_EXTENSIONS_KEY: Final = "extensions"
-STATE_EXCLUDED_PATTERNS_KEY: Final = "excluded_patterns"
 STATE_WORKING_SIZE_KEY: Final = "working_size"
 STATE_REDACTION_KEY: Final = "redaction"
+STATE_IDLE_KEY: Final = "idle"
 """The keys this job writes itself down under, read back by this class and nothing else."""
 
 UNKNOWN: Final = ImageScan()
@@ -126,10 +134,10 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
 
     :param rehu_path: the resource's ``.rehu``, or ``None`` for a job about to be handed a saved state.
     :param resource_id: the record's UUID, kept with the job: what names the work apart from where the record is.
-    :param extensions: the recognized image extensions, resolved by the caller.
-    :param excluded_patterns: the filename globs the content walk leaves out, resolved by the caller.
+    :param extensions: image extensions to take beside those known, resolved by the caller.
     :param working_size: how long a working image's long edge may be, in pixels, resolved by the caller.
     :param redaction: whether redaction is on, so whether its step is run, resolved by the caller.
+    :param idle: whether nobody asked for the scan; its priority is the caller's to set.
     :param coordinator: the rename barrier to work inside; the process-wide one unless a test says otherwise.
     :param extractor: who reads the images; the process-wide one unless a test says otherwise.
     :param analyzer: who runs the steps on them; the process-wide one unless a test says otherwise.
@@ -154,9 +162,9 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         *,
         resource_id: str = "",
         extensions: tuple[str, ...] = CONTENT_IMAGE_EXTENSIONS,
-        excluded_patterns: tuple[str, ...] = EXCLUDED_FILE_PATTERNS,
         working_size: int = DEFAULT_WORKING_IMAGE_SIZE,
         redaction: bool = False,
+        idle: bool = False,
         coordinator: RenameCoordinator | None = None,
         extractor: ImageExtractor | None = None,
         analyzer: ImageAnalyzer | None = None,
@@ -172,9 +180,11 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         self.__location = self.__coordinator.track_announced(rehu_path) if rehu_path is not None else None
         self.resource_id = resource_id
         self.extensions = extensions
-        self.excluded_patterns = excluded_patterns
         self.working_size = working_size
         self.redaction = redaction
+        self.idle = idle
+        """Whether nobody asked for the scan. Cleared by a user who then does, at any time: a run that is under way goes
+        over the record once more."""
         self.label = self.__derived_label()
         self.__outcome: JobOutcome | None = None
         self.__done = 0
@@ -265,11 +275,13 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         :raises JobFailed: the record is gone, or its sidecar is not one this build may write, or cannot be written.
         """
         while True:
+            idle = self.idle
             try:
                 self.__scan(self.__resource_path(), control)
             except RecordMovedError:
                 continue
-            break
+            if idle == self.idle:
+                break
         clean = not self.__broken and not self.__unanalyzed and not self.__unreadable
         self.__outcome = JobOutcome(self.__summary(), clean)
         LOG.info("%s: %s", self.label, self.__summary())
@@ -341,7 +353,7 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             unfinished = [
                 entry
                 for key, entry in wanted.items()
-                if not known.get(key, UNKNOWN).is_finished(self.working_size) or store.missing_steps(key, wish)
+                if not self.__is_extracted(known.get(key, UNKNOWN), self.working_size) or store.missing_steps(key, wish)
             ]
             self.__total = len(wanted)
             self.__done = len(wanted) - len(unfinished)
@@ -354,6 +366,15 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             self.__each(store, path, unfinished, self.working_size, control)
             # the listing, and the images that are gone, when no batch took them along
             self.__on_sidecar(store.write)
+
+    def __is_extracted(self, scan: ImageScan, working_size: int) -> bool:
+        """Whether an image has all this scan would extract of it.
+
+        :param scan: what is known of the image.
+        :param working_size: the working image size.
+        :returns: whether it does; for an idle scan, whatever size its working image was made at.
+        """
+        return scan.is_extracted if self.idle else scan.is_finished(working_size)
 
     @property
     def __wish(self) -> AnalysisWish:
@@ -368,9 +389,9 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         :raises RecordMovedError: the record moved while they were listed.
         :raises JobFailed: the record is not there.
         """
-        # every extension known, whichever of them this machine's settings show: the sidecar is everyone's
+        # every extension known and no exclusions, whatever this machine's settings show: the sidecar is everyone's
         extensions = tuple(dict.fromkeys((*CONTENT_IMAGE_EXTENSIONS, *self.extensions)))
-        listing = ContentImageScanner(path, extensions, self.__coordinator, self.excluded_patterns).listing()
+        listing = self.__without_trash(ContentImageScanner(path, extensions, self.__coordinator, ()).listing(), path)
         with self.__coordinator.holding():
             if self.source != path:
                 raise RecordMovedError
@@ -378,6 +399,28 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
                 self.__require_share(path)
                 raise JobFailed(f"The resource no longer exists: {path}")
         return listing
+
+    @staticmethod
+    def __without_trash(listing: ContentImageListing, path: Path) -> ContentImageListing:
+        """Leave what is trash on every machine out of a listing: an image, the archive it is in, or what could not be
+        read.
+
+        :param listing: the listing.
+        :param path: the record it is of.
+        :returns: the rest.
+        """
+
+        def is_trash(file: Path) -> bool:
+            return is_known_trash(file.relative_to(path.parent).as_posix())
+
+        return ContentImageListing(
+            tuple(
+                entry
+                for entry in listing.entries
+                if not is_known_trash(entry.name) and not (entry.archive is not None and is_trash(entry.archive))
+            ),
+            tuple(unreadable for unreadable in listing.unreadable if not is_trash(unreadable)),
+        )
 
     def __each(
         self,
@@ -402,7 +445,13 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         self.__gathered = 0
         try:
             with (
-                self.__extractor.asker(store, self.__coordinator, ReadRank.JOB) as extraction,
+                self.__extractor.asker(
+                    store,
+                    self.__coordinator,
+                    ReadRank.JOB,
+                    keeps_other_sizes=self.idle,
+                    keeps_archives_open=self.idle,
+                ) as extraction,
                 self.__analyzer.asker(store, ReadRank.JOB) as analysis,
             ):
                 images = ImagePass(path, extraction, analysis, self.__wish, working_size)
@@ -442,7 +491,8 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             due = self.__gathering_since + BATCH_SECONDS - time.monotonic() if self.__gathered else None
             if self.__gathered >= batch_size or (due is not None and due <= 0):
                 self.__write(images.extraction.store)
-                images.extraction.close_idle_archives()
+                if not images.extraction.keeps_archives_open:
+                    images.extraction.close_idle_archives()
             elif self.__asked and not heard:
                 self.__wake.wait(due)
 
@@ -457,7 +507,7 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             entry = waiting.popleft()
             key = scan_key(entry)
             known = images.extraction.store.scan(key) or UNKNOWN
-            extracted = images.working_size is not None and known.is_finished(images.working_size)
+            extracted = images.working_size is not None and self.__is_extracted(known, images.working_size)
             if not extracted and (entry.archive or entry.file) in self.__unreadable:
                 continue
             if images.extraction.ask(entry, images.working_size, self.__on_answer):
@@ -674,9 +724,9 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             STATE_PATH_KEY: str(path) if path is not None else "",
             STATE_RESOURCE_ID_KEY: self.resource_id,
             STATE_EXTENSIONS_KEY: list(self.extensions),
-            STATE_EXCLUDED_PATTERNS_KEY: list(self.excluded_patterns),
             STATE_WORKING_SIZE_KEY: self.working_size,
             STATE_REDACTION_KEY: self.redaction,
+            STATE_IDLE_KEY: self.idle,
         }
 
     def restore_state(self, state: dict[str, Any]) -> None:
@@ -690,19 +740,17 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             raise ValueError("A saved image scan names no resource.")
         resource_id = state.get(STATE_RESOURCE_ID_KEY)
         extensions = state.get(STATE_EXTENSIONS_KEY)
-        excluded = state.get(STATE_EXCLUDED_PATTERNS_KEY)
-        for names in (extensions, excluded):
-            if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
-                raise ValueError("A saved image scan's extensions or exclusions are not lists of names.")
+        if not isinstance(extensions, list) or not all(isinstance(name, str) for name in extensions):
+            raise ValueError("A saved image scan's extensions are not a list of names.")
         working_size = state.get(STATE_WORKING_SIZE_KEY)
         if not isinstance(working_size, int) or working_size <= 0:
             raise ValueError(f"A saved image scan's working image size is not a size: {working_size!r}")
         self.__location = self.__coordinator.track(Path(path))
         self.resource_id = resource_id if isinstance(resource_id, str) else ""
-        self.extensions = tuple(extensions or ())
-        self.excluded_patterns = tuple(excluded or ())
+        self.extensions = tuple(extensions)
         self.working_size = working_size
         self.redaction = state.get(STATE_REDACTION_KEY) is True
+        self.idle = state.get(STATE_IDLE_KEY) is True
         self.label = self.__derived_label()
 
     # endregion

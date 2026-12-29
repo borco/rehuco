@@ -2,6 +2,8 @@
 
 The action queues a :class:`~rehuco_core.ScanImagesJob` over the document's record; asked for twice, it is the one row
 in the queue that goes on. Its progress and what it found are the Tasks dock's, and its detail the resource's own log.
+
+A record left with images still to extract gets a scan nobody asked for, behind every other job (#804).
 """
 
 from collections.abc import Sequence
@@ -13,16 +15,17 @@ from borco_pyside.theming import ActionIconThemeHandler
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QAction
 from rehuco_core import (
+    PRIORITY_IDLE,
     REHU_SUFFIX,
     SCAN_IMAGES_KIND,
     JobState,
     JobStatus,
+    LockReasonKind,
     ScanImagesJob,
     TaskQueue,
     path_key,
 )
 
-from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.reference_images_settings import shared_reference_images_settings
 from ..tasks.already_queued import AlreadyQueued
 from .rehu_document_model import RehuDocumentModel
@@ -84,23 +87,65 @@ class ImageScans(QObject):
         return self.__scan_action
 
     def scan(self) -> None:
-        """Queue a scan of this record, unless one is there already, which then goes on."""
+        """Queue a scan of this record, unless one is there already, which then goes on; one nobody had asked for is the
+        user's from here on."""
         path = self.__scannable()
         if path is None:
             return
+        job = self.__job(path, self.__model.document.id)
+        serial = AlreadyQueued.find(self.__queue, job)
+        queued = None if serial is None else self.__queue.job(serial)
+        if isinstance(queued, ScanImagesJob):
+            # before it takes the lower number, which may start it
+            queued.idle = False
+        if AlreadyQueued.join(self.__queue, job) is None:
+            self.__enqueue(job, path)
+
+    @property
+    def writable(self) -> bool:
+        """Whether what a viewer extracts may be kept beside this record: there is one to scan, and it is there."""
+        model = self.__model
+        missing = bool(model.gone) or any(reason.kind == LockReasonKind.MISSING for reason in model.lock_reasons)
+        return not missing and self.__scannable() is not None
+
+    def scan_what_is_left(self, record: Path, resource_id: str) -> None:
+        """Queue a scan of a record just left with images still to extract, behind every other job, unless there is one
+        already, which keeps its place (#804).
+
+        :param record: the ``.rehu``: this document's, or the one it showed until now.
+        :param resource_id: the record's id.
+        """
+        job = self.__job(record, resource_id, idle=True)
+        job.priority = PRIORITY_IDLE
+        if AlreadyQueued.find(self.__queue, job) is None:
+            self.__enqueue(job, record)
+
+    def __job(self, record: Path, resource_id: str, *, idle: bool = False) -> ScanImagesJob:
+        """A scan with the settings as they are now.
+
+        :param record: the ``.rehu``.
+        :param resource_id: its id.
+        :param idle: whether nobody asked for it.
+        :returns: the job, not queued.
+        """
         reference_images = shared_reference_images_settings()
-        job = ScanImagesJob(
-            path,
-            resource_id=self.__model.document.id,
+        return ScanImagesJob(
+            record,
+            resource_id=resource_id,
             extensions=reference_images.content_image_extensions,
-            excluded_patterns=shared_excluded_files_settings().excluded_file_patterns,
             working_size=reference_images.working_image_size,
             coordinator=self.__model.rename_coordinator,
+            idle=idle,
         )
-        if AlreadyQueued.join(self.__queue, job) is None:
-            # inside this document's scope, so what the scan logs lands on its log surface
-            with LogScope.open(path):
-                self.__queue.enqueue(job)
+
+    def __enqueue(self, job: ScanImagesJob, record: Path) -> None:
+        """Queue a scan inside its record's scope, so what it logs lands on the document's log surface.
+
+        :param job: the scan.
+        :param record: the ``.rehu``.
+        """
+        with LogScope.open(record):
+            self.__queue.enqueue(job)
 
     def detach(self) -> None:
         """Stop listening, for a document being closed; its scan goes on, in the Tasks dock."""

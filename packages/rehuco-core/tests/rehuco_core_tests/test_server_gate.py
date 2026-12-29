@@ -21,6 +21,10 @@ MODULE: Final = "rehuco_core.server_gate"
     ("ranks", "expected"),
     [
         param([ReadRank.JOB, ReadRank.VIEWER, ReadRank.ACTIVE_VIEWER], [2, 1, 0], id="by rank"),
+        param([ReadRank.JOB, ReadRank.OPEN_PACK, ReadRank.VIEWER], [2, 1, 0], id="an open pack between"),
+        param([ReadRank.ACTIVE_VIEWER, ReadRank.FULL_VIEW, ReadRank.ACTIVE_VIEWER], [1, 2, 0], id="a full view first"),
+        param([ReadRank.FULL_VIEW] * 3, [2, 1, 0], id="the newest full view first"),
+        param([ReadRank.OPEN_PACK] * 3, [0, 1, 2], id="an open pack's in the order asked"),
         param([ReadRank.ACTIVE_VIEWER] * 3, [2, 1, 0], id="the active viewer's newest first"),
         param([ReadRank.VIEWER] * 3, [2, 1, 0], id="another viewer's newest first"),
         param([ReadRank.JOB] * 3, [0, 1, 2], id="a job's in the order asked"),

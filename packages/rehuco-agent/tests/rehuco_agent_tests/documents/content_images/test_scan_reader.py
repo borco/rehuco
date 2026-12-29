@@ -13,6 +13,7 @@ from pytest_mock import MockerFixture
 from rehuco_agent.documents.content_images.scan_reader import ScanReader
 from rehuco_core import (
     ContentImageEntry,
+    PreviewStore,
     RenameCoordinator,
     ScannedImage,
     ScanSidecar,
@@ -45,6 +46,18 @@ def scanned(image: ContentImageEntry) -> ScannedImage:
     return scan_image(scan_key(image), png_bytes(image.size // 1000, image.size % 1000), 100)
 
 
+def reader_over(record: Path, coordinator: RenameCoordinator | None = None) -> ScanReader:
+    """The reader over a record's store, as it is loaded.
+
+    :param record: the record.
+    :param coordinator: the rename barrier to read inside, or ``None`` for the process-wide one.
+    :returns: the reader.
+    """
+    store = PreviewStore.of(record, coordinator)
+    store.load()
+    return ScanReader(store)
+
+
 @fixture(name="record")
 def fixture_record(tmp_path: Path) -> Path:
     """A record whose scan holds a large image, a small one and a broken one.
@@ -65,21 +78,28 @@ def fixture_reader(record: Path) -> ScanReader:
     :param record: the record.
     :returns: the reader.
     """
-    return ScanReader(record, ScanReader.read_rows(record, None))
+    return reader_over(record)
 
 
 def test_the_stored_sizes_are_read_at_once(reader: ScanReader) -> None:
-    """A scanned image has its size; a broken one and one never scanned have none.
+    """A scanned image has its size; a broken one and one never scanned have none, and only the last has something
+    left to extract.
 
     **Test steps:**
 
-    * ask for each image's size
+    * ask for each image's size, and whether it is extracted
     * verify the two sizes, and none for the others
+    * verify the same questions about images of no record
     """
     assert reader.size(LARGE) == QSize(400, 200)
     assert reader.size(SMALL) == QSize(40, 20)
     assert reader.size(BROKEN) is None
     assert reader.size(UNSCANNED) is None
+    assert [reader.is_extracted(image) for image in (LARGE, BROKEN, UNSCANNED)] == [True, True, False]
+
+    assert ScanReader().size(LARGE) is None
+    assert not ScanReader().is_extracted(LARGE)
+    assert ScanReader().working_image(LARGE, 10).isNull()
 
 
 @mark.parametrize(
@@ -130,7 +150,7 @@ def test_the_sidecar_is_read_inside_the_rename_barrier_and_let_go(record: Path, 
     coordinator = RenameCoordinator()
     holding = mocker.spy(coordinator, "holding")
 
-    reader = ScanReader(record, ScanReader.read_rows(record, coordinator), coordinator)
+    reader = reader_over(record, coordinator)
     assert not reader.working_image(LARGE, 50).isNull()
     assert holding.call_count == 2
 
@@ -143,14 +163,14 @@ def test_a_scan_that_cannot_be_read_is_no_scan(tmp_path: Path) -> None:
 
     **Test steps:**
 
-    * read the rows beside a record with no sidecar, then beside one holding plain text
-    * verify there are none
+    * read beside a record with no sidecar, then beside one holding plain text
+    * verify nothing is known of an image
     """
     record = tmp_path / "info.rehu"
-    assert ScanReader.read_rows(record, None) == {}
+    assert reader_over(record).size(LARGE) is None
 
     scan_sidecar_path(record).write_text("no database at all" * 50, encoding="utf-8")
-    assert ScanReader.read_rows(record, None) == {}
+    assert reader_over(record).size(LARGE) is None
 
 
 def test_a_damaged_working_image_is_null(tmp_path: Path) -> None:
@@ -165,4 +185,4 @@ def test_a_damaged_working_image_is_null(tmp_path: Path) -> None:
     with ScanSidecar.open_to_write(scan_sidecar_path(record)) as sidecar:
         sidecar.write([ScannedImage(scan_key(LARGE), 400, 200, "0", working=WorkingImage(100, 100, 50, b"junk"))])
 
-    assert ScanReader(record, ScanReader.read_rows(record, None)).working_image(LARGE, 50).isNull()
+    assert reader_over(record).working_image(LARGE, 50).isNull()

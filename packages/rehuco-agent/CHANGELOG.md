@@ -18,6 +18,14 @@ released becomes the body of the GitHub Release, so each entry is written to be 
   stopped scan goes on where it was, and a broken image is kept with its reason. Several images are decoded at once,
   while a share is asked for one at a time, and the scan waits behind the other tasks queued for the disks. *Settings* >
   *Images* > *Content Extensions* has the **Working image size** (#323, #802).
+- **Viewing a reference pack does what a scan does**: an image seen once in the *Content Images* dock is drawn from the
+  `.rehuimg` file from then on, and an open pack is read to its end in the background, what is on screen first and the
+  active document's images before every other's. An image opened to fill the window is read before every thumbnail.
+  Closing a document with images left, or a preview moving on from one, queues a scan of it behind every other task.
+  Nothing is written while the resource is being moved, or where it may not be (#804).
+- A scan takes the images this machine's *Excluded Files* leave out as well, since its file is everyone's. It leaves out
+  what is trash on every machine: `Thumbs.db` and the like, and the folders `__MACOSX`, `.Trash`, `$RECYCLE.BIN`,
+  `@Recycle`, `@eaDir` and their kind (#804).
 
 ## [0.5.3] - 2026-12-28
 
