@@ -1,21 +1,26 @@
 """Tests for the open-archive-handle cache (#221)."""
 
+# the cache has many independent facets to pin down (pooling, the rename barrier, the idle close, loose images, what an
+# error says); one cohesive module reads better than an arbitrary split, so the module-length cap is lifted here
+# pylint: disable=too-many-lines
+
 import threading
 import time
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Final
 from unittest.mock import MagicMock
 
-from pytest import fixture
+from pytest import fixture, raises, warns
 from pytest_mock import MockerFixture
-from rehuco_agent.documents.content_images.archive_cache import HEADER_BYTES, ArchiveCache, ArchiveHandle
-from rehuco_core import ContentImageEntry, RenameCoordinator
+from rehuco_core import ContentImageEntry, ContentUnreadableError, RenameCoordinator, list_archive_images
+from rehuco_core.archive_cache import HEADER_BYTES, ArchiveCache, ArchiveHandle
 
-from rehuco_agent_tests.crafted_zips import write_future_version_zip, write_undecodable_name_zip
+from rehuco_core_tests.crafted_zips import write_future_version_zip, write_undecodable_name_zip
+from rehuco_core_tests.scan_images_helpers import write_pack
 
-MODULE: Final = "rehuco_agent.documents.content_images.archive_cache"
+MODULE: Final = "rehuco_core.archive_cache"
 
 ARCHIVE: Final = Path("/fake/pack/pack.zip")
 RENAMED_ARCHIVE: Final = Path("/fake/renamed/pack.zip")
@@ -924,6 +929,132 @@ def test_a_loose_read_during_the_rename_waits_and_opens_at_the_new_path(
 
     assert result == [PAYLOAD]
     assert opener.call_args.args == (moved,)
+
+
+# endregion
+
+
+# region telling an archive from an image (#801)
+@fixture(name="pack")
+def fixture_pack(tmp_path: Path) -> Path:
+    """A real archive of two images: what tells members apart is what `zipfile` reads of them.
+
+    :param tmp_path: the test's folder.
+    :returns: its path.
+    """
+    return write_pack(tmp_path / "pack.zip", {"a.jpg": b"first", "b.jpg": b"second"})
+
+
+@fixture(name="cache")
+def fixture_cache() -> Iterator[ArchiveCache]:
+    """A cache, closed after the test so its files can go.
+
+    :yields: the cache.
+    """
+    cache = ArchiveCache()
+    yield cache
+    cache.close()
+
+
+def test_fetch_returns_the_bytes_asked_for(pack: Path, cache: ArchiveCache, tmp_path: Path) -> None:
+    """A member and a loose image are fetched whole or in part.
+
+    **Test steps:**
+
+    * fetch a member whole and its first two bytes, then a loose image
+    * verify the bytes
+    """
+    first = list_archive_images(pack, (".jpg",))[0]
+    loose = tmp_path / "loose.jpg"
+    loose.write_bytes(b"loose")
+
+    assert cache.fetch(first) == b"first"
+    assert cache.fetch(first, 2) == b"fi"
+    assert cache.fetch(ContentImageEntry(None, "loose.jpg", 5, file=loose, mtime=1)) == b"loose"
+
+
+def test_fetch_names_the_file_that_could_not_be_read(pack: Path, cache: ArchiveCache, tmp_path: Path) -> None:
+    """A missing file, a file that is no archive, an archive packed again since it was listed, and an entry naming no
+    file each raise naming the file, not the image.
+
+    **Test steps:**
+
+    * fetch an image of each
+    * verify each error carries the file's path
+    """
+    gone = tmp_path / "gone.jpg"
+    no_zip = tmp_path / "text.zip"
+    no_zip.write_bytes(b"not a zip")
+    first = list_archive_images(pack, (".jpg",))[0]
+    write_pack(pack, {"a.jpg": b"repacked"})
+
+    for entry, path in (
+        (ContentImageEntry(None, "gone.jpg", 1, file=gone), gone),
+        (ContentImageEntry(no_zip, "a.jpg", 1), no_zip),
+        (first, pack),
+        (ContentImageEntry(None, "nowhere.jpg", 1), Path("nowhere.jpg")),
+    ):
+        with raises(ContentUnreadableError) as raised:
+            cache.fetch(entry)
+        assert raised.value.path == path
+        assert str(path) in str(raised.value)
+
+    # a surface goes on showing what the archive holds under the name now
+    assert cache.read(first) == b"repacked"
+
+
+def test_fetch_lets_a_broken_members_own_error_out(pack: Path, cache: ArchiveCache) -> None:
+    """An image that is there and damaged is told apart from an archive that cannot be read; a surface gets nothing.
+
+    **Test steps:**
+
+    * damage a member's bytes and fetch it
+    * verify the error is the zip's own, and that `read` answers nothing
+    """
+    first = list_archive_images(pack, (".jpg",))[0]
+    pack.write_bytes(pack.read_bytes().replace(b"first", b"fired"))
+
+    with raises(zipfile.BadZipFile):
+        cache.fetch(first)
+    assert cache.read(first) is None
+
+
+def test_an_archive_that_fails_as_it_is_read_is_unreadable(mocker: MockerFixture) -> None:
+    """A share that goes in the middle of a member says nothing about the image.
+
+    **Test steps:**
+
+    * make reading a member raise ``OSError``
+    * verify the error names the archive
+    """
+    member = ContentImageEntry(ARCHIVE, "img.jpg", 3, 7)
+    handles = mock_zipfile(mocker)
+    cache = ArchiveCache()
+    cache.read(member)
+    planted(cache)[ARCHIVE].members[("img.jpg", 3, 7)] = object()
+    handles[0].open.side_effect = OSError("the network path was not found")
+
+    with raises(ContentUnreadableError, match="network path") as raised:
+        cache.fetch(member)
+    assert raised.value.path == ARCHIVE
+
+
+def test_two_members_of_one_name_are_told_apart(cache: ArchiveCache, tmp_path: Path) -> None:
+    """An archive may hold a name twice; each entry reads its own bytes, whichever way it is asked.
+
+    **Test steps:**
+
+    * write a zip with one name twice, and read both entries both ways
+    * verify both contents come back
+    """
+    pack = tmp_path / "twice.zip"
+    with zipfile.ZipFile(pack, "w") as archive, warns(UserWarning, match="Duplicate name"):
+        archive.writestr("a.jpg", b"one")
+        archive.writestr("a.jpg", b"other")
+    entries = list_archive_images(pack, (".jpg",))
+
+    assert {cache.fetch(entry) for entry in entries} == {b"one", b"other"}
+    assert {cache.read(entry) for entry in entries} == {b"one", b"other"}
 
 
 # endregion

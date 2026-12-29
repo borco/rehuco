@@ -1138,7 +1138,7 @@ def test_the_scan_sidecar_schema_chain_is_validated_and_its_head_derived() -> No
     validate_chain(rehuimg.CHAIN, rehuimg.BASE_VERSION)
 
     assert rehuimg.BASE_VERSION == 0
-    assert rehuimg.CURRENT_VERSION == chain_head(rehuimg.CHAIN, rehuimg.BASE_VERSION) == 1
+    assert rehuimg.CURRENT_VERSION == chain_head(rehuimg.CHAIN, rehuimg.BASE_VERSION) == 2
 
 
 def test_every_block_migration_target_names_a_real_plugin() -> None:

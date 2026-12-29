@@ -11,7 +11,7 @@ from rehuco_core.image_scanning import decode_error_text, read_image_size, scan_
 
 from rehuco_core_tests.scan_images_helpers import encoded
 
-KEY: Final[ScanKey] = ("zip", "one.jpg", 1, 1)
+KEY: Final[ScanKey] = ("one.jpg", 1, "00000001", 0)
 
 
 def saved(image: Image.Image, image_format: str = "PNG", **options: object) -> bytes:

@@ -11,8 +11,8 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ### Added
 
-- **`rehuco-dump-scan PATH`** prints as JSON what an image scan stored of a resource, for a `.rehu` or the `.rehuimg`
-  beside it (#323).
+- **`rehuco-dump-scan PATH`** prints as JSON what an image scan stored of a resource, its images and their listing, for
+  a `.rehu` or the `.rehuimg` beside it (#323, #801).
 
 ## [0.5.3] - 2026-12-28
 

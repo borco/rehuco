@@ -888,7 +888,8 @@ nothing is removed unasked.
 root is the only copy there is while a removable medium is absent, so it cannot share a file that a rebuild deletes.
 Its container and layout are left to its first implementation; what is fixed is that it is durable, lives in the app's
 own folder ([[packaging-deployment#app-folders]]), and holds per resource the raw `.rehu`, the user's sidecar, the
-screenshots as they are, and the file structure (relative paths, sizes, each video's duration and resolution).
+screenshots as they are, and the file structure (relative paths, sizes, each video's duration and resolution). A
+reference pack's `.rehuimg` is kept as well ([[mounts-and-storage#durable-retention]], [[reference-images#extraction]]).
 
 ### §4.8.1 The `.rehudb` cache schema
 

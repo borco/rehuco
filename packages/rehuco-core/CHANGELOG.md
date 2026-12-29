@@ -15,6 +15,14 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   it: each image's size, its XXH3 or why it could not be read, and a WebP working image. It goes on where it stopped,
   scans again only what changed, and drops what is known of an image once it is gone. `ScanSidecar`, `read_sidecar` and
   `scan_dump` read the file. New dependency: `pi-heif`, for HEIC images (#323).
+- The `.rehuimg` also lists the images in browse order, each with the archive that holds it, and keeps the hash the
+  archive records for an image as a plain value, whatever the archive's format. A scan takes every image extension the
+  app knows, whichever of them the caller's settings show, and a size written alone keeps an image's XXH3 and working
+  image (#801).
+- **`PreviewStore`**, one per record: what is known of its images, shared by whoever reads them. Results are written to
+  the `.rehuimg` in batches, and none while a move of the record is unfinished (#801).
+- `ArchiveCache`, moved here from `rehuco-agent`: reads images out of archives kept open between reads. Its `fetch`
+  tells an archive that could not be read (`ContentUnreadableError`) from an image that is broken (#801).
 - `ContentImageScanner.listing`: a resource's content images, and the archives and folders that could not be read
   (#323).
 - `PROGRESS_UNIT_IMAGES`: a job that counts images (#323).

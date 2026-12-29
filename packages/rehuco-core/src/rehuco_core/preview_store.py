@@ -1,0 +1,439 @@
+"""What is known of a record's content images, shared by everything that reads or extracts them
+([[reference-images#extraction]], #801).
+
+One store per record: the scan sidecar's rows, and the results not written to it yet. Whoever looks an image up sees
+both, so nothing is extracted twice, however many viewers and scans are at the same record.
+
+**Results are written in batches**, each under the record's lock ([[sync#lock-file]]) and inside the rename barrier.
+There are two ways to have it done:
+
+- **quietly**, for a viewer, which has the originals to show whatever happens (:meth:`PreviewStore.put`,
+  :meth:`PreviewStore.flush`). A lock held elsewhere, or a share that is away, keeps the batch for the next write. A
+  file or a folder that may not be written stops the writing for as long as the store lives.
+- **or an error**, for a scan, whose row says what went wrong (:meth:`PreviewStore.write`).
+
+**Nothing is written while a move of the record is unfinished** (:meth:`PreviewStore.pause_writes`): a copying move
+compares the original's files by size and date, and one that changed in the middle fails it
+([[mounts-and-storage#staged-move]]). The store follows the record, so the batch is written where it ends up.
+
+**No method here is called inside** :meth:`~rehuco_core.RenameCoordinator.holding`: each enters it itself, and entering
+it twice would keep a rename waiting for the very reader that waits for it.
+"""
+
+import errno
+import logging
+import sqlite3
+import threading
+from collections.abc import Collection, Iterable
+from dataclasses import replace
+from pathlib import Path, PurePosixPath
+from typing import ClassVar, Final, Self
+from weakref import WeakSet
+
+from .record_file_lock import locked_record
+from .rehu_content_images import ContentImageListing, ContentImageScanner
+from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator
+from .scan_sidecar import (
+    ImageScan,
+    ListedImage,
+    ScanKey,
+    ScannedImage,
+    ScanSidecar,
+    ScanSidecarError,
+    listed_images,
+    read_sidecar,
+    scan_key,
+)
+from .scan_sidecar_names import scan_sidecar_path
+
+LOG: Final = logging.getLogger(__name__)
+
+STORE_BATCH_IMAGES: Final = 64
+"""How many results put into a store make it write them: about 2 MB of working images."""
+
+STORE_BATCH_SECONDS: Final = 5.0
+"""How long after the first unwritten result they are written, however few they are."""
+
+
+class RecordMovingError(OSError):
+    """A store was asked to write while a move of its record is unfinished.
+
+    :param record: the ``.rehu``.
+    """
+
+    def __init__(self, record: Path) -> None:
+        super().__init__(f"{record} is being moved")
+
+
+class PreviewStore:  # pylint: disable=too-many-instance-attributes
+    """One record's scan rows and unwritten results. Built by :meth:`of`, so that every user of a record shares one.
+
+    Safe to use from any thread. Two locks: one for what is held in memory, never kept across a file; one for writing,
+    taken inside the rename barrier, so two batches never meet in the file.
+
+    :param record: the ``.rehu``; followed as it is renamed.
+    :param coordinator: the rename barrier to work inside.
+    """
+
+    __stores: ClassVar[WeakSet[Self]] = WeakSet()
+    __stores_lock: ClassVar[threading.Lock] = threading.Lock()
+
+    def __init__(self, record: Path, coordinator: RenameCoordinator) -> None:
+        self.__coordinator: Final = coordinator
+        self.__location: Final = coordinator.track_announced(record)
+        self.__writing: Final = threading.Lock()
+        self.__lock: Final = threading.Lock()
+        # all of it under the lock
+        self.__scans: dict[ScanKey, ImageScan] = {}
+        self.__unwritten: dict[ScanKey, ScannedImage] = {}
+        self.__gone: set[ScanKey] = set()
+        self.__listing: tuple[ListedImage, ...] | None = None
+        self.__gathered = 0
+        """The results put since the last time they were to be written, whether or not they were."""
+        self.__timer: threading.Timer | None = None
+        self.__paused = False
+        self.__refused = False
+
+    @classmethod
+    def of(cls, record: Path, coordinator: RenameCoordinator | None = None) -> Self:
+        """The store of a record: the one in use, or a new one.
+
+        Held weakly here: a store goes with its last user, or with its last batch if that is still to be written.
+
+        :param record: the ``.rehu``.
+        :param coordinator: the rename barrier to work inside; the process-wide one when ``None``.
+        :returns: the store, not loaded when it is new (:meth:`load`).
+        """
+        if coordinator is None:
+            coordinator = DEFAULT_RENAME_COORDINATOR
+        with cls.__stores_lock:
+            created = cls(record, coordinator)
+            for store in cls.__stores:
+                if store.is_of(created.record, coordinator):
+                    return store
+            cls.__stores.add(created)
+            return created
+
+    @property
+    def record(self) -> Path:
+        """The ``.rehu``, where it is now."""
+        return self.__location.path
+
+    def is_of(self, record: Path, coordinator: RenameCoordinator) -> bool:
+        """Whether this is the store of a record.
+
+        :param record: the ``.rehu``, where it is now.
+        :param coordinator: the rename barrier its user works inside.
+        :returns: whether both are this store's.
+        """
+        return self.__coordinator is coordinator and self.record == record
+
+    # region Looking up
+
+    def scans(self) -> dict[ScanKey, ImageScan]:
+        """What is known of every image, written or not.
+
+        :returns: a copy, by the images' keys.
+        """
+        with self.__lock:
+            return dict(self.__scans)
+
+    def scan(self, key: ScanKey) -> ImageScan | None:
+        """What is known of one image, written or not.
+
+        :param key: the image.
+        :returns: it, or ``None`` when nothing is.
+        """
+        with self.__lock:
+            return self.__scans.get(key)
+
+    def working_image(self, key: ScanKey) -> bytes | None:
+        """One image's working image, from memory while it is unwritten, else from the sidecar.
+
+        :param key: the image.
+        :returns: the WebP bytes, or ``None`` when there is none, or it cannot be read.
+        """
+        with self.__lock:
+            scan = self.__scans.get(key)
+            unwritten = self.__unwritten.get(key)
+        if scan is None or scan.made_for is None:
+            return None
+        if unwritten is not None:
+            return unwritten.working.webp if unwritten.working is not None else None
+        with self.__coordinator.holding():
+            return read_sidecar(self.record, lambda sidecar: sidecar.working_image(key), None)
+
+    # endregion
+
+    # region Loading
+
+    def load(self) -> None:
+        """Read the sidecar's rows, one that cannot be read being as good as none; what is unwritten stays."""
+        with self.__coordinator.holding(), self.__writing:
+            self.__adopt(read_sidecar(self.record, ScanSidecar.scans, {}))
+
+    def load_to_write(self) -> None:
+        """:meth:`load`, or an error: under the record's lock, a write that crashed being rolled back first.
+
+        :raises RecordMovingError: a move of the record is unfinished.
+        :raises OSError: the record's lock is held elsewhere, or the file could not be reached.
+        :raises ScanSidecarError: the file is not a scan this build may write.
+        :raises sqlite3.Error: it could not be read now.
+        """
+        with self.__coordinator.holding(), self.__writing:
+            if self.__writes_paused():
+                raise RecordMovingError(self.record)
+            path = scan_sidecar_path(self.record)
+            if not path.exists():
+                self.__adopt({})
+                return
+            with locked_record(self.record, user=None), ScanSidecar.open_to_write(path) as sidecar:
+                self.__adopt(sidecar.scans())
+
+    def __adopt(self, scans: dict[ScanKey, ImageScan]) -> None:
+        """Take the file's rows, with what is not in it yet on top.
+
+        :param scans: the rows.
+        """
+        with self.__lock:
+            for key in self.__gone:
+                scans.pop(key, None)
+            for key, result in self.__unwritten.items():
+                scans[key] = result.scan
+            self.__scans = scans
+
+    # endregion
+
+    # region Taking results
+
+    def put(self, results: Iterable[ScannedImage]) -> None:
+        """Take results, to be written with others: at once when :data:`STORE_BATCH_IMAGES` have gathered, on this
+        thread, and otherwise :data:`STORE_BATCH_SECONDS` after the first of them.
+
+        :param results: the results; each replaces whatever was known of its image.
+        """
+        with self.__lock:
+            self.__take(results)
+            due = self.__gathered >= STORE_BATCH_IMAGES
+            if not due:
+                self.__start_timer()
+        if due:
+            self.flush()
+
+    def take_listing(self, listing: ContentImageListing, record: Path) -> int:
+        """Take a listing of the record's images, and forget the images that are gone; written with the next batch.
+
+        One that is not complete, an archive or a folder of it unread, says nothing: the missing images may be there.
+        Neither does one of a record that has moved since. An image that is only hidden, by the extensions or the
+        exclusions the listing was made with, is not gone: those are this machine's settings, and the sidecar is
+        everyone's. Reads the disk, so called off the GUI thread.
+
+        :param listing: the listing.
+        :param record: the ``.rehu`` it was made for, where it was then.
+        :returns: how many images were forgotten.
+        """
+        if listing.unreadable:
+            return 0
+        listed = listed_images(listing.entries, record)
+        gone = self.__gone_from(record, self.scans().keys() - {one.key for one in listed})
+        with self.__coordinator.holding():
+            if self.record != record or not record.exists():
+                return 0
+        with self.__lock:
+            for key in gone:
+                self.__scans.pop(key, None)
+                self.__unwritten.pop(key, None)
+            self.__gone |= gone
+            self.__listing = listed
+        return len(gone)
+
+    def __gone_from(self, record: Path, missing: Collection[ScanKey]) -> set[ScanKey]:
+        """Which images missing from a listing are nowhere in the record, whatever the settings hide.
+
+        :param record: the ``.rehu``.
+        :param missing: the images.
+        :returns: those that are gone; none when something could not be read.
+        """
+        if not missing:
+            return set()
+        extensions = tuple({PurePosixPath(name).suffix.lower() for name, *_ in missing})
+        everything = ContentImageScanner(record, extensions, self.__coordinator, ()).listing()
+        if everything.unreadable:
+            return set()
+        return set(missing) - {scan_key(entry) for entry in everything.entries}
+
+    def __take(self, results: Iterable[ScannedImage]) -> None:
+        """Hold results until they are written; the lock is held.
+
+        Once writing has stopped there is no file for a working image to go to, so only what was measured is held. A
+        result that is a size only takes nothing away that a scan of the image found, here as in the file.
+
+        :param results: the results.
+        """
+        for result in results:
+            self.__gathered += 1
+            self.__gone.discard(result.key)
+            known = self.__scans.get(result.key)
+            held = self.__unwritten.get(result.key)
+            keeps = result.is_size_only and known is not None and known.error is None
+            if keeps and held is not None:
+                result = replace(held, width=result.width, height=result.height)
+            if self.__refused:
+                result = replace(result, working=None)
+            else:
+                self.__unwritten[result.key] = result
+            if keeps and known is not None and held is None:
+                self.__scans[result.key] = replace(known, width=result.width, height=result.height)
+            else:
+                self.__scans[result.key] = result.scan
+
+    # endregion
+
+    # region Writing
+
+    def flush(self) -> None:
+        """Write what is unwritten now, saying nothing when that cannot be done; for a dock hidden or a document
+        closed. Waits for a lock held elsewhere, so called off the GUI thread."""
+        with self.__lock:
+            if self.__refused or self.__paused:
+                return
+        try:
+            self.write()
+        except (ScanSidecarError, OSError, sqlite3.Error) as error:
+            if self.__is_refusal(error):
+                LOG.info("The previews of %s are not kept: %s", self.record, error)
+                self.__stop_writing()
+            else:
+                LOG.debug("The previews of %s were not written yet: %s", self.record, error)
+
+    def write(self, results: Iterable[ScannedImage] = ()) -> None:
+        """Write what is unwritten now, or raise; it stays unwritten then.
+
+        A sidecar is created for results only, never for a listing alone.
+
+        :param results: more results, written with the rest.
+        :raises RecordMovingError: a move of the record is unfinished.
+        :raises OSError: the record's lock is held elsewhere, the record is gone, or the file could not be written.
+        :raises ScanSidecarError: the file is not a scan this build may write.
+        :raises sqlite3.Error: it could not be written now.
+        """
+        with self.__lock:
+            # whoever asks for an error is answered about the file as it is now
+            self.__refused = False
+            self.__take(results)
+        with self.__coordinator.holding(), self.__writing:
+            with self.__lock:
+                if self.__paused:
+                    raise RecordMovingError(self.record)
+                self.__stop_timer()
+                self.__gathered = 0
+                batch = list(self.__unwritten.values())
+                gone = set(self.__gone)
+                listing = self.__listing
+            if not batch and not gone and listing is None:
+                return
+            record = self.record
+            if not record.exists():
+                raise FileNotFoundError(f"the resource no longer exists: {record}")
+            path = scan_sidecar_path(record)
+            if not batch and not path.exists():
+                return
+            with locked_record(record, user=None), ScanSidecar.open_to_write(path) as sidecar:
+                if gone:
+                    sidecar.drop(gone)
+                if batch:
+                    sidecar.write(batch)
+                if listing is not None and sidecar.listing() != listing:
+                    sidecar.replace_listing(listing)
+            self.__forget_written(batch, gone, listing)
+
+    def __forget_written(
+        self, batch: list[ScannedImage], gone: set[ScanKey], listing: tuple[ListedImage, ...] | None
+    ) -> None:
+        """Let go of what a write put in the file, and of nothing that came while it ran.
+
+        :param batch: the results written.
+        :param gone: the images dropped.
+        :param listing: the listing written, if any.
+        """
+        with self.__lock:
+            for result in batch:
+                if self.__unwritten.get(result.key) is result:
+                    del self.__unwritten[result.key]
+            self.__gone -= gone
+            if self.__listing is listing:
+                self.__listing = None
+
+    @staticmethod
+    def __is_refusal(error: Exception) -> bool:
+        """Whether a write that failed would fail again: the file is not ours, or it may not be written.
+
+        :param error: what the write raised.
+        :returns: whether to stop writing.
+        """
+        if isinstance(error, sqlite3.OperationalError):
+            # the low byte is the error, the rest its detail
+            return getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_READONLY
+        if isinstance(error, OSError):
+            return isinstance(error, PermissionError) or error.errno == errno.EROFS
+        # no scan of ours, or a damaged one
+        return True
+
+    def __stop_writing(self) -> None:
+        """Give up on the file for as long as this store lives, letting go of the working images meant for it."""
+        with self.__lock:
+            self.__refused = True
+            self.__stop_timer()
+            unwritten, self.__unwritten = self.__unwritten, {}
+            self.__gone.clear()
+            self.__listing = None
+            self.__take(unwritten.values())
+
+    # endregion
+
+    # region Pausing for a move
+
+    def pause_writes(self) -> None:
+        """Write nothing until :meth:`resume_writes`: a move of the record is unfinished. Returns once a write that
+        is running has finished, so none is left for the move to meet."""
+        with self.__lock:
+            self.__paused = True
+            self.__stop_timer()
+        with self.__writing:
+            pass
+
+    def resume_writes(self) -> None:
+        """The move is over, however it ended: what gathered meanwhile is written shortly, where the record is now."""
+        with self.__lock:
+            self.__paused = False
+            if self.__unwritten:
+                self.__start_timer()
+
+    def __writes_paused(self) -> bool:
+        """Whether a move of the record is unfinished."""
+        with self.__lock:
+            return self.__paused
+
+    # endregion
+
+    # region The timer
+
+    def __start_timer(self) -> None:
+        """Have the results written :data:`STORE_BATCH_SECONDS` from now, unless that is arranged already or nothing
+        may be written; the lock is held.
+
+        A daemon thread, so a batch still to be written never holds the process open.
+        """
+        if self.__timer is not None or self.__paused or self.__refused:
+            return
+        self.__timer = threading.Timer(STORE_BATCH_SECONDS, self.flush)
+        self.__timer.daemon = True
+        self.__timer.start()
+
+    def __stop_timer(self) -> None:
+        """Call off the write the timer would make, or forget the timer whose write this is; the lock is held."""
+        if self.__timer is not None:
+            self.__timer.cancel()
+            self.__timer = None
+
+    # endregion

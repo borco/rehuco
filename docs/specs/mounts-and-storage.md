@@ -382,6 +382,10 @@ because everywhere else here a cache is disposable and this copy is not (below).
   its screenshots copied as they are, and its **file structure**: every file's relative path and size, plus each
   video's duration and resolution. That is what lets the browser, the Description View and the Files dock show an
   offline resource, read-only. No content file is copied; watching a resource whose source is offline needs a borrow.
+- **A reference pack's scan sidecar is retained too** (decided with #801; built with #450): its `.rehuimg`, copied as it
+  is and refreshed when the one beside the record has changed. It holds the pack's listing and a small working image
+  of each picture ([[reference-images#extraction]]), so an offline pack's images are browsed from the copy; only the
+  full view needs the archive. The sidecar beside the record cannot do this by itself: it is on the same share.
 - **Durable, not disposable.** A removable root cannot be rescanned while its medium is absent, so its retained copy is
   the only one there is. The store therefore sits beside `.rehudb` ([[data-model#local-file-trio]]), never inside it: a
   cache rebuild must not wipe it.

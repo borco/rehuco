@@ -17,7 +17,11 @@ recorded as *unreadable for good* under a tier-0 key that names no archive, and 
 hold and at the same kind of tracked location an archive is, so a rename never meets it open and a read
 paused for one resumes at the new name.
 
-**And an idle cache holds nothing** (#355). Only an in-app rename can ask a handle to close; Explorer, a
+**Two ways to ask** (#801). A surface that has a placeholder to paint asks :meth:`ArchiveCache.read` and gets nothing
+for whatever cannot be read. Whoever keeps what it finds asks :meth:`ArchiveCache.fetch`, which tells an archive that
+could not be read (:class:`ContentUnreadableError`, saying nothing about the image) from an image that is broken.
+
+**And an idle cache holds nothing** (#355). Only an in-app rename can ask a handle to close; Explorer
 or another machine on the same share cannot. So handles are pooled across a burst of
 reads and closed once reads stop (:data:`IDLE_CLOSE_SECONDS`), on every platform, since a handle kept
 open on an SMB share blocks the server's other clients whatever the reader's own operating system.
@@ -34,12 +38,10 @@ from pathlib import Path
 from typing import Final
 
 from borco_core import shared_read_open
-from rehuco_core import (
-    ContentImageEntry,
-    RenameCoordinator,
-    ResourceLocation,
-    readers_must_yield_for_directory_rename,
-)
+
+from .rehu_content_images import ContentImageEntry
+from .rename_coordination import RenameCoordinator, ResourceLocation
+from .storage_traits import readers_must_yield_for_directory_rename
 
 HANDLE_LIMIT: Final = 8
 """How many archives stay open at once. A directory-scoped resource's packs are browsed a few at a
@@ -61,6 +63,23 @@ READ_ATTEMPTS: Final = 3
 """How often a read looks its handle up again after finding it closed under it: once for an eviction
 race, once for a rename that closed it, and the read that then goes through."""
 
+CLOSED_REASON: Final = "its reader was closed"
+"""Why a closed cache reads nothing."""
+
+
+class ContentUnreadableError(OSError):
+    """The file holding an image -- its archive, or the loose image itself -- could not be read.
+
+    Apart from an image that is there and broken: this says nothing about the image.
+
+    :param path: the file, as the image's entry names it.
+    :param reason: what went wrong, as a sentence's end.
+    """
+
+    def __init__(self, path: Path, reason: object) -> None:
+        super().__init__(f"{path} could not be read: {reason}")
+        self.path: Final = path
+
 
 class ArchiveHandle:
     """One open archive: the zip, the file it reads, and the lock every read of it takes (#347).
@@ -80,6 +99,8 @@ class ArchiveHandle:
         self.archive: Final = archive
         self.must_close: Final = must_close
         self.lock: Final = threading.Lock()
+        # by what a listing tells apart: an archive may hold two members of one name
+        self.members: Final = {(info.filename, info.file_size, info.CRC): info for info in archive.infolist()}
 
     @property
     def closed(self) -> bool:
@@ -95,9 +116,10 @@ class ArchiveHandle:
 class ArchiveCache:  # pylint: disable=too-many-instance-attributes
     """A bounded LRU of open `zipfile.ZipFile` handles, each read under its own lock (#221).
 
-    Every failure -- an offline mount, a truncated zip, a member gone from a re-packed archive -- is
-    reported as ``None`` rather than raised: a browse over an unreachable pack paints placeholders and
-    says nothing, the same document-level tolerance the enumeration itself has.
+    To :meth:`read` and :meth:`read_head` every failure -- an offline mount, a truncated zip, a member
+    gone from a re-packed archive -- is ``None`` rather than raised: a browse over an unreachable pack
+    paints placeholders and says nothing, the same document-level tolerance the enumeration itself has.
+    :meth:`fetch` raises, saying which it was.
 
     Lock order is the cache's lock, then a handle's, then the coordinator's; the yield listener runs on
     the renaming thread with none of them held and never *waits* on a handle's lock, so the GUI thread a
@@ -143,7 +165,7 @@ class ArchiveCache:  # pylint: disable=too-many-instance-attributes
         :param entry: the image.
         :returns: its bytes, or ``None`` when the archive, the member or the file cannot be read.
         """
-        return self.__read(entry, None)
+        return self.__read_or_none(entry, None)
 
     def read_head(self, entry: ContentImageEntry, limit: int = HEADER_BYTES) -> bytes | None:
         """The image's leading ``limit`` bytes -- for a member a partial inflate -- enough for its header.
@@ -152,7 +174,21 @@ class ArchiveCache:  # pylint: disable=too-many-instance-attributes
         :param limit: how many bytes to read.
         :returns: the bytes, or ``None`` when the archive, the member or the file cannot be read.
         """
-        return self.__read(entry, limit)
+        return self.__read_or_none(entry, limit)
+
+    def fetch(self, entry: ContentImageEntry, limit: int | None = None) -> bytes:
+        """The image's bytes, for whoever keeps what is found of it (#801): the very image that was listed, or an
+        error saying why not.
+
+        :param entry: the image.
+        :param limit: how many bytes, from the first; ``None`` for all.
+        :returns: the bytes.
+        :raises ContentUnreadableError: its archive or file could not be opened or read, or the archive no longer
+            holds it as it was listed. It says nothing about the image.
+        :raises Exception: whatever :mod:`zipfile` raises for a member that is broken, encrypted, or packed in a way
+            it does not know.
+        """
+        return self.__read(entry, limit, exact=True)
 
     def release_handles(self) -> None:
         """Close every open handle, still following every archive seen (#347).
@@ -189,24 +225,43 @@ class ArchiveCache:  # pylint: disable=too-many-instance-attributes
             self.__coordinator.remove_yield_listener(self.__on_yield)
         self.release_handles()
 
-    def __read(self, entry: ContentImageEntry, limit: int | None) -> bytes | None:
+    def __read_or_none(self, entry: ContentImageEntry, limit: int | None) -> bytes | None:
+        """:meth:`__read` for a surface: nothing on any failure.
+
+        :param entry: the image.
+        :param limit: how many bytes, or ``None`` for all.
+        :returns: the bytes, or ``None``.
+        """
+        try:
+            return self.__read(entry, limit, exact=False)
+        # besides an archive that will not open: a member that is encrypted, damaged, gone, packed in a way zipfile
+        # does not know, or whose local header names it in bytes that are not the UTF-8 they claim (#480)
+        except Exception:  # pylint: disable=broad-exception-caught
+            return None
+
+    def __read(self, entry: ContentImageEntry, limit: int | None, *, exact: bool) -> bytes:
         """Read ``limit`` bytes (or all) of ``entry``: a member through its archive's handle, under that
         handle's lock, inside the rename barrier -- and, however it ends, make sure the idle check is
         pending -- or a loose file directly (:meth:`__read_loose`).
 
         :param entry: the image.
         :param limit: how many bytes, or ``None`` for all.
-        :returns: the bytes, or ``None`` on any failure.
+        :param exact: whether another member of the same name will not do.
+        :returns: the bytes.
+        :raises ContentUnreadableError: the archive or the file could not be read.
+        :raises Exception: whatever :mod:`zipfile` raises for a member that is broken.
         """
         archive = entry.archive
         if archive is None:
-            return self.__read_loose(entry.file, limit) if entry.file is not None else None
+            if entry.file is None:
+                raise ContentUnreadableError(Path(entry.name), "the image names no file")
+            return self.__read_loose(entry.file, limit)
         try:
-            return self.__read_through_handle(archive, entry.name, limit)
+            return self.__read_through_handle(archive, entry, limit, exact)
         finally:
             self.__note_read()
 
-    def __read_loose(self, file: Path, limit: int | None) -> bytes | None:
+    def __read_loose(self, file: Path, limit: int | None) -> bytes:
         """Read a loose image whole or in part, opening and closing it inside one hold (#392).
 
         No handle is kept, so nothing is left for the idle check or a rename's yield to close. The file is
@@ -215,26 +270,30 @@ class ArchiveCache:  # pylint: disable=too-many-instance-attributes
 
         :param file: the image as its entry names it.
         :param limit: how many bytes, or ``None`` for all.
-        :returns: the bytes, or ``None`` when the file cannot be read or the cache is closed.
+        :returns: the bytes.
+        :raises ContentUnreadableError: the file cannot be read, or the cache is closed.
         """
         with self.__holding():
             with self.__lock:
                 if self.__closed:
-                    return None
+                    raise ContentUnreadableError(file, CLOSED_REASON)
                 current = self.__location(file).path
             try:
                 with shared_read_open(current) as stream:
                     return stream.read() if limit is None else stream.read(limit)
-            except OSError:
-                return None
+            except OSError as error:
+                raise ContentUnreadableError(file, error) from error
 
-    def __read_through_handle(self, archive: Path, name: str, limit: int | None) -> bytes | None:
+    def __read_through_handle(self, archive: Path, entry: ContentImageEntry, limit: int | None, exact: bool) -> bytes:
         """The read itself, retried when its handle was closed under it; see :meth:`__read`.
 
         :param archive: the archive, as its entries name it.
-        :param name: the member's path inside it.
+        :param entry: the member.
         :param limit: how many bytes, or ``None`` for all.
-        :returns: the bytes, or ``None`` on any failure.
+        :param exact: whether another member of the same name will not do.
+        :returns: the bytes.
+        :raises ContentUnreadableError: the archive could not be read, or no longer holds the member.
+        :raises Exception: whatever :mod:`zipfile` raises for a member that is broken.
         """
         # a handle can be closed between its lookup and its lock -- evicted, or let go for a rename.
         # Neither is a fact about the member, and a read that fails is recorded as unreadable for good
@@ -244,23 +303,22 @@ class ArchiveCache:  # pylint: disable=too-many-instance-attributes
         for _ in range(READ_ATTEMPTS):
             with self.__holding():
                 handle = self.__handle(archive)
-                if handle is None:
-                    return None
                 try:
                     with handle.lock:
                         if handle.closed:
                             continue
-                        with handle.archive.open(name) as member:
+                        listed = handle.members.get((entry.name, entry.size, entry.crc))
+                        if listed is None and exact:
+                            raise ContentUnreadableError(archive, f"{entry.name} is no longer in it as it was")
+                        with handle.archive.open(entry.name if listed is None else listed) as member:
                             return member.read() if limit is None else member.read(limit)
-                except OSError, zipfile.BadZipFile, KeyError, RuntimeError, ValueError:
-                    # KeyError: the member is not in this archive any more; RuntimeError: encrypted, and
-                    # (as NotImplementedError) a compression this zipfile has no decompressor for;
-                    # ValueError: a bad member, and (as UnicodeDecodeError) a local header name flagged
-                    # UTF-8 that is not (#480)
-                    return None
+                except ContentUnreadableError:
+                    raise
+                except OSError as error:
+                    raise ContentUnreadableError(archive, error) from error
                 finally:
                     self.__let_go_if_wanted(archive, handle)
-        return None
+        raise ContentUnreadableError(archive, "it was closed each time it was about to be read")
 
     def __holding(self) -> AbstractContextManager[None]:
         """The coordinator's hold, or nothing to hold when there is no coordinator."""
@@ -366,18 +424,19 @@ class ArchiveCache:  # pylint: disable=too-many-instance-attributes
             self.__locations[path] = location
         return location
 
-    def __handle(self, path: Path) -> ArchiveHandle | None:
+    def __handle(self, path: Path) -> ArchiveHandle:
         """The open handle for ``path``, opening it (and evicting the least recently used) if needed.
 
         A closed cache opens nothing (#355): a read still on the pool when the document went away would
         otherwise leave a handle that nothing closes, since :meth:`close` has already run.
 
         :param path: the archive, as its entries name it.
-        :returns: the handle, or ``None`` when the archive cannot be opened, or the cache is closed.
+        :returns: the handle.
+        :raises ContentUnreadableError: the archive cannot be opened, or the cache is closed.
         """
         with self.__lock:
             if self.__closed:
-                return None
+                raise ContentUnreadableError(path, CLOSED_REASON)
             if path in self.__handles:
                 self.__handles.move_to_end(path)
                 return self.__handles[path]
@@ -385,15 +444,17 @@ class ArchiveCache:  # pylint: disable=too-many-instance-attributes
         # opened outside the cache lock: a NAS open can take a while, and it need not stall a read
         # of another archive already open. Kept open past this read on purpose -- the cache is what
         # closes it, on eviction, for a rename, or once reads go idle (#355).
-        opened = self.__open(current)
-        if opened is None:
-            return None
+        try:
+            opened = self.__open(current)
+        except (OSError, zipfile.BadZipFile, UnicodeDecodeError, NotImplementedError) as error:
+            # the last two: a member name flagged UTF-8 that is not, and an extract version zipfile cannot read
+            raise ContentUnreadableError(path, error) from error
         evicted: list[ArchiveHandle] = []
         with self.__lock:
             if self.__closed:
                 # the cache closed while this was opening: nothing would close it later
                 opened.close()
-                return None
+                raise ContentUnreadableError(path, CLOSED_REASON)
             if path in self.__handles:
                 # another thread opened it first: keep theirs, drop ours
                 opened.close()
@@ -409,20 +470,18 @@ class ArchiveCache:  # pylint: disable=too-many-instance-attributes
         return opened
 
     @staticmethod
-    def __open(path: Path) -> ArchiveHandle | None:
+    def __open(path: Path) -> ArchiveHandle:
         """Open the archive at ``path`` without locking it against a rename.
 
         :param path: where the archive is now.
-        :returns: the handle, or ``None`` when it cannot be opened.
+        :returns: the handle.
+        :raises OSError: it cannot be opened.
+        :raises Exception: whatever :mod:`zipfile` raises for a file that is no zip it can read.
         """
-        try:
-            file = shared_read_open(path)
-        except OSError:
-            return None
+        file = shared_read_open(path)
         try:
             archive = zipfile.ZipFile(file)  # pylint: disable=consider-using-with
-        except OSError, zipfile.BadZipFile, UnicodeDecodeError, NotImplementedError:
-            # the last two: a member name flagged UTF-8 that is not, and an extract version zipfile cannot read
+        except BaseException:
             file.close()
-            return None
+            raise
         return ArchiveHandle(file, archive, readers_must_yield_for_directory_rename(path))

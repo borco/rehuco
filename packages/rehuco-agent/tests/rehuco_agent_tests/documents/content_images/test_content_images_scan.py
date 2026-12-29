@@ -15,7 +15,6 @@ from pytest import MonkeyPatch, fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.content_images import (
-    ArchiveCache,
     ArchiveImageSource,
     ContentImagesModel,
     ContentImagesPanel,
@@ -24,7 +23,7 @@ from rehuco_agent.documents.content_images import (
 from rehuco_agent.documents.content_images import content_images_model as model_module
 from rehuco_agent.documents.content_images.scan_reader import ScanReader
 from rehuco_agent.fields.widgets import ThumbnailLoader
-from rehuco_core import ContentImageEntry, ScannedImage, ScanSidecar, scan_key, scan_sidecar_path
+from rehuco_core import ArchiveCache, ContentImageEntry, ScannedImage, ScanSidecar, scan_key, scan_sidecar_path
 from rehuco_core.image_scanning import scan_image
 
 from rehuco_agent_tests.documents.content_images.conftest import PACK, TALL, WIDE, entry, png_bytes

@@ -4,21 +4,24 @@ Packs, records and sidecars are real files under ``tmp_path``, the subject being
 share's presence is patched, as is the clock where a test is about it.
 """
 
+import io
 import json
 import sqlite3
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from threading import Event, Thread
-from typing import Final
+from typing import Any, Final
 
 from borco_core import Presence
+from PIL import Image
 from pytest import LogCaptureFixture, fixture, mark, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     DEFAULT_TASK_JOB_REGISTRY,
     PROGRESS_UNIT_IMAGES,
     SCAN_IMAGES_KIND,
+    ArchiveCache,
     ContentImageListing,
     ContentImageScanner,
     ImageScan,
@@ -31,11 +34,13 @@ from rehuco_core import (
     RenameCoordinator,
     ScanImagesJob,
     ScanKey,
+    ScannedImage,
     ScanSidecar,
     TaskQueue,
     read_sidecar,
     scan_sidecar_path,
 )
+from rehuco_core.archive_cache import HEADER_BYTES
 from rehuco_core.image_scanning import scan_image
 from rehuco_core.record_file_lock import lock_path_for, locked_record
 from rehuco_core.save_record_job import LOCKED_RETRY_SECONDS, OFFLINE_RETRY_SECONDS
@@ -45,6 +50,9 @@ from rehuco_core_tests.test_checksum_jobs import FinishedListener
 
 MODULE: Final = "rehuco_core.scan_images_job"
 """The module under test, whose own names the tests patch."""
+
+STORE_MODULE: Final = "rehuco_core.preview_store"
+"""Where the sidecar is opened under the record's lock."""
 
 PACK: Final = {"a.jpg": encoded(60, 40), "b.jpg": encoded(40, 60), "c.jpg": encoded(50, 50)}
 """Three images, no two of one size."""
@@ -107,7 +115,7 @@ def fixture_scanned(mocker: MockerFixture) -> list[str]:
     names: list[str] = []
 
     def recording(key: ScanKey, data: bytes, working_size: int) -> object:
-        names.append(key[1])
+        names.append(key[0])
         return scan_image(key, data, working_size)
 
     mocker.patch(f"{MODULE}.scan_image", side_effect=recording)
@@ -120,7 +128,7 @@ def scans(record: Path) -> dict[str, ImageScan]:
     :param record: the record.
     :returns: each image's scan, by its name.
     """
-    return {key[1]: scan for key, scan in read_sidecar(record, ScanSidecar.scans, {}).items()}
+    return {key[0]: scan for key, scan in read_sidecar(record, ScanSidecar.scans, {}).items()}
 
 
 def run(job: ScanImagesJob, control: Control | None = None) -> JobOutcome:
@@ -140,7 +148,9 @@ def impatient_lock(mocker: MockerFixture) -> None:
 
     :param mocker: pytest-mock fixture.
     """
-    mocker.patch(f"{MODULE}.locked_record", side_effect=lambda path, *, user: locked_record(path, user=user, timeout=0))
+    mocker.patch(
+        f"{STORE_MODULE}.locked_record", side_effect=lambda path, *, user: locked_record(path, user=user, timeout=0)
+    )
 
 
 # region A whole run
@@ -291,6 +301,58 @@ def test_a_full_batch_is_written(record: Path, mocker: MockerFixture) -> None:
     assert write.call_count == 3
 
 
+def test_the_listing_is_stored_and_follows_the_pack(record: Path, scanned: list[str]) -> None:
+    """The sidecar lists the images in browse order with the archive of each, brought up to date by a scan that has no
+    image to read (#801).
+
+    **Test steps:**
+
+    * scan a pack and a loose image, and verify the listing
+    * rename the archive and scan again
+    * verify the listing names it, and nothing was decoded again
+    """
+    (record.parent / "loose.jpg").write_bytes(encoded(20, 10))
+    run(ScanImagesJob(record))
+    listed = read_sidecar(record, ScanSidecar.listing, ())
+    assert [(one.archive, one.key[0]) for one in listed] == [
+        ("", "loose.jpg"),
+        ("pack.zip", "a.jpg"),
+        ("pack.zip", "b.jpg"),
+        ("pack.zip", "c.jpg"),
+    ]
+    scanned.clear()
+
+    (record.parent / "pack.zip").rename(record.parent / "zack.zip")
+    run(ScanImagesJob(record))
+
+    assert [one.archive for one in read_sidecar(record, ScanSidecar.listing, ())] == ["", *["zack.zip"] * 3]
+    assert scanned == []
+
+
+def test_a_size_behind_a_long_header_is_read_too(record: Path, mocker: MockerFixture) -> None:
+    """A JPEG whose own size comes after a color profile longer than what is read of a header is read whole for it.
+
+    **Test steps:**
+
+    * scan a pack of one such image, looking at the sidecar when it is decoded
+    * verify its size was already there
+    """
+    buffer = io.BytesIO()
+    Image.new("RGB", (60, 40)).save(buffer, "JPEG", icc_profile=bytes(2 * HEADER_BYTES))
+    write_pack(record.parent / "pack.zip", {"a.jpg": buffer.getvalue()})
+    seen: list[dict[str, ImageScan]] = []
+
+    def looking(key: ScanKey, _data: bytes, _working_size: int) -> ScannedImage:
+        seen.append(scans(record))
+        return ScannedImage(key, 60, 40, "abc")
+
+    mocker.patch(f"{MODULE}.scan_image", side_effect=looking)
+
+    run(ScanImagesJob(record))
+
+    assert seen == [{"a.jpg": ImageScan(60, 40)}]
+
+
 # endregion
 
 # region Stopping
@@ -394,6 +456,38 @@ def test_a_changed_image_is_scanned_again_and_the_old_one_dropped(record: Path, 
     found = scans(record)
     assert sorted(found) == ["a.jpg", "b.jpg"]
     assert (found["a.jpg"].width, found["a.jpg"].height) == (80, 20)
+
+
+def test_an_image_the_settings_leave_out_is_kept(record: Path) -> None:
+    """Another machine's settings may show what this one's leave out, so its row stays (#801).
+
+    **Test steps:**
+
+    * scan a pack and a loose PNG, then scan again with PNGs excluded
+    * verify the outcome counts the pack only, and the PNG's row is still there
+    """
+    (record.parent / "loose.png").write_bytes(encoded(20, 10, "PNG"))
+    run(ScanImagesJob(record))
+
+    assert run(ScanImagesJob(record, excluded_patterns=("*.png",))) == JobOutcome("Images scanned: 3 of 3", True)
+
+    assert sorted(scans(record)) == ["a.jpg", "b.jpg", "c.jpg", "loose.png"]
+
+
+def test_every_known_extension_is_scanned_whatever_the_settings_show(record: Path) -> None:
+    """The settings' extensions say what this machine shows, and can only add to what a scan takes (#801).
+
+    **Test steps:**
+
+    * scan a pack, a loose PNG and a loose image of an extension only the settings name, with JPEGs and that one set
+    * verify all five were scanned
+    """
+    (record.parent / "loose.png").write_bytes(encoded(20, 10, "PNG"))
+    (record.parent / "loose.pic").write_bytes(encoded(20, 10, "PNG"))
+
+    assert run(ScanImagesJob(record, extensions=(".jpg", ".pic"))) == JobOutcome("Images scanned: 5 of 5", True)
+
+    assert sorted(scans(record)) == ["a.jpg", "b.jpg", "c.jpg", "loose.pic", "loose.png"]
 
 
 def test_an_archive_that_cannot_be_read_loses_nothing(record: Path, caplog: LogCaptureFixture) -> None:
@@ -624,7 +718,7 @@ def test_a_folder_that_cannot_be_written_fails_the_scan(record: Path, mocker: Mo
     * scan with the record's lock refused, as a read-only folder refuses it
     * verify the failure's sentence
     """
-    mocker.patch(f"{MODULE}.locked_record", side_effect=PermissionError("Access is denied"))
+    mocker.patch(f"{STORE_MODULE}.locked_record", side_effect=PermissionError("Access is denied"))
 
     with raises(JobFailed, match="could not be written: Access is denied"):
         ScanImagesJob(record).run(Control())
@@ -737,6 +831,30 @@ def test_a_rename_while_images_are_listed_lists_them_again(record: Path, mocker:
     assert run(ScanImagesJob(record, coordinator=coordinator)).clean
 
     assert listed.call_count == 2
+    assert len(scans(record.parent.with_name("pack two") / record.name)) == 3
+
+
+def test_a_rename_just_before_an_archive_is_opened_lists_the_images_again(record: Path, mocker: MockerFixture) -> None:
+    """An archive that is not where it was listed, because the folder was renamed, is not taken for one that cannot be
+    read.
+
+    **Test steps:**
+
+    * scan, renaming the folder as the first image is about to be read
+    * verify the outcome is clean and every image was scanned at the new place
+    """
+    coordinator = RenameCoordinator()
+    fetch = ArchiveCache.fetch
+
+    def renaming(cache: ArchiveCache, *args: Any) -> bytes:
+        if record.parent.exists():
+            coordinator.rename(record, "pack two")
+        return fetch(cache, *args)
+
+    mocker.patch.object(ArchiveCache, "fetch", autospec=True, side_effect=renaming)
+
+    assert run(ScanImagesJob(record, coordinator=coordinator)) == JobOutcome("Images scanned: 3 of 3", True)
+
     assert len(scans(record.parent.with_name("pack two") / record.name)) == 3
 
 

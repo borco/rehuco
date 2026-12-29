@@ -12,13 +12,12 @@ from pytest import fixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.content_images import (
-    ArchiveCache,
     ContentDisplayFlags,
     ContentImagesModel,
     ContentImagesView,
 )
 from rehuco_agent.fields.widgets import ThumbnailLoader
-from rehuco_core import ContentImageEntry
+from rehuco_core import ArchiveCache, ContentImageEntry
 
 REHU_DIRECTORY: Final = Path("/fake/refimages")
 PACK: Final = REHU_DIRECTORY / "pack.zip"

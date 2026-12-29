@@ -1,10 +1,12 @@
 """The scan sidecar: what a scan found in a record's content images, in one SQLite file beside the record
-([[reference-images#scan-sidecar]], #323).
+([[reference-images#scan-sidecar]], #323, #801).
 
 ``info.rehu`` has ``info.rehuimg``: a row per image, keyed by its tier-0 identity
 ([[reference-images#image-identity]]), with its size, its XXH3 or why it could not be read, and a small **working
 image** in a table of its own, so reading the rows never drags image pages along. Sizes and working images are
-**upright**, as the app shows the image (:mod:`rehuco_core.image_scanning`).
+**upright**, as the app shows the image (:mod:`rehuco_core.image_scanning`). Beside the rows, the **listing**: the
+record's images in browse order, each with the archive that holds it, so the pack can be listed from this file alone;
+and the **stamps** of the steps that ran on an image.
 
 **A file that is not a scan of ours is never written and never deleted**: one with another ``application_id``, one that
 is no database, one a newer version wrote. Opening it raises :class:`ScanSidecarError`. An empty file is ours: it is
@@ -37,8 +39,11 @@ SCAN_APPLICATION_ID: Final = int.from_bytes(b"RHIM")
 BUSY_TIMEOUT_SECONDS: Final = 5.0
 """How long an open waits for another connection's lock on the file: a batch's commit, or a read."""
 
-type ScanKey = tuple[str, str, int, int]
-"""An image's identity as the sidecar stores it: ``(kind, name, size, fingerprint)``."""
+type ScanKey = tuple[str, int, str, int]
+"""An image's identity as the sidecar stores it: ``(name, size, hash_value, modified)``.
+
+The hash value is what the image's container records for it, as text, and is only ever compared with what the container
+says now; a loose image has none, and has its modification time in nanoseconds instead, which a member has as zero."""
 
 
 class ScanSidecarError(Exception):
@@ -112,18 +117,81 @@ class ScannedImage:
     error: str | None = None
     working: WorkingImage | None = None
 
+    @property
+    def is_size_only(self) -> bool:
+        """Whether this says an image's size and nothing else, as a header read does: such a result takes nothing away
+        that a scan of the image found."""
+        return self.xxh3 is None and self.error is None and self.working is None
 
-def scan_key(entry: ContentImageEntry) -> ScanKey:
-    """An image's key as the sidecar stores it: its tier-0 one, the name made storable.
+    @property
+    def scan(self) -> ImageScan:
+        """This result as :meth:`ScanSidecar.scans` answers it once written."""
+        working = self.working
+        if working is None:
+            return ImageScan(self.width, self.height, self.xxh3, self.error)
+        return ImageScan(
+            self.width,
+            self.height,
+            self.xxh3,
+            self.error,
+            working.made_for,
+            working.width,
+            working.height,
+            len(working.webp),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ListedImage:
+    """One place in a record's listing (#801).
+
+    :param archive: the archive holding the image, relative to the record's folder and ``/``-separated; empty for a
+        loose image.
+    :param key: the image (:func:`scan_key`). Two places may share one: a pack may hold an image twice.
+    """
+
+    archive: str
+    key: ScanKey
+
+
+def storable_text(text: str) -> str:
+    """A file name as SQLite takes it.
 
     A POSIX file name that is no valid UTF-8 reaches Python with surrogates in it, which SQLite does not take as text;
     they are written escaped.
 
+    :param text: the name.
+    :returns: the name, unchanged when it is ordinary text.
+    """
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
+def scan_key(entry: ContentImageEntry) -> ScanKey:
+    """An image's key as the sidecar stores it.
+
     :param entry: the image.
     :returns: the key.
     """
-    kind, name, size, fingerprint = entry.key
-    return kind, name.encode("utf-8", "backslashreplace").decode("utf-8"), size, fingerprint
+    if entry.archive is None:
+        return storable_text(entry.name), entry.size, "", entry.mtime
+    return storable_text(entry.name), entry.size, f"{entry.crc:08x}", 0
+
+
+def listed_images(entries: Iterable[ContentImageEntry], record: Path) -> tuple[ListedImage, ...]:
+    """A record's images as the sidecar lists them.
+
+    :param entries: the images, in browse order.
+    :param record: the ``.rehu`` they were listed for, where it was then.
+    :returns: the listing.
+    """
+    folder = record.parent
+    return tuple(
+        ListedImage(
+            "" if entry.archive is None else storable_text(entry.archive.relative_to(folder).as_posix()),
+            scan_key(entry),
+        )
+        for entry in entries
+    )
 
 
 class ScanSidecar:
@@ -282,13 +350,43 @@ class ScanSidecar:
         """
         rows = self.__connection.execute(
             """
-            SELECT kind, name, size, fingerprint, images.width, images.height, xxh3, error,
+            SELECT name, size, hash_value, modified, images.width, images.height, xxh3, error,
                    made_for, working_images.width, working_images.height, length(webp)
             FROM images LEFT JOIN working_images ON image_id = id
             ORDER BY id
             """
         )
         return {(row[0], row[1], row[2], row[3]): ImageScan(*row[4:]) for row in rows}
+
+    def listing(self) -> tuple[ListedImage, ...]:
+        """The record's images in browse order, as last listed whole.
+
+        :returns: the listing; empty when none was ever written.
+        """
+        rows = self.__connection.execute(
+            """
+            SELECT archive, name, size, hash_value, modified
+            FROM members JOIN images ON image_id = id
+            ORDER BY position
+            """
+        )
+        return tuple(ListedImage(row[0], (row[1], row[2], row[3], row[4])) for row in rows)
+
+    def stamps(self) -> dict[ScanKey, dict[str, int]]:
+        """Which steps ran on which image.
+
+        :returns: the steps' versions by their names, for each image that has any.
+        """
+        found: dict[ScanKey, dict[str, int]] = {}
+        for name, size, hash_value, modified, stage, version in self.__connection.execute(
+            """
+            SELECT name, size, hash_value, modified, stage, version
+            FROM image_stages JOIN images ON image_id = id
+            ORDER BY image_id, stage
+            """
+        ):
+            found.setdefault((name, size, hash_value, modified), {})[stage] = version
+        return found
 
     def working_image(self, key: ScanKey) -> bytes | None:
         """One working image's bytes, reading that blob's pages only.
@@ -299,7 +397,7 @@ class ScanSidecar:
         row = self.__connection.execute(
             """
             SELECT image_id FROM images JOIN working_images ON image_id = id
-            WHERE kind = ? AND name = ? AND size = ? AND fingerprint = ?
+            WHERE name = ? AND size = ? AND hash_value = ? AND modified = ?
             """,
             key,
         ).fetchone()
@@ -313,17 +411,29 @@ class ScanSidecar:
     # region Writing
 
     def write(self, images: Iterable[ScannedImage]) -> None:
-        """Write results in one transaction: each replaces whatever was known of its image.
+        """Write results in one transaction: each replaces whatever was known of its image, except one that is a size
+        only (:attr:`ScannedImage.is_size_only`), which leaves the image's XXH3 and working image as they are.
 
         :param images: the results.
         """
         with self.__transaction(self.__connection) as connection:
             for image in images:
+                if image.is_size_only:
+                    connection.execute(
+                        """
+                        INSERT INTO images (name, size, hash_value, modified, width, height)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT (name, size, hash_value, modified) DO UPDATE SET
+                            width = excluded.width, height = excluded.height, error = NULL
+                        """,
+                        (*image.key, image.width, image.height),
+                    )
+                    continue
                 image_id = connection.execute(
                     """
-                    INSERT INTO images (kind, name, size, fingerprint, width, height, xxh3, error)
+                    INSERT INTO images (name, size, hash_value, modified, width, height, xxh3, error)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT (kind, name, size, fingerprint) DO UPDATE SET
+                    ON CONFLICT (name, size, hash_value, modified) DO UPDATE SET
                         width = excluded.width, height = excluded.height, xxh3 = excluded.xxh3, error = excluded.error
                     RETURNING id
                     """,
@@ -348,7 +458,28 @@ class ScanSidecar:
         """
         with self.__transaction(self.__connection) as connection:
             connection.executemany(
-                "DELETE FROM images WHERE kind = ? AND name = ? AND size = ? AND fingerprint = ?", keys
+                "DELETE FROM images WHERE name = ? AND size = ? AND hash_value = ? AND modified = ?", keys
+            )
+
+    def replace_listing(self, listing: Collection[ListedImage]) -> None:
+        """Take a record's listing for the one stored, in one transaction.
+
+        An image listed that has no row gets an empty one, for its place to refer to.
+
+        :param listing: the images, in browse order: all of them.
+        """
+        with self.__transaction(self.__connection) as connection:
+            connection.execute("DELETE FROM members")
+            connection.executemany(
+                "INSERT OR IGNORE INTO images (name, size, hash_value, modified) VALUES (?, ?, ?, ?)",
+                [listed.key for listed in listing],
+            )
+            connection.executemany(
+                """
+                INSERT INTO members (position, archive, image_id)
+                SELECT ?, ?, id FROM images WHERE name = ? AND size = ? AND hash_value = ? AND modified = ?
+                """,
+                [(position, listed.archive, *listed.key) for position, listed in enumerate(listing)],
             )
 
     @staticmethod
@@ -394,8 +525,8 @@ def read_sidecar[T](record: Path, read: Callable[[ScanSidecar], T], missing: T) 
 
 
 def scan_dump(path: Path) -> dict[str, Any]:
-    """A sidecar's contents as JSON-able data, for reading by eye: its header and its rows, each working image as its
-    size only.
+    """A sidecar's contents as JSON-able data, for reading by eye: its header, its rows with their stamps, each working
+    image as its size only, and its listing.
 
     :param path: the sidecar.
     :returns: the data.
@@ -408,15 +539,16 @@ def scan_dump(path: Path) -> dict[str, Any]:
     if sidecar is None:
         raise FileNotFoundError(f"There is no scan to read at {path}")
     with sidecar:
+        stamps = sidecar.stamps()
         return {
             "application_id": SCAN_APPLICATION_ID.to_bytes(4).decode("ascii"),
             "version": sidecar.version,
             "images": [
                 {
-                    "kind": kind,
-                    "name": name,
-                    "size": size,
-                    "fingerprint": fingerprint,
+                    "name": key[0],
+                    "size": key[1],
+                    "hash_value": key[2],
+                    "modified": key[3],
                     "width": scan.width,
                     "height": scan.height,
                     "xxh3": scan.xxh3,
@@ -429,7 +561,9 @@ def scan_dump(path: Path) -> dict[str, Any]:
                         "height": scan.working_height,
                         "bytes": scan.working_bytes,
                     },
+                    "stages": stamps.get(key, {}),
                 }
-                for (kind, name, size, fingerprint), scan in sidecar.scans().items()
+                for key, scan in sidecar.scans().items()
             ],
+            "listing": [{"archive": listed.archive, "name": listed.key[0]} for listed in sidecar.listing()],
         }

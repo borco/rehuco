@@ -6,8 +6,9 @@
     uv run rehuco-dump-scan RESOURCE.rehu
     uv run rehuco-dump-scan RESOURCE.rehuimg
 
-The header, then a row per image: its key, its size, its XXH3 or why it could not be read, and its working image as its
-size only. The file is only read.
+The header, then a row per image: its key, its size, its XXH3 or why it could not be read, its working image as its size
+only, and the steps that ran on it, by version. Last the listing: the images in browse order, each with the archive that
+holds it. The file is only read.
 
 Exit status: 0 printed, 1 there is no scan or it could not be read, 2 a bad command line.
 """

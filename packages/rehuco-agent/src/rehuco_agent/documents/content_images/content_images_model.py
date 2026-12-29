@@ -26,6 +26,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QImage
 from rehuco_core import (
     EXCLUDED_FILE_PATTERNS,
+    ArchiveCache,
     ContentImageEntry,
     ImageScan,
     RenameCoordinator,
@@ -34,7 +35,6 @@ from rehuco_core import (
 )
 
 from ...fields.widgets.image_source import ImageDescription, decode_image, image_size
-from .archive_cache import ArchiveCache
 from .banners import archive_relative_path
 from .jpeg_header import jpeg_header_is_cut
 from .scan_reader import ScanReader

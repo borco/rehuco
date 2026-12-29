@@ -12,7 +12,6 @@ from PySide6.QtWidgets import QApplication, QWidget
 from pytest import LogCaptureFixture, MonkeyPatch, fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.documents.content_images.archive_cache import ArchiveCache
 from rehuco_agent.documents.content_images.content_images_model import ArchiveImageSource
 from rehuco_agent.fields.widgets import ImageLightbox, OverlayMode
 from rehuco_agent.fields.widgets.thumbnail_loader import ThumbnailLoader
@@ -20,7 +19,7 @@ from rehuco_agent.fields.widgets.thumbnail_row import ThumbnailRow
 from rehuco_agent.rehuco import roots_lightbox
 from rehuco_agent.rehuco.roots_lightbox import EMPTY_PACK_MESSAGE, ImagesOwner, RootsLightbox
 from rehuco_agent.settings.image_viewer_settings import shared_image_viewer_settings
-from rehuco_core import RenameCoordinator
+from rehuco_core import ArchiveCache, RenameCoordinator
 
 from rehuco_agent_tests.crafted_zips import write_future_version_zip, write_undecodable_name_zip
 

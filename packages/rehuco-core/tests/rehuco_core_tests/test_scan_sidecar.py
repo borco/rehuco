@@ -5,6 +5,7 @@ The files are real ones under ``tmp_path``: what is tested is SQLite's handling 
 
 import shutil
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
@@ -14,6 +15,7 @@ from rehuco_core import (
     SCAN_APPLICATION_ID,
     ContentImageEntry,
     ImageScan,
+    ListedImage,
     ScanKey,
     ScannedImage,
     ScanSidecar,
@@ -27,9 +29,10 @@ from rehuco_core import (
     scan_sidecar_path,
 )
 from rehuco_core.migrations import rehuimg
+from rehuco_core.scan_sidecar import listed_images
 
-FIRST: Final[ScanKey] = ("zip", "a/one.jpg", 100, 0xFFFFFFFF)
-SECOND: Final[ScanKey] = ("file", "two.jpg", 200, 1_766_000_000_123_456_789)
+FIRST: Final[ScanKey] = ("a/one.jpg", 100, "ffffffff", 0)
+SECOND: Final[ScanKey] = ("two.jpg", 200, "", 1_766_000_000_123_456_789)
 
 WORKING: Final = WorkingImage(512, 512, 341, b"RIFF-one")
 
@@ -102,8 +105,8 @@ def test_a_name_that_is_no_utf8_is_stored_escaped() -> None:
     broken = ContentImageEntry(None, "caf\udce9.jpg", 1, file=Path("x"), mtime=2)
     plain = ContentImageEntry(None, "café.jpg", 1, file=Path("x"), mtime=2)
 
-    assert scan_key(broken) == ("file", "caf\\udce9.jpg", 1, 2)
-    assert scan_key(plain) == plain.key
+    assert scan_key(broken) == ("caf\\udce9.jpg", 1, "", 2)
+    assert scan_key(plain) == ("café.jpg", 1, "", 2)
 
 
 # endregion
@@ -120,7 +123,7 @@ def test_results_are_read_back(sidecar_path: Path) -> None:
     * verify the rows, the finished ones being the scanned at its own size and the broken
     * verify the first has working image bytes and the others none
     """
-    third: ScanKey = ("zip", "bad.jpg", 3, 3)
+    third: ScanKey = ("bad.jpg", 3, "00000003", 0)
     write(
         sidecar_path,
         ScannedImage(FIRST, 3000, 2000, "abc", working=WORKING),
@@ -164,6 +167,24 @@ def test_a_new_result_replaces_the_old_one(sidecar_path: Path) -> None:
         assert sidecar.working_image(FIRST) is None
 
 
+def test_a_size_alone_takes_nothing_away(sidecar_path: Path) -> None:
+    """A size read off a header says nothing of the image's bytes, so what a scan found of them stays (#801).
+
+    **Test steps:**
+
+    * write a scanned image, then its size alone, then the size alone of an image never seen
+    * verify the first keeps its XXH3 and working image under the new size, and the second has its size
+    """
+    write(sidecar_path, ScannedImage(FIRST, 3000, 2000, "abc", working=WORKING))
+    with ScanSidecar.open_to_write(sidecar_path) as sidecar:
+        before = sidecar.scans()[FIRST]
+
+        sidecar.write([ScannedImage(FIRST, 2000, 3000), ScannedImage(SECOND, 10, 20)])
+
+        assert sidecar.scans() == {FIRST: replace(before, width=2000, height=3000), SECOND: ImageScan(10, 20)}
+        assert sidecar.working_image(FIRST) == WORKING.webp
+
+
 def test_a_dropped_image_takes_its_working_image_along(sidecar_path: Path) -> None:
     """Forgetting an image leaves no working image behind.
 
@@ -183,6 +204,70 @@ def test_a_dropped_image_takes_its_working_image_along(sidecar_path: Path) -> No
     connection.close()
 
 
+def test_a_member_is_found_again_whatever_archive_holds_it(sidecar_path: Path) -> None:
+    """A member and a loose image share the table, each found by what its container or its folder says of it; a member
+    in another archive with the same name, size and value is the same image, and one of another value is not.
+
+    **Test steps:**
+
+    * write a member of one zip and a loose image
+    * ask for the member as another zip has it, for a changed one, and for the loose image at another date
+    * verify only the first is found
+    """
+    member = ContentImageEntry(Path("a.zip"), "one.jpg", 10, 0xAB)
+    loose = ContentImageEntry(None, "two.jpg", 20, file=Path("two.jpg"), mtime=5)
+    write(sidecar_path, ScannedImage(scan_key(member), 1, 1), ScannedImage(scan_key(loose), 2, 2))
+
+    found = read_sidecar(sidecar_path.with_suffix(".rehu"), ScanSidecar.scans, {})
+
+    assert found == {("one.jpg", 10, "000000ab", 0): ImageScan(1, 1), ("two.jpg", 20, "", 5): ImageScan(2, 2)}
+    assert scan_key(replace(member, archive=Path("b.zip"))) in found
+    assert scan_key(replace(member, crc=0xAC)) not in found
+    assert scan_key(replace(loose, mtime=6)) not in found
+
+
+def test_a_listing_is_read_back_in_order(sidecar_path: Path) -> None:
+    """The listing keeps the browse order, an image a pack holds twice, and one nothing is known of yet; another
+    listing takes its place whole, and the rows stay.
+
+    **Test steps:**
+
+    * write one image, then a listing of it twice around an image that has no row
+    * verify the listing, and that the unknown image got an empty row
+    * replace it with a shorter one, and verify the listing and that both rows are still there
+    """
+    write(sidecar_path, ScannedImage(FIRST, 1, 1))
+    listing = (ListedImage("a.zip", FIRST), ListedImage("", SECOND), ListedImage("sub/b.zip", FIRST))
+
+    with ScanSidecar.open_to_write(sidecar_path) as sidecar:
+        assert not sidecar.listing()
+        sidecar.replace_listing(listing)
+        assert sidecar.listing() == listing
+        assert sidecar.scans() == {FIRST: ImageScan(1, 1), SECOND: ImageScan()}
+
+        sidecar.replace_listing(listing[1:2])
+        assert sidecar.listing() == listing[1:2]
+        assert list(sidecar.scans()) == [FIRST, SECOND]
+
+
+def test_a_records_images_are_listed_by_their_archives() -> None:
+    """An archive is named relative to the record's folder, and a loose image by none.
+
+    **Test steps:**
+
+    * list a member of an archive in a subfolder and a loose image
+    * verify each place
+    """
+    folder = Path("/packs/hands")
+    member = ContentImageEntry(folder / "sub" / "a.zip", "one.jpg", 10, 1)
+    loose = ContentImageEntry(None, "sub/two.jpg", 20, file=folder / "sub" / "two.jpg", mtime=5)
+
+    assert listed_images([member, loose], folder / "info.rehu") == (
+        ListedImage("sub/a.zip", scan_key(member)),
+        ListedImage("", scan_key(loose)),
+    )
+
+
 def test_a_batch_that_fails_leaves_the_file_as_it_was(sidecar_path: Path) -> None:
     """A batch is one transaction: a failure in the middle of it writes none of it.
 
@@ -194,7 +279,7 @@ def test_a_batch_that_fails_leaves_the_file_as_it_was(sidecar_path: Path) -> Non
     write(sidecar_path, ScannedImage(FIRST, 1, 1))
 
     with raises(sqlite3.Error):
-        write(sidecar_path, ScannedImage(SECOND, 2, 2), ScannedImage(("zip", None, 1, 1)))  # type: ignore[arg-type]
+        write(sidecar_path, ScannedImage(SECOND, 2, 2), ScannedImage((None, 1, "", 1)))  # type: ignore[arg-type]
 
     assert read_sidecar(sidecar_path.with_suffix(".rehu"), ScanSidecar.scans, {}) == {FIRST: ImageScan(1, 1)}
 
@@ -336,16 +421,42 @@ def test_an_older_version_is_brought_up_by_a_write(sidecar_path: Path, mocker: M
     * verify it reads as none, and after a write it is stamped with the new version and holds both rows
     """
     write(sidecar_path, ScannedImage(FIRST, 1, 1))
-    chain = (*rehuimg.CHAIN, (2, lambda connection: connection.execute("ALTER TABLE images ADD COLUMN note TEXT")))
+    newer = rehuimg.CURRENT_VERSION + 1
+    chain = (*rehuimg.CHAIN, (newer, lambda connection: connection.execute("ALTER TABLE images ADD COLUMN note TEXT")))
     mocker.patch.object(rehuimg, "CHAIN", chain)
-    mocker.patch.object(rehuimg, "CURRENT_VERSION", 2)
+    mocker.patch.object(rehuimg, "CURRENT_VERSION", newer)
     assert ScanSidecar.open_to_read(sidecar_path) is None
 
     write(sidecar_path, ScannedImage(SECOND, 2, 2))
 
     with ScanSidecar.open_to_write(sidecar_path) as sidecar:
-        assert sidecar.version == 2
+        assert sidecar.version == newer
         assert list(sidecar.scans()) == [FIRST, SECOND]
+
+
+def test_a_version_1_file_is_rewritten_empty(sidecar_path: Path) -> None:
+    """Version 1 was never released, so its rows are let go rather than carried over (#801).
+
+    **Test steps:**
+
+    * write a version 1 file with an image and its working image
+    * verify it reads as none, and after a write it is the current version with the new image alone
+    """
+    connection = sqlite3.connect(sidecar_path, autocommit=True)
+    rehuimg.create_schema_v1(connection)
+    connection.execute("INSERT INTO images (id, kind, name, size, fingerprint) VALUES (1, 'zip', 'old.jpg', 1, 1)")
+    connection.execute("INSERT INTO working_images VALUES (1, 512, 512, 341, x'00')")
+    connection.execute(f"PRAGMA application_id = {SCAN_APPLICATION_ID}")
+    connection.execute("PRAGMA user_version = 1")
+    connection.close()
+    assert ScanSidecar.open_to_read(sidecar_path) is None
+
+    write(sidecar_path, ScannedImage(FIRST, 1, 1, "abc", working=WORKING))
+
+    with ScanSidecar.open_to_write(sidecar_path) as sidecar:
+        assert sidecar.version == rehuimg.CURRENT_VERSION
+        assert list(sidecar.scans()) == [FIRST]
+        assert sidecar.working_image(FIRST) == WORKING.webp
 
 
 def test_a_crashed_write_is_rolled_back_by_the_next_one(sidecar_path: Path, tmp_path: Path) -> None:
@@ -365,7 +476,7 @@ def test_a_crashed_write_is_rolled_back_by_the_next_one(sidecar_path: Path, tmp_
     connection.execute("BEGIN IMMEDIATE")
     for number in range(500):
         connection.execute(
-            "INSERT INTO images (kind, name, size, fingerprint) VALUES ('zip', ?, 1, 1)", (f"{number}" * 100,)
+            "INSERT INTO images (name, size, hash_value, modified) VALUES (?, 1, '1', 0)", (f"{number}" * 100,)
         )
     for path in sidecar_path.parent.glob("info.rehuimg*"):
         shutil.copy(path, crashed / path.name)
@@ -400,46 +511,53 @@ def test_a_share_that_is_gone_reads_as_no_scan(sidecar_path: Path, mocker: Mocke
 
 
 def test_a_dump_says_everything_but_the_pixels(sidecar_path: Path) -> None:
-    """A dump holds the header and each row, a working image as its measurements only.
+    """A dump holds the header, each row with its steps' stamps, a working image as its measurements only, and the
+    listing.
 
     **Test steps:**
 
-    * write one scanned image and one broken one, and dump the file
-    * verify the data
+    * write one scanned image, stamped by two steps, and one broken one, and list both
+    * dump the file and verify the data
     """
     write(
         sidecar_path,
         ScannedImage(FIRST, 3000, 2000, "abc", working=WORKING),
         ScannedImage(SECOND, xxh3="def", error="broken"),
     )
+    raw(sidecar_path, "INSERT INTO image_stages VALUES (1, 'tag', 3), (1, 'redact', 1)")
+    with ScanSidecar.open_to_write(sidecar_path) as sidecar:
+        sidecar.replace_listing([ListedImage("", SECOND), ListedImage("pack.zip", FIRST)])
 
     assert scan_dump(sidecar_path) == {
         "application_id": "RHIM",
         "version": rehuimg.CURRENT_VERSION,
         "images": [
             {
-                "kind": "zip",
                 "name": "a/one.jpg",
                 "size": 100,
-                "fingerprint": 0xFFFFFFFF,
+                "hash_value": "ffffffff",
+                "modified": 0,
                 "width": 3000,
                 "height": 2000,
                 "xxh3": "abc",
                 "error": None,
                 "working_image": {"made_for": 512, "width": 512, "height": 341, "bytes": 8},
+                "stages": {"redact": 1, "tag": 3},
             },
             {
-                "kind": "file",
                 "name": "two.jpg",
                 "size": 200,
-                "fingerprint": 1_766_000_000_123_456_789,
+                "hash_value": "",
+                "modified": 1_766_000_000_123_456_789,
                 "width": None,
                 "height": None,
                 "xxh3": "def",
                 "error": "broken",
                 "working_image": None,
+                "stages": {},
             },
         ],
+        "listing": [{"archive": "", "name": "two.jpg"}, {"archive": "pack.zip", "name": "a/one.jpg"}],
     }
     assert SCAN_APPLICATION_ID == 0x5248494D
 
