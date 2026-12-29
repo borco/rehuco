@@ -182,8 +182,8 @@ The timer, next/skip, and full-screen presentation are the **shared timed-presen
 
 **Status: built for the stages that need no model (#323); the others proposed.** What runs today is under *As built*
 at the end of this section. Two changes are decided and not built: the viewer moving onto the extractor the scan runs on
-([[reference-images#extraction]], #804), and tagging and redaction run as an image is read
-([[reference-images#analysis-on-read]]).
+([[reference-images#extraction]], #804), and a viewer asking for tagging and redaction as an image is read
+([[reference-images#analysis-on-read]], #805).
 
 - **Name:** `<stem>.rehuimg` — `info.rehu` → `info.rehuimg`, the same stem rule as `info.checksum`. It joins
   the `.rehu*` family ([[architecture-design#overview]]) because it is a rehuco-owned format; `.checksum`
@@ -249,11 +249,12 @@ at the end of this section. Two changes are decided and not built: the viewer mo
   sync as one sequential read per pack rather than thousands of stat calls over SMB; the storage budget and
   any eviction remain open ([[reference-images#open-questions]]).
 
-**As built (#323, #801, #802)** — tier 0, and of tier 1 the XXH3 and the working image:
+**As built (#323, #801, #802, #803)** — tier 0, and of tier 1 the XXH3 and the working image:
 
 - **Four tables**, version 2 of the file: `images`, a row per image with its tier-0 key, its size, its XXH3 or why it
   could not be read; `working_images`, one WebP per row with the size setting it was made at; `members`, the listing;
-  and `image_stages`, the steps' stamps, which nothing writes yet ([[reference-images#extraction]] has the columns). A
+  and `image_stages`, the steps' stamps, none yet since no step has anything to run
+  ([[reference-images#analysis-on-read]]; [[reference-images#extraction]] has the columns). A
   stage to come adds its own tables through the migration chain, as #324 will with its models.
 - **Upright.** Sizes and working images are turned as the app shows the image: a photo's EXIF orientation is applied, a
   PNG's or a WebP's is not, because Qt, which shows them, passes it over.
@@ -369,8 +370,9 @@ share or under a lock held elsewhere, is shown from its originals with nothing s
 - [#803: feat(core): the analysis stage — tag and redact as versioned steps on a pool of their own, with nothing to run yet](https://github.com/borco/rehuco/issues/803)
 - [#805: feat(agent): an hourglass while an image is tagged and redacted; the three settings behind it](https://github.com/borco/rehuco/issues/805)
 
-**Status: decided, not built.** #803 and #805 build it with steps that have nothing to run; the detector (#324) and the
-tagger (#334) give them their work.
+**Status: the stage is built and *Scan Images* asks for it (#803), with steps that have nothing to run**; the detector
+(#324) and the tagger (#334) give them their work. Not built: the settings, a viewer asking on read, and the hourglass
+(#805).
 
 **Analysis is a second stage, and lazy like the first.** Once an image has its working image, the steps that look at
 it run on a pool of their own, so the picture is ready as early as it can be and its analysis follows. A viewer asks
@@ -380,6 +382,12 @@ for the steps on read; a scan asks for them over the whole pack. Nothing has to 
   first two. **Version 0 means the step has nothing to run**: it stamps nothing and nothing waits for it, so an image
   never counts as analyzed by a step that did nothing. With #324 a stamp names the model too, and an image stamped by
   another model than the one set is outdated.
+- **A step runs once per image.** Viewing, reopening or scanning a finished pack runs nothing, here or on another
+  machine, and turning redaction off and on again runs nothing for an image that has it. Each step is judged alone: a
+  tagged image that lacks its redaction gets that only. An image made again at another working image size keeps its
+  stamps, and one stamped by a newer version of a step than this app has is left as it is.
+- **A step that failed on an image** is remembered while the record is in use and not in the sidecar: no viewer waits
+  for it again until the record is reopened. *Scan Images* tries it again, and says how many images were not analyzed.
 - **Three settings, all off by default**:
   - **Redaction**: whether the `redact` step is wanted at all, and whether anything is drawn over a box. This replaces
     "detection always runs" in [[reference-images#modes]].
@@ -390,7 +398,10 @@ for the steps on read; a scan asks for them over the whole pack. Nothing has to 
   done, and its cell shows an hourglass meanwhile, in the grid and in the full view. A step that failed never keeps an
   image hidden. With the setting off, the image is shown at once, redacted by whatever boxes it already has.
 - **A scan always brings a pack up to date**: *Scan Images* runs every wanted step on every image that lacks it or has
-  it outdated, whatever the two *on read* settings say.
+  it outdated, whatever the two *on read* settings say. It redacts only while redaction is on, as it was when the scan
+  was asked for. An image that lacks its steps alone is analyzed from its working image, and no archive is read.
+- **The analyzer** (#803) has two threads, not measured while there is nothing to run, and the extractor's order: the
+  active viewer's images, other viewers', then a scan's. It goes through no gate, since it reads no archive.
 
 ## §18.6 The cross-pack index
 

@@ -17,6 +17,10 @@ There are two ways to have it done:
 compares the original's files by size and date, and one that changed in the middle fails it
 ([[mounts-and-storage#staged-move]]). The store follows the record, so the batch is written where it ends up.
 
+**The steps that ran on an image** (:mod:`~rehuco_core.analysis_steps`, #803) are held and written the same way, after
+the images. A step that failed is remembered here and not in the file, so nobody waits for it again while the store
+lives, and a later one tries it again.
+
 **No method here is called inside** :meth:`~rehuco_core.RenameCoordinator.holding`: each enters it itself, and entering
 it twice would keep a rename waiting for the very reader that waits for it.
 """
@@ -25,13 +29,14 @@ import errno
 import logging
 import sqlite3
 import threading
-from collections.abc import Collection, Generator, Iterable
+from collections.abc import Collection, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import ClassVar, Final, Self
 from weakref import WeakSet
 
+from .analysis_steps import AnalysisStep, AnalysisWish
 from .record_file_lock import locked_record
 from .rehu_content_images import ContentImageListing, ContentImageScanner
 from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator
@@ -89,6 +94,9 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
         # all of it under the lock
         self.__scans: dict[ScanKey, ImageScan] = {}
         self.__unwritten: dict[ScanKey, ScannedImage] = {}
+        self.__stamps: dict[ScanKey, dict[str, int]] = {}
+        self.__unwritten_stamps: Final[dict[ScanKey, dict[str, int]]] = {}
+        self.__failed: Final[dict[ScanKey, dict[str, int]]] = {}
         self.__gone: set[ScanKey] = set()
         self.__listing: tuple[ListedImage, ...] | None = None
         self.__gathered = 0
@@ -167,6 +175,31 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
         with self.__coordinator.holding():
             return read_sidecar(self.record, lambda sidecar: sidecar.working_image(key), None)
 
+    def missing_steps(self, key: ScanKey, wish: AnalysisWish) -> tuple[AnalysisStep, ...]:
+        """Which of the steps someone wants an image still lacks, written or not: what is to run on it, and what a
+        viewer that waits for the steps still waits for.
+
+        A step at version 0 is never lacked. An image stamped by a newer version than the step's does not lack it, so
+        two versions of the app never undo each other's work.
+
+        :param key: the image.
+        :param wish: what is wanted.
+        :returns: the steps, in the wish's order; none for a broken image, which has nothing to look at.
+        """
+        with self.__lock:
+            scan = self.__scans.get(key)
+            if scan is not None and scan.error is not None:
+                return ()
+            stamps = self.__stamps.get(key, {})
+            failed = {} if wish.retry_failed else self.__failed.get(key, {})
+        missing: list[AnalysisStep] = []
+        for step in wish.steps:
+            stamped = stamps.get(step.name, 0)
+            lacks = stamped < step.version and (wish.redo_outdated or not stamped)
+            if lacks and failed.get(step.name) != step.version:
+                missing.append(step)
+        return tuple(missing)
+
     # endregion
 
     # region Loading
@@ -174,7 +207,7 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
     def load(self) -> None:
         """Read the sidecar's rows, one that cannot be read being as good as none; what is unwritten stays."""
         with self.__writing, self.__coordinator.holding():
-            self.__adopt(read_sidecar(self.record, ScanSidecar.scans, {}))
+            self.__adopt(*read_sidecar(self.record, lambda sidecar: (sidecar.scans(), sidecar.stamps()), ({}, {})))
 
     def load_to_write(self) -> None:
         """:meth:`load`, or an error: under the record's lock, a write that crashed being rolled back first.
@@ -189,22 +222,27 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
                 raise RecordMovingError(self.record)
             path = scan_sidecar_path(self.record)
             if not path.exists():
-                self.__adopt({})
+                self.__adopt({}, {})
                 return
             with locked_record(self.record, user=None), ScanSidecar.open_to_write(path) as sidecar:
-                self.__adopt(sidecar.scans())
+                self.__adopt(sidecar.scans(), sidecar.stamps())
 
-    def __adopt(self, scans: dict[ScanKey, ImageScan]) -> None:
-        """Take the file's rows, with what is not in it yet on top.
+    def __adopt(self, scans: dict[ScanKey, ImageScan], stamps: dict[ScanKey, dict[str, int]]) -> None:
+        """Take the file's rows and stamps, with what is not in it yet on top.
 
         :param scans: the rows.
+        :param stamps: the stamps.
         """
         with self.__lock:
             for key in self.__gone:
                 scans.pop(key, None)
+                stamps.pop(key, None)
             for key, result in self.__unwritten.items():
                 scans[key] = result.scan
+            for key, versions in self.__unwritten_stamps.items():
+                stamps.setdefault(key, {}).update(versions)
             self.__scans = scans
+            self.__stamps = stamps
 
     # endregion
 
@@ -223,6 +261,30 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
                 self.__start_timer()
         if due:
             self.flush()
+
+    def stamp(self, key: ScanKey, versions: Mapping[str, int]) -> None:
+        """Take word that steps ran on an image; written by the timer, or with the next batch.
+
+        :param key: the image.
+        :param versions: the steps' versions by their names.
+        """
+        with self.__lock:
+            self.__stamps.setdefault(key, {}).update(versions)
+            failed = self.__failed.get(key, {})
+            for name in versions:
+                failed.pop(name, None)
+            # held though writing was refused, unlike a working image: a few bytes, which loading again must not lose
+            self.__unwritten_stamps.setdefault(key, {}).update(versions)
+            self.__start_timer()
+
+    def fail(self, key: ScanKey, versions: Mapping[str, int]) -> None:
+        """Take word that steps failed on an image; held in memory only.
+
+        :param key: the image.
+        :param versions: the steps' versions by their names.
+        """
+        with self.__lock:
+            self.__failed.setdefault(key, {}).update(versions)
 
     def take_listing(self, listing: ContentImageListing, record: Path) -> int:
         """Take a listing of the record's images, and forget the images that are gone; written with the next batch.
@@ -247,6 +309,9 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
             for key in gone:
                 self.__scans.pop(key, None)
                 self.__unwritten.pop(key, None)
+                self.__stamps.pop(key, None)
+                self.__unwritten_stamps.pop(key, None)
+                self.__failed.pop(key, None)
             self.__gone |= gone
             self.__listing = listed
         return len(gone)
@@ -333,9 +398,10 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
                 self.__stop_timer()
                 self.__gathered = 0
                 batch = list(self.__unwritten.values())
+                stamps = {key: dict(versions) for key, versions in self.__unwritten_stamps.items()}
                 gone = set(self.__gone)
                 listing = self.__listing
-            if not batch and not gone and listing is None:
+            if not batch and not stamps and not gone and listing is None:
                 return
             record = self.record
             if not record.exists():
@@ -348,16 +414,25 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
                     sidecar.drop(gone)
                 if batch:
                     sidecar.write(batch)
+                if stamps:
+                    # after the images, whose rows they go to; one whose image has none yet waits for it
+                    for key in sidecar.stamp(stamps):
+                        del stamps[key]
                 if listing is not None and sidecar.listing() != listing:
                     sidecar.replace_listing(listing)
-            self.__forget_written(batch, gone, listing)
+            self.__forget_written(batch, stamps, gone, listing)
 
     def __forget_written(
-        self, batch: list[ScannedImage], gone: set[ScanKey], listing: tuple[ListedImage, ...] | None
+        self,
+        batch: list[ScannedImage],
+        stamps: dict[ScanKey, dict[str, int]],
+        gone: set[ScanKey],
+        listing: tuple[ListedImage, ...] | None,
     ) -> None:
         """Let go of what a write put in the file, and of nothing that came while it ran.
 
         :param batch: the results written.
+        :param stamps: the stamps written.
         :param gone: the images dropped.
         :param listing: the listing written, if any.
         """
@@ -365,6 +440,10 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
             for result in batch:
                 if self.__unwritten.get(result.key) is result:
                     del self.__unwritten[result.key]
+            for key, versions in stamps.items():
+                # one image's stamps that changed meanwhile are written again, all of them
+                if self.__unwritten_stamps.get(key) == versions:
+                    del self.__unwritten_stamps[key]
             self.__gone -= gone
             if self.__listing is listing:
                 self.__listing = None
@@ -439,7 +518,7 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
         """The move is over, however it ended: what gathered meanwhile is written shortly, where the record is now."""
         with self.__lock:
             self.__paused = False
-            if self.__unwritten:
+            if self.__unwritten or self.__unwritten_stamps:
                 self.__start_timer()
 
     def __writes_paused(self) -> bool:

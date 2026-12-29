@@ -10,7 +10,7 @@ from typing import Final
 
 from PIL import ExifTags, Image
 from pytest_mock import MockerFixture
-from rehuco_core import ArchiveCache, ContentImageEntry
+from rehuco_core import TAG_STEP, AnalysisStep, ArchiveCache, ContentImageEntry
 
 WAIT_SECONDS: Final = 10.0
 """How long a test waits for another thread before it fails; never how long anything takes."""
@@ -58,6 +58,45 @@ class HeldReads:
         :param name: the image.
         """
         self.__released[name].set()
+
+
+class StandInStep:  # pylint: disable=too-few-public-methods
+    """A step with something to run (#803), recording what it looked at.
+
+    :param name: the step's name.
+    :param version: its version.
+    :param error: what it raises on every image, or ``None``.
+    :param held: whether it waits for :meth:`release` on each.
+    """
+
+    def __init__(
+        self, name: str = TAG_STEP, version: int = 1, *, error: Exception | None = None, held: bool = False
+    ) -> None:
+        self.step: Final = AnalysisStep(name, version, self.__look)
+        """The step, to be registered."""
+        self.seen: Final[list[tuple[int, int]]] = []
+        """The sizes of the working images it ran on, in order: how a test tells its images apart."""
+        self.begun: Final = Event()
+        """Set once it has begun on an image."""
+        self.__error: Final = error
+        self.__released: Final = Event()
+        if not held:
+            self.__released.set()
+
+    def release(self) -> None:
+        """Let it go on, and every later run of it."""
+        self.__released.set()
+
+    def __look(self, pixels: Image.Image) -> None:
+        """Run on an image.
+
+        :param pixels: its working image.
+        """
+        self.seen.append(pixels.size)
+        self.begun.set()
+        assert self.__released.wait(WAIT_SECONDS)
+        if self.__error is not None:
+            raise self.__error
 
 
 def encoded(
