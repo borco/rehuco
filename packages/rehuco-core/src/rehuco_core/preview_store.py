@@ -10,7 +10,8 @@ There are two ways to have it done:
 - **quietly**, for a viewer, which has the originals to show whatever happens (:meth:`PreviewStore.put`,
   :meth:`PreviewStore.flush`). A lock held elsewhere, or a share that is away, keeps the batch for the next write. A
   file or a folder that may not be written stops the writing for as long as the store lives.
-- **or an error**, for a scan, whose row says what went wrong (:meth:`PreviewStore.write`).
+- **or an error**, for a scan, whose row says what went wrong (:meth:`PreviewStore.write`). While one is at the store
+  (:meth:`PreviewStore.scanning`) the quiet writes go on, and give nothing up.
 
 **Nothing is written while a move of the record is unfinished** (:meth:`PreviewStore.pause_writes`): a copying move
 compares the original's files by size and date, and one that changed in the middle fails it
@@ -24,7 +25,8 @@ import errno
 import logging
 import sqlite3
 import threading
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Generator, Iterable
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import ClassVar, Final, Self
@@ -49,7 +51,7 @@ from .scan_sidecar_names import scan_sidecar_path
 LOG: Final = logging.getLogger(__name__)
 
 STORE_BATCH_IMAGES: Final = 64
-"""How many results put into a store make it write them: about 2 MB of working images."""
+"""How many results put into a store make it write them, sizes alone not counted: about 2 MB of working images."""
 
 STORE_BATCH_SECONDS: Final = 5.0
 """How long after the first unwritten result they are written, however few they are."""
@@ -69,7 +71,8 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
     """One record's scan rows and unwritten results. Built by :meth:`of`, so that every user of a record shares one.
 
     Safe to use from any thread. Two locks: one for what is held in memory, never kept across a file; one for writing,
-    taken inside the rename barrier, so two batches never meet in the file.
+    so two batches never meet in the file. That one is taken before the rename barrier is entered: whoever waits for
+    a write to finish, which can take as long as a record's lock is waited for, holds up no rename meanwhile.
 
     :param record: the ``.rehu``; followed as it is renamed.
     :param coordinator: the rename barrier to work inside.
@@ -89,7 +92,8 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
         self.__gone: set[ScanKey] = set()
         self.__listing: tuple[ListedImage, ...] | None = None
         self.__gathered = 0
-        """The results put since the last time they were to be written, whether or not they were."""
+        """The results put since the last time they were to be written, whether or not they were; sizes alone aside."""
+        self.__scanning = 0
         self.__timer: threading.Timer | None = None
         self.__paused = False
         self.__refused = False
@@ -169,7 +173,7 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
 
     def load(self) -> None:
         """Read the sidecar's rows, one that cannot be read being as good as none; what is unwritten stays."""
-        with self.__coordinator.holding(), self.__writing:
+        with self.__writing, self.__coordinator.holding():
             self.__adopt(read_sidecar(self.record, ScanSidecar.scans, {}))
 
     def load_to_write(self) -> None:
@@ -180,7 +184,7 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
         :raises ScanSidecarError: the file is not a scan this build may write.
         :raises sqlite3.Error: it could not be read now.
         """
-        with self.__coordinator.holding(), self.__writing:
+        with self.__writing, self.__coordinator.holding():
             if self.__writes_paused():
                 raise RecordMovingError(self.record)
             path = scan_sidecar_path(self.record)
@@ -271,7 +275,8 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
         :param results: the results.
         """
         for result in results:
-            self.__gathered += 1
+            # sizes are a few dozen bytes each, and the timer writes them: not worth a write every so many
+            self.__gathered += not result.is_size_only
             self.__gone.discard(result.key)
             known = self.__scans.get(result.key)
             held = self.__unwritten.get(result.key)
@@ -300,7 +305,7 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
         try:
             self.write()
         except (ScanSidecarError, OSError, sqlite3.Error) as error:
-            if self.__is_refusal(error):
+            if self.__is_refusal(error) and self.__gives_up():
                 LOG.info("The previews of %s are not kept: %s", self.record, error)
                 self.__stop_writing()
             else:
@@ -321,7 +326,7 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
             # whoever asks for an error is answered about the file as it is now
             self.__refused = False
             self.__take(results)
-        with self.__coordinator.holding(), self.__writing:
+        with self.__writing, self.__coordinator.holding():
             with self.__lock:
                 if self.__paused:
                     raise RecordMovingError(self.record)
@@ -378,6 +383,34 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
             return isinstance(error, PermissionError) or error.errno == errno.EROFS
         # no scan of ours, or a damaged one
         return True
+
+    @contextmanager
+    def scanning(self) -> Generator[None]:
+        """Have a scan at this store (#802): until it is over, a file that may not be written is the scan's to report,
+        by its own :meth:`write`, and nothing meant for the file is let go of quietly before that.
+
+        At the end the quiet write still to come is called off, and one that is running waited for: the next task may
+        be a move, which refuses an original that changes while it is compared. What is unwritten goes with the next
+        write.
+
+        :yields: nothing; the block scans.
+        """
+        with self.__lock:
+            self.__scanning += 1
+            self.__refused = False
+        try:
+            yield
+        finally:
+            with self.__lock:
+                self.__scanning -= 1
+                self.__stop_timer()
+            with self.__writing:
+                pass
+
+    def __gives_up(self) -> bool:
+        """Whether a refused quiet write ends the writing: not while a scan is there to say so."""
+        with self.__lock:
+            return not self.__scanning
 
     def __stop_writing(self) -> None:
         """Give up on the file for as long as this store lives, letting go of the working images meant for it."""

@@ -6,7 +6,8 @@ from typing import Any, Final
 import xxhash
 from PIL import Image, ImageCms
 from pytest import approx, mark, param
-from rehuco_core import ScanKey
+from pytest_mock import MockerFixture
+from rehuco_core import ScanKey, WorkingImage, image_scanning
 from rehuco_core.image_scanning import decode_error_text, read_image_size, scan_image
 
 from rehuco_core_tests.scan_images_helpers import encoded
@@ -72,6 +73,36 @@ def test_the_hash_is_of_the_whole_file() -> None:
 
     assert scan_image(KEY, image, 512).xxh3 == xxhash.xxh3_64(image).hexdigest()
     assert scan_image(KEY, b"nothing", 512).xxh3 == xxhash.xxh3_64(b"nothing").hexdigest()
+
+
+def test_the_pixels_are_handed_over_before_they_are_encoded(mocker: MockerFixture) -> None:
+    """Whoever can show an image does not wait for its WebP (#802): the pixels come first, upright and at the working
+    image's size; a broken image has none.
+
+    **Test steps:**
+
+    * scan an image stored on its side, noting what is handed over and when the WebP is made
+    * verify the pixels came first, and are of the size of the working image
+    * scan a file that is no image, and the first half of one that needs no scaling down, and verify nothing is handed
+      over
+    """
+    order: list[object] = []
+    cut = encoded(30, 20, "PNG")[:60]
+    encode = image_scanning.encoded_working_image
+
+    def noted(pixels: Image.Image, working_size: int) -> WorkingImage:
+        order.append("encoded")
+        return encode(pixels, working_size)
+
+    mocker.patch.object(image_scanning, "encoded_working_image", side_effect=noted)
+
+    working = scan_image(KEY, encoded(60, 40, orientation=6), 30, lambda pixels: order.append(pixels.size)).working
+    for broken in (b"nothing", cut):
+        assert scan_image(KEY, broken, 30, lambda _: order.append("pixels of a broken image")).error
+    assert read_image_size(io.BytesIO(cut)) == (30, 20)
+
+    assert order == [(20, 30), "encoded"]
+    assert working is not None and (working.width, working.height) == (20, 30)
 
 
 @mark.parametrize(

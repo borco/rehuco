@@ -181,9 +181,9 @@ The timer, next/skip, and full-screen presentation are the **shared timed-presen
 [[[reference-images#scan-sidecar]]]
 
 **Status: built for the stages that need no model (#323); the others proposed.** What runs today is under *As built*
-at the end of this section. Two changes are decided and not built: one extractor that the viewer and the scan share
-([[reference-images#extraction]], whose file and store are built, #801), and tagging and redaction run as an image is
-read ([[reference-images#analysis-on-read]]).
+at the end of this section. Two changes are decided and not built: the viewer moving onto the extractor the scan runs on
+([[reference-images#extraction]], #804), and tagging and redaction run as an image is read
+([[reference-images#analysis-on-read]]).
 
 - **Name:** `<stem>.rehuimg` — `info.rehu` → `info.rehuimg`, the same stem rule as `info.checksum`. It joins
   the `.rehu*` family ([[architecture-design#overview]]) because it is a rehuco-owned format; `.checksum`
@@ -249,7 +249,7 @@ read ([[reference-images#analysis-on-read]]).
   sync as one sequential read per pack rather than thousands of stat calls over SMB; the storage budget and
   any eviction remain open ([[reference-images#open-questions]]).
 
-**As built (#323, #801)** — tier 0, and of tier 1 the XXH3 and the working image:
+**As built (#323, #801, #802)** — tier 0, and of tier 1 the XXH3 and the working image:
 
 - **Four tables**, version 2 of the file: `images`, a row per image with its tier-0 key, its size, its XXH3 or why it
   could not be read; `working_images`, one WebP per row with the size setting it was made at; `members`, the listing;
@@ -269,6 +269,12 @@ read ([[reference-images#analysis-on-read]]).
   It reads the sizes first, then each image once. **The sidecar is its cursor**: results are written every 64 images or
   5 seconds, and what is finished is passed over, so a run that was paused, canceled or cut off goes on. A changed
   setting makes only the working images again that were made at another size.
+- **The scan runs on the one extractor** ([[reference-images#extraction]]): it asks for two images per thread at a time
+  and has several decoded at once, while a share still gets one read. It takes the queue's 10
+  ([[appendices.task-queue#priority]]). A stop withdraws what waits, keeps what is being read, and leaves nothing
+  reading or writing once the run is over, so a move next in the chain meets no write of it. A scan may run while a
+  copying move of its record is paused: the move compares the sidecar with its copy, and copies it again if it changed
+  ([[mounts-and-storage#staged-move]]).
 - **A broken image is a result**, kept with its reason and not read again until the file changes. **A row goes only when
   its image is known to be gone**: while an archive or a folder of the resource cannot be read, none is dropped, and an
   image this machine's exclusion settings leave out keeps its row. **A scan takes every image extension the app knows**,
@@ -297,9 +303,9 @@ deliberately not reproduced. What survives of them is above; the rest is impleme
 - [#802: feat(core): the server gate and the one image extractor — one reader per server, viewers before jobs; Scan Images runs on them](https://github.com/borco/rehuco/issues/802)
 - [#804: feat(agent): viewing a pack fills its .rehuimg — Content Images extracts through the store, the active document first](https://github.com/borco/rehuco/issues/804)
 
-**Status: the sidecar's version 2 and the store are built (#801), the rest decided and not built.** The scan reads and
-writes through the store; the dock does not yet. Until #802 and #804, *As built* above holds: the dock and the scan each
-read the images their own way, and only the scan writes the sidecar.
+**Status: built for the scan (#801, #802), decided and not built for the dock (#804).** The sidecar's version 2, the
+store, the gate and the extractor are there, and *Scan Images* runs on them. Until #804 the dock reads the images its own
+way, beside the gate, and only the scan writes the sidecar.
 
 **Viewing a pack fills its sidecar.** There is one extractor of working images. The Content Images dock asks it for
 what is on screen, newest first, and *Scan Images* asks it for the rest; both put their results into the same sidecar.
@@ -329,14 +335,27 @@ share or under a lock held elsewhere, is shown from its originals with nothing s
   a move of the record is unfinished**, since a copying move compares the original's files by size and date
   ([[mounts-and-storage#staged-move]]); the results are written where the record ends up. **A lock held elsewhere, or a
   share that is away, keeps a batch for the next write**; a file or a folder that may not be written ends the writing
-  for the session. A scan is told instead, and its row says it. **Viewing a pack queues its scan** (#804), at the
-  scan's low priority, so the rest of the pack is extracted behind what is on screen and a batch that was kept is
-  written by a later one.
+  for the session. A scan is told instead, and its row says it.
+- **An open pack is extracted to its end** (#804), with no scrolling and no task: what is on screen first, then the
+  rest of the pack, stepping aside whenever the grid asks for something else, and stopping when nothing is left.
+  **Closing a record with images left queues its scan**, unless one is queued already, at 20, behind every other task
+  ([[appendices.task-queue#priority]]), so the rest is extracted when the app has nothing else to do. A scan the user
+  asks for keeps its 10.
 - **A server gate** (#802): one per server, all its shares together, or per local volume. It allows one read at a time
-  on a server, several on a local disk, and gives a free turn to the active document's viewer first, then to other
-  viewers, then to jobs. The read is what takes a turn; decoding and making the WebP run beside it, so one reader feeds
-  several decoders. The gate starts and stops nothing: a job's state stays the task queue's
-  ([[appendices.task-queue#jobs]]). Every other kind of disk work goes through it later, by a spec of its own (#806).
+  on a server, two on a local disk, and gives a free turn to the active document's viewer first, then to other
+  viewers, then to jobs: a viewer's newest request first, a job's in the order asked, since a job always has a few
+  waiting and its first would otherwise never get its turn. The read is what takes a turn; decoding and making the WebP
+  run beside it, so one reader feeds several decoders. The gate starts and stops nothing: a job's state stays the task
+  queue's ([[appendices.task-queue#jobs]]). Every other kind of disk work goes through it later, by a spec of its own
+  (#806).
+- **The extractor** (#802) has as many threads as half the logical processors, from 2 to 8, started when there is
+  something to read and gone when there is not. An image asked for twice while in work is extracted once and told to
+  both, at the more urgent one's turn. The pixels are handed out before the WebP is made, for a viewer that can show
+  them. An archive that cannot be read says nothing about its images; an image that cannot be decoded, or whose bytes
+  do not match the archive's own checksum, is stored as broken. Measured with 24-megapixel, 6.5 MB JPEGs on 12 logical
+  processors: from a share, one reader and six decoders gave 11.7 images per second, against 7.2 one after another and
+  11 to 13 with four threads each reading, which kept the first image waiting twice as long; on a local SSD, about 39
+  against 8, more read slots making no difference.
 - **A viewer's images go before a scan's.** A running scan steps aside while a viewer has images left to extract on
   the same server or disk, and goes on by itself when they are done, passing over what the viewer extracted. Hiding a
   dock, or moving to another document, withdraws what still waited; an image being read is finished and kept.

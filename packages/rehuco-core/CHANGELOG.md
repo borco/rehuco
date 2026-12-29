@@ -21,6 +21,12 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   image (#801).
 - **`PreviewStore`**, one per record: what is known of its images, shared by whoever reads them. Results are written to
   the `.rehuimg` in batches, and none while a move of the record is unfinished (#801).
+- **`ImageExtractor`**: reads, decodes and scales content images on a few threads for whoever asks, a viewer or a scan,
+  and puts the results into the record's `PreviewStore`. An image asked for twice is extracted once, one that still
+  waits can be withdrawn, and a viewer can have the pixels before the working image is encoded. `ScanImagesJob` runs on
+  it, so a scan decodes several images at once, and it now has the priority 10 (#802).
+- **`ServerGate`** and `ServerGates`: one read at a time per server and two per local volume, the active viewer's first,
+  then other viewers', then a job's (#802).
 - `ArchiveCache`, moved here from `rehuco-agent`: reads images out of archives kept open between reads. Its `fetch`
   tells an archive that could not be read (`ContentUnreadableError`) from an image that is broken (#801).
 - `ContentImageScanner.listing`: a resource's content images, and the archives and folders that could not be read

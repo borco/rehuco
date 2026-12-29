@@ -11,6 +11,7 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path
 from threading import Event, Thread
+from types import SimpleNamespace
 from typing import Any, Final
 
 from borco_core import Presence
@@ -24,6 +25,7 @@ from rehuco_core import (
     ArchiveCache,
     ContentImageListing,
     ContentImageScanner,
+    ImageExtractor,
     ImageScan,
     JobCanceled,
     JobFailed,
@@ -36,6 +38,7 @@ from rehuco_core import (
     ScanKey,
     ScannedImage,
     ScanSidecar,
+    ServerGates,
     TaskQueue,
     read_sidecar,
     scan_sidecar_path,
@@ -50,6 +53,9 @@ from rehuco_core_tests.test_checksum_jobs import FinishedListener
 
 MODULE: Final = "rehuco_core.scan_images_job"
 """The module under test, whose own names the tests patch."""
+
+EXTRACTOR_MODULE: Final = "rehuco_core.image_extractor"
+"""Where the images are read and decoded."""
 
 STORE_MODULE: Final = "rehuco_core.preview_store"
 """Where the sidecar is opened under the record's lock."""
@@ -114,12 +120,24 @@ def fixture_scanned(mocker: MockerFixture) -> list[str]:
     """
     names: list[str] = []
 
-    def recording(key: ScanKey, data: bytes, working_size: int) -> object:
+    def recording(key: ScanKey, *args: Any) -> object:
         names.append(key[0])
-        return scan_image(key, data, working_size)
+        return scan_image(key, *args)
 
-    mocker.patch(f"{MODULE}.scan_image", side_effect=recording)
+    mocker.patch(f"{EXTRACTOR_MODULE}.scan_image", side_effect=recording)
     return names
+
+
+@fixture(name="one_by_one")
+def fixture_one_by_one(mocker: MockerFixture) -> ImageExtractor:
+    """An extractor of one thread, and a job that asks it for one image at a time: for a test about the moment between
+    two images, or about how many are written together.
+
+    :param mocker: pytest-mock fixture.
+    :returns: the extractor, to be handed to the job.
+    """
+    mocker.patch(f"{MODULE}.ASKED_PER_WORKER", 1)
+    return ImageExtractor(ServerGates(), workers=1)
 
 
 def scans(record: Path) -> dict[str, ImageScan]:
@@ -233,11 +251,11 @@ def test_sizes_are_written_before_any_image_is_decoded(record: Path, mocker: Moc
     """
     seen: list[dict[str, ImageScan]] = []
 
-    def looking(key: ScanKey, data: bytes, working_size: int) -> object:
+    def looking(*args: Any) -> object:
         seen.append(scans(record))
-        return scan_image(key, data, working_size)
+        return scan_image(*args)
 
-    mocker.patch(f"{MODULE}.scan_image", side_effect=looking)
+    mocker.patch(f"{EXTRACTOR_MODULE}.scan_image", side_effect=looking)
 
     run(ScanImagesJob(record))
 
@@ -263,11 +281,11 @@ def test_a_changed_size_makes_the_working_images_of_another_size_again(record: P
 
     run(ScanImagesJob(record, working_size=48))
 
-    assert scanned == ["new.jpg", "b.jpg"]
+    assert sorted(scanned) == ["b.jpg", "new.jpg"]
     assert {scan.made_for for scan in scans(record).values()} == {48}
 
 
-def test_results_are_written_every_few_seconds(record: Path, mocker: MockerFixture) -> None:
+def test_results_are_written_every_few_seconds(record: Path, one_by_one: ImageExtractor, mocker: MockerFixture) -> None:
     """A slow scan is written by the clock, however few images it has finished.
 
     **Test steps:**
@@ -276,16 +294,16 @@ def test_results_are_written_every_few_seconds(record: Path, mocker: MockerFixtu
     * verify each image was written in a batch of its own
     """
     ticks = iter(range(0, 100_000, 10))
-    mocker.patch(f"{MODULE}.time.monotonic", side_effect=lambda: float(next(ticks)))
+    mocker.patch(f"{MODULE}.time", SimpleNamespace(monotonic=lambda: float(next(ticks))))
     write = mocker.spy(ScanSidecar, "write")
 
-    run(ScanImagesJob(record))
+    run(ScanImagesJob(record, extractor=one_by_one))
 
     assert write.call_count == 6
     assert len(scans(record)) == 3
 
 
-def test_a_full_batch_is_written(record: Path, mocker: MockerFixture) -> None:
+def test_a_full_batch_is_written(record: Path, one_by_one: ImageExtractor, mocker: MockerFixture) -> None:
     """A batch is written when it holds enough images, and the rest at the end.
 
     **Test steps:**
@@ -296,7 +314,7 @@ def test_a_full_batch_is_written(record: Path, mocker: MockerFixture) -> None:
     mocker.patch(f"{MODULE}.BATCH_IMAGES", 2)
     write = mocker.spy(ScanSidecar, "write")
 
-    run(ScanImagesJob(record))
+    run(ScanImagesJob(record, extractor=one_by_one))
 
     assert write.call_count == 3
 
@@ -342,11 +360,11 @@ def test_a_size_behind_a_long_header_is_read_too(record: Path, mocker: MockerFix
     write_pack(record.parent / "pack.zip", {"a.jpg": buffer.getvalue()})
     seen: list[dict[str, ImageScan]] = []
 
-    def looking(key: ScanKey, _data: bytes, _working_size: int) -> ScannedImage:
+    def looking(key: ScanKey, *_args: Any) -> ScannedImage:
         seen.append(scans(record))
         return ScannedImage(key, 60, 40, "abc")
 
-    mocker.patch(f"{MODULE}.scan_image", side_effect=looking)
+    mocker.patch(f"{EXTRACTOR_MODULE}.scan_image", side_effect=looking)
 
     run(ScanImagesJob(record))
 
@@ -362,7 +380,11 @@ def test_a_size_behind_a_long_header_is_read_too(record: Path, mocker: MockerFix
     ("ask", "raised"), [(ScanImagesJob.pause, JobPaused), (ScanImagesJob.cancel, JobCanceled)], ids=["pause", "cancel"]
 )
 def test_a_stop_keeps_what_is_finished(
-    record: Path, scanned: list[str], ask: Callable[[ScanImagesJob], None], raised: type[Exception]
+    record: Path,
+    scanned: list[str],
+    one_by_one: ImageExtractor,
+    ask: Callable[[ScanImagesJob], None],
+    raised: type[Exception],
 ) -> None:
     """A pause or a cancel writes the finished images first, leaving a valid file; the next run scans the others only.
 
@@ -372,7 +394,7 @@ def test_a_stop_keeps_what_is_finished(
     * verify the run unwound as asked, with two images finished
     * scan again, and verify only the third was decoded and all are finished
     """
-    job = ScanImagesJob(record)
+    job = ScanImagesJob(record, extractor=one_by_one)
 
     with raises(raised):
         job.run(Control(2, lambda: ask(job)))
@@ -388,7 +410,7 @@ def test_a_stop_keeps_what_is_finished(
 
 
 def test_a_stop_is_obeyed_when_the_last_images_cannot_be_written(
-    record: Path, mocker: MockerFixture, caplog: LogCaptureFixture
+    record: Path, one_by_one: ImageExtractor, mocker: MockerFixture, caplog: LogCaptureFixture
 ) -> None:
     """A stop that meets a lock held elsewhere still stops; the images not written are scanned again later.
 
@@ -397,7 +419,7 @@ def test_a_stop_is_obeyed_when_the_last_images_cannot_be_written(
     * ask for a cancel once an image is done, the record's lock being taken by someone else at that moment
     * verify the job is canceled and the log says what was not written
     """
-    job = ScanImagesJob(record)
+    job = ScanImagesJob(record, extractor=one_by_one)
     impatient_lock(mocker)
 
     def lock_and_cancel() -> None:
@@ -407,7 +429,7 @@ def test_a_stop_is_obeyed_when_the_last_images_cannot_be_written(
     with raises(JobCanceled):
         job.run(Control(1, lock_and_cancel))
 
-    assert "The last 1 scanned images were not written" in caplog.text
+    assert "What was found last was not written" in caplog.text
 
 
 def test_the_queue_runs_a_scan(record: Path) -> None:
@@ -573,7 +595,9 @@ def test_a_broken_image_is_told_once_and_left(
     assert scanned == []
 
 
-def test_an_archive_that_goes_mid_scan_is_passed_over(record: Path, mocker: MockerFixture) -> None:
+def test_an_archive_that_goes_mid_scan_is_passed_over(
+    record: Path, one_by_one: ImageExtractor, mocker: MockerFixture
+) -> None:
     """An archive deleted while it is scanned costs its remaining images, not the run.
 
     **Test steps:**
@@ -584,7 +608,7 @@ def test_an_archive_that_goes_mid_scan_is_passed_over(record: Path, mocker: Mock
     write_pack(record.parent / "second.zip", {"d.jpg": encoded(30, 30)})
     mocker.patch(f"{MODULE}.BATCH_IMAGES", 1)
 
-    outcome = run(ScanImagesJob(record), Control(1, (record.parent / "pack.zip").unlink))
+    outcome = run(ScanImagesJob(record, extractor=one_by_one), Control(1, (record.parent / "pack.zip").unlink))
 
     found = scans(record)
     assert [name for name, scan in found.items() if scan.is_finished(512)] == ["a.jpg", "d.jpg"]
@@ -834,7 +858,9 @@ def test_a_rename_while_images_are_listed_lists_them_again(record: Path, mocker:
     assert len(scans(record.parent.with_name("pack two") / record.name)) == 3
 
 
-def test_a_rename_just_before_an_archive_is_opened_lists_the_images_again(record: Path, mocker: MockerFixture) -> None:
+def test_a_rename_just_before_an_archive_is_opened_lists_the_images_again(
+    record: Path, one_by_one: ImageExtractor, mocker: MockerFixture
+) -> None:
     """An archive that is not where it was listed, because the folder was renamed, is not taken for one that cannot be
     read.
 
@@ -853,7 +879,8 @@ def test_a_rename_just_before_an_archive_is_opened_lists_the_images_again(record
 
     mocker.patch.object(ArchiveCache, "fetch", autospec=True, side_effect=renaming)
 
-    assert run(ScanImagesJob(record, coordinator=coordinator)) == JobOutcome("Images scanned: 3 of 3", True)
+    job = ScanImagesJob(record, coordinator=coordinator, extractor=one_by_one)
+    assert run(job) == JobOutcome("Images scanned: 3 of 3", True)
 
     assert len(scans(record.parent.with_name("pack two") / record.name)) == 3
 
