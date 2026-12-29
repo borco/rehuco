@@ -11,7 +11,6 @@ from PySide6.QtWidgets import QWidget
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.documents.content_images import ArchiveCache
 from rehuco_agent.documents.content_images.content_images_model import ArchiveImageSource
 from rehuco_agent.fields.widgets import (
     ImageExporter,
@@ -21,7 +20,7 @@ from rehuco_agent.fields.widgets import (
     image_mime,
 )
 from rehuco_agent.fields.widgets.image_export import DRAG_PIXMAP_SIZE
-from rehuco_core import ContentImageEntry
+from rehuco_core import ArchiveCache, ContentImageEntry
 
 pytestmark = mark.usefixtures("real_path_stat")
 

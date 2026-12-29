@@ -7,11 +7,12 @@ from PySide6.QtGui import QImage, QImageWriter
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.documents.content_images import ArchiveCache, ContentImagesModel
+from rehuco_agent.documents.content_images import ContentImagesModel
 from rehuco_agent.documents.content_images import content_images_model as model_module
-from rehuco_agent.documents.content_images.archive_cache import HEADER_BYTES
 from rehuco_agent.documents.content_images.jpeg_header import jpeg_header_is_cut
 from rehuco_agent.fields.widgets.image_source import image_size
+from rehuco_core import ArchiveCache
+from rehuco_core.archive_cache import HEADER_BYTES
 
 from rehuco_agent_tests.documents.content_images.conftest import PACK, REHU_DIRECTORY, entry
 

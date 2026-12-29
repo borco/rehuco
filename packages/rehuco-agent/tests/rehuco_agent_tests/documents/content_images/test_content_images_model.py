@@ -7,10 +7,10 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThreadPool
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
-from rehuco_agent.documents.content_images import ArchiveCache, ArchiveImageSource, ContentImagesModel
+from rehuco_agent.documents.content_images import ArchiveImageSource, ContentImagesModel
 from rehuco_agent.documents.content_images import content_images_model as model_module
 from rehuco_agent.documents.content_images.scan_reader import ScanReader
-from rehuco_core import EXCLUDED_FILE_PATTERNS, ContentImageEntry, RenameCoordinator
+from rehuco_core import EXCLUDED_FILE_PATTERNS, ArchiveCache, ContentImageEntry, RenameCoordinator
 from shiboken6 import isValid
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown

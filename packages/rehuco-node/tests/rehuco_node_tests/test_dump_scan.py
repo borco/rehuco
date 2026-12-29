@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from pytest import CaptureFixture, fixture, mark, raises
-from rehuco_core import ScannedImage, ScanSidecar, WorkingImage, scan_sidecar_path
+from rehuco_core import ListedImage, ScannedImage, ScanSidecar, WorkingImage, scan_sidecar_path
 from rehuco_node.dump_scan import main
 
 
@@ -22,10 +22,13 @@ def fixture_record(tmp_path: Path) -> Path:
     with ScanSidecar.open_to_write(scan_sidecar_path(record)) as sidecar:
         sidecar.write(
             [
-                ScannedImage(("zip", "手.jpg", 10, 1), 200, 100, "abc", working=WorkingImage(128, 128, 64, b"webp")),
-                ScannedImage(("zip", "broken.jpg", 20, 2), error="cut short"),
+                ScannedImage(
+                    ("手.jpg", 10, "00000001", 0), 200, 100, "abc", working=WorkingImage(128, 128, 64, b"webp")
+                ),
+                ScannedImage(("broken.jpg", 20, "00000002", 0), error="cut short"),
             ]
         )
+        sidecar.replace_listing([ListedImage("pack.zip", key) for key in sidecar.scans()])
     return record
 
 
@@ -38,13 +41,15 @@ def test_a_scan_is_printed_by_its_record_or_its_own_name(
     **Test steps:**
 
     * print the scan by each name
-    * verify the header, both rows, the name's own characters and exit status 0
+    * verify the header, both rows, the listing, the name's own characters and exit status 0
     """
     assert main([str(record.with_suffix(suffix))]) == 0
 
     out = capsys.readouterr().out
     dump = json.loads(out)
-    assert (dump["application_id"], dump["version"]) == ("RHIM", 1)
+    assert (dump["application_id"], dump["version"]) == ("RHIM", 2)
+    assert [listed["archive"] for listed in dump["listing"]] == ["pack.zip", "pack.zip"]
+    assert dump["images"][0]["hash_value"] == "00000001"
     assert [(image["name"], image["error"]) for image in dump["images"]] == [
         ("手.jpg", None),
         ("broken.jpg", "cut short"),

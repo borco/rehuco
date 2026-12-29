@@ -7,7 +7,9 @@ headers, so a grid can be laid out early; then each image is read once, hashed, 
 is passed over, so a run that was paused, canceled or cut off by a crash goes on where the last batch ended.
 
 **A row goes only when its image is known to be gone**: when every archive and folder of the resource could be read and
-none holds it. An archive that could not be opened keeps what is known of its images.
+none holds it, not even one this machine's settings leave out. An archive that could not be opened keeps what is known
+of its images. The sidecar goes through the record's :class:`~rehuco_core.PreviewStore`, shared with whoever else has
+the record's images (#801).
 
 **A broken image is a result**, kept with its reason and not tried again until the file changes. The run goes on, and
 its outcome counts them.
@@ -16,26 +18,28 @@ Every read and write is made inside :meth:`~rehuco_core.RenameCoordinator.holdin
 the record moved meanwhile, so a rename mid-scan costs a listing.
 """
 
+import io
 import logging
 import sqlite3
 import time
 from collections import deque
 from collections.abc import Callable, Collection
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Final
 
 from borco_core import Presence, device_of, presence_of
 
+from .archive_cache import HEADER_BYTES, ArchiveCache, ContentUnreadableError
 from .constants import CONTENT_IMAGE_EXTENSIONS, EXCLUDED_FILE_PATTERNS, REHU_SUFFIX
-from .content_image_reader import ContentImageReader, ContentUnreadableError
 from .image_scanning import DEFAULT_WORKING_IMAGE_SIZE, decode_error_text, read_image_size, scan_image
-from .record_file_lock import RecordLockedError, locked_record
+from .preview_store import PreviewStore, RecordMovingError
+from .record_file_lock import RecordLockedError
 from .rehu_content_images import ContentImageEntry, ContentImageListing, ContentImageScanner
 from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator
 from .resource_scoping import resource_name
 from .save_record_job import LOCKED_RETRY_SECONDS, OFFLINE_RETRY_SECONDS
-from .scan_sidecar import ImageScan, ScanKey, ScannedImage, ScanSidecar, ScanSidecarError, scan_key
-from .scan_sidecar_names import scan_sidecar_path
+from .scan_sidecar import ImageScan, ScanKey, ScannedImage, ScanSidecarError, scan_key
 from .tasks import (
     DEFAULT_TASK_JOB_REGISTRY,
     PROGRESS_UNIT_IMAGES,
@@ -70,7 +74,10 @@ STATE_EXCLUDED_PATTERNS_KEY: Final = "excluded_patterns"
 STATE_WORKING_SIZE_KEY: Final = "working_size"
 """The keys this job writes itself down under, read back by this class and nothing else."""
 
-type ImageWork = Callable[[ContentImageReader, ContentImageEntry], ScannedImage | None]
+UNKNOWN: Final = ImageScan()
+"""An image nothing is known of."""
+
+type ImageWork = Callable[[ArchiveCache, ContentImageEntry], ScannedImage | None]
 """What one pass does with one image: its result, or ``None`` for nothing to write."""
 
 
@@ -194,28 +201,32 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         wanted: dict[ScanKey, ContentImageEntry] = {}
         for entry in listing.entries:
             wanted.setdefault(scan_key(entry), entry)
-        known = self.__on_sidecar(ScanSidecar.scans) if scan_sidecar_path(path).exists() else {}
-        gone = known.keys() - wanted.keys()
-        if gone and not listing.unreadable:
-            self.__on_sidecar(lambda sidecar: sidecar.drop(gone))
-            LOG.info("Dropped what was known of %d images that are gone.", len(gone))
+        store = PreviewStore.of(path, self.__coordinator)
+        self.__on_sidecar(store.load_to_write)
+        if gone := store.take_listing(listing, path):
+            LOG.info("Dropping what was known of %d images that are gone.", gone)
+        known = store.scans()
 
         unfinished = [
-            entry for key, entry in wanted.items() if not known.get(key, ImageScan()).is_finished(self.working_size)
+            entry for key, entry in wanted.items() if not known.get(key, UNKNOWN).is_finished(self.working_size)
         ]
         self.__total = len(wanted)
         self.__done = len(wanted) - len(unfinished)
         self.__broken = sum(known[key].error is not None for key in wanted.keys() & known.keys())
         control.report(self.__done, self.__total)
-        self.__each(path, [entry for key, entry in wanted.items() if key not in known], self.__measured, BATCH_SIZES)
+        # an image listed and never looked at has a row that says nothing
+        unmeasured = [entry for key, entry in wanted.items() if known.get(key, UNKNOWN) == UNKNOWN]
+        self.__each(store, path, unmeasured, self.__measured, BATCH_SIZES)
 
-        def scanned(reader: ContentImageReader, entry: ContentImageEntry) -> ScannedImage:
-            result = self.__scanned(reader, entry)
+        def scanned(cache: ArchiveCache, entry: ContentImageEntry) -> ScannedImage:
+            result = self.__scanned(cache, entry)
             self.__done += 1
             control.report(self.__done, self.__total)
             return result
 
-        self.__each(path, unfinished, scanned, BATCH_IMAGES)
+        self.__each(store, path, unfinished, scanned, BATCH_IMAGES)
+        # the listing, and the images that are gone, when no batch took them along
+        self.__on_sidecar(store.write)
 
     def __listed(self, path: Path) -> ContentImageListing:
         """The record's images.
@@ -225,7 +236,9 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         :raises RecordMovedError: the record moved while they were listed.
         :raises JobFailed: the record is not there.
         """
-        listing = ContentImageScanner(path, self.extensions, self.__coordinator, self.excluded_patterns).listing()
+        # every extension known, whichever of them this machine's settings show: the sidecar is everyone's
+        extensions = tuple(dict.fromkeys((*CONTENT_IMAGE_EXTENSIONS, *self.extensions)))
+        listing = ContentImageScanner(path, extensions, self.__coordinator, self.excluded_patterns).listing()
         with self.__coordinator.holding():
             if self.source != path:
                 raise RecordMovedError
@@ -234,15 +247,15 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
                 raise JobFailed(f"The resource no longer exists: {path}")
         return listing
 
-    # the locals are one batch's state: what is gathered, and each way it can end
-    def __each(  # pylint: disable=too-many-locals
-        self, path: Path, entries: Collection[ContentImageEntry], work: ImageWork, batch_size: int
+    def __each(
+        self, store: PreviewStore, path: Path, entries: Collection[ContentImageEntry], work: ImageWork, batch_size: int
     ) -> None:
         """Do ``work`` with each image, writing the results in batches.
 
-        Archives are closed at the end of each batch, and earlier when a rename wants through. A stop is obeyed between
-        two images, once what is finished is written.
+        One archive is open at a time, and none across a batch's end. A stop is obeyed between two images, once what is
+        finished is written.
 
+        :param store: the record's store.
         :param path: the record, where the images were listed.
         :param entries: the images.
         :param work: what to do with one.
@@ -252,70 +265,70 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         pending = deque(entries)
         results: list[ScannedImage] = []
         gathering_since = time.monotonic()
-        while pending:
-            stop: JobPaused | JobCanceled | None = None
-            unreadable: ContentUnreadableError | None = None
-            moved = False
-            due = False
-            with self.__coordinator.holding(), ContentImageReader() as reader:
-                moved = self.source != path
-                while pending and not (moved or due or self.__coordinator.yield_wanted):
+        with closing(ArchiveCache(self.__coordinator, limit=1)) as cache:
+            while pending:
+                try:
+                    self.checkpoint()
+                except JobPaused, JobCanceled:
+                    self.__write(store, results, stopping=True)
+                    raise
+                if self.source != path:
+                    self.__write(store, results)
+                    raise RecordMovedError
+                entry = pending[0]
+                if (entry.archive or entry.file) not in self.__unreadable:
                     try:
-                        self.checkpoint()
-                    except (JobPaused, JobCanceled) as request:
-                        stop = request
-                        break
-                    entry = pending.popleft()
-                    if (entry.archive or entry.file) in self.__unreadable:
-                        continue
-                    try:
-                        result = work(reader, entry)
+                        result = work(cache, entry)
                     except ContentUnreadableError as error:
-                        unreadable = error
-                        break
-                    if result is not None:
-                        results.append(result)
-                    due = len(results) >= batch_size or time.monotonic() - gathering_since >= BATCH_SECONDS
-            if results and (due or moved or stop is not None or not pending):
-                self.__write(results, stopping=stop is not None)
-                results = []
-            if due:
-                gathering_since = time.monotonic()
-            if stop is not None:
-                raise stop
-            if moved:
-                raise RecordMovedError
-            if unreadable is not None:
-                self.__require_share(path)
-                self.__unreadable.add(unreadable.path)
-                LOG.warning("%s", unreadable)
+                        if self.source != path:
+                            # the rename's doing: the record is listed again where it is now
+                            continue
+                        self.__require_share(path)
+                        self.__unreadable.add(error.path)
+                        LOG.warning("%s", error)
+                    else:
+                        if result is not None:
+                            results.append(result)
+                pending.popleft()
+                if len(results) >= batch_size or time.monotonic() - gathering_since >= BATCH_SECONDS:
+                    self.__write(store, results)
+                    results = []
+                    cache.close_idle_handles()
+                    gathering_since = time.monotonic()
+        self.__write(store, results)
 
-    def __write(self, results: list[ScannedImage], *, stopping: bool) -> None:
-        """Write a batch.
+    def __write(self, store: PreviewStore, results: list[ScannedImage], *, stopping: bool = False) -> None:
+        """Write a batch, unless there is nothing in it.
 
+        :param store: the record's store.
         :param results: the results.
         :param stopping: whether the run is being stopped, when a batch that cannot be written now is let go: its images
             are scanned again next time, and the stop is what was asked for.
         """
+        if not results:
+            return
         try:
-            self.__on_sidecar(lambda sidecar: sidecar.write(results))
+            self.__on_sidecar(lambda: store.write(results))
         except (JobWaiting, JobFailed) as error:
             if not stopping:
                 raise
             LOG.warning("The last %d scanned images were not written: %s", len(results), error)
 
     @staticmethod
-    def __measured(reader: ContentImageReader, entry: ContentImageEntry) -> ScannedImage | None:
+    def __measured(cache: ArchiveCache, entry: ContentImageEntry) -> ScannedImage | None:
         """One image's size, off its header.
 
-        :param reader: what to read it through.
+        :param cache: what to read it through.
         :param entry: the image.
         :returns: its size, or ``None`` when the header does not say, which the scan proper explains.
         :raises ContentUnreadableError: its archive or file could not be read.
         """
         try:
-            with reader.opened(entry) as image:
-                size = read_image_size(image)
+            head = cache.fetch(entry, HEADER_BYTES)
+            size = read_image_size(io.BytesIO(head))
+            if size is None and len(head) == HEADER_BYTES:
+                # a header past a large EXIF preview, or a format that keeps its own at the end
+                size = read_image_size(io.BytesIO(cache.fetch(entry)))
         except ContentUnreadableError:
             raise
         # a member that is encrypted, or packed in a way zipfile does not know
@@ -323,18 +336,17 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             size = None
         return None if size is None else ScannedImage(scan_key(entry), *size)
 
-    def __scanned(self, reader: ContentImageReader, entry: ContentImageEntry) -> ScannedImage:
+    def __scanned(self, cache: ArchiveCache, entry: ContentImageEntry) -> ScannedImage:
         """One image scanned: read once, hashed, decoded, its working image made.
 
-        :param reader: what to read it through.
+        :param cache: what to read it through.
         :param entry: the image.
         :returns: the result, with the reason when the image is broken.
         :raises ContentUnreadableError: its archive or file could not be read.
         """
         key = scan_key(entry)
         try:
-            with reader.opened(entry) as image:
-                data = image.read()
+            data = cache.fetch(entry)
         except ContentUnreadableError:
             raise
         # a member whose bytes are damaged, encrypted, or packed in a way zipfile does not know
@@ -347,28 +359,22 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             LOG.warning("%s could not be scanned: %s", entry.name, result.error)
         return result
 
-    def __on_sidecar[T](self, work: Callable[[ScanSidecar], T]) -> T:
-        """Open the sidecar for writing, under the record's lock and beside it wherever it is now, and use it once.
+    def __on_sidecar(self, work: Callable[[], None]) -> None:
+        """Have the store read or write the sidecar, a failure said as the queue takes it.
 
-        :param work: what to do with it.
-        :returns: what ``work`` answered.
-        :raises JobWaiting: the share does not answer, or someone else holds the record's lock or the file.
+        :param work: what to have it do.
+        :raises JobWaiting: the share does not answer, someone else holds the record's lock or the file, or a move of
+            the record is unfinished.
         :raises JobFailed: the file is not one this build may write, or it could not be written.
         """
-        path = self.__resource_path()
         try:
-            with self.__coordinator.holding():
-                path = self.__resource_path()
-                if not path.exists():
-                    raise FileNotFoundError(f"the resource no longer exists: {path}")
-                with locked_record(path, user=None), ScanSidecar.open_to_write(scan_sidecar_path(path)) as sidecar:
-                    return work(sidecar)
-        except RecordLockedError as error:
+            work()
+        except (RecordLockedError, RecordMovingError) as error:
             raise JobWaiting(str(error), LOCKED_RETRY_SECONDS) from error
         except ScanSidecarError as error:
             raise JobFailed(str(error)) from error
         except (OSError, sqlite3.Error) as error:
-            self.__require_share(path)
+            self.__require_share(self.__resource_path())
             if getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY:
                 raise JobWaiting("The scan file is being used by another program", LOCKED_RETRY_SECONDS) from error
             raise JobFailed(f"The scan could not be written: {error}") from error

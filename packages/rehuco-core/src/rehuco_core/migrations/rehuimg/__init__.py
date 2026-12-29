@@ -5,7 +5,8 @@ type: each takes a connection, inside the transaction its caller opened, and the
 ``PRAGMA user_version``. :class:`~rehuco_core.scan_sidecar.ScanSidecar` walks the chain.
 
 Forward only, and **never drop and rebuild**: what a scan holds costs hours to make again, so a step carries every row
-over, and a file stamped newer than :data:`CURRENT_VERSION` is refused rather than discarded.
+over, and a file stamped newer than :data:`CURRENT_VERSION` is refused rather than discarded. **The one exception is
+1 -> 2** (#801), which drops version 1's tables and creates its own empty: no release wrote a version 1 file.
 
 These inline the literals they operate on: a migration is a frozen historical record.
 """
@@ -46,6 +47,55 @@ V1_STATEMENTS: Final = (
 )
 """Version 1's schema, statement by statement."""
 
+V2_STATEMENTS: Final = (
+    # the working images first: they refer to the images
+    "DROP TABLE working_images",
+    "DROP TABLE images",
+    """
+    CREATE TABLE images (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        hash_value TEXT NOT NULL,
+        modified INTEGER NOT NULL,
+        width INTEGER,
+        height INTEGER,
+        xxh3 TEXT,
+        error TEXT,
+        UNIQUE (name, size, hash_value, modified)
+    )
+    """,
+    """
+    CREATE TABLE working_images (
+        image_id INTEGER PRIMARY KEY REFERENCES images (id) ON DELETE CASCADE,
+        made_for INTEGER NOT NULL,
+        width INTEGER NOT NULL,
+        height INTEGER NOT NULL,
+        webp BLOB NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE members (
+        position INTEGER PRIMARY KEY,
+        archive TEXT NOT NULL,
+        image_id INTEGER NOT NULL REFERENCES images (id) ON DELETE CASCADE
+    )
+    """,
+    "CREATE INDEX members_image_id ON members (image_id)",
+    """
+    CREATE TABLE image_stages (
+        image_id INTEGER NOT NULL REFERENCES images (id) ON DELETE CASCADE,
+        stage TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        PRIMARY KEY (image_id, stage)
+    ) WITHOUT ROWID
+    """,
+)
+"""Version 2's schema, statement by statement, version 1's dropped first.
+
+``hash_value`` is empty for a loose image and ``modified`` zero for an archive's member, never null: SQLite takes two
+nulls for different values, and the row would not be found again."""
+
 
 def create_schema_v1(connection: sqlite3.Connection) -> None:
     """0 -> 1: the images, keyed by their tier-0 identity, and their working images in a table of their own.
@@ -56,7 +106,17 @@ def create_schema_v1(connection: sqlite3.Connection) -> None:
         connection.execute(statement)
 
 
-CHAIN: Final[SchemaChain] = ((1, create_schema_v1),)
+def rewrite_schema_v2(connection: sqlite3.Connection) -> None:
+    """1 -> 2: the source's own hash as a plain value, the pack's listing and the steps' stamps (#801); every row of
+    version 1 is let go.
+
+    :param connection: the sidecar, inside the transaction the caller opened.
+    """
+    for statement in V2_STATEMENTS:
+        connection.execute(statement)
+
+
+CHAIN: Final[SchemaChain] = ((1, create_schema_v1), (2, rewrite_schema_v2))
 """Every step, in order."""
 
 CURRENT_VERSION: Final = chain_head(CHAIN, BASE_VERSION)

@@ -86,8 +86,8 @@ one URL's result as JSON instead of writing it, and `--schema` prints the JSON s
 (`rehuco-scrape --schema > schema.json`). `--help` lists the rest.
 
 `rehuco-dump-scan PATH` prints as JSON what the app's *Scan Images* stored of a resource: a row per image with its size,
-its XXH3 or why it could not be read, and how large its working image is. `PATH` is the `.rehu` record or the `.rehuimg`
-beside it, which is only read.
+its XXH3 or why it could not be read, and how large its working image is, then the images in browse order with the
+archive that holds each. `PATH` is the `.rehu` record or the `.rehuimg` beside it, which is only read.
 
 ## What it is meant to become
 

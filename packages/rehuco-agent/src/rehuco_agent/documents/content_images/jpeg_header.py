@@ -1,6 +1,6 @@
 """Telling a JPEG slice that stops before its frame header from one Qt can size (#490).
 
-`member_pixel_size` sizes an image off the first :data:`~.archive_cache.HEADER_BYTES` of it. Handed a JPEG
+`member_pixel_size` sizes an image off the first :data:`~rehuco_core.archive_cache.HEADER_BYTES` of it. Handed a JPEG
 whose APP segments (a large EXIF block, an embedded thumbnail, an ICC profile) run past that slice, libjpeg
 reads the slice's end as the file's and logs a ``qt.gui.imageio.jpeg`` warning per image. Walking the marker
 segments first lets the caller read the whole member instead, so Qt only ever warns about a JPEG that is

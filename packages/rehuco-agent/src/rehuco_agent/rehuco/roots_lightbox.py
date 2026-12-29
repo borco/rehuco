@@ -17,9 +17,8 @@ from typing import Final
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QWidget
-from rehuco_core import ContentImageEntry, RenameCoordinator, list_archive_images
+from rehuco_core import ArchiveCache, ContentImageEntry, RenameCoordinator, list_archive_images
 
-from ..documents.content_images.archive_cache import ArchiveCache
 from ..documents.content_images.content_images_model import ArchiveImageSource
 from ..fields.widgets import (
     ImageExporter,

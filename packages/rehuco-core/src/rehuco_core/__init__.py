@@ -25,6 +25,7 @@ from .access import (
 )
 from .app_file_names import is_app_file_name
 from .app_folders import APP_FOLDER_NAME, AppFolders, app_folders
+from .archive_cache import ArchiveCache, ContentUnreadableError
 from .archive_facts import ArchiveFacts, read_archive_facts
 from .asset_license import AssetLicense
 from .bucket_joiner import BucketJoiner, BucketJunk, BucketSurvey, JoinResult
@@ -107,7 +108,6 @@ from .constants import (
     VIDEO_EXTENSIONS,
 )
 from .content_digest import digest_content
-from .content_image_reader import ContentImageReader, ContentUnreadableError
 from .content_keys import content_key, content_path, is_valid_content_key
 from .content_reading import DEFAULT_CONTENT_CHUNK_SIZE, read_content_chunks
 from .content_tree import ContentFile, ContentFolder, shown_content_tree
@@ -271,6 +271,7 @@ from .prefix_buckets import (
     ungoverned_reason,
     unresolve_buckets,
 )
+from .preview_store import PreviewStore, RecordMovingError
 from .progress_renames import MissingFile, RenameCandidate, plan_progress_renames, reattach_renamed_progress
 from .rebalance_buckets_job import (
     BUCKET_REBALANCE_KIND,
@@ -592,6 +593,7 @@ from .scan_images_job import SCAN_IMAGES_KIND, ScanImagesJob
 from .scan_sidecar import (
     SCAN_APPLICATION_ID,
     ImageScan,
+    ListedImage,
     ScanKey,
     ScannedImage,
     ScanSidecar,
@@ -827,6 +829,7 @@ __all__ = [
     "AbandonableTaskJob",
     "LeavingTaskJob",
     "AppFolders",
+    "ArchiveCache",
     "ArchiveFacts",
     "AssetLicense",
     "AuthorEntry",
@@ -932,7 +935,6 @@ __all__ = [
     "ContentFolder",
     "ContentImageEntry",
     "ContentImageListing",
-    "ContentImageReader",
     "ContentImageScanner",
     "ContentUnreachableError",
     "ContentUnreadableError",
@@ -1059,6 +1061,7 @@ __all__ = [
     "LicenseTermsError",
     "LicenseTermsSet",
     "LinkInRecordError",
+    "ListedImage",
     "LoadedRecord",
     "LocationPattern",
     "LockHolder",
@@ -1156,6 +1159,8 @@ __all__ = [
     "RecordKind",
     "RecordLockedError",
     "RecordMoveHost",
+    "RecordMovingError",
+    "PreviewStore",
     "RecordMoveHosting",
     "RecordNaming",
     "RecordSignature",
