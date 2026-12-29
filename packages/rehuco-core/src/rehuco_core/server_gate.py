@@ -40,7 +40,7 @@ class ReadRank(IntEnum):
 
 @dataclass(frozen=True, order=True, slots=True)
 class GateTurn:
-    """One read's place in line; the lesser goes first. Made by :meth:`ServerGate.line_up`.
+    """One read's place in line; the lesser goes first. Made by :func:`next_turn`.
 
     :param rank: who reads.
     :param place: its place among those of its rank. A viewer's newest request goes first, being what is on screen now;
@@ -53,6 +53,16 @@ class GateTurn:
 
 TURN_NUMBERS: Final = count(1)
 """What places are made of: one count for every gate, so turns of two gates compare too."""
+
+
+def next_turn(rank: ReadRank) -> GateTurn:
+    """The turn of a request made now, behind every better one made before it.
+
+    :param rank: whose request it is.
+    :returns: the turn.
+    """
+    number = next(TURN_NUMBERS)
+    return GateTurn(rank, number if rank is ReadRank.JOB else -number)
 
 
 class ServerGate:
@@ -84,8 +94,7 @@ class ServerGate:
         :param rank: who reads.
         :returns: the turn, to :meth:`start` and then to :meth:`leave`.
         """
-        number = next(TURN_NUMBERS)
-        turn = GateTurn(rank, number if rank is ReadRank.JOB else -number)
+        turn = next_turn(rank)
         with self.__lock:
             self.__waiting.add(turn)
         return turn

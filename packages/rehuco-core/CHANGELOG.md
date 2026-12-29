@@ -25,6 +25,11 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   and puts the results into the record's `PreviewStore`. An image asked for twice is extracted once, one that still
   waits can be withdrawn, and a viewer can have the pixels before the working image is encoded. `ScanImagesJob` runs on
   it, so a scan decodes several images at once, and it now has the priority 10 (#802).
+- **`ImageAnalyzer`**: runs the steps that look at an image, on its working image and threads of its own, for a viewer
+  or a scan. An image a step ran on is stamped with the step's version in the `.rehuimg`, so it is not run again until
+  the step has a newer version. The two steps there are, `tag` and `redact` (`AnalysisSteps`), have nothing to run yet
+  and stamp nothing. `ScanImagesJob` asks for them, `redact` only with its new `redaction` parameter, and
+  `PreviewStore.missing_steps` says what an image still lacks (#803).
 - **`ServerGate`** and `ServerGates`: one read at a time per server and two per local volume, the active viewer's first,
   then other viewers', then a job's (#802).
 - `ArchiveCache`, moved here from `rehuco-agent`: reads images out of archives kept open between reads. Its `fetch`

@@ -204,6 +204,30 @@ def test_a_dropped_image_takes_its_working_image_along(sidecar_path: Path) -> No
     connection.close()
 
 
+def test_an_image_is_stamped_by_the_steps_that_ran(sidecar_path: Path) -> None:
+    """A stamp replaces the step's older one, never a newer one, and leaves the others; an image with no row gets none,
+    and a dropped one loses its own (#803).
+
+    **Test steps:**
+
+    * stamp a written image by two steps, then by a newer version of one, and an image that is not in the file
+    * stamp the first by the older version again, as a machine that has not seen the newer one would
+    * verify the stamps read back
+    * drop the image, write it again, and verify it has none
+    """
+    known, unknown = ("a.jpg", 1, "00000001", 0), ("b.jpg", 2, "00000002", 0)
+    with ScanSidecar.open_to_write(sidecar_path) as sidecar:
+        sidecar.write([ScannedImage(known, 40, 30)])
+        sidecar.stamp({known: {"tag": 1, "redact": 1}})
+        assert sidecar.stamp({known: {"tag": 2}, unknown: {"tag": 2}}) == {unknown}
+        sidecar.stamp({known: {"tag": 1}})
+        assert sidecar.stamps() == {known: {"tag": 2, "redact": 1}}
+
+        sidecar.drop([known])
+        sidecar.write([ScannedImage(known, 40, 30)])
+        assert not sidecar.stamps()
+
+
 def test_a_member_is_found_again_whatever_archive_holds_it(sidecar_path: Path) -> None:
     """A member and a loose image share the table, each found by what its container or its folder says of it; a member
     in another archive with the same name, size and value is the same image, and one of another value is not.

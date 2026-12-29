@@ -23,6 +23,14 @@ from .access import (
     RootStale,
     SavedRecord,
 )
+from .analysis_steps import (
+    DEFAULT_ANALYSIS_STEPS,
+    REDACT_STEP,
+    TAG_STEP,
+    AnalysisStep,
+    AnalysisSteps,
+    AnalysisWish,
+)
 from .app_file_names import is_app_file_name
 from .app_folders import APP_FOLDER_NAME, AppFolders, app_folders
 from .archive_cache import ArchiveCache, ContentUnreadableError
@@ -144,6 +152,7 @@ from .external_tools import (
     shared_tool_locator,
     version_text,
 )
+from .image_analysis import DEFAULT_IMAGE_ANALYZER, Analysis, AnalysisAsker, ImageAnalyzer
 from .image_extractor import DEFAULT_IMAGE_EXTRACTOR, Extraction, ImageAsker, ImageExtractor
 from .image_scanning import (
     DEFAULT_WORKING_IMAGE_SIZE,
@@ -831,6 +840,11 @@ __all__ = [
     "AbandonableTaskJob",
     "LeavingTaskJob",
     "AppFolders",
+    "Analysis",
+    "AnalysisAsker",
+    "AnalysisStep",
+    "AnalysisSteps",
+    "AnalysisWish",
     "ArchiveCache",
     "ArchiveFacts",
     "AssetLicense",
@@ -957,6 +971,8 @@ __all__ = [
     "DEFAULT_DELETER",
     "DEFAULT_DELETER_PROVIDER",
     "DEFAULT_DURATION_PROBE",
+    "DEFAULT_ANALYSIS_STEPS",
+    "DEFAULT_IMAGE_ANALYZER",
     "DEFAULT_IMAGE_EXTRACTOR",
     "DEFAULT_JOIN_LIMIT",
     "DEFAULT_LAYOUTS",
@@ -1233,7 +1249,10 @@ __all__ = [
     "SaveRecordJob",
     "SavedRecord",
     "ScanCatalogRootJob",
+    "ImageAnalyzer",
     "ImageAsker",
+    "REDACT_STEP",
+    "TAG_STEP",
     "ImageExtractor",
     "ImageScan",
     "ScanImagesJob",

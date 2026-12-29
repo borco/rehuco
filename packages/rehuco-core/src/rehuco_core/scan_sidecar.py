@@ -21,7 +21,7 @@ Every open here is meant to be short -- one batch, one read -- and made inside
 """
 
 import sqlite3
-from collections.abc import Callable, Collection, Generator, Iterable
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -451,8 +451,31 @@ class ScanSidecar:
                         (image_id, working.made_for, working.width, working.height, working.webp),
                     )
 
+    def stamp(self, stamps: Mapping[ScanKey, Mapping[str, int]]) -> set[ScanKey]:
+        """Say which steps ran on which image, in one transaction. A newer version's stamp, put there by another machine
+        meanwhile, stays.
+
+        :param stamps: the steps' versions by their names, for each image; the images' other stamps stay.
+        :returns: the images that have no row, and so got no stamp.
+        """
+        unknown: set[ScanKey] = set()
+        with self.__transaction(self.__connection) as connection:
+            for key, versions in stamps.items():
+                for stage, version in versions.items():
+                    written = connection.execute(
+                        """
+                        INSERT INTO image_stages (image_id, stage, version)
+                        SELECT id, ?, ? FROM images WHERE name = ? AND size = ? AND hash_value = ? AND modified = ?
+                        ON CONFLICT (image_id, stage) DO UPDATE SET version = max(version, excluded.version)
+                        """,
+                        (stage, version, *key),
+                    )
+                    if not written.rowcount:
+                        unknown.add(key)
+        return unknown
+
     def drop(self, keys: Collection[ScanKey]) -> None:
-        """Forget images, their working images with them, in one transaction.
+        """Forget images, their working images and stamps with them, in one transaction.
 
         :param keys: the images.
         """

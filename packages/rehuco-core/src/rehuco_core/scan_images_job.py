@@ -9,6 +9,10 @@ its own, so it steps aside for them, waiting on an event that an answer, a pause
 sets. However a run ends, what it still had waiting is withdrawn and what is being read waited for, so nothing of it
 reads or writes once it is over.
 
+**An image that has its working image goes on to the** :class:`~rehuco_core.ImageAnalyzer` (#803), for the steps it
+lacks or has outdated, and is finished once they ran. One extracted earlier goes straight there, its archive not read.
+A step that fails costs the run its clean outcome and is tried again by the next scan.
+
 **The sidecar is the cursor.** Results are written in small batches, each one transaction, and an image finished by an
 earlier run, or by a viewer meanwhile, is passed over, so a run that was paused, canceled or cut off by a crash goes on
 where the last batch ended.
@@ -30,14 +34,17 @@ import sqlite3
 import time
 from collections import deque
 from collections.abc import Callable, Collection
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
 from typing import Any, Final
 
 from borco_core import Presence, device_of, presence_of
 
+from .analysis_steps import AnalysisWish
 from .archive_cache import ContentUnreadableError
 from .constants import CONTENT_IMAGE_EXTENSIONS, EXCLUDED_FILE_PATTERNS, REHU_SUFFIX
+from .image_analysis import DEFAULT_IMAGE_ANALYZER, Analysis, AnalysisAsker, ImageAnalyzer
 from .image_extractor import DEFAULT_IMAGE_EXTRACTOR, Extraction, ImageAsker, ImageExtractor
 from .image_scanning import DEFAULT_WORKING_IMAGE_SIZE
 from .preview_store import PreviewStore, RecordMovingError
@@ -81,6 +88,7 @@ STATE_RESOURCE_ID_KEY: Final = "resource_id"
 STATE_EXTENSIONS_KEY: Final = "extensions"
 STATE_EXCLUDED_PATTERNS_KEY: Final = "excluded_patterns"
 STATE_WORKING_SIZE_KEY: Final = "working_size"
+STATE_REDACTION_KEY: Final = "redaction"
 """The keys this job writes itself down under, read back by this class and nothing else."""
 
 UNKNOWN: Final = ImageScan()
@@ -94,6 +102,24 @@ class RecordMovedError(Exception):
     """The record is not where its images were listed any more; they are listed again."""
 
 
+@dataclass(frozen=True, slots=True)
+class ImagePass:
+    """One pass over some of a record's images.
+
+    :param path: the record, where the images were listed.
+    :param extraction: whom to ask for the images.
+    :param analysis: whom to ask for their steps.
+    :param wish: the steps wanted of each.
+    :param working_size: the working image size, or ``None`` for the images' sizes alone, which get no steps.
+    """
+
+    path: Path
+    extraction: ImageAsker
+    analysis: AnalysisAsker
+    wish: AnalysisWish
+    working_size: int | None
+
+
 # a job's members are its run's parameters, plus what the run found
 class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attributes
     """Scan one record's content images into its sidecar.
@@ -103,8 +129,10 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
     :param extensions: the recognized image extensions, resolved by the caller.
     :param excluded_patterns: the filename globs the content walk leaves out, resolved by the caller.
     :param working_size: how long a working image's long edge may be, in pixels, resolved by the caller.
+    :param redaction: whether redaction is on, so whether its step is run, resolved by the caller.
     :param coordinator: the rename barrier to work inside; the process-wide one unless a test says otherwise.
     :param extractor: who reads the images; the process-wide one unless a test says otherwise.
+    :param analyzer: who runs the steps on them; the process-wide one unless a test says otherwise.
     """
 
     kind: str = SCAN_IMAGES_KIND
@@ -128,29 +156,38 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         extensions: tuple[str, ...] = CONTENT_IMAGE_EXTENSIONS,
         excluded_patterns: tuple[str, ...] = EXCLUDED_FILE_PATTERNS,
         working_size: int = DEFAULT_WORKING_IMAGE_SIZE,
+        redaction: bool = False,
         coordinator: RenameCoordinator | None = None,
         extractor: ImageExtractor | None = None,
+        analyzer: ImageAnalyzer | None = None,
     ) -> None:
         super().__init__()
         self.__coordinator: Final = coordinator if coordinator is not None else DEFAULT_RENAME_COORDINATOR
         self.__extractor: Final = extractor if extractor is not None else DEFAULT_IMAGE_EXTRACTOR
+        self.__analyzer: Final = analyzer if analyzer is not None else DEFAULT_IMAGE_ANALYZER
         self.__wake: Final = Event()
         """Set by whatever the run may be waiting for."""
-        self.__answers: Final[deque[Extraction]] = deque()
-        """What the extractor's threads answered and the run has not looked at yet."""
+        self.__answers: Final[deque[Extraction | Analysis]] = deque()
+        """What the extractor's and the analyzer's threads answered and the run has not looked at yet."""
         self.__location = self.__coordinator.track_announced(rehu_path) if rehu_path is not None else None
         self.resource_id = resource_id
         self.extensions = extensions
         self.excluded_patterns = excluded_patterns
         self.working_size = working_size
+        self.redaction = redaction
         self.label = self.__derived_label()
         self.__outcome: JobOutcome | None = None
         self.__done = 0
         self.__total = 0
         self.__broken = 0
+        self.__unanalyzed = 0
+        """How many images a step failed on in this run."""
         self.__unreadable: set[Path] = set()
+        self.__store: PreviewStore | None = None
+        """The record's store while the job waits to be run again: it holds what the last run could not write, and
+        would go with that run when nobody else has the record open."""
         self.__asked = 0
-        """How many images are asked for and not answered."""
+        """How many images are asked for, of the extractor or of the analyzer, and not answered."""
         self.__gathered = 0
         """How many results came since the last write."""
         self.__gathering_since = 0.0
@@ -164,7 +201,8 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
 
     @property
     def outcome(self) -> JobOutcome | None:
-        """What the last finished run found, as one line; not clean when an image or an archive could not be read.
+        """What the last finished run found, as one line; not clean when an image or an archive could not be read, or a
+        step failed.
 
         :returns: ``None`` before a run has finished.
         """
@@ -210,6 +248,11 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         super().give_way()
         self.__wake.set()
 
+    def abandon(self) -> None:
+        """Let go of what was kept for a next run, there being none: the queue canceled or removed this job while it
+        was not running (:class:`~rehuco_core.tasks.AbandonableTaskJob`)."""
+        self.__store = None
+
     # endregion
 
     # region Running
@@ -227,15 +270,35 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             except RecordMovedError:
                 continue
             break
-        self.__outcome = JobOutcome(self.__summary(), not self.__broken and not self.__unreadable)
+        clean = not self.__broken and not self.__unanalyzed and not self.__unreadable
+        self.__outcome = JobOutcome(self.__summary(), clean)
         LOG.info("%s: %s", self.label, self.__summary())
 
     def __scan(self, path: Path, control: JobControl) -> None:
-        """One pass over the record's images, listed where it is now.
+        """One pass over the record's images, keeping its store when there is to be another.
 
         :param path: the record.
         :param control: the engine's face to this job.
         :raises RecordMovedError: the record moved, so the listing names files that are not there any more.
+        :raises JobWaiting: the job is to be run again.
+        """
+        # the last run's, held until this one has it from the same place as everyone else
+        store, self.__store = self.__store, None
+        try:
+            wanted, listing = self.__wanted(path)
+            store = PreviewStore.of(path, self.__coordinator)
+            self.__scan_into(store, path, listing, wanted, control)
+        except JobWaiting, RecordMovedError:
+            self.__store = store
+            raise
+
+    def __wanted(self, path: Path) -> tuple[dict[ScanKey, ContentImageEntry], ContentImageListing]:
+        """The record's images, listed where it is now.
+
+        :param path: the record.
+        :returns: the images, each once, and the listing.
+        :raises RecordMovedError: the record moved while they were listed.
+        :raises JobWaiting: its share does not answer.
         """
         self.__require_share(path)
         listing = self.__listed(path)
@@ -249,18 +312,40 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         wanted: dict[ScanKey, ContentImageEntry] = {}
         for entry in listing.entries:
             wanted.setdefault(scan_key(entry), entry)
-        store = PreviewStore.of(path, self.__coordinator)
+        return wanted, listing
+
+    def __scan_into(
+        self,
+        store: PreviewStore,
+        path: Path,
+        listing: ContentImageListing,
+        wanted: dict[ScanKey, ContentImageEntry],
+        control: JobControl,
+    ) -> None:
+        """Bring a record's store and its sidecar up to a listing.
+
+        :param store: the store.
+        :param path: the record, where the images were listed.
+        :param listing: the listing.
+        :param wanted: its images, each once.
+        :param control: the engine's face to this job.
+        :raises RecordMovedError: the record moved.
+        """
         with store.scanning():
             self.__on_sidecar(store.load_to_write)
             if gone := store.take_listing(listing, path):
                 LOG.info("Dropping what was known of %d images that are gone.", gone)
             known = store.scans()
 
+            wish = self.__wish
             unfinished = [
-                entry for key, entry in wanted.items() if not known.get(key, UNKNOWN).is_finished(self.working_size)
+                entry
+                for key, entry in wanted.items()
+                if not known.get(key, UNKNOWN).is_finished(self.working_size) or store.missing_steps(key, wish)
             ]
             self.__total = len(wanted)
             self.__done = len(wanted) - len(unfinished)
+            self.__unanalyzed = 0
             self.__broken = sum(known[key].error is not None for key in wanted.keys() & known.keys())
             control.report(self.__done, self.__total)
             # an image listed and never looked at has a row that says nothing
@@ -269,6 +354,11 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             self.__each(store, path, unfinished, self.working_size, control)
             # the listing, and the images that are gone, when no batch took them along
             self.__on_sidecar(store.write)
+
+    @property
+    def __wish(self) -> AnalysisWish:
+        """The steps wanted of every image."""
+        return self.__analyzer.steps.for_scan(redaction=self.redaction)
 
     def __listed(self, path: Path) -> ContentImageListing:
         """The record's images.
@@ -297,10 +387,10 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         working_size: int | None,
         control: JobControl,
     ) -> None:
-        """Have each image extracted, writing the results in batches.
+        """Have each image extracted and analyzed, writing the results in batches.
 
-        A stop is obeyed whether or not an image is in work: what waits is withdrawn, what is being read is finished,
-        and what is finished is written.
+        A stop is obeyed whether or not an image is in work: what waits is withdrawn, what is being read or analyzed is
+        finished, and what is finished is written.
 
         :param store: the record's store.
         :param path: the record, where the images were listed.
@@ -311,14 +401,18 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         """
         self.__gathered = 0
         try:
-            with self.__extractor.asker(store, self.__coordinator, ReadRank.JOB) as asker:
+            with (
+                self.__extractor.asker(store, self.__coordinator, ReadRank.JOB) as extraction,
+                self.__analyzer.asker(store, ReadRank.JOB) as analysis,
+            ):
+                images = ImagePass(path, extraction, analysis, self.__wish, working_size)
                 try:
-                    self.__ask_for_all(asker, path, deque(entries), working_size, control)
+                    self.__ask_for_all(images, deque(entries), control)
                 finally:
-                    self.__asked -= asker.withdraw()
+                    self.__asked -= extraction.withdraw() + analysis.withdraw()
                     while self.__asked:
                         self.__wake.clear()
-                        if not self.__hear(None, control):
+                        if not self.__hear(images, control, ending=True):
                             self.__wake.wait()
         except JobPaused, JobCanceled:
             self.__write(store, stopping=True)
@@ -328,78 +422,82 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             raise
         self.__write(store)
 
-    def __ask_for_all(
-        self,
-        asker: ImageAsker,
-        path: Path,
-        waiting: deque[ContentImageEntry],
-        working_size: int | None,
-        control: JobControl,
-    ) -> None:
+    def __ask_for_all(self, images: ImagePass, waiting: deque[ContentImageEntry], control: JobControl) -> None:
         """Ask for each image, a few at a time, and take the answers.
 
-        :param asker: whom to ask.
-        :param path: the record, where the images were listed.
+        :param images: the pass.
         :param waiting: the images, emptied.
-        :param working_size: the working image size, or ``None`` for the images' sizes alone.
         :param control: the engine's face to this job.
         :raises RecordMovedError: the record moved.
         """
-        batch_size = BATCH_SIZES if working_size is None else BATCH_IMAGES
+        batch_size = BATCH_SIZES if images.working_size is None else BATCH_IMAGES
         while waiting or self.__asked:
             # cleared before anything is looked at, so what comes after the look ends the wait
             self.__wake.clear()
             self.checkpoint()
-            if self.source != path:
+            if self.source != images.path:
                 raise RecordMovedError
-            self.__ask_for_more(asker, waiting, working_size, control)
-            heard = self.__hear(path, control)
+            self.__ask_for_more(images, waiting, control)
+            heard = self.__hear(images, control)
             due = self.__gathering_since + BATCH_SECONDS - time.monotonic() if self.__gathered else None
             if self.__gathered >= batch_size or (due is not None and due <= 0):
-                self.__write(asker.store)
-                asker.close_idle_archives()
+                self.__write(images.extraction.store)
+                images.extraction.close_idle_archives()
             elif self.__asked and not heard:
                 self.__wake.wait(due)
 
-    def __ask_for_more(
-        self,
-        asker: ImageAsker,
-        waiting: deque[ContentImageEntry],
-        working_size: int | None,
-        control: JobControl,
-    ) -> None:
-        """Ask for images until enough are asked for, passing over those the store has by now.
+    def __ask_for_more(self, images: ImagePass, waiting: deque[ContentImageEntry], control: JobControl) -> None:
+        """Ask for images until enough are asked for; one the store has by now lacks its steps at most.
 
-        :param asker: whom to ask.
+        :param images: the pass.
         :param waiting: the images not asked for yet.
-        :param working_size: the working image size, or ``None`` for the images' sizes alone.
         :param control: the engine's face to this job.
         """
         while waiting and self.__asked < self.__extractor.workers * ASKED_PER_WORKER:
             entry = waiting.popleft()
-            if (entry.archive or entry.file) in self.__unreadable:
+            key = scan_key(entry)
+            known = images.extraction.store.scan(key) or UNKNOWN
+            extracted = images.working_size is not None and known.is_finished(images.working_size)
+            if not extracted and (entry.archive or entry.file) in self.__unreadable:
                 continue
-            if asker.ask(entry, working_size, self.__on_answer):
+            if images.extraction.ask(entry, images.working_size, self.__on_answer):
                 self.__asked += 1
-            elif working_size is not None:
-                # a viewer had it extracted since the run began
-                known = asker.store.scan(scan_key(entry))
-                self.__count(known is not None and known.error is not None, control)
+            elif images.working_size is not None:
+                # extracted by an earlier run, or for a viewer since this one began, maybe just now
+                known = images.extraction.store.scan(key) or UNKNOWN
+                self.__analyze(images, key, None, known.error is not None, control)
 
-    def __on_answer(self, extraction: Extraction) -> None:
-        """Take an answer over to the run; called on a thread of the extractor.
+    def __analyze(
+        self, images: ImagePass, key: ScanKey, working: bytes | None, broken: bool, control: JobControl
+    ) -> None:
+        """Have the steps an extracted image lacks run on it; one that lacks none is finished.
 
-        :param extraction: the answer.
+        :param images: the pass.
+        :param key: the image.
+        :param working: its working image, or ``None`` to have it read from the store.
+        :param broken: whether it could not be scanned, and so lacks none.
+        :param control: the engine's face to this job.
         """
-        self.__answers.append(extraction)
+        if images.analysis.ask(key, images.wish, self.__on_answer, working):
+            self.__asked += 1
+        else:
+            self.__count(broken, control)
+
+    def __on_answer(self, answer: Extraction | Analysis) -> None:
+        """Take an answer over to the run; called on a thread of the extractor or of the analyzer.
+
+        :param answer: the answer.
+        """
+        self.__answers.append(answer)
         self.__wake.set()
 
-    def __hear(self, path: Path | None, control: JobControl) -> bool:
+    def __hear(self, images: ImagePass, control: JobControl, *, ending: bool = False) -> bool:
         """Look at every answer that has come.
 
-        :param path: the record, where the images were listed; ``None`` for a run that is ending, which has nothing to
-            say of an archive it could not read.
+        :param images: the pass.
         :param control: the engine's face to this job.
+        :param ending: whether the run is ending: then it has nothing to say of an archive it could not read, and asks
+            for no more steps.
         :returns: whether there was any.
         :raises RecordMovedError: an archive could not be read because the record moved.
         :raises JobWaiting: or because its share does not answer.
@@ -407,20 +505,61 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         heard = False
         while self.__answers:
             heard = True
-            extraction = self.__answers.popleft()
+            answer = self.__answers.popleft()
             self.__asked -= 1
-            if extraction.unreadable is not None:
-                if path is not None:
-                    self.__pass_over(extraction.unreadable, path)
-            elif (image := extraction.image) is not None:
-                if not self.__gathered:
-                    self.__gathering_since = time.monotonic()
-                self.__gathered += 1
-                if image.error is not None:
-                    LOG.warning("%s could not be scanned: %s", extraction.entry.name, image.error)
-                if not image.is_size_only:
-                    self.__count(image.error is not None, control)
+            if isinstance(answer, Analysis):
+                self.__hear_analysis(images, answer, control, ending)
+            else:
+                self.__hear_extraction(images, answer, control, ending)
         return heard
+
+    def __hear_extraction(self, images: ImagePass, extraction: Extraction, control: JobControl, ending: bool) -> None:
+        """Look at what became of an image, and have it analyzed.
+
+        :param images: the pass.
+        :param extraction: the answer.
+        :param control: the engine's face to this job.
+        :param ending: whether the run is ending.
+        :raises RecordMovedError: its archive could not be read because the record moved.
+        :raises JobWaiting: or because its share does not answer.
+        """
+        if extraction.unreadable is not None:
+            if not ending:
+                self.__pass_over(extraction.unreadable, images.path)
+            return
+        image = extraction.image
+        if image is None:
+            return
+        self.__gather()
+        if image.error is not None:
+            LOG.warning("%s could not be scanned: %s", extraction.entry.name, image.error)
+        if image.is_size_only or (ending and images.analysis.store.missing_steps(image.key, images.wish)):
+            return
+        working = image.working.webp if image.working is not None else None
+        self.__analyze(images, image.key, working, image.error is not None, control)
+
+    def __hear_analysis(self, images: ImagePass, analysis: Analysis, control: JobControl, ending: bool) -> None:
+        """Look at what became of an image's steps; it is finished, whichever failed.
+
+        :param images: the pass.
+        :param analysis: the answer.
+        :param control: the engine's face to this job.
+        :param ending: whether the run is ending.
+        :raises JobWaiting: its working image could not be read because the record's share does not answer.
+        """
+        if analysis.failures and not ending:
+            self.__require_share(images.path)
+        if not self.__gathered:
+            # a stamp is a few bytes: the clock has it written, and it does not fill a batch of images
+            self.__gather()
+        self.__unanalyzed += bool(analysis.failures)
+        self.__count(False, control)
+
+    def __gather(self) -> None:
+        """Count a result to be written, and when the first of them came."""
+        if not self.__gathered:
+            self.__gathering_since = time.monotonic()
+        self.__gathered += 1
 
     def __pass_over(self, error: ContentUnreadableError, path: Path) -> None:
         """Ask for no more images of an archive or a file that could not be read.
@@ -515,6 +654,8 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         parts = [f"Images scanned: {self.__done - self.__broken} of {self.__total}"]
         if self.__broken:
             parts.append(f"broken: {self.__broken}")
+        if self.__unanalyzed:
+            parts.append(f"not analyzed: {self.__unanalyzed}")
         if self.__unreadable:
             parts.append(f"archives or files that could not be read: {len(self.__unreadable)}")
         return ", ".join(parts)
@@ -535,6 +676,7 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
             STATE_EXTENSIONS_KEY: list(self.extensions),
             STATE_EXCLUDED_PATTERNS_KEY: list(self.excluded_patterns),
             STATE_WORKING_SIZE_KEY: self.working_size,
+            STATE_REDACTION_KEY: self.redaction,
         }
 
     def restore_state(self, state: dict[str, Any]) -> None:
@@ -560,6 +702,7 @@ class ScanImagesJob(TaskJobBase):  # pylint: disable=too-many-instance-attribute
         self.extensions = tuple(extensions or ())
         self.excluded_patterns = tuple(excluded or ())
         self.working_size = working_size
+        self.redaction = state.get(STATE_REDACTION_KEY) is True
         self.label = self.__derived_label()
 
     # endregion
