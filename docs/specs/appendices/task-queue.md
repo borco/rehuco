@@ -397,6 +397,9 @@ The numbers in between, and above, are for jobs to come. A move within one volum
 once, and would otherwise wait behind another record's copy; one that turns out to cross devices becomes a copy in its
 own row and keeps its 0.
 
+**A record's image scan is a 5 today and becomes a 10** with #802 ([[reference-images#extraction]]): it is long and
+nobody waits for it, since what a viewer needs is extracted ahead of it whatever its number.
+
 **A dropped URL needs none of this.** Its fetch is not on the queue ([[acquisition-tooling#scrape-job]]), so it never
 waits behind a job.
 

@@ -9,6 +9,7 @@
 - [#221: feat: browse a reference-images resource's content images (read-only viewer)](https://github.com/borco/rehuco/issues/221)
 - [#323: feat(core): scan sidecar skeleton — .rehuimg with application_id and migration chain; tier 0 and working images via a resumable task-queue job](https://github.com/borco/rehuco/issues/323)
 - [#581: feat(core): the cross-pack index — tag bitmaps, ANN over embeddings, text over tags, built from sidecars](https://github.com/borco/rehuco/issues/581)
+- [#801: feat(core): .rehuimg version 2 and the shared scan store — the source's hash as a plain value, the pack's listing, step stamps; ArchiveCache in core](https://github.com/borco/rehuco/issues/801)
 
 This document is the full treatment of what [[plugins#refimages-plugin]] lists in four bullets: tagging the
 images inside a reference-images resource's archives, using those tags to browse and search them, the
@@ -134,6 +135,16 @@ Both keys are recorded by the image scan (#323). The tier-0 key does not say whi
 images alike in all four parts share one row, and with it one working image. A loose image is known by its date, so a
 copy to a disk that rounds dates makes the scan read it again.
 
+**The source's own hash is kept as a value and nothing more (#801).** The sidecar's row has a **hash value** in place
+of the container kind and its fingerprint: whatever the container's directory records for the
+member, as text, with no word on which algorithm made it. It answers one question, *has the image at this name
+changed?*, by being compared with what the container says now; it is never computed here and never identifies an image,
+which is XXH3's part. A loose image has none and is told apart by its size and date. One record can so mix archive
+formats and loose images in one sidecar. This **replaces "like with like only" above**: two formats that record the
+same value for the same bytes are rightly taken for one image, a value of another algorithm does not match and costs
+one more read, and a chance match between two algorithms is no likelier than the collision a 32-bit value already
+allows, which XXH3 settles as before.
+
 Sort order for the zip-order browse is **natural** (`image9` before `image11`), not lexical; the zip's own
 member order is otherwise preserved.
 
@@ -170,7 +181,9 @@ The timer, next/skip, and full-screen presentation are the **shared timed-presen
 [[[reference-images#scan-sidecar]]]
 
 **Status: built for the stages that need no model (#323); the others proposed.** What runs today is under *As built*
-at the end of this section.
+at the end of this section. Two changes are decided and not built: one extractor that the viewer and the scan share
+([[reference-images#extraction]], whose file and store are built, #801), and tagging and redaction run as an image is
+read ([[reference-images#analysis-on-read]]).
 
 - **Name:** `<stem>.rehuimg` — `info.rehu` → `info.rehuimg`, the same stem rule as `info.checksum`. It joins
   the `.rehu*` family ([[architecture-design#overview]]) because it is a rehuco-owned format; `.checksum`
@@ -215,7 +228,9 @@ at the end of this section.
     [[reference-images#model-contracts]], made cheap.
   - **Offline fallback** — a pack whose archive sits on an offline mount stays browsable from its sidecar
     ([[mounts-and-storage#offline-mounts]]); only "open full size" reports offline. Today only for images already
-    listed: the dock lists them from the archives, never from the sidecar.
+    listed: the dock lists them from the archives, never from the sidecar. And the sidecar is on the pack's own share,
+    which goes offline with the archive: this fallback needs the sidecar's listing, which is there since #801 and which
+    nothing reads yet, and its retained copy on this machine ([[mounts-and-storage#durable-retention]], #450, #452).
 
   Tier 2 runs on the working image too, not on a crop. For posture and head angle the full frame at 512 px is
   enough; a hand's or foot's **box** comes from the wrist and elbow, or ankle and knee, keypoints, and the head
@@ -234,11 +249,12 @@ at the end of this section.
   sync as one sequential read per pack rather than thousands of stat calls over SMB; the storage budget and
   any eviction remain open ([[reference-images#open-questions]]).
 
-**As built (#323)** — tier 0, and of tier 1 the XXH3 and the working image:
+**As built (#323, #801)** — tier 0, and of tier 1 the XXH3 and the working image:
 
-- **Two tables**: `images`, a row per image with its tier-0 key, its size, its XXH3 or why it could not be read; and
-  `working_images`, one WebP per row with the size setting it was made at. A stage to come adds its own tables through
-  the migration chain, as #324 will with its queue of work and its models.
+- **Four tables**, version 2 of the file: `images`, a row per image with its tier-0 key, its size, its XXH3 or why it
+  could not be read; `working_images`, one WebP per row with the size setting it was made at; `members`, the listing;
+  and `image_stages`, the steps' stamps, which nothing writes yet ([[reference-images#extraction]] has the columns). A
+  stage to come adds its own tables through the migration chain, as #324 will with its models.
 - **Upright.** Sizes and working images are turned as the app shows the image: a photo's EXIF orientation is applied, a
   PNG's or a WebP's is not, because Qt, which shows them, passes it over.
 - **A rollback journal, never WAL**, which does not work over a share. A crash in the middle of a write leaves
@@ -254,19 +270,108 @@ at the end of this section.
   5 seconds, and what is finished is passed over, so a run that was paused, canceled or cut off goes on. A changed
   setting makes only the working images again that were made at another size.
 - **A broken image is a result**, kept with its reason and not read again until the file changes. **A row goes only when
-  its image is known to be gone**: while an archive or a folder of the resource cannot be read, none is dropped.
+  its image is known to be gone**: while an archive or a folder of the resource cannot be read, none is dropped, and an
+  image this machine's exclusion settings leave out keeps its row. **A scan takes every image extension the app knows**,
+  whichever of them this machine's settings show, and those the settings add: the settings say what is shown here, and
+  the sidecar is everyone's. The listing is stored with the first results, and again when a complete one differs. **A
+  size read off a header takes nothing away**: written for an image a scan has been through, it leaves the image's XXH3
+  and working image as they are.
 - **Scan Images**, on the Content Images dock's toolbar and an image's context menu, starts it; nothing scans by itself.
   *Settings* > *Images* > *Content Extensions* has the **Working image size**, 512 px by default, 128 to 1024.
 - **The dock** takes every stored size as it lists the images, so it is laid out at once, and again when a scan of its
   record stops. A thumbnail is drawn from the working image where that is tall enough, or as large as the image itself,
   and where the image cannot be read; the full view always reads the original.
-- **`rehuco-dump-scan PATH`**, shipped with `rehuco-node`, prints the file as JSON: its header and its rows, a working
-  image as its size only.
+- **`rehuco-dump-scan PATH`**, shipped with `rehuco-node`, prints the file as JSON: its header, its rows with their
+  stamps, a working image as its size only, and the listing.
 - **HEIC** is read through `pi-heif`, never `pillow-heif`, whose wheels bundle a GPL encoder
   ([[packaging-deployment#licensing-policy]]).
 
 The web-session handover that seeded this document carried a fuller schema sketch and model table; they are
 deliberately not reproduced. What survives of them is above; the rest is implementation.
+
+### §18.5.1 One extractor, for the viewer and the scan
+
+[[[reference-images#extraction]]]
+
+- [#801: feat(core): .rehuimg version 2 and the shared scan store — the source's hash as a plain value, the pack's listing, step stamps; ArchiveCache in core](https://github.com/borco/rehuco/issues/801)
+- [#802: feat(core): the server gate and the one image extractor — one reader per server, viewers before jobs; Scan Images runs on them](https://github.com/borco/rehuco/issues/802)
+- [#804: feat(agent): viewing a pack fills its .rehuimg — Content Images extracts through the store, the active document first](https://github.com/borco/rehuco/issues/804)
+
+**Status: the sidecar's version 2 and the store are built (#801), the rest decided and not built.** The scan reads and
+writes through the store; the dock does not yet. Until #802 and #804, *As built* above holds: the dock and the scan each
+read the images their own way, and only the scan writes the sidecar.
+
+**Viewing a pack fills its sidecar.** There is one extractor of working images. The Content Images dock asks it for
+what is on screen, newest first, and *Scan Images* asks it for the rest; both put their results into the same sidecar.
+So an image seen once comes from the sidecar the next time, a scan does only what is left, and a pack scrolled through
+to its end is a pack scanned. The sidecar is created on the first view. A pack that cannot be written, on a read-only
+share or under a lock held elsewhere, is shown from its originals with nothing said.
+
+- **The sidecar is at version 2** (#801), four tables:
+
+  ```text
+  images(id, name, size, hash_value, modified, width, height, xxh3, error)
+  working_images(image_id, made_for, width, height, webp)
+  members(position, archive, image_id)
+  image_stages(image_id, stage, version)
+  ```
+
+  `hash_value` is the source's own hash, kept only to tell a changed image ([[reference-images#image-identity]]),
+  and `modified` a loose image's date. `members`
+  is **the pack's listing**, in browse order, each image with the archive that holds it, relative to the record and
+  empty for a loose image: with it a pack is listed and drawn from the sidecar alone, which is what browsing a retained
+  copy needs ([[mounts-and-storage#durable-retention]]). `image_stages` is for
+  [[reference-images#analysis-on-read]]. **A version 1 file is rewritten empty**, the one step of the chain that
+  carries nothing over, since no release wrote one.
+- **One store per record**, shared by every viewer of the record and by its scan. It holds the rows and the results
+  not yet written, so nothing is extracted twice, and writes them in batches under the record's lock: every 64 images,
+  5 seconds after the first unwritten one, and when a dock is hidden or its document closed. **Nothing is written while
+  a move of the record is unfinished**, since a copying move compares the original's files by size and date
+  ([[mounts-and-storage#staged-move]]); the results are written where the record ends up. **A lock held elsewhere, or a
+  share that is away, keeps a batch for the next write**; a file or a folder that may not be written ends the writing
+  for the session. A scan is told instead, and its row says it. **Viewing a pack queues its scan** (#804), at the
+  scan's low priority, so the rest of the pack is extracted behind what is on screen and a batch that was kept is
+  written by a later one.
+- **A server gate** (#802): one per server, all its shares together, or per local volume. It allows one read at a time
+  on a server, several on a local disk, and gives a free turn to the active document's viewer first, then to other
+  viewers, then to jobs. The read is what takes a turn; decoding and making the WebP run beside it, so one reader feeds
+  several decoders. The gate starts and stops nothing: a job's state stays the task queue's
+  ([[appendices.task-queue#jobs]]). Every other kind of disk work goes through it later, by a spec of its own (#806).
+- **A viewer's images go before a scan's.** A running scan steps aside while a viewer has images left to extract on
+  the same server or disk, and goes on by itself when they are done, passing over what the viewer extracted. Hiding a
+  dock, or moving to another document, withdraws what still waited; an image being read is finished and kept.
+- **A row goes only when its image is known to be gone**, as today, and never because this machine's extension or
+  exclusion settings leave the image out.
+
+### §18.5.2 Tagging and redaction on read
+
+[[[reference-images#analysis-on-read]]]
+
+- [#803: feat(core): the analysis stage — tag and redact as versioned steps on a pool of their own, with nothing to run yet](https://github.com/borco/rehuco/issues/803)
+- [#805: feat(agent): an hourglass while an image is tagged and redacted; the three settings behind it](https://github.com/borco/rehuco/issues/805)
+
+**Status: decided, not built.** #803 and #805 build it with steps that have nothing to run; the detector (#324) and the
+tagger (#334) give them their work.
+
+**Analysis is a second stage, and lazy like the first.** Once an image has its working image, the steps that look at
+it run on a pool of their own, so the picture is ready as early as it can be and its analysis follows. A viewer asks
+for the steps on read; a scan asks for them over the whole pack. Nothing has to be scanned in advance.
+
+- **A step has a name and a version**, and stamps each image it ran on (`image_stages`). `tag` and `redact` are the
+  first two. **Version 0 means the step has nothing to run**: it stamps nothing and nothing waits for it, so an image
+  never counts as analyzed by a step that did nothing. With #324 a stamp names the model too, and an image stamped by
+  another model than the one set is outdated.
+- **Three settings, all off by default**:
+  - **Redaction**: whether the `redact` step is wanted at all, and whether anything is drawn over a box. This replaces
+    "detection always runs" in [[reference-images#modes]].
+  - **Tag and redact on read**: an image that has no stamp for a wanted step is analyzed when it is shown.
+  - **Redo outdated results on read**: an image stamped by an older version is analyzed again when it is shown. Without
+    it, such an image is shown with what it has.
+- **On read, the image waits.** With *Tag and redact on read* on, an image is held back until its wanted steps are
+  done, and its cell shows an hourglass meanwhile, in the grid and in the full view. A step that failed never keeps an
+  image hidden. With the setting off, the image is shown at once, redacted by whatever boxes it already has.
+- **A scan always brings a pack up to date**: *Scan Images* runs every wanted step on every image that lacks it or has
+  it outdated, whatever the two *on read* settings say.
 
 ## §18.6 The cross-pack index
 
@@ -482,7 +587,10 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   filter), which is selection rather than occlusion. Blur is the **first stage the inference package
   ships**: the detector finds body parts on the whole image directly, so it needs no person stage, a
   non-people image simply yields no boxes, and the render-only half (boxes, toggle, shortcut, threshold)
-  lands before any authored layer or editor.
+  lands before any authored layer or editor. **Decided since (#803, #805)**: detection runs only while redaction is
+  enabled in the settings, off by default, as an image is read or by a scan
+  ([[reference-images#analysis-on-read]]); a pack viewed with it off gets its boxes the first time it is viewed, or
+  scanned, with it on.
 - **Blur is per class, and the classes are distinct.** There are three: **male genitals**, **female
   genitals**, **female nipples**. The master toggle above switches blurring on and off; *what* is blurred
   while it is on is a per-user preference of three independent switches, one per class, plus an **"all
