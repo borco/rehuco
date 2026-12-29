@@ -79,14 +79,17 @@ class DecodeSignals(QObject):
         super().__init__(pool)
 
 
-class DecodeQueue:
+class DecodeQueue:  # pylint: disable=too-many-instance-attributes
     """The loader's pending requests and worker count, shared with its workers under one lock (#221).
 
     Plain Python, no ``QObject``: this is the whole of what a worker touches, so a worker outliving
     its loader finds a stopped queue rather than a dead object.
+
+    :param worker_limit: how many workers it hands requests to at once.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, worker_limit: int = WORKER_LIMIT) -> None:
+        self.__worker_limit: Final = worker_limit
         self.__lock: Final = threading.Lock()
         self.__pending: Final[deque[PendingDecode]] = deque()
         self.__queued: Final[set[str]] = set()
@@ -111,7 +114,7 @@ class DecodeQueue:
                 return None
             self.__queued.add(job.cache_key)
             self.__pending.append(job)
-            if self.__workers >= WORKER_LIMIT:
+            if self.__workers >= self.__worker_limit:
                 return False
             self.__workers += 1
             return True
@@ -132,6 +135,13 @@ class DecodeQueue:
             self.__pending.clear()
             self.__pending.extend(kept)
             self.__queued.difference_update(job.cache_key for job in dropped)
+
+    def withdraw_all(self) -> None:
+        """Withdraw every request, whoever made it, as :meth:`retain` does one owner's."""
+        with self.__lock:
+            self.__withdrawn.update(self.__running)
+            self.__queued.difference_update(job.cache_key for job in self.__pending)
+            self.__pending.clear()
 
     def settle(self, cache_key: str) -> bool:
         """Forget ``cache_key`` as queued: its decode landed, so a later request may queue it again.
@@ -202,6 +212,8 @@ class ThumbnailLoader(QObject):
 
     :param parent: optional Qt parent.
     :param pool: the thread pool to run on; the global one by default.
+    :param workers: how many requests are served at once: more than decode at once when they are waited for elsewhere,
+        as a reference pack's are (#804).
     """
 
     ready = Signal(str)
@@ -211,10 +223,12 @@ class ThumbnailLoader(QObject):
     """Where a decoded image and its cache key land on the GUI thread, relayed from `DecodeSignals`.
     Internal, connected to :meth:`__on_decoded` on this object's own thread."""
 
-    def __init__(self, parent: QObject | None = None, pool: QThreadPool | None = None) -> None:
+    def __init__(
+        self, parent: QObject | None = None, pool: QThreadPool | None = None, workers: int = WORKER_LIMIT
+    ) -> None:
         super().__init__(parent)
         self.__pool: Final = pool if pool is not None else QThreadPool.globalInstance()
-        self.__queue: Final = DecodeQueue()
+        self.__queue: Final = DecodeQueue(workers)
         self.__failed: Final[set[str]] = set()
         queue = self.__queue
 
@@ -297,6 +311,12 @@ class ThumbnailLoader(QObject):
         :param cache_keys: the cache keys it still wants.
         """
         self.__queue.retain(id(requester), set(cache_keys))
+
+    def withdraw_all(self) -> None:
+        """Withdraw every requester's requests: nothing they show is on screen any more, or it is to be asked for anew
+        (#804). As with :meth:`retain`, a null answer from one already running is no verdict; it is announced all the
+        same, so a surface still showing the image asks again."""
+        self.__queue.withdraw_all()
 
     @Slot(str, QImage)
     def __on_decoded(self, cache_key: str, image: QImage) -> None:

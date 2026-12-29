@@ -23,7 +23,15 @@ from rehuco_agent.documents.content_images import (
 from rehuco_agent.documents.content_images import content_images_model as model_module
 from rehuco_agent.documents.content_images.scan_reader import ScanReader
 from rehuco_agent.fields.widgets import ThumbnailLoader
-from rehuco_core import ArchiveCache, ContentImageEntry, ScannedImage, ScanSidecar, scan_key, scan_sidecar_path
+from rehuco_core import (
+    ArchiveCache,
+    ContentImageEntry,
+    PreviewStore,
+    ScannedImage,
+    ScanSidecar,
+    scan_key,
+    scan_sidecar_path,
+)
 from rehuco_core.image_scanning import scan_image
 
 from rehuco_agent_tests.documents.content_images.conftest import PACK, TALL, WIDE, entry, png_bytes
@@ -45,6 +53,15 @@ class RecordingMenu(QMenu):
         RecordingMenu.shown.append(self.actions())
 
 
+def scanned(*images: ContentImageEntry) -> list[ScannedImage]:
+    """What a scan finds of some images.
+
+    :param images: the images.
+    :returns: the results.
+    """
+    return [scan_image(scan_key(one), png_bytes(one.size // 1000, one.size % 1000), STORED) for one in images]
+
+
 def scan(record: Path, *images: ContentImageEntry) -> None:
     """Write what a scan of some images leaves beside a record.
 
@@ -52,18 +69,18 @@ def scan(record: Path, *images: ContentImageEntry) -> None:
     :param images: the images.
     """
     with ScanSidecar.open_to_write(scan_sidecar_path(record)) as sidecar:
-        sidecar.write(
-            [scan_image(scan_key(one), png_bytes(one.size // 1000, one.size % 1000), STORED) for one in images]
-        )
+        sidecar.write(scanned(*images))
 
 
-def reader_over(record: Path) -> ScanReader:
-    """The reader an enumeration of ``record`` hands over.
+def store_over(record: Path) -> PreviewStore:
+    """The store an enumeration of ``record`` hands over, which a scan of it puts its results in.
 
     :param record: the record.
-    :returns: the reader.
+    :returns: the store, loaded.
     """
-    return ScanReader(record, ScanReader.read_rows(record, None))
+    store = PreviewStore.of(record)
+    store.load()
+    return store
 
 
 @fixture(name="record")
@@ -85,7 +102,7 @@ def source_over(record: Path) -> ArchiveImageSource:
     :param record: the record.
     :returns: the source.
     """
-    return ArchiveImageSource(ENTRIES, ArchiveCache(), record.parent, reader_over(record))
+    return ArchiveImageSource(ENTRIES, ArchiveCache(), record.parent, ScanReader(store_over(record)))
 
 
 @mark.usefixtures("archive")
@@ -205,14 +222,15 @@ def test_a_scan_that_stopped_brings_new_sizes_without_a_reset(
     **Test steps:**
 
     * list both images with no scan, and take the source, as an open viewer has it
-    * write a scan and refresh it
+    * have a scan put its results in the record's store, and refresh it
     * verify the sizes, no reset, and the source answering from the scan
     """
-    content_model.set_entries(ENTRIES, record.parent, reader_over(record))
+    store = store_over(record)
+    content_model.set_entries(ENTRIES, record.parent, store)
     source = content_model.source
     resets: list[bool] = []
     content_model.modelReset.connect(lambda: resets.append(True))
-    scan(record, *ENTRIES)
+    store.put(scanned(*ENTRIES))
 
     with qtbot.waitSignal(content_model.dimensions_changed):
         content_model.refresh_scan()
@@ -225,53 +243,19 @@ def test_a_scan_that_stopped_brings_new_sizes_without_a_reset(
 def test_a_scan_that_found_nothing_new_moves_nothing(
     content_model: ContentImagesModel, record: Path, qtbot: QtBot
 ) -> None:
-    """Rows that say what is known already lay nothing out again.
+    """Sizes that are known already lay nothing out again, and a model with nothing listed has none.
 
     **Test steps:**
 
-    * list both images with their scan and refresh it
-    * verify the rows landed and no dimensions were said to change
+    * refresh the scan of an empty model, then list both images with their scan and refresh it
+    * verify no dimensions were said to change
     """
     scan(record, *ENTRIES)
-    content_model.set_entries(ENTRIES, record.parent, reader_over(record))
 
     with qtbot.assertNotEmitted(content_model.dimensions_changed):
-        with qtbot.waitSignal(content_model.scan_read):
-            content_model.refresh_scan()
-
-
-def test_the_rows_of_a_listing_since_replaced_are_dropped(content_model: ContentImagesModel, record: Path) -> None:
-    """Rows read for one listing say nothing of the next, which came with its own.
-
-    **Test steps:**
-
-    * list both images, keep the reader, and list them again
-    * deliver a scan's rows for the first reader
-    * verify no size was taken
-    """
-    first = reader_over(record)
-    content_model.set_entries(ENTRIES, record.parent, first)
-    content_model.set_entries(ENTRIES, record.parent, reader_over(record))
-    scan(record, *ENTRIES)
-
-    content_model.scan_read.emit(first, ScanReader.read_rows(record, None))
-
-    assert content_model.aspect(0) is None
-
-
-def test_a_model_of_no_record_has_no_scan_to_refresh(content_model: ContentImagesModel, mocker: MockerFixture) -> None:
-    """Nothing is listed, so nothing is read.
-
-    **Test steps:**
-
-    * refresh the scan of an empty model
-    * verify no rows were asked for
-    """
-    rows = mocker.patch.object(ScanReader, "read_rows")
-
-    content_model.refresh_scan()
-
-    rows.assert_not_called()
+        content_model.refresh_scan()
+        content_model.set_entries(ENTRIES, record.parent, store_over(record))
+        content_model.refresh_scan()
 
 
 # endregion
@@ -287,17 +271,18 @@ def test_the_grid_keeps_its_place_and_selection_as_a_scan_stops(
     **Test steps:**
 
     * list eighty images whose headers cannot be read, select the fortieth and scroll to it
-    * write a scan of them all and refresh it
+    * have a scan of them all put its results in the record's store, and refresh it
     * verify the rows moved, the fortieth is still selected, and it is on screen
     """
     images = [entry(PACK, f"{index:02}.png", TALL if index % 3 else WIDE) for index in range(80)]
     mocker.patch.object(ArchiveCache, "read_head", return_value=None)
-    content_model.set_entries(images, record.parent, reader_over(record))
+    store = store_over(record)
+    content_model.set_entries(images, record.parent, store)
     qtbot.waitUntil(lambda: view.layout_table is not None and len(view.layout_table.rects) == len(images))
     view.reveal(39)
     qtbot.waitUntil(lambda: view.verticalScrollBar().value() > 0)
     before = view.layout_table
-    scan(record, *images)
+    store.put(scanned(*images))
 
     content_model.refresh_scan()
     qtbot.waitUntil(lambda: content_model.aspect(79) is not None and view.layout_table is not before)
@@ -373,7 +358,7 @@ def test_a_broken_images_header_is_still_asked(
     del archive
     with ScanSidecar.open_to_write(scan_sidecar_path(record)) as sidecar:
         sidecar.write([ScannedImage(scan_key(ENTRIES[0]), error="cut short")])
-    content_model.set_entries(ENTRIES[:1], record.parent, reader_over(record))
+    content_model.set_entries(ENTRIES[:1], record.parent, store_over(record))
     assert content_model.dimensions(0) is None
 
     with qtbot.waitSignal(content_model.dimensions_changed):

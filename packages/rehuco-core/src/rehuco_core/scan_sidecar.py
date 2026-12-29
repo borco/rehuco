@@ -97,6 +97,12 @@ class ImageScan:  # pylint: disable=too-many-instance-attributes
         """
         return self.error is not None or self.made_for == working_size
 
+    @property
+    def is_extracted(self) -> bool:
+        """Whether the image was extracted, whatever size its working image was made at (#804): it has one, or could not
+        be scanned at all."""
+        return self.error is not None or self.made_for is not None
+
 
 @dataclass(frozen=True, slots=True)
 class ScannedImage:

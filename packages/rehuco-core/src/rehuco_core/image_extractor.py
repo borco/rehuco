@@ -10,7 +10,8 @@ askers told. The slot is free from the read's end, so one reader feeds several d
 
 **An image asked for twice is extracted once** while the first request is still in work, and every asker gets the
 result. One the store already has is not extracted at all: the question is asked under the same lock a finished image
-leaves the work by, so it is found in one place or the other.
+leaves the work by, so it is found in one place or the other. The exception is an image shown at its full size, whose
+bytes are read whatever the store has (#804).
 
 **The threads are daemons, started when there is something to read and ending when there is not**: nothing idles, and a
 read stuck on a share that went away never holds up quitting ([[appendices.code-conventions#worker-threads]]).
@@ -22,7 +23,7 @@ import io
 import logging
 import os
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Final, Self
@@ -61,6 +62,7 @@ class Extraction:
 
 type DoneListener = Callable[[Extraction], None]
 type DecodedListener = Callable[[Image.Image], None]
+type ReadListener = Callable[[bytes], None]
 
 
 @dataclass(eq=False, slots=True)
@@ -85,11 +87,15 @@ class ImageRequest:
     :param asker: who asked.
     :param on_done: told what became of it.
     :param on_decoded: handed the pixels as soon as there are any, or ``None``.
+    :param on_read: handed the image's bytes as soon as they are read, or ``None``.
+    :param reread: whether the bytes are wanted though the store has the image.
     """
 
     asker: ImageAsker
     on_done: DoneListener
-    on_decoded: DecodedListener | None
+    on_decoded: DecodedListener | None = None
+    on_read: ReadListener | None = None
+    reread: bool = False
 
 
 type WorkKey = tuple[PreviewStore, ContentImageEntry, int | None]
@@ -105,6 +111,7 @@ class ImageWork:
     :param turn: its place there.
     :param requests: who asked.
     :param started: whether a thread has taken it, after which it is finished whoever withdraws.
+    :param data: the image's bytes, from when they are read until the work is over.
     """
 
     key: WorkKey
@@ -113,9 +120,10 @@ class ImageWork:
     turn: GateTurn
     requests: list[ImageRequest] = field(default_factory=list)
     started: bool = False
+    data: bytes | None = None
 
 
-class ImageAsker:
+class ImageAsker:  # pylint: disable=too-many-instance-attributes
     """One viewer of a record, or one scan of it, asking for its images. Made by :meth:`ImageExtractor.asker`; a
     context manager, closed on the way out.
 
@@ -124,10 +132,20 @@ class ImageAsker:
     :param reads: the record's open archives.
     :param gate: what the record is read through: found once, since a record moved to another server is listed anew.
     :param rank: whose images these are.
+    :param keeps_other_sizes: whether an image with a working image of another size than the one asked for has all this
+        asker wants.
+    :param keeps_archives_open: whether the archives stay open while nothing is read.
     """
 
-    def __init__(
-        self, extractor: ImageExtractor, store: PreviewStore, reads: RecordReads, gate: ServerGate, rank: ReadRank
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        extractor: ImageExtractor,
+        store: PreviewStore,
+        reads: RecordReads,
+        gate: ServerGate,
+        rank: ReadRank,
+        keeps_other_sizes: bool,
+        keeps_archives_open: bool,
     ) -> None:
         self.__extractor: Final = extractor
         self.closed = False
@@ -135,14 +153,21 @@ class ImageAsker:
         self.store: Final = store
         self.reads: Final = reads
         self.gate: Final = gate
-        self.rank: Final = rank
+        self.keeps_other_sizes: Final = keeps_other_sizes
+        self.keeps_archives_open: Final = keeps_archives_open
+        self.rank = rank
+        """Whose images these are, read as each is asked for: a viewer's changes as its document becomes the active one,
+        or stops being it. What waits already keeps its place."""
 
-    def ask(
+    def ask(  # pylint: disable=too-many-arguments
         self,
         entry: ContentImageEntry,
         working_size: int | None,
         on_done: DoneListener,
         on_decoded: DecodedListener | None = None,
+        *,
+        on_read: ReadListener | None = None,
+        reread: bool = False,
     ) -> bool:
         """Have an image extracted, unless the record's store has it.
 
@@ -152,10 +177,16 @@ class ImageAsker:
         :param on_done: told once what became of it, on a thread of the extractor; not told when it is withdrawn.
         :param on_decoded: handed the working image's pixels before they are encoded, on that thread, to be read and
             not changed. Not called for a broken image, nor when someone else's request had it decoded already.
+        :param on_read: handed the image's bytes once they are read, before ``on_done``, on that thread, or on this one
+            when someone else's request had them read already. Not called when they could not be read, nor for a size.
+        :param reread: have the bytes read though the store has the image, for its full size. It is not decoded again
+            then, and ``on_done`` is told of no image.
         :returns: whether it was asked for; ``False`` when the store has it, or this asker is closed, and nobody is
             told anything.
         """
-        return self.__extractor.ask(ImageRequest(self, on_done, on_decoded), entry, working_size)
+        return self.__extractor.ask(
+            ImageRequest(self, on_done, on_decoded, on_read, reread and working_size is not None), entry, working_size
+        )
 
     def withdraw(self, entry: ContentImageEntry | None = None) -> int:
         """Take back what still waits; an image being read is finished and stored, and its asker told.
@@ -215,12 +246,24 @@ class ImageExtractor:
         """How many images may be in work at once."""
         return self.__workers
 
-    def asker(self, store: PreviewStore, coordinator: RenameCoordinator, rank: ReadRank) -> ImageAsker:
+    def asker(
+        self,
+        store: PreviewStore,
+        coordinator: RenameCoordinator,
+        rank: ReadRank,
+        *,
+        keeps_other_sizes: bool = False,
+        keeps_archives_open: bool = False,
+    ) -> ImageAsker:
         """Start asking for a record's images.
 
         :param store: the record's store, which takes the results.
         :param coordinator: the rename barrier to read inside: the store's own.
         :param rank: whose images they are.
+        :param keeps_other_sizes: whether a working image made at another size than the one asked for will do: for a
+            viewer, and for a scan nobody asked for (#804).
+        :param keeps_archives_open: whether the record's archives stay open while the asker waits for its turn, until
+            it is closed (:meth:`~rehuco_core.ArchiveCache.keep_open`).
         :returns: the asker, to be closed.
         """
         gate = self.__gates.of(store.record)
@@ -229,7 +272,9 @@ class ImageExtractor:
             if reads is None:
                 reads = self.__reads[store] = RecordReads(ArchiveCache(coordinator))
             reads.users += 1
-        return ImageAsker(self, store, reads, gate, rank)
+        if keeps_archives_open:
+            reads.cache.keep_open()
+        return ImageAsker(self, store, reads, gate, rank, keeps_other_sizes, keeps_archives_open)
 
     # region What an asker calls
 
@@ -247,10 +292,10 @@ class ImageExtractor:
             if asker.closed:
                 # its archives may be closed by now, and nobody is there to be told
                 return False
+            if not self.__needs(request, key):
+                return False
             work = self.__works.get(key)
             if work is None:
-                if self.__is_known(key):
-                    return False
                 work = ImageWork(key, asker.reads, asker.gate, asker.gate.line_up(asker.rank))
                 asker.reads.users += 1
                 self.__works[key] = work
@@ -258,7 +303,11 @@ class ImageExtractor:
                 # as urgent as this request is, and as new
                 self.__line_up_again(work, asker.rank)
             work.requests.append(request)
+            data = work.data
             self.__start_worker()
+        if data is not None and request.on_read is not None:
+            # read before this request came: whoever read it told only those there then
+            self.__tell(request.on_read, data)
         return True
 
     def withdraw(self, asker: ImageAsker, entry: ContentImageEntry | None) -> int:
@@ -298,6 +347,8 @@ class ImageExtractor:
                 return
             asker.closed = True
         self.withdraw(asker, None)
+        if asker.keeps_archives_open:
+            asker.reads.cache.let_idle()
         self.__let_go(asker.store, asker.reads)
 
     # endregion
@@ -305,19 +356,30 @@ class ImageExtractor:
     # region Under the lock
 
     @staticmethod
-    def __is_known(key: WorkKey) -> bool:
-        """Whether an image's store has what is asked for.
+    def __lacks(asker: ImageAsker, key: WorkKey) -> bool:
+        """Whether an image's store lacks what is asked for.
 
+        :param asker: who asks.
         :param key: the image, its store and what is wanted of it.
-        :returns: whether nothing is left to extract.
+        :returns: whether there is something to extract.
         """
         store, entry, working_size = key
         scan = store.scan(scan_key(entry))
         if scan is None:
-            return False
+            return True
         if working_size is None:
-            return scan.width is not None or scan.error is not None
-        return scan.is_finished(working_size)
+            return scan.width is None and scan.error is None
+        return not (scan.is_extracted if asker.keeps_other_sizes else scan.is_finished(working_size))
+
+    @classmethod
+    def __needs(cls, request: ImageRequest, key: WorkKey) -> bool:
+        """Whether a request has anything to be read for.
+
+        :param request: the request.
+        :param key: the image, its store and what is wanted of it.
+        :returns: whether the store lacks it, or its bytes are wanted all the same.
+        """
+        return request.reread or cls.__lacks(request.asker, key)
 
     @staticmethod
     def __line_up_again(work: ImageWork, rank: ReadRank) -> None:
@@ -328,6 +390,14 @@ class ImageExtractor:
         """
         work.gate.leave(work.turn)
         work.turn = work.gate.line_up(rank)
+
+    def __leave_work(self, work: ImageWork) -> None:
+        """Have nobody join work that is over; nothing the second time, whoever has asked for the image again since.
+
+        :param work: the work.
+        """
+        if self.__works.get(work.key) is work:
+            del self.__works[work.key]
 
     def __start_worker(self) -> None:
         """Start one more thread if it would find something to read."""
@@ -386,7 +456,7 @@ class ImageExtractor:
                 LOG.exception("What was found of %s could not be stored.", work.key[1].name)
         with self.__lock:
             # stored first, so whoever asks from here on finds it there
-            del self.__works[work.key]
+            self.__leave_work(work)
         # before the askers are told: one that is done with the record then closes its archives itself
         self.__let_go(store, work.reads)
         for request in work.requests:
@@ -434,11 +504,21 @@ class ImageExtractor:
             work.gate.leave(work.turn)
         with self.__lock:
             self.__start_worker()
+            work.data = data
+            readers = [request.on_read for request in work.requests if request.on_read is not None]
+            wanted = any(self.__lacks(request.asker, work.key) for request in work.requests)
+            if not wanted:
+                # read for its bytes alone; whoever lacks it from here on has it read again
+                self.__leave_work(work)
+        for reader in readers:
+            self.__tell(reader, data)
+        if not wanted:
+            return Extraction(entry)
 
         def decoded(pixels: Image.Image) -> None:
             """Hand the pixels to whoever wants them, those who asked during the read among them."""
             with self.__lock:
-                requests: Iterable[ImageRequest] = tuple(work.requests)
+                requests = tuple(work.requests)
             for request in requests:
                 if request.on_decoded is not None:
                     self.__tell(request.on_decoded, pixels)

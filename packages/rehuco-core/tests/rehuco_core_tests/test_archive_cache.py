@@ -1058,3 +1058,55 @@ def test_two_members_of_one_name_are_told_apart(cache: ArchiveCache, tmp_path: P
 
 
 # endregion
+
+
+# region kept open (#804)
+def test_a_cache_kept_open_closes_nothing_until_it_may_idle(mocker: MockerFixture, timer: MagicMock) -> None:
+    """A scan that steps aside for a viewer has its archive open still when its turn comes; once nobody keeps it, the
+    handle closes after its idle period, though nothing was read since.
+
+    **Test steps:**
+
+    * keep a cache open twice, read, and run the idle check: the handle stays, and no check follows
+    * let it idle once, and verify nothing is started; let it idle again, and run the check that starts
+    * verify the handle closed
+    """
+    handles = mock_zipfile(mocker)
+    cache = ArchiveCache(idle_after=0.0)
+    cache.keep_open()
+    cache.keep_open()
+    cache.read(MEMBER)
+
+    idle_check(timer)()
+    handles[0].close.assert_not_called()
+    cache.let_idle()
+    timer.assert_called_once()
+
+    cache.let_idle()
+    assert timer.call_count == 2
+    idle_check(timer)()
+    handles[0].close.assert_called_once()
+
+
+def test_a_cache_kept_open_still_closes_when_asked(mocker: MockerFixture) -> None:
+    """Keeping it open is against the idle period alone: a hidden dock's ask, and a closed cache's end, go through.
+
+    **Test steps:**
+
+    * keep a cache open, read, close its idle handles, read again and close it
+    * verify both handles closed, and that letting it idle afterwards starts nothing
+    """
+    handles = mock_zipfile(mocker)
+    cache = ArchiveCache(idle_after=0.0)
+    cache.keep_open()
+    cache.read(MEMBER)
+
+    cache.close_idle_handles()
+    handles[0].close.assert_called_once()
+    cache.read(MEMBER)
+    cache.close()
+    handles[1].close.assert_called_once()
+    cache.let_idle()
+
+
+# endregion

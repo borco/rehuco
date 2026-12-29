@@ -501,18 +501,28 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
             self.__listing = None
             self.__take(unwritten.values())
 
+    @property
+    def writes_refused(self) -> bool:
+        """Whether a quiet write found that the file may not be written, so what is extracted now is not kept."""
+        with self.__lock:
+            return self.__refused
+
     # endregion
 
     # region Pausing for a move
 
-    def pause_writes(self) -> None:
-        """Write nothing until :meth:`resume_writes`: a move of the record is unfinished. Returns once a write that
-        is running has finished, so none is left for the move to meet."""
+    def pause_writes(self, *, wait: bool = True) -> None:
+        """Write nothing until :meth:`resume_writes`: a move of the record is unfinished.
+
+        :param wait: return only once a write that is running has finished, so none is left for the move to meet; it
+            can take as long as a record's lock is waited for, so the GUI thread passes ``False``.
+        """
         with self.__lock:
             self.__paused = True
             self.__stop_timer()
-        with self.__writing:
-            pass
+        if wait:
+            with self.__writing:
+                pass
 
     def resume_writes(self) -> None:
         """The move is over, however it ended: what gathered meanwhile is written shortly, where the record is now."""

@@ -246,6 +246,64 @@ def test_retain_leaves_another_requesters_pending_decodes_alone(
     assert theirs.loaded == [0]
 
 
+def test_withdrawing_everything_spares_no_requester_and_breaks_no_image(
+    single_worker_loader: ThumbnailLoader, qtbot: QtBot
+) -> None:
+    """A hidden dock lets go of the grid's requests and the lightbox row's alike (#804), and the null answer of the one
+    that was running is no broken image: it can be asked for again.
+
+    **Test steps:**
+
+    * hold the gate, have a request of an image that comes back null run, and queue one of each of two owners
+    * withdraw everything and release the gate
+    * verify the queued ones were never decoded, and that the first is decoded again when it is asked for again
+    """
+    mine = RecordingSource(2, ["broken", "mine"])
+    theirs = RecordingSource(1, ["theirs"])
+    mine.gate.clear()
+    single_worker_loader.request(OWNER, mine, 0, 20)
+    qtbot.waitUntil(mine.started.is_set)
+    single_worker_loader.request(OWNER, mine, 1, 20)
+    single_worker_loader.request(OTHER_OWNER, theirs, 0, 20)
+
+    single_worker_loader.withdraw_all()
+    with qtbot.waitSignal(single_worker_loader.ready, timeout=5000):
+        mine.gate.set()
+    qtbot.wait(50)
+    assert (mine.loaded, theirs.loaded) == ([0], [])
+
+    with qtbot.waitSignal(single_worker_loader.ready, timeout=5000):
+        single_worker_loader.request(OWNER, mine, 0, 20)
+    assert mine.loaded == [0, 0]
+
+
+def test_a_loader_serves_as_many_requests_at_once_as_it_is_told(
+    qtbot: QtBot, delete_at_teardown: DeleteAtTeardown
+) -> None:
+    """Requests that wait for their turn elsewhere take a thread each, so there is a limit of the loader's own (#804).
+
+    **Test steps:**
+
+    * hold three images on a loader of two workers, over a pool with room for more
+    * verify two were begun, and the third once the gate opens
+    """
+    pool = delete_at_teardown(QThreadPool())
+    pool.setMaxThreadCount(4)
+    loader = ThumbnailLoader(pool=pool, workers=2)
+    sources = [RecordingSource(1, [f"held{index}"]) for index in range(3)]
+    for source in sources:
+        source.gate.clear()
+        loader.request(OWNER, source, 0, 20)
+
+    qtbot.waitUntil(lambda: sum(source.started.is_set() for source in sources) == 2)
+    qtbot.wait(50)
+    assert sum(source.started.is_set() for source in sources) == 2
+
+    for source in sources:
+        source.gate.set()
+    qtbot.waitUntil(lambda: all(source.loaded == [0] for source in sources))
+
+
 def test_a_destroyed_loader_drains_its_queue_without_decoding(
     qtbot: QtBot, delete_at_teardown: DeleteAtTeardown
 ) -> None:

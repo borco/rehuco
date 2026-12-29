@@ -12,9 +12,18 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.image_scans import ImageScans
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
-from rehuco_agent.settings.excluded_files_settings import shared_excluded_files_settings
 from rehuco_agent.settings.reference_images_settings import shared_reference_images_settings
-from rehuco_core import JobPaused, JobState, RehuDocument, ScanImagesJob, TaskQueue
+from rehuco_core import (
+    PRIORITY_IDLE,
+    PRIORITY_LOW,
+    JobPaused,
+    JobState,
+    LockReason,
+    LockReasonKind,
+    RehuDocument,
+    ScanImagesJob,
+    TaskQueue,
+)
 
 from rehuco_agent_tests.delete_at_teardown import DeleteAtTeardown
 from rehuco_agent_tests.documents.test_checksum_actions import (  # noqa: F401  # pylint: disable=unused-import
@@ -39,6 +48,18 @@ def model_at(path: Path | None) -> RehuDocumentModel:
     :returns: its model.
     """
     return RehuDocumentModel(RehuDocument({"type": "ReferenceImages", "id": ID, "sources": [{"title": "Hands"}]}, path))
+
+
+def scan_job(queue: TaskQueue, serial: int) -> ScanImagesJob:
+    """The scan a row stands for.
+
+    :param queue: the queue.
+    :param serial: the row's serial.
+    :returns: its job.
+    """
+    job = queue.job(serial)
+    assert isinstance(job, ScanImagesJob)
+    return job
 
 
 @fixture(name="scans")
@@ -153,21 +174,19 @@ def test_a_scan_is_queued_with_the_settings_of_the_moment(scans: ImageScans, que
 
     **Test steps:**
 
-    * change the extensions, the excluded files and the working image size
+    * change the extensions and the working image size
     * trigger the action
-    * verify one job over the record, carrying them and the record's id
+    * verify one job over the record that the user asked for, carrying them and the record's id
     """
     shared_reference_images_settings().extensions = (".bmp",)
     shared_reference_images_settings().working_image_size = 256
-    excluded = shared_excluded_files_settings().excluded_file_patterns
 
     scans.scan_action.trigger()
 
     [row] = queued_rows(queue)
-    job = queue.job(row.serial)
-    assert isinstance(job, ScanImagesJob)
+    job = scan_job(queue, row.serial)
     assert (job.source, job.resource_id, job.working_size) == (RECORD, ID, 256)
-    assert (job.extensions, job.excluded_patterns) == ((".bmp",), excluded)
+    assert (job.extensions, job.idle, row.priority) == ((".bmp",), False, PRIORITY_LOW)
 
 
 @mark.usefixtures("held")
@@ -183,6 +202,81 @@ def test_asking_twice_queues_one_scan(scans: ImageScans, queue: TaskQueue) -> No
     scans.scan_action.trigger()
 
     assert len(queued_rows(queue)) == 1
+
+
+@mark.usefixtures("held")
+def test_what_is_left_of_a_record_is_scanned_after_everything_else(scans: ImageScans, queue: TaskQueue) -> None:
+    """Nobody asked for it, so every other job goes first, and leaving the record again adds nothing (#804).
+
+    **Test steps:**
+
+    * have what is left of a record scanned, twice, and of another one
+    * verify one idle job each, the last in line, with the id it was given
+    """
+    for record in (RECORD, RECORD, OTHER):
+        scans.scan_what_is_left(record, ID)
+
+    rows = queued_rows(queue)
+    jobs = [scan_job(queue, row.serial) for row in rows]
+    assert [(job.source, job.resource_id, job.idle) for job in jobs] == [(RECORD, ID, True), (OTHER, ID, True)]
+    assert [row.priority for row in rows] == [PRIORITY_IDLE, PRIORITY_IDLE]
+
+
+@mark.usefixtures("held")
+def test_asking_for_a_scan_nobody_had_asked_for_makes_it_the_users(scans: ImageScans, queue: TaskQueue) -> None:
+    """The one row takes the user's place in line and does what the user's scan does; leaving the record again takes
+    neither back (#804).
+
+    **Test steps:**
+
+    * have what is left scanned, trigger the action, and have what is left scanned again
+    * verify one row, at the user's priority and not idle
+    """
+    scans.scan_what_is_left(RECORD, ID)
+    scans.scan_action.trigger()
+    scans.scan_what_is_left(RECORD, ID)
+
+    [row] = queued_rows(queue)
+    assert (row.priority, scan_job(queue, row.serial).idle) == (PRIORITY_LOW, False)
+
+
+@mark.parametrize(
+    ("name", "value"),
+    [param("saved_on_disk", False, id="never saved"), param("gone", "The file is gone.", id="gone")],
+)
+def test_nothing_is_kept_beside_a_record_that_is_not_there(
+    queue: TaskQueue, delete_at_teardown: DeleteAtTeardown, name: str, value: object
+) -> None:
+    """What a viewer extracts is kept beside a record on disk only (#804).
+
+    **Test steps:**
+
+    * ask about a record on disk, then about one that is not there
+    * verify only the first may be written
+    """
+    model = model_at(RECORD)
+    scans = delete_at_teardown(ImageScans(model, queue))
+    assert scans.writable
+
+    setattr(model, name, value)
+
+    assert not scans.writable
+
+
+def test_nothing_is_kept_beside_a_missing_record(queue: TaskQueue, delete_at_teardown: DeleteAtTeardown) -> None:
+    """A record opened after it was deleted is a locked stand-in with a path (#804).
+
+    **Test steps:**
+
+    * lock a record as missing
+    * verify it may not be written
+    """
+    model = model_at(RECORD)
+    scans = delete_at_teardown(ImageScans(model, queue))
+
+    model.lock_reasons = [LockReason(LockReasonKind.MISSING, "not there")]
+
+    assert not scans.writable
 
 
 # endregion

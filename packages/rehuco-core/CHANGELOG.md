@@ -32,6 +32,13 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   `PreviewStore.missing_steps` says what an image still lacks (#803).
 - **`ServerGate`** and `ServerGates`: one read at a time per server and two per local volume, the active viewer's first,
   then other viewers', then a job's (#802).
+- **For a viewer that fills the `.rehuimg`** (#804): the read ranks `FULL_VIEW`, before every other, and `OPEN_PACK`,
+  between the viewers' and a job's; `ImageAsker.ask` can hand out the bytes read (`on_read`) and read a known image
+  again (`reread`); an asker can take working images of any size and keep its archives open.
+- **`PRIORITY_IDLE`**, 20, and an **idle `ScanImagesJob`** (`idle`), for a scan nobody asked for: it keeps working
+  images made at another size, and its archives open while it steps aside for a viewer (#804).
+- `is_known_trash`: what is nobody's content, whatever a machine's exclusions say. A `ScanImagesJob` leaves it out, and
+  takes no exclusion patterns (#804).
 - `ArchiveCache`, moved here from `rehuco-agent`: reads images out of archives kept open between reads. Its `fetch`
   tells an archive that could not be read (`ContentUnreadableError`) from an image that is broken (#801).
 - `ContentImageScanner.listing`: a resource's content images, and the archives and folders that could not be read

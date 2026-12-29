@@ -28,13 +28,19 @@ past two the first image only comes later. The second keeps one slow read from h
 class ReadRank(IntEnum):
     """Who reads, the lower first."""
 
-    ACTIVE_VIEWER = 0
+    FULL_VIEW = 0
+    """The one image shown at its full size, which its grid's thumbnails wait for (#804)."""
+
+    ACTIVE_VIEWER = 1
     """The viewer of the document being looked at."""
 
-    VIEWER = 1
+    VIEWER = 2
     """Any other viewer."""
 
-    JOB = 2
+    OPEN_PACK = 3
+    """What an open record's viewer does not show, extracted while the record stays open (#804)."""
+
+    JOB = 4
     """A task-queue job."""
 
 
@@ -44,7 +50,8 @@ class GateTurn:
 
     :param rank: who reads.
     :param place: its place among those of its rank. A viewer's newest request goes first, being what is on screen now;
-        a job's go in the order asked, since it always has a few waiting and its first would never get its turn.
+        the rest of an open pack and a job's go in the order asked, since each always has a few waiting and its first
+        would never get its turn.
     """
 
     rank: ReadRank
@@ -62,7 +69,7 @@ def next_turn(rank: ReadRank) -> GateTurn:
     :returns: the turn.
     """
     number = next(TURN_NUMBERS)
-    return GateTurn(rank, number if rank is ReadRank.JOB else -number)
+    return GateTurn(rank, number if rank >= ReadRank.OPEN_PACK else -number)
 
 
 class ServerGate:

@@ -24,7 +24,9 @@ could not be read (:class:`ContentUnreadableError`, saying nothing about the ima
 **And an idle cache holds nothing** (#355). Only an in-app rename can ask a handle to close; Explorer
 or another machine on the same share cannot. So handles are pooled across a burst of
 reads and closed once reads stop (:data:`IDLE_CLOSE_SECONDS`), on every platform, since a handle kept
-open on an SMB share blocks the server's other clients whatever the reader's own operating system.
+open on an SMB share blocks the server's other clients whatever the reader's own operating system. The one exception
+is a scan nobody waits for, which steps aside for every viewer and keeps its archives meanwhile
+(:meth:`ArchiveCache.keep_open`, #804).
 """
 
 import threading
@@ -153,6 +155,7 @@ class ArchiveCache:  # pylint: disable=too-many-instance-attributes
         # check (if any), and whether the cache has gone away so no check may start again
         self.__last_read = 0.0
         self.__idle_timer: threading.Timer | None = None
+        self.__keepers = 0
         self.__closed = False
         # a stable callable, so removing it finds the one that was added
         self.__on_yield: Final[Callable[[], None]] = self.__close_handles_for_rename
@@ -213,6 +216,20 @@ class ArchiveCache:  # pylint: disable=too-many-instance-attributes
         check on the way out, so it closes once that reader is done.
         """
         self.__close_unused(lambda _handle: True)
+
+    def keep_open(self) -> None:
+        """Leave the handles open however long nothing is read, until :meth:`let_idle` (#804): for a scan that steps
+        aside for a viewer and goes on with the same archives. A rename still closes them, and so does being asked to.
+        """
+        with self.__lock:
+            self.__keepers += 1
+
+    def let_idle(self) -> None:
+        """Take one :meth:`keep_open` back; after the last, the handles close once reads have stopped, as ever."""
+        with self.__lock:
+            self.__keepers -= 1
+            if not self.__keepers and self.__handles and self.__idle_timer is None and not self.__closed:
+                self.__start_idle_timer(self.__idle_after)
 
     def close(self) -> None:
         """Close every open handle and leave the rename barrier, for a cache that is going away."""
@@ -383,7 +400,7 @@ class ArchiveCache:  # pylint: disable=too-many-instance-attributes
         """
         with self.__lock:
             self.__idle_timer = None
-            if self.__closed:
+            if self.__closed or self.__keepers:
                 return
             remaining = self.__last_read + self.__idle_after - time.monotonic()
             if remaining > 0:
