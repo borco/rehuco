@@ -144,6 +144,7 @@ from .external_tools import (
     shared_tool_locator,
     version_text,
 )
+from .image_extractor import DEFAULT_IMAGE_EXTRACTOR, Extraction, ImageAsker, ImageExtractor
 from .image_scanning import (
     DEFAULT_WORKING_IMAGE_SIZE,
     MAX_WORKING_IMAGE_SIZE,
@@ -604,6 +605,7 @@ from .scan_sidecar import (
     scan_key,
 )
 from .scan_sidecar_names import is_scan_sidecar_name, scan_sidecar_owner, scan_sidecar_path
+from .server_gate import DEFAULT_SERVER_GATES, ReadRank, ServerGate, ServerGates
 from .staged_copy import GivenBack, StagedCopy, StagedFolderError
 from .staged_images import (
     StagedImageName,
@@ -955,6 +957,7 @@ __all__ = [
     "DEFAULT_DELETER",
     "DEFAULT_DELETER_PROVIDER",
     "DEFAULT_DURATION_PROBE",
+    "DEFAULT_IMAGE_EXTRACTOR",
     "DEFAULT_JOIN_LIMIT",
     "DEFAULT_LAYOUTS",
     "DEFAULT_LOCK_TIMEOUT_SECONDS",
@@ -963,6 +966,7 @@ __all__ = [
     "DEFAULT_RECORD_MOVE_HOST",
     "DEFAULT_RENAME_COORDINATOR",
     "DEFAULT_RENAME_YIELD_TIMEOUT",
+    "DEFAULT_SERVER_GATES",
     "DEFAULT_SHUTDOWN_TIMEOUT",
     "DEFAULT_SPLIT_LIMIT",
     "DEFAULT_TEMPORARY_FOLDER",
@@ -971,6 +975,7 @@ __all__ = [
     "DEFAULT_UNKNOWN_USERNAME",
     "DEFAULT_WORKING_IMAGE_SIZE",
     "DETACHED_PHASES",
+    "Extraction",
     "FAB_STANDARD_LICENSE",
     "FAB_UEFN_REFERENCE_ONLY_LICENSE",
     "FAB_UE_ONLY_LICENSE",
@@ -1150,6 +1155,7 @@ __all__ = [
     "RESOURCE_FIELD_NAMES",
     "RESTORED_UNFINISHED_STATES",
     "ROOT_MAPPINGS_FILE_NAME",
+    "ReadRank",
     "RebalanceBucketsJob",
     "RecordBucketMover",
     "RecordCheck",
@@ -1227,6 +1233,8 @@ __all__ = [
     "SaveRecordJob",
     "SavedRecord",
     "ScanCatalogRootJob",
+    "ImageAsker",
+    "ImageExtractor",
     "ImageScan",
     "ScanImagesJob",
     "ScanKey",
@@ -1239,6 +1247,8 @@ __all__ = [
     "ScreenshotRename",
     "ScreenshotSkipReason",
     "ScreenshotSlotMatch",
+    "ServerGate",
+    "ServerGates",
     "SettledTemporaryFolder",
     "SourceChangedError",
     "SourceListing",

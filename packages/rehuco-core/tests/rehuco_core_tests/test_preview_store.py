@@ -6,6 +6,7 @@ timer is a stand-in run by hand.
 
 import errno
 import sqlite3
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Thread
@@ -255,6 +256,24 @@ def test_a_full_batch_is_written_at_once(record: Path, store: PreviewStore, time
     timer.return_value.cancel.assert_called_once()
 
 
+def test_sizes_alone_wait_for_the_timer(record: Path, store: PreviewStore, timer: MagicMock) -> None:
+    """Sizes read off headers come by the thousand, so they never make a batch full, only a timer start.
+
+    **Test steps:**
+
+    * put many sizes, and verify nothing is written and the timer was started
+    * put images until one short of a batch, then one more, and verify all are written
+    """
+    store.put(ScannedImage(key(number), 40, 30) for number in range(1000, 1000 + 2 * STORE_BATCH_IMAGES))
+    store.put(result(number) for number in range(1, STORE_BATCH_IMAGES))
+    timer.assert_called_once()
+    assert not scan_sidecar_path(record).exists()
+
+    store.put([result(STORE_BATCH_IMAGES)])
+
+    assert len(written(record)) == 3 * STORE_BATCH_IMAGES
+
+
 def test_a_few_results_are_written_after_a_while(record: Path, store: PreviewStore, timer: MagicMock) -> None:
     """The first unwritten result starts the one timer; the next one after its write starts another.
 
@@ -435,6 +454,45 @@ def test_a_failure_that_may_pass_keeps_the_batch(
     assert written(record) == [key(1)]
 
 
+def test_a_write_waiting_for_another_holds_up_no_rename(
+    record: Path, store: PreviewStore, coordinator: RenameCoordinator, mocker: MockerFixture
+) -> None:
+    """Two writes that meet a lock held elsewhere wait for it in turn, and a rename goes in between: it waits for one
+    of them, never for both (#802).
+
+    **Test steps:**
+
+    * keep a write waiting for the record's lock, and start another behind it
+    * rename another record, the first write giving up as the rename asks readers to let go, and the second only after
+    * verify the rename went through
+    """
+    other = write_resource(record.parent.with_name("other"), {})
+    waiting, give_up, renamed = Event(), Event(), Event()
+    patience = iter([give_up, renamed])
+
+    def busy(path: Path, *, user: str | None) -> None:
+        del user
+        waiting.set()
+        assert next(patience).wait(10)
+        raise RecordLockedError(lock_path_for(path), None)
+
+    mocker.patch(f"{MODULE}.locked_record", side_effect=busy)
+    coordinator.add_yield_listener(give_up.set)
+    store.put([result(1)])
+    writers = [Thread(target=store.flush, daemon=True) for _ in range(2)]
+    writers[0].start()
+    assert waiting.wait(10)
+    writers[1].start()
+    writers[1].join(0.1)
+
+    try:
+        assert coordinator.rename(other, "renamed").exists()
+    finally:
+        renamed.set()
+        for writer in writers:
+            writer.join(10)
+
+
 def test_a_record_that_is_gone_gets_no_file(record: Path, store: PreviewStore) -> None:
     """Results of a deleted record are written nowhere.
 
@@ -451,6 +509,84 @@ def test_a_record_that_is_gone_gets_no_file(record: Path, store: PreviewStore) -
         store.write()
 
     assert not scan_sidecar_path(record).exists()
+
+
+# endregion
+
+# region A scan at the store
+
+
+def test_a_scan_keeps_what_a_quiet_write_is_refused(record: Path, store: PreviewStore, mocker: MockerFixture) -> None:
+    """While a scan is at the store, a file that may not be written costs no working image: the scan's own write says
+    so, and once the last scan is gone the store gives up as for a viewer.
+
+    **Test steps:**
+
+    * refuse the writes, one before a scan begins, then one with two scans at the store, one of which ends
+    * verify the image put meanwhile still has its working image, and an outright write raises
+    * end the other scan and flush, and verify the working image is let go
+    """
+    mocker.patch(f"{MODULE}.locked_record", side_effect=PermissionError("Access is denied"))
+    store.put([result(1)])
+    store.flush()
+    assert store.working_image(key(1)) is None
+
+    with store.scanning():
+        with store.scanning():
+            store.put([result(2)])
+        store.flush()
+        assert store.working_image(key(2)) == b"webp 2"
+        with raises(PermissionError):
+            store.write()
+
+    store.flush()
+    assert store.working_image(key(2)) is None
+    assert not scan_sidecar_path(record).exists()
+
+
+def test_a_scan_that_ends_leaves_no_write_behind(store: PreviewStore, timer: MagicMock, mocker: MockerFixture) -> None:
+    """When a scan is over, however it ended, no write is to come and none is running; the next result is written as
+    any other.
+
+    **Test steps:**
+
+    * put a result with a scan at the store, hold a write of it, and end the scan with an error on another thread
+    * verify the scan has not ended, then let the write go and verify it does
+    * put another result in a scan that ends, and verify the timer was called off, and starts again with the next
+    """
+    writing, release, ended = Event(), Event(), Event()
+    write = ScanSidecar.write
+
+    def held(sidecar: ScanSidecar, images: list[ScannedImage]) -> None:
+        writing.set()
+        assert release.wait(10)
+        write(sidecar, images)
+
+    def scan() -> None:
+        with suppress(RuntimeError), store.scanning():
+            assert writing.wait(10)
+            raise RuntimeError("the share is gone")
+        ended.set()
+
+    patched = mocker.patch.object(ScanSidecar, "write", autospec=True, side_effect=held)
+    scanning = Thread(target=scan, daemon=True)
+    scanning.start()
+    store.put([result(1)])
+    writer = Thread(target=store.flush, daemon=True)
+    writer.start()
+    assert not ended.wait(0.1)
+    release.set()
+    assert ended.wait(10)
+    writer.join(10)
+    mocker.stop(patched)
+
+    timer.reset_mock()
+    with store.scanning():
+        store.put([result(2)])
+        timer.return_value.cancel.assert_not_called()
+    timer.return_value.cancel.assert_called_once()
+    store.put([result(3)])
+    assert timer.call_count == 2
 
 
 # endregion

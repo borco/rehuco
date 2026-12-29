@@ -7,6 +7,7 @@ or a WebP's is not (:data:`ORIENTED_FORMATS`). An image that cannot be decoded i
 """
 
 import io
+from collections.abc import Callable
 from typing import IO, Final
 
 import xxhash
@@ -62,19 +63,26 @@ def read_image_size(source: IO[bytes]) -> tuple[int, int] | None:
         return None
 
 
-def scan_image(key: ScanKey, data: bytes, working_size: int) -> ScannedImage:
+def scan_image(
+    key: ScanKey, data: bytes, working_size: int, on_decoded: Callable[[Image.Image], None] | None = None
+) -> ScannedImage:
     """Scan one image: hash its bytes, decode it once and make its working image.
 
     :param key: the image.
     :param data: its encoded bytes, all of them.
     :param working_size: the longest the working image's long edge may be, in pixels.
+    :param on_decoded: handed the working image's pixels (:func:`reduced_image`) before they are encoded, which takes a
+        third of the time (#802): to be read and not changed. It must not raise.
     :returns: the result; one with an ``error``, and no size or working image, when it does not decode.
     """
     xxh3 = xxhash.xxh3_64(data).hexdigest()
     try:
         with Image.open(io.BytesIO(data)) as image:
             width, height = upright_size(image)
-            working = make_working_image(image, working_size)
+            pixels = reduced_image(image, working_size)
+            if on_decoded is not None:
+                on_decoded(pixels)
+            working = encoded_working_image(pixels, working_size)
     # Pillow's decoders raise whatever a malformed file trips over, and none of it may end the scan
     except Exception as error:  # pylint: disable=broad-exception-caught
         return ScannedImage(key, xxh3=xxh3, error=decode_error_text(error))
@@ -93,15 +101,15 @@ def decode_error_text(error: Exception) -> str:
     return str(error) or type(error).__name__
 
 
-def make_working_image(image: Image.Image, working_size: int) -> WorkingImage:
-    """Make an image's working image: upright, scaled down to fit, never up.
+def reduced_image(image: Image.Image, working_size: int) -> Image.Image:
+    """An image's pixels as its working image has them: upright, scaled down to fit, never up.
 
     A JPEG is decoded at a fraction of its size, which is most of what makes a scan affordable: Pillow asks its
     decoder for the smallest one that is still large enough.
 
     :param image: the image, as opened; reduced in place.
     :param working_size: the longest its long edge may be, in pixels.
-    :returns: the working image.
+    :returns: the pixels, RGB or RGBA; ``info["icc_profile"]`` is the color profile that describes them, or ``None``.
     """
     # a CMYK profile does not describe the RGB pixels kept
     oriented = image.format in ORIENTED_FORMATS
@@ -116,6 +124,19 @@ def make_working_image(image: Image.Image, working_size: int) -> WorkingImage:
     upright = ImageOps.exif_transpose(image) if oriented else image
     if upright.mode not in ("RGB", "RGBA"):
         upright = upright.convert("RGBA" if upright.has_transparency_data else "RGB")
+    # an image that fits as it is has only been opened so far, and may still turn out to be broken
+    upright.load()
+    upright.info["icc_profile"] = profile
+    return upright
+
+
+def encoded_working_image(pixels: Image.Image, working_size: int) -> WorkingImage:
+    """Encode a working image.
+
+    :param pixels: what :func:`reduced_image` made.
+    :param working_size: the size it was made for.
+    :returns: the working image.
+    """
     encoded = io.BytesIO()
-    upright.save(encoded, "WEBP", quality=WEBP_QUALITY, icc_profile=profile)
-    return WorkingImage(working_size, upright.width, upright.height, encoded.getvalue())
+    pixels.save(encoded, "WEBP", quality=WEBP_QUALITY, icc_profile=pixels.info["icc_profile"])
+    return WorkingImage(working_size, pixels.width, pixels.height, encoded.getvalue())
