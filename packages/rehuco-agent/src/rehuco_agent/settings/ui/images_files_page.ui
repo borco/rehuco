@@ -128,57 +128,6 @@
     </widget>
    </item>
    <item>
-    <widget class="QFrame" name="redaction_frame">
-     <property name="frameShape">
-      <enum>QFrame::Shape::StyledPanel</enum>
-     </property>
-     <property name="frameShadow">
-      <enum>QFrame::Shadow::Raised</enum>
-     </property>
-     <layout class="QVBoxLayout" name="redaction_frame_layout">
-      <item>
-       <widget class="QLabel" name="redaction_frame_label">
-        <property name="font">
-         <font>
-          <bold>true</bold>
-         </font>
-        </property>
-        <property name="text">
-         <string>Redaction</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QCheckBox" name="redaction_check_box">
-        <property name="text">
-         <string>Redact images</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QLabel" name="detector_label">
-        <property name="text">
-         <string>Detector:</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="RedactionDetectorEditor" name="detector_editor" native="true"/>
-      </item>
-      <item>
-       <widget class="WrappingLabel" name="redaction_note_label">
-        <property name="text">
-         <string>While this is on, Scan Images also has the detector look at each image, and keeps the regions it finds in the resource's .rehuimg file. Nothing is blurred yet.</string>
-        </property>
-        <property name="wordWrap">
-         <bool>true</bool>
-        </property>
-       </widget>
-      </item>
-     </layout>
-    </widget>
-   </item>
-   <item>
     <spacer name="bottom_spacer">
      <property name="orientation">
       <enum>Qt::Orientation::Vertical</enum>
@@ -203,11 +152,6 @@
    <class>WrappingLabel</class>
    <extends>QLabel</extends>
    <header>borco_pyside.widgets</header>
-  </customwidget>
-  <customwidget>
-   <class>RedactionDetectorEditor</class>
-   <extends>QWidget</extends>
-   <header>rehuco_agent.settings.ui.redaction_detector_editor</header>
   </customwidget>
  </customwidgets>
  <resources/>

@@ -88,6 +88,14 @@ IMAGE_PREVIEWS: Final = Command(
     # deaf the moment one had focus -- safe, since exactly one action carries this key
     (CommandScope.APP_WIDE, CommandScope.WINDOW),
 )
+REDACT_IMAGES: Final = Command(
+    "view.redact_images",
+    "Redact images",
+    "Draw over the parts of content images chosen on the Redaction settings page, or show the images as they are",
+    ("Ctrl+Shift+B",),
+    # app-wide first, as IMAGE_PREVIEWS is
+    (CommandScope.APP_WIDE, CommandScope.WINDOW),
+)
 
 # endregion
 
@@ -374,6 +382,7 @@ COMMANDS: Final = (
     QUIT,
     CYCLE_THEME,
     IMAGE_PREVIEWS,
+    REDACT_IMAGES,
     SAVE_DOCUMENT,
     MAXIMIZE_DOCK,
     REFRESH_FILES,

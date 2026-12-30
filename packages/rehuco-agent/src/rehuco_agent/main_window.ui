@@ -342,6 +342,17 @@
     <string>Show or hide the images of every open document -- its screenshot strip and its Content Images panel</string>
    </property>
   </action>
+  <action name="redact_images_action">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>R&amp;edact Images</string>
+   </property>
+   <property name="toolTip">
+    <string>Draw over the parts of content images chosen on the Redaction settings page, or show the images as they are</string>
+   </property>
+  </action>
   <action name="image_previews_toggle_action">
    <property name="checkable">
     <bool>true</bool>

@@ -11,7 +11,7 @@ from typing import Final
 
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QImage
-from rehuco_core import ContentImageEntry, ImageScan, PreviewStore, scan_key
+from rehuco_core import BlurBox, ContentImageEntry, ImageScan, PreviewStore, scan_key
 
 from ...fields.widgets.image_source import decode_image
 
@@ -63,6 +63,14 @@ class ScanReader:
         """
         data = None if self.__store is None else self.__store.working_image(scan_key(entry))
         return QImage() if data is None else decode_image(data, height)
+
+    def blur_boxes(self, entry: ContentImageEntry) -> tuple[BlurBox, ...] | None:
+        """The regions of an image that can be redacted.
+
+        :param entry: the image.
+        :returns: them, or ``None`` when nobody has looked for any.
+        """
+        return None if self.__store is None else self.__store.blur_boxes(scan_key(entry))
 
     def __scan(self, entry: ContentImageEntry) -> ImageScan:
         """What is known of an image.

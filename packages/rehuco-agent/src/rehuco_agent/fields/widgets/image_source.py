@@ -21,6 +21,8 @@ from PIL import Image, ImageOps
 from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, SignalInstance
 from PySide6.QtGui import QImage, QImageIOHandler, QImageReader
 
+from .redaction_effect import Redaction
+
 register_heif_opener()
 
 
@@ -144,6 +146,30 @@ def is_held(source: ImageSource, index: int) -> bool:
     :returns: whether the image is held back; never for a source that holds none.
     """
     return isinstance(source, HeldImageSource) and source.is_held(index)
+
+
+@runtime_checkable
+class RedactedImageSource(Protocol):  # pylint: disable=too-few-public-methods
+    """An `ImageSource` whose images may have regions to be drawn over ([[reference-images#modes]], #325). What it loads
+    is the image without that: whoever shows it draws it over, with
+    :func:`~rehuco_agent.fields.widgets.redaction_effect.redacted`."""
+
+    def redaction(self, index: int) -> Redaction | None:
+        """What is to be drawn over the image at ``index`` now. GUI thread only.
+
+        :param index: the position.
+        :returns: it, or ``None`` for nothing.
+        """
+
+
+def redaction_of(source: ImageSource, index: int) -> Redaction | None:
+    """:meth:`RedactedImageSource.redaction`, of any source.
+
+    :param source: the images.
+    :param index: the position.
+    :returns: what is to be drawn; nothing for a source that never has any.
+    """
+    return source.redaction(index) if isinstance(source, RedactedImageSource) else None
 
 
 DECODE_OVERSAMPLE: Final = 2

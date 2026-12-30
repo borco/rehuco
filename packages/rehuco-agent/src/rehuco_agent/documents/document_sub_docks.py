@@ -2847,11 +2847,12 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             analysis.analyze_on_read_changed,
             analysis.redo_outdated_on_read_changed,
             analysis.detector_changed,
+            analysis.rules_changed,
         ):
             self.__connect(signal, self.__on_analysis_settings_changed)
 
     def __on_analysis_settings_changed(self) -> None:
-        """Tell the images listed what is to be done to each before it is shown."""
+        """Tell the images listed what is to be done to each before it is shown, and what is drawn over it."""
         if self.__content_images_model is not None:
             self.__set_analysis(self.__content_images_model)
 
@@ -2867,6 +2868,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             redaction=analysis.redaction_enabled,
             redo_outdated=analysis.redo_outdated_on_read,
         )
+        content_model.set_redaction(analysis.rules if analysis.redaction_enabled else None)
 
     def __follow_image_settings(self, image_settings: ImageViewerSettings) -> None:
         """Subscribe to every image setting this document applies live: the maximized viewer's row,

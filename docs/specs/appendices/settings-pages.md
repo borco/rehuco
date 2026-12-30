@@ -92,8 +92,8 @@ and Tasks docks get.
 "Identity" (`IdentityPage`, #99), "Images" (a group, below), "Local Node" (`LocalNodePage`, #205, #506), "Logs" (`LogsPage`, #200, with *Banner lines*, #709),
 "Roots" (a group, below),
 "Session" (`SessionPage`, #65), "Shortcuts" (`ShortcutsPage`, #344), "System Integration", "Tasks" (`TasksPage`, #202),
-"Tools" (`ToolsPage`, #521) and "Videos" (a group, below). "Images" nests three children: "Display"
-(`ImagesDisplayPage`), "Content Extensions" (`ImagesFilesPage`) and "Sidecar Names"
+"Tools" (`ToolsPage`, #521) and "Videos" (a group, below). "Images" nests four children: "Display"
+(`ImagesDisplayPage`), "Content Extensions" (`ImagesFilesPage`), "Redaction" (`RedactionPage`, #325) and "Sidecar Names"
 (`ScreenshotPatternsPage`, #53, #287). "Locations" nests a page per resource type (`LocationTemplatesPage`, #322) and
 "Root Layout Templates" (`RootLayoutTemplatesPage`, #637), in alphabetical order. "Roots" nests "Catalog Caches"
 (`CatalogCachesPage`, #731), "New Root Presets" (`NewRootPresetsPage`, #637) and "Root Catalog"
@@ -203,9 +203,10 @@ and whether a maximized image shows its info overlay, on what backdrop, whether 
 close selects the image back in the dock (#221) — all `ImageViewerSettings` — and the width cap on an image embedded in
 a description (`MarkdownRenderingSettings`). "Images/Content Extensions" says which files count as a resource's content
 images, inside its archives and loose in its folder (`ReferenceImagesSettings`, #222; it was "Sidecar Extensions"
-until #650, though the list never governed the sidecars), how large a working image the image scan makes of each
-(#323, [[reference-images#scan-sidecar]]), and, until redaction has a page of its own (#325), whether images are
-redacted and which detector finds the regions (`RedactionDetectorEditor`, #324,
+until #650, though the list never governed the sidecars), and how large a working image the image scan makes of each
+(#323, [[reference-images#scan-sidecar]]). "Images/Redaction" (#325) says whether content images are redacted, which
+parts, from how sure a detection and with what effect ([[reference-images#modes]]), when they are analyzed
+([[reference-images#analysis-on-read]]), and which detector finds the regions (`RedactionDetectorEditor`, #324,
 [[reference-images#model-contracts]]). "Images/Sidecar Names" (`ScreenshotPatternsPage`, #53, #287)
 describes a resource's **sidecar images** — the image files kept beside it, which its thumbnail strip curates from and
 its description references with `![]()` — by how their names are recognized. The width cap and the extension list both
@@ -352,7 +353,8 @@ The dialog shell dispatches, it never interprets:
 What "saved" or "dropped" actually *means* is entirely up to each page. Two shapes exist today:
 
 - **Staged-edit pages** (`DescriptionsPage`, "Descriptions"; `ImagesDisplayPage`, "Images/Display";
-  `ImagesFilesPage`, "Images/Content Extensions"; `FilesPage`, "Files"; `VideosProbePage`, "Videos/Duration Probe";
+  `ImagesFilesPage`, "Images/Content Extensions"; `RedactionPage`, "Images/Redaction"; `FilesPage`, "Files";
+  `VideosProbePage`, "Videos/Duration Probe";
   `VideosExtensionsPage`, "Videos/Extensions"; `VideosPlayerPage`, "Videos/Player") —
   edits live in local widget/draft state until `save_changes()` pushes them somewhere permanent;
   `drop_changes()` discards the draft and reloads the fields from whatever is currently saved (a
@@ -714,7 +716,7 @@ now folded into a group (`"Images"`) finds the group row it became.
   (`AutoApplyGatedPage`, `settings_page.py`; optional). Auto-apply passes the page over while it answers no; Apply is
   not held back. `IdentityPage` (#798) answers no while the current user's name is being typed, until Enter or the
   field is left, since another user opens other documents ([[plugins#session-restore]]), and while the question about
-  the unsaved ones is up. A change refused there puts the former name back in the field. `ImagesFilesPage` (#324) answers
+  the unsaved ones is up. A change refused there puts the former name back in the field. `RedactionPage` (#324) answers
   no while a detection server's address is typed.
 - Use `WrappingLabel` (`borco_pyside.widgets`) for a paragraph of explanatory text, not a `QLabel` with
   `wordWrap` on. A plain wrapping `QLabel` hints as though its text were one wide line, and the frame
@@ -768,7 +770,8 @@ the optional `ExternallySavedPage` protocol: it emits `saved_changed` whenever t
 dialog answers with `SettingsFrameFilter.rebase` -- a frame with no edit shows the new saved value and stays clean
 (nothing was typed there), a frame with an edit keeps it, now compared with the new saved value, so an edit that
 equals what the menu just applied stops being one and *Reset* restores the new saved value. The menu follows an
-applied page the same way every other live consumer does, through the setting's `_changed` signal.
+applied page the same way every other live consumer does, through the setting's `_changed` signal. `RedactionPage` is
+another, beside *View* > *Redact Images* (#325).
 
 **Testing note:** the `lru_cache`d singleton persists across test functions within one process, and
 would otherwise leak state between tests (or read the developer's real on-disk settings) — see the

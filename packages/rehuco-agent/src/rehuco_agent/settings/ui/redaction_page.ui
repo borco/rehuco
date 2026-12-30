@@ -1,0 +1,336 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>RedactionPage</class>
+ <widget class="QWidget" name="RedactionPage">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>420</width>
+    <height>480</height>
+   </rect>
+  </property>
+  <layout class="QVBoxLayout" name="main_layout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <widget class="QFrame" name="redaction_frame">
+     <property name="frameShape">
+      <enum>QFrame::Shape::StyledPanel</enum>
+     </property>
+     <property name="frameShadow">
+      <enum>QFrame::Shadow::Raised</enum>
+     </property>
+     <layout class="QVBoxLayout" name="redaction_frame_layout">
+      <item>
+       <widget class="QLabel" name="redaction_frame_label">
+        <property name="font">
+         <font>
+          <bold>true</bold>
+         </font>
+        </property>
+        <property name="text">
+         <string>Redaction</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="redaction_check_box">
+        <property name="toolTip">
+         <string>Draw over the parts chosen below, in the Content Images panel and when an image is opened from it.</string>
+        </property>
+        <property name="text">
+         <string>Redact images</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="analyze_on_read_check_box">
+        <property name="toolTip">
+         <string>Run the detector on an image as it is shown, if it was not run on it yet. The image shows a mark until that is done.</string>
+        </property>
+        <property name="text">
+         <string>Tag and redact on read</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QCheckBox" name="redo_outdated_check_box">
+        <property name="toolTip">
+         <string>With Tag and redact on read, run the detector again on an image whose results came from another detector or an older version.</string>
+        </property>
+        <property name="text">
+         <string>Redo outdated results on read</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="WrappingLabel" name="redaction_note_label">
+        <property name="text">
+         <string>The images themselves are never changed, and one copied or dragged out is the original. An image the detector was not run on yet is shown as it is: turn on Tag and redact on read, or use Scan Images.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QFrame" name="parts_frame">
+     <property name="frameShape">
+      <enum>QFrame::Shape::StyledPanel</enum>
+     </property>
+     <property name="frameShadow">
+      <enum>QFrame::Shadow::Raised</enum>
+     </property>
+     <layout class="QVBoxLayout" name="parts_frame_layout">
+      <item>
+       <widget class="QLabel" name="parts_frame_label">
+        <property name="font">
+         <font>
+          <bold>true</bold>
+         </font>
+        </property>
+        <property name="text">
+         <string>Redact these parts</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QWidget" name="parts_widget" native="true">
+        <layout class="QGridLayout" name="parts_layout" columnstretch="0,0,1">
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item row="0" column="0">
+          <widget class="QCheckBox" name="male_genitals_check_box">
+           <property name="toolTip">
+            <string>Whether this part is redacted where it is bare.</string>
+           </property>
+           <property name="text">
+            <string>Male genitals</string>
+           </property>
+           <property name="checked">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="1">
+          <widget class="QSpinBox" name="male_genitals_spin_box">
+           <property name="toolTip">
+            <string>How sure the detector has to be of a region for it to be redacted. A lower value redacts more, by mistake too.</string>
+           </property>
+           <property name="prefix">
+            <string>from </string>
+           </property>
+           <property name="suffix">
+            <string> %</string>
+           </property>
+           <property name="minimum">
+            <number>10</number>
+           </property>
+           <property name="maximum">
+            <number>100</number>
+           </property>
+           <property name="singleStep">
+            <number>5</number>
+           </property>
+           <property name="value">
+            <number>25</number>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="0">
+          <widget class="QCheckBox" name="female_genitals_check_box">
+           <property name="toolTip">
+            <string>Whether this part is redacted where it is bare.</string>
+           </property>
+           <property name="text">
+            <string>Female genitals</string>
+           </property>
+           <property name="checked">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <widget class="QSpinBox" name="female_genitals_spin_box">
+           <property name="toolTip">
+            <string>How sure the detector has to be of a region for it to be redacted. A lower value redacts more, by mistake too.</string>
+           </property>
+           <property name="prefix">
+            <string>from </string>
+           </property>
+           <property name="suffix">
+            <string> %</string>
+           </property>
+           <property name="minimum">
+            <number>10</number>
+           </property>
+           <property name="maximum">
+            <number>100</number>
+           </property>
+           <property name="singleStep">
+            <number>5</number>
+           </property>
+           <property name="value">
+            <number>25</number>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="0">
+          <widget class="QCheckBox" name="female_nipples_check_box">
+           <property name="toolTip">
+            <string>Whether this part is redacted where it is bare.</string>
+           </property>
+           <property name="text">
+            <string>Female nipples</string>
+           </property>
+           <property name="checked">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="2" column="1">
+          <widget class="QSpinBox" name="female_nipples_spin_box">
+           <property name="toolTip">
+            <string>How sure the detector has to be of a region for it to be redacted. A lower value redacts more, by mistake too.</string>
+           </property>
+           <property name="prefix">
+            <string>from </string>
+           </property>
+           <property name="suffix">
+            <string> %</string>
+           </property>
+           <property name="minimum">
+            <number>10</number>
+           </property>
+           <property name="maximum">
+            <number>100</number>
+           </property>
+           <property name="singleStep">
+            <number>5</number>
+           </property>
+           <property name="value">
+            <number>25</number>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="0">
+          <widget class="QLabel" name="effect_label">
+           <property name="text">
+            <string>Effect:</string>
+           </property>
+          </widget>
+         </item>
+         <item row="3" column="1">
+          <widget class="QComboBox" name="effect_combo_box">
+           <property name="toolTip">
+            <string>What is drawn over a redacted part.</string>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="WrappingLabel" name="parts_note_label">
+        <property name="text">
+         <string>Every part the detector finds is kept, whatever is chosen here, so a change needs no new scan.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QFrame" name="detector_frame">
+     <property name="frameShape">
+      <enum>QFrame::Shape::StyledPanel</enum>
+     </property>
+     <property name="frameShadow">
+      <enum>QFrame::Shadow::Raised</enum>
+     </property>
+     <layout class="QVBoxLayout" name="detector_frame_layout">
+      <item>
+       <widget class="QLabel" name="detector_frame_label">
+        <property name="font">
+         <font>
+          <bold>true</bold>
+         </font>
+        </property>
+        <property name="text">
+         <string>Detector</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="RedactionDetectorEditor" name="detector_editor" native="true"/>
+      </item>
+      <item>
+       <widget class="WrappingLabel" name="detector_note_label">
+        <property name="text">
+         <string>While Redact images is on, Scan Images runs the detector on every image, and keeps what it finds in the resource's .rehuimg file.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <spacer name="bottom_spacer">
+     <property name="orientation">
+      <enum>Qt::Orientation::Vertical</enum>
+     </property>
+     <property name="sizeHint" stdset="0">
+      <size>
+       <width>0</width>
+       <height>0</height>
+      </size>
+     </property>
+    </spacer>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>WrappingLabel</class>
+   <extends>QLabel</extends>
+   <header>borco_pyside.widgets</header>
+  </customwidget>
+  <customwidget>
+   <class>RedactionDetectorEditor</class>
+   <extends>QWidget</extends>
+   <header>rehuco_agent.settings.ui.redaction_detector_editor</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

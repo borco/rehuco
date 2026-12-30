@@ -26,11 +26,16 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 - A scan takes the images this machine's *Excluded Files* leave out as well, since its file is everyone's. It leaves out
   what is trash on every machine: `Thumbs.db` and the like, and the folders `__MACOSX`, `.Trash`, `$RECYCLE.BIN`,
   `@Recycle`, `@eaDir` and their kind (#804).
-- **Redaction**, on *Settings* > *Images* > *Content Extensions*, chooses what finds the genitals and nipples in reference
-  images: a NudeNet model, downloaded from there with its size and its AGPL-3.0 license shown, an ONNX file of your own,
-  or a detection server on this computer. With **Redact images** on, *Scan Images* finds them and keeps their places in
-  the `.rehuimg` file. **Nothing is drawn over them yet.** Images never leave the computer, and nothing is downloaded
-  unasked. The installers include what this needs; with pip it is `rehuco-agent[vision]` (#324).
+- **Redact Images**, in the *View* menu (`Ctrl+Shift+B`), hides genitals and nipples in the *Content Images* dock and in
+  its maximized view, under a blur, a mosaic or a solid color. The new *Settings* > *Images* > **Redaction** page chooses
+  which parts, how sure a detection has to be, and the effect; a change is seen at once, with nothing scanned again. The
+  images themselves are never changed, and *Copy* or a drag still takes the original. An image nobody has looked for them
+  in yet is shown as it is: *Scan Images* finds them in a whole pack, and **Tag and redact on read** in each image as it
+  is shown, which then waits for it. It is off to start with (#325).
+- **What finds them** is chosen on the same page: a NudeNet model, downloaded from there with its size and its AGPL-3.0
+  license shown, an ONNX file of your own, or a detection server on this computer. Their places are kept in the
+  `.rehuimg` file. Images never leave the computer, and nothing is downloaded unasked. The installers include what this
+  needs; with pip it is `rehuco-agent[vision]` (#324).
 
 ### Changed
 

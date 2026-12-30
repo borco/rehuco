@@ -21,6 +21,7 @@ SETTINGS_PAGE_CLASSES: Final = (
     "LocationTemplatesPage",
     "LogsPage",
     "NewRootPresetsPage",
+    "RedactionPage",
     "RootCatalogPage",
     "RootLayoutTemplatesPage",
     "ScrapersPage",
