@@ -19,11 +19,12 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
-from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QPainter, QPainterPath, QPalette, QPixmap, QWheelEvent
+from PySide6.QtGui import QColor, QContextMenuEvent, QMouseEvent, QPainter, QPainterPath, QPalette, QPixmap, QWheelEvent
 from PySide6.QtWidgets import QAbstractItemView, QFrame, QListView, QStyledItemDelegate, QStyleOptionViewItem, QWidget
 
+from .analyzing_mark import paint_analyzing_mark
 from .image_export import ImageExporter, PressTracker
-from .image_source import ImageSource
+from .image_source import ImageSource, is_held
 from .image_strip import THUMBNAIL_BORDER
 from .thumbnail_loader import ThumbnailLoader
 
@@ -126,6 +127,9 @@ class ThumbnailDelegate(QStyledItemDelegate):
             color = option.palette.color(QPalette.ColorRole.Text)
             color.setAlpha(PLACEHOLDER_ALPHA)
             painter.fillRect(rect, color)
+            if self.__row.is_held(index.row()):
+                color = self.__row.mark_color or option.palette.color(QPalette.ColorRole.PlaceholderText)
+                paint_analyzing_mark(painter, rect, color)
         if index.row() == self.__row.current_index:
             border = THUMBNAIL_BORDER
             ring = QPainterPath()
@@ -162,6 +166,7 @@ class ThumbnailRow(QListView):  # pylint: disable=too-many-instance-attributes
         self.__height = height
         self.__current = -1
         self.__exporter: ImageExporter | None = None
+        self.__mark_color: QColor | None = None
         self.__press: Final = PressTracker()
         self.__model: Final = ImageSourceModel(self)
         self.setModel(self.__model)
@@ -199,6 +204,19 @@ class ThumbnailRow(QListView):  # pylint: disable=too-many-instance-attributes
         # keeps its identity for as long as the closure lives, which `id(self)` would not
         requester: Final = self.__requester
         self.destroyed.connect(lambda: loader.retain(requester, ()))
+
+    @property
+    def mark_color(self) -> QColor | None:
+        """The color of a held thumbnail's mark; ``None`` takes the palette's."""
+        return self.__mark_color
+
+    def set_mark_color(self, color: QColor) -> None:
+        """Take the color of a held thumbnail's mark, for a row laid over a backdrop of its owner's (#805).
+
+        :param color: it.
+        """
+        self.__mark_color = QColor(color)
+        self.viewport().update()
 
     def set_exporter(self, exporter: ImageExporter | None) -> None:
         """Let a thumbnail be dragged out of the row as a file and as pixels (#395).
@@ -309,12 +327,21 @@ class ThumbnailRow(QListView):  # pylint: disable=too-many-instance-attributes
         paint asks for.
 
         :param index: the position.
-        :returns: the pixmap, or ``None`` while it is pending or after it failed.
+        :returns: the pixmap, or ``None`` while it is pending or held back, or after it failed.
         """
         source = self.__model.source
-        if source is None:
+        if source is None or self.is_held(index):
             return None
         return self.__loader.request(self.__requester, source, index, self.__height, self.devicePixelRatio())
+
+    def is_held(self, index: int) -> bool:
+        """Whether ``index``'s image is held back to be tagged and redacted (#805).
+
+        :param index: the position.
+        :returns: whether it is.
+        """
+        source = self.__model.source
+        return source is not None and is_held(source, index)
 
     def cached_thumbnail(self, index: int) -> QPixmap | None:
         """The thumbnail for ``index`` if it is already decoded, requesting nothing -- what a size hint

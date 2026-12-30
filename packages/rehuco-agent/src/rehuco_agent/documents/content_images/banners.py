@@ -47,8 +47,13 @@ at every level, a folder's own images before its subfolders and archives); this 
 from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Final
 
 from rehuco_core import ContentImageEntry
+
+EXPANDED_MARK: Final = "-"
+COLLAPSED_MARK: Final = "+"
+"""What a banner is prefixed with: the mark says what a click on it does next."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,3 +156,25 @@ def group_of(
         current = banners.get(index, current)
         groups.append(current)
     return groups
+
+
+def banner_label(key: str, count: int, *, collapsed: bool) -> str:
+    """The text a banner row shows for group ``key``: its mark, the key, and how many images it holds.
+
+    :param key: the group's key (`banner_text`).
+    :param count: how many images the group holds.
+    :param collapsed: whether the group is collapsed.
+    :returns: e.g. ``- foo.zip [32]``.
+    """
+    return " ".join(banner_parts(key, count, collapsed=collapsed))
+
+
+def banner_parts(key: str, count: int, *, collapsed: bool) -> tuple[str, str]:
+    """`banner_label` in its two painted parts: the mark, and the key with its count.
+
+    :param key: the group's key (`banner_text`).
+    :param count: how many images the group holds.
+    :param collapsed: whether the group is collapsed.
+    :returns: e.g. ``("-", "foo.zip [32]")``.
+    """
+    return COLLAPSED_MARK if collapsed else EXPANDED_MARK, f"{key} [{count}]"

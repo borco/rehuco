@@ -25,15 +25,19 @@ from PySide6.QtCore import (
     Qt,
     QThreadPool,
     Signal,
+    SignalInstance,
     Slot,
 )
 from PySide6.QtGui import QImage
 from rehuco_core import (
+    DEFAULT_IMAGE_ANALYZER,
     DEFAULT_IMAGE_EXTRACTOR,
     DEFAULT_RENAME_COORDINATOR,
     EXCLUDED_FILE_PATTERNS,
+    AnalysisWish,
     ArchiveCache,
     ContentImageEntry,
+    ImageAnalyzer,
     ImageExtractor,
     PreviewStore,
     RenameCoordinator,
@@ -43,8 +47,9 @@ from rehuco_core import (
 from ...fields.widgets.image_source import ImageDescription, decode_image, image_size
 from .banners import archive_relative_path
 from .jpeg_header import jpeg_header_is_cut
-from .pack_extraction import PackExtraction
+from .pack_extraction import PackExtraction, screen_rank
 from .scan_reader import ScanReader
+from .screen_analysis import ScreenAnalysis
 from .screen_images import ScreenImages
 
 type ModelIndex = QModelIndex | QPersistentModelIndex
@@ -62,24 +67,39 @@ class ArchiveImageSource:
     :param scan: what is stored of them; ``None`` reads every image itself.
     :param images: what has them extracted as they are drawn; ``None`` reads them through ``cache``, and so does one
         closed since, for a viewer still open over a listing that was replaced.
+    :param analysis: what holds images back for tagging and redaction (#805); ``None`` holds none.
+    :param releases: what fires when that changes.
     """
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         entries: Sequence[ContentImageEntry],
         cache: ArchiveCache,
         rehu_directory: Path,
         scan: ScanReader | None = None,
         images: ScreenImages | None = None,
+        analysis: ScreenAnalysis | None = None,
+        releases: SignalInstance | None = None,
     ) -> None:
         self.__entries: Final = list(entries)
         self.__cache: Final = cache
         self.__rehu_directory: Final = rehu_directory
         self.__scan: Final = scan if scan is not None else ScanReader()
         self.__images: Final = images
+        self.__analysis: Final = analysis
+        self.__releases: Final = releases
 
     def __len__(self) -> int:
         return len(self.__entries)
+
+    @property
+    def releases(self) -> SignalInstance | None:
+        """See `~rehuco_agent.fields.widgets.image_source.HeldImageSource`."""
+        return self.__releases
+
+    def is_held(self, index: int) -> bool:
+        """Whether the image waits to be tagged and redacted (#805)."""
+        return self.__analysis is not None and self.__analysis.holds(self.__entries[index])
 
     def key(self, index: int) -> TierZeroKey:
         """The member's tier-0 key ([[reference-images#image-identity]])."""
@@ -272,7 +292,11 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         own, so browsing never blocks renaming it -- or ``None`` for none.
     :param parent: optional Qt parent.
     :param extractor: who reads the images of a record that may be written.
+    :param analyzer: who tags and redacts them as they are shown (#805); the process-wide one when ``None``.
     """
+
+    released = Signal()
+    """Fires when which images are held back for tagging and redaction may have changed (#805)."""
 
     enumerated = Signal(int, list, object)
     """Where an `EnumerateJob`'s generation, entries and `~rehuco_core.PreviewStore` land on the GUI thread, relayed
@@ -290,10 +314,15 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         coordinator: RenameCoordinator | None = None,
         parent: QObject | None = None,
         extractor: ImageExtractor = DEFAULT_IMAGE_EXTRACTOR,
+        analyzer: ImageAnalyzer | None = None,
     ) -> None:
         super().__init__(parent)
         self.__coordinator: Final = coordinator
         self.__extractor: Final = extractor
+        self.__analyzer: Final = analyzer if analyzer is not None else DEFAULT_IMAGE_ANALYZER
+        self.__on_read: tuple[bool, bool, bool] = (False, False, False)
+        """Whether images are analyzed as they are shown, redaction is on, and outdated results are made again."""
+        self.__analysis: ScreenAnalysis | None = None
         self.__cache: Final = ArchiveCache(coordinator)
         self.__entries: list[ContentImageEntry] = []
         self.__scan = ScanReader()
@@ -350,7 +379,15 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
     def source(self) -> ArchiveImageSource:
         """The `ImageSource` over the current entries."""
         images = None if self.__extraction is None else self.__extraction.images
-        return ArchiveImageSource(self.__entries, self.__cache, self.__rehu_directory or Path(), self.__scan, images)
+        return ArchiveImageSource(
+            self.__entries,
+            self.__cache,
+            self.__rehu_directory or Path(),
+            self.__scan,
+            images,
+            self.__analysis,
+            self.released,
+        )
 
     @property
     def record_left_over(self) -> Path | None:
@@ -396,6 +433,24 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         store. The listing stays as it is, so nothing scrolls and nothing is deselected."""
         if self.__take_stored_sizes():
             self.dimensions_changed.emit()
+        # the scan's steps count too: what it analyzed is held no more
+        self.released.emit()
+
+    def set_analysis(self, *, enabled: bool, redaction: bool, redo_outdated: bool) -> None:
+        """Say what is to be done to an image before it is shown (#805).
+
+        :param enabled: whether images are tagged and redacted as they are viewed.
+        :param redaction: whether redaction is on.
+        :param redo_outdated: whether outdated results are made again as they are viewed.
+        """
+        self.__on_read = (enabled, redaction, redo_outdated)
+        if self.__analysis is not None:
+            self.__analysis.set_wish(self.__wish())
+
+    def __wish(self) -> AnalysisWish:
+        """The steps a viewer waits for."""
+        enabled, redaction, redo_outdated = self.__on_read
+        return self.__analyzer.steps.on_read(enabled=enabled, redaction=redaction, redo_outdated=redo_outdated)
 
     def set_active(self, active: bool) -> None:
         """Say whether this is the active document's pack, whose images are read before every other viewer's (#804).
@@ -405,6 +460,8 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         self.__active = active
         if self.__extraction is not None:
             self.__extraction.set_active(active)
+        if self.__analysis is not None:
+            self.__analysis.set_rank(screen_rank(active))
 
     def set_moving(self, moving: bool) -> None:
         """Say whether a move of the record is unfinished: nothing is written then, and the rest of the pack waits
@@ -428,6 +485,8 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
 
         The loader's requests are withdrawn first, so that none of those released here is taken for a broken image.
         """
+        if self.__analysis is not None:
+            self.__analysis.withdraw()
         if self.__extraction is None:
             return
         self.__extraction.withdraw_screen()
@@ -454,6 +513,10 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
     def __drop_extraction(self) -> None:
         """End the listing's extraction, if it has one."""
         extraction, self.__extraction = self.__extraction, None
+        analysis, self.__analysis = self.__analysis, None
+        if analysis is not None:
+            analysis.close()
+            analysis.deleteLater()
         if extraction is not None:
             extraction.close()
             extraction.deleteLater()
@@ -506,6 +569,16 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
                 store, self.__entries, working_size, coordinator, self.__extractor, self.__active, self
             )
             self.__extraction.measured.connect(self.__on_header_read)
+            rank = screen_rank(self.__active)
+            self.__analysis = ScreenAnalysis(
+                store,
+                self.__extractor.asker(store, coordinator, rank, keeps_other_sizes=True),
+                self.__analyzer.asker(store, rank),
+                working_size,
+                self.__wish(),
+                self,
+            )
+            self.__analysis.released.connect(self.released)
         self.endResetModel()
         # after the reset, so what the views ask for as they take the new listing comes before the rest
         if self.__extraction is not None:

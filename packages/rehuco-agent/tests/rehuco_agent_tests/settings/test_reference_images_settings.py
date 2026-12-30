@@ -365,6 +365,51 @@ def test_a_stored_size_is_read_into_the_range_the_page_offers(stored: object, ex
 
 # endregion
 
+# region tagging and redaction (#805)
+
+
+def test_analysis_is_off_on_a_fresh_install(settings: FakeSettings) -> None:
+    """All three settings are off until turned on.
+
+    **Test steps:**
+
+    * load from an empty store
+    * verify all three are off
+    """
+    section = ReferenceImagesSettings()
+
+    section.load(settings)  # type: ignore[arg-type]
+
+    analysis = section.analysis
+    assert (analysis.redaction_enabled, analysis.analyze_on_read, analysis.redo_outdated_on_read) == (
+        False,
+        False,
+        False,
+    )
+
+
+@mark.parametrize("name", ["redaction_enabled", "analyze_on_read", "redo_outdated_on_read"])
+def test_each_analysis_setting_round_trips_on_its_own(settings: FakeSettings, name: str) -> None:
+    """Each is saved under a key of its own.
+
+    **Test steps:**
+
+    * turn one on, save, and load into a fresh instance
+    * verify that one alone is on
+    """
+    section = ReferenceImagesSettings()
+    setattr(section.analysis, name, True)
+
+    section.save(settings)  # type: ignore[arg-type]
+    restored = ReferenceImagesSettings()
+    restored.load(settings)  # type: ignore[arg-type]
+
+    names = ("redaction_enabled", "analyze_on_read", "redo_outdated_on_read")
+    assert [getattr(restored.analysis, one) for one in names] == [one == name for one in names]
+
+
+# endregion
+
 # region the shared instance
 
 

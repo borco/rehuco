@@ -11,14 +11,17 @@ every reference-images resource count zero images.
 
 A plain ``@dataclass``, unlike `ImageViewerSettings`: that one earns ``SimpleProperty`` because applying it
 visibly resizes strips already on screen, whereas these are read only when an enumeration or a scan starts, so there
-is nothing to watch it change. Same shape as `ExcludedFilesSettings`, and for the same reason.
+is nothing to watch it change. Same shape as `ExcludedFilesSettings`, and for the same reason. The three settings of
+tagging and redaction do change what is on screen, so they are `AnalysisSettings`, a ``QObject`` held by it
+([[reference-images#analysis-on-read]], #805).
 """
 
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Final, cast
 
-from PySide6.QtCore import QSettings
+from borco_pyside.core import SimpleProperty
+from PySide6.QtCore import QObject, QSettings
 from rehuco_core import (
     CONTENT_IMAGE_EXTENSIONS,
     DEFAULT_WORKING_IMAGE_SIZE,
@@ -32,6 +35,9 @@ from .persistent_settings import persistent_settings, read_stored_strings
 GROUP: Final = "reference_images"
 EXTENSIONS_KEY: Final = "extensions"
 WORKING_IMAGE_SIZE_KEY: Final = "working_image_size"
+REDACTION_ENABLED_KEY: Final = "redaction_enabled"
+ANALYZE_ON_READ_KEY: Final = "analyze_on_read"
+REDO_OUTDATED_ON_READ_KEY: Final = "redo_outdated_on_read"
 
 
 def normalize_extensions(values: object) -> tuple[str, ...]:
@@ -77,6 +83,41 @@ def read_working_image_size(value: object) -> int:
     return max(MIN_WORKING_IMAGE_SIZE, min(MAX_WORKING_IMAGE_SIZE, size))
 
 
+class AnalysisSettings(QObject):
+    """Whether images are redacted, and what a viewer has done to them as it shows them, all off on a fresh install.
+    Open Content Images docks follow a change.
+
+    :param parent: optional Qt parent.
+    """
+
+    redaction_enabled = SimpleProperty(False)
+    """Whether redaction is on: its step is wanted only then."""
+
+    analyze_on_read = SimpleProperty(False)
+    """Whether an image lacking a wanted step is tagged and redacted as it is shown, and held back until it is."""
+
+    redo_outdated_on_read = SimpleProperty(False)
+    """Whether a result made by an older version of a step is made again as its image is shown."""
+
+    def load(self, settings: QSettings) -> None:
+        """Replace all three with what's in persistent storage, inside the group the caller opened.
+
+        :param settings: the ``QSettings`` to read from.
+        """
+        self.redaction_enabled = cast(bool, settings.value(REDACTION_ENABLED_KEY, False, type=bool))
+        self.analyze_on_read = cast(bool, settings.value(ANALYZE_ON_READ_KEY, False, type=bool))
+        self.redo_outdated_on_read = cast(bool, settings.value(REDO_OUTDATED_ON_READ_KEY, False, type=bool))
+
+    def save(self, settings: QSettings) -> None:
+        """Save all three, inside the group the caller opened.
+
+        :param settings: the ``QSettings`` to write to.
+        """
+        settings.setValue(REDACTION_ENABLED_KEY, self.redaction_enabled)
+        settings.setValue(ANALYZE_ON_READ_KEY, self.analyze_on_read)
+        settings.setValue(REDO_OUTDATED_ON_READ_KEY, self.redo_outdated_on_read)
+
+
 @dataclass
 class ReferenceImagesSettings:
     """The reference-images plugin's own settings: which entries count as content images, and how large a scan's
@@ -94,6 +135,9 @@ class ReferenceImagesSettings:
     """How long the long edge of a scan's working images may be, in pixels. Read as a scan is asked for: one made at
     another size is made again by the next scan of its resource."""
 
+    analysis: AnalysisSettings = field(default_factory=AnalysisSettings)
+    """Redaction, and tagging and redaction on read."""
+
     @property
     def content_image_extensions(self) -> tuple[str, ...]:
         """The effective extension set the content-image enumeration is handed
@@ -103,7 +147,7 @@ class ReferenceImagesSettings:
         return normalize_extensions(self.extensions)
 
     def load(self, settings: QSettings) -> None:
-        """Replace both with what's in persistent storage.
+        """Replace all of them with what's in persistent storage.
 
         A never-saved, empty or unreadable list comes back as no entries, which resolves to the shipped
         set rather than to no recognized formats at all (:func:`read_extensions`).
@@ -113,16 +157,18 @@ class ReferenceImagesSettings:
         settings.beginGroup(GROUP)
         self.extensions = read_extensions(settings.value(EXTENSIONS_KEY))
         self.working_image_size = read_working_image_size(settings.value(WORKING_IMAGE_SIZE_KEY))
+        self.analysis.load(settings)
         settings.endGroup()
 
     def save(self, settings: QSettings) -> None:
-        """Save both to persistent storage, the extensions as a list the ini backend can round-trip.
+        """Save all of them to persistent storage, the extensions as a list the ini backend can round-trip.
 
         :param settings: the ``QSettings`` to write to.
         """
         settings.beginGroup(GROUP)
         settings.setValue(EXTENSIONS_KEY, list(self.extensions))
         settings.setValue(WORKING_IMAGE_SIZE_KEY, self.working_image_size)
+        self.analysis.save(settings)
         settings.endGroup()
 
 

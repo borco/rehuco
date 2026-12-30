@@ -12,7 +12,8 @@ again before it is run. An image asked for twice for the same steps while in wor
 told; one asked for with other steps waits for the first to end.
 
 **A step that raises is a result with its reason**, and the image's other steps still run. So is a working image that
-cannot be had, for all of them: nobody is left waiting.
+cannot be had, for all of them: nobody is left waiting. That one is not told to the store as a failure (#805), a share
+being away for a moment: whoever asks again has the steps tried again.
 
 The threads are daemons, started when there is an image to look at and ending when there is not, and no caller's code
 runs under the lock, as in :mod:`~rehuco_core.image_extractor`.
@@ -91,7 +92,8 @@ class AnalysisAsker:
         self.closed = False
         """Whether it was closed, after which it is asked for nothing; the analyzer's to set, under its lock."""
         self.store: Final = store
-        self.rank: Final = rank
+        self.rank = rank
+        """Whose images these are; its owner's to change, for what it asks from then on."""
 
     def ask(self, key: ScanKey, wish: AnalysisWish, on_done: AnalyzedListener, working: bytes | None = None) -> bool:
         """Have the steps an image lacks run on it.
@@ -270,11 +272,11 @@ class ImageAnalyzer:
             # one that ran since it was asked for, as part of another request, is not run again, nor is one that failed
             lacking = store.missing_steps(key, AnalysisWish(steps, redo_outdated=True, retry_failed=True))
             to_run = store.missing_steps(key, AnalysisWish(steps, redo_outdated=True, retry_failed=retry_failed))
-            failures = self.__run_steps(work, to_run)
+            failures, looked = self.__run_steps(work, to_run)
             done = {step.name: step.version for step in to_run if step.name not in failures}
             if done:
                 store.stamp(key, done)
-            if failures:
+            if failures and looked:
                 store.fail(key, {step.name: step.version for step in to_run if step.name in failures})
             failures |= {step.name: "it failed on this image before" for step in lacking if step not in to_run}
         # whatever else goes wrong here, an asker left waiting for good would be worse
@@ -292,15 +294,15 @@ class ImageAnalyzer:
                 LOG.exception("Whoever asked for an image's analysis failed to take it.")
 
     @staticmethod
-    def __run_steps(work: AnalysisWork, steps: tuple[AnalysisStep, ...]) -> dict[str, str]:
+    def __run_steps(work: AnalysisWork, steps: tuple[AnalysisStep, ...]) -> tuple[dict[str, str], bool]:
         """Decode an image's working image once, and run steps on it.
 
         :param work: the image.
         :param steps: the steps.
-        :returns: why each step that failed did, by its name.
+        :returns: why each step that failed did, by its name; and whether the steps had the image to look at.
         """
         if not steps:
-            return {}
+            return {}, True
         store, key, *_ = work.key
         try:
             webp = work.working if work.working is not None else store.working_image(key)
@@ -311,7 +313,7 @@ class ImageAnalyzer:
                 pixels = image.copy()
         except Exception as error:  # pylint: disable=broad-exception-caught
             LOG.warning("%s could not be analyzed: %s", key[0], error)
-            return {step.name: decode_error_text(error) for step in steps}
+            return {step.name: decode_error_text(error) for step in steps}, False
         failures: dict[str, str] = {}
         for step in steps:
             try:
@@ -320,7 +322,7 @@ class ImageAnalyzer:
             except Exception as error:  # pylint: disable=broad-exception-caught
                 LOG.warning("%s: the step %r failed.", key[0], step.name, exc_info=True)
                 failures[step.name] = decode_error_text(error)
-        return failures
+        return failures, True
 
     # endregion
 

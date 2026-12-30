@@ -190,6 +190,24 @@ def test_a_scan_is_queued_with_the_settings_of_the_moment(scans: ImageScans, que
 
 
 @mark.usefixtures("held")
+@mark.parametrize("enabled", [False, True])
+def test_a_scan_redacts_only_while_redaction_is_on(scans: ImageScans, queue: TaskQueue, enabled: bool) -> None:
+    """The scan is handed the redaction setting as it is when asked for (#805).
+
+    **Test steps:**
+
+    * set redaction, then trigger the action
+    * verify the job carries it
+    """
+    shared_reference_images_settings().analysis.redaction_enabled = enabled
+
+    scans.scan_action.trigger()
+
+    [row] = queued_rows(queue)
+    assert scan_job(queue, row.serial).redaction is enabled
+
+
+@mark.usefixtures("held")
 def test_asking_twice_queues_one_scan(scans: ImageScans, queue: TaskQueue) -> None:
     """The second request joins the row that is there.
 

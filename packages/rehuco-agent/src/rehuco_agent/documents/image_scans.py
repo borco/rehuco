@@ -134,6 +134,7 @@ class ImageScans(QObject):
             resource_id=resource_id,
             extensions=reference_images.content_image_extensions,
             working_size=reference_images.working_image_size,
+            redaction=reference_images.analysis.redaction_enabled,
             coordinator=self.__model.rename_coordinator,
             idle=idle,
         )

@@ -23,6 +23,7 @@ from PySide6.QtGui import (
     QContextMenuEvent,
     QEnterEvent,
     QIcon,
+    QImage,
     QKeyEvent,
     QMouseEvent,
     QPainter,
@@ -44,9 +45,10 @@ from PySide6.QtWidgets import (
 
 from ...commands import COPY_IMAGE, shared_command_registry
 from ...glyphs import LIGHTBOX_CLOSE_GLYPH
+from .analyzing_mark import LIGHTBOX_MARK_SIZE, mark_color_on, paint_analyzing_mark
 from .image_export import ImageExporter
 from .image_selector import PreviewLabel
-from .image_source import ImageDescription, ImageSource
+from .image_source import HeldImageSource, ImageDescription, ImageSource, is_held
 from .overlay_surface import OverlayMode, OverlaySurface
 from .thumbnail_loader import ThumbnailLoader
 from .thumbnail_row import ThumbnailRow
@@ -532,6 +534,9 @@ class ImageLightbox(OverlaySurface):  # pylint: disable=too-many-instance-attrib
         self.__info_toggle: Final = self.__make_info_toggle(info_visible=info_visible)
         layout.addWidget(self.__make_info_corner(), 0, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.__strip.set_source(self.__source)
+        self.__held = False
+        """Whether the current image is held back to be tagged and redacted, so its mark is up instead (#805)."""
+        self.__follow(self.__source)
         self.__show_current()
 
     @property
@@ -579,6 +584,7 @@ class ImageLightbox(OverlaySurface):  # pylint: disable=too-many-instance-attrib
         if color == self.__backdrop:
             return
         self.__backdrop = QColor(color)
+        self.__strip.set_mark_color(mark_color_on(self.__backdrop))
         self.update()
 
     @property
@@ -646,6 +652,9 @@ class ImageLightbox(OverlaySurface):  # pylint: disable=too-many-instance-attrib
         :param source: the rebuilt set, in order.
         """
         current = self.current_key
+        if isinstance(self.__source, HeldImageSource) and self.__source.releases is not None:
+            self.__source.releases.disconnect(self.__on_released)
+        self.__follow(source)
         self.__source = source
         self.__strip.set_source(source)
         if len(source) == 0:
@@ -665,7 +674,11 @@ class ImageLightbox(OverlaySurface):  # pylint: disable=too-many-instance-attrib
         :param event: the Qt paint event; unused -- the whole widget is repainted either way.
         """
         del event
-        QPainter(self).fillRect(self.rect(), self.__backdrop)
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), self.__backdrop)
+        if self.__held:
+            color = mark_color_on(self.__backdrop)
+            paint_analyzing_mark(painter, self.__preview.geometry(), color, LIGHTBOX_MARK_SIZE)
 
     @override
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -802,12 +815,14 @@ class ImageLightbox(OverlaySurface):  # pylint: disable=too-many-instance-attrib
             return
         index = self.__index
         self.setWindowTitle(self.__source.name(index))
-        image = self.__source.load(index, None)
+        self.__held = is_held(self.__source, index)
+        image = QImage() if self.__held else self.__source.load(index, None)
         self.__preview.set_source(QPixmap.fromImage(image))
+        self.update()
         description = self.__source.describe(index)
         self.__info.describe(
             description.path_text,
-            image.size(),
+            self.__source.pixel_size(index) if self.__held else image.size(),
             description.byte_size,
             index + 1,
             len(self.__source),
@@ -819,6 +834,21 @@ class ImageLightbox(OverlaySurface):  # pylint: disable=too-many-instance-attrib
         self.__previous_button.setVisible(index > 0)
         self.__next_button.setVisible(index < len(self.__source) - 1)
         self.__layout_navigation_zones()
+
+    def __follow(self, source: ImageSource) -> None:
+        """Hear when a source releases what it holds back (#805).
+
+        :param source: the images.
+        """
+        if isinstance(source, HeldImageSource) and source.releases is not None:
+            source.releases.connect(self.__on_released)
+
+    def __on_released(self) -> None:
+        """Show the current image once it is released, or hold it once it is not to be shown any more (#805), and
+        repaint the thumbnail row."""
+        if len(self.__source) and is_held(self.__source, self.__index) != self.__held:
+            self.__show_current()
+        self.__strip.viewport().update()
 
     def __step(self, delta: int) -> None:
         """Move ``delta`` positions through the curated set, stopping at the ends.
@@ -883,6 +913,7 @@ class ImageLightbox(OverlaySurface):  # pylint: disable=too-many-instance-attrib
         :returns: the thumbnail row, wired to navigate on a click, hidden or shown by the caller.
         """
         strip = ThumbnailRow(self.__loader, self, height=self.__strip_height)
+        strip.set_mark_color(mark_color_on(self.__backdrop))
         strip.activated_index.connect(self.__on_thumbnail_activated)
         strip.hovered_index.connect(self.__on_thumbnail_hovered)
         return strip

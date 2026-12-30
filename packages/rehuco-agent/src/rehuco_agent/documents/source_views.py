@@ -27,7 +27,8 @@ from PySide6.QtGui import QFontDatabase, QMouseEvent, QPalette, QShowEvent
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 from rehuco_core import license_terms_path, user_sidecar_path
 
-from .content_images.content_images_view import BANNER_INSET, BANNER_MARK_WIDTH, COLLAPSED_MARK, EXPANDED_MARK
+from .content_images.banners import COLLAPSED_MARK, EXPANDED_MARK
+from .content_images.content_images_view import BANNER_INSET, BANNER_MARK_WIDTH
 from .rehu_document_model import RehuDocumentModel
 
 NOT_ON_DISK_PLACEHOLDER: Final = "(not saved on disk yet)"
