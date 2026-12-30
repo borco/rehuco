@@ -13,13 +13,18 @@ from pytest import fixture, mark, raises
 from pytest_mock import MockerFixture
 from rehuco_core import (
     SCAN_APPLICATION_ID,
+    BlurBox,
+    BlurClass,
     ContentImageEntry,
     ImageScan,
     ListedImage,
+    ModelIdentity,
     ScanKey,
     ScannedImage,
     ScanSidecar,
     ScanSidecarError,
+    StepFindings,
+    StepRecord,
     WorkingImage,
     is_scan_sidecar_name,
     read_sidecar,
@@ -218,10 +223,10 @@ def test_an_image_is_stamped_by_the_steps_that_ran(sidecar_path: Path) -> None:
     known, unknown = ("a.jpg", 1, "00000001", 0), ("b.jpg", 2, "00000002", 0)
     with ScanSidecar.open_to_write(sidecar_path) as sidecar:
         sidecar.write([ScannedImage(known, 40, 30)])
-        sidecar.stamp({known: {"tag": 1, "redact": 1}})
-        assert sidecar.stamp({known: {"tag": 2}, unknown: {"tag": 2}}) == {unknown}
-        sidecar.stamp({known: {"tag": 1}})
-        assert sidecar.stamps() == {known: {"tag": 2, "redact": 1}}
+        sidecar.stamp({known: {"tag": StepRecord(1), "redact": StepRecord(1)}})
+        assert sidecar.stamp({known: {"tag": StepRecord(2)}, unknown: {"tag": StepRecord(2)}}) == {unknown}
+        sidecar.stamp({known: {"tag": StepRecord(1)}})
+        assert sidecar.stamps() == {known: {"tag": StepRecord(2), "redact": StepRecord(1)}}
 
         sidecar.drop([known])
         sidecar.write([ScannedImage(known, 40, 30)])
@@ -548,8 +553,10 @@ def test_a_dump_says_everything_but_the_pixels(sidecar_path: Path) -> None:
         ScannedImage(FIRST, 3000, 2000, "abc", working=WORKING),
         ScannedImage(SECOND, xxh3="def", error="broken"),
     )
-    raw(sidecar_path, "INSERT INTO image_stages VALUES (1, 'tag', 3), (1, 'redact', 1)")
+    box = BlurBox(BlurClass.FEMALE_NIPPLES, True, 0.75, 0.25, 0.125, 0.5, 0.375)
     with ScanSidecar.open_to_write(sidecar_path) as sidecar:
+        redacted = StepRecord(1, ModelIdentity("small", "aa"), StepFindings(blur_boxes=(box,)))
+        sidecar.stamp({FIRST: {"tag": StepRecord(3), "redact": redacted}})
         sidecar.replace_listing([ListedImage("", SECOND), ListedImage("pack.zip", FIRST)])
 
     assert scan_dump(sidecar_path) == {
@@ -566,7 +573,21 @@ def test_a_dump_says_everything_but_the_pixels(sidecar_path: Path) -> None:
                 "xxh3": "abc",
                 "error": None,
                 "working_image": {"made_for": 512, "width": 512, "height": 341, "bytes": 8},
-                "stages": {"redact": 1, "tag": 3},
+                "stages": {
+                    "redact": {
+                        "version": 1,
+                        "model": {"name": "small", "sha256": "aa"},
+                        "blur_boxes": [
+                            {
+                                "class": "female_nipples",
+                                "exposed": True,
+                                "probability": 0.75,
+                                "edges": [0.25, 0.125, 0.5, 0.375],
+                            }
+                        ],
+                    },
+                    "tag": {"version": 3, "model": None, "blur_boxes": []},
+                },
             },
             {
                 "name": "two.jpg",

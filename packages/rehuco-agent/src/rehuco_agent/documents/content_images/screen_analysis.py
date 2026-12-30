@@ -134,7 +134,8 @@ class ScreenAnalysis(QObject):  # pylint: disable=too-many-instance-attributes
         :param working: its working image, or ``None`` to have it read from the store.
         :returns: whether it was asked for; ``False`` when it lacks none.
         """
-        if not self.__analysis.ask(key, self.__wish, partial(self.__relay.post, self, self.__on_analyzed), working):
+        on_done = partial(self.__relay.post, self, self.__on_analyzed, self.__wish)
+        if not self.__analysis.ask(key, self.__wish, on_done, working):
             return False
         self.__asked.add(key)
         return True
@@ -155,14 +156,16 @@ class ScreenAnalysis(QObject):  # pylint: disable=too-many-instance-attributes
         self.__asked.discard(key)
         self.released.emit()
 
-    def __on_analyzed(self, analysis: Analysis) -> None:
+    def __on_analyzed(self, wish: AnalysisWish, analysis: Analysis) -> None:
         """Let an image be shown (GUI thread).
 
+        :param wish: the steps it was asked for. When others are wanted by now, that these failed says nothing of
+            those, and whoever still shows the image asks again.
         :param analysis: what became of its steps.
         """
         if self.__closed:
             return
         self.__asked.discard(analysis.key)
-        if analysis.failures:
+        if analysis.failures and wish == self.__wish:
             self.__shown.add(analysis.key)
         self.released.emit()

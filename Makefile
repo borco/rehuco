@@ -164,6 +164,7 @@ cov:
 		--cov=rehuco_agent \
 		--cov=rehuco_core \
 		--cov=rehuco_node \
+		--cov=rehuco_vision \
 		--cov=borco_core \
 		--cov=borco_pyside \
 		--cov-report=term-missing \
@@ -179,6 +180,7 @@ cov-parallel:
 		--cov=rehuco_agent \
 		--cov=rehuco_core \
 		--cov=rehuco_node \
+		--cov=rehuco_vision \
 		--cov=borco_core \
 		--cov=borco_pyside \
 		--cov-report=term-missing \
@@ -340,7 +342,7 @@ PYTHON_APPIMAGE := uv run --group appimage --directory $(AGENT_APPIMAGE_OUT) pyt
 	--appimagetool-version $(AGENT_APPIMAGETOOL_VERSION)
 
 # requirements.txt is generated, not committed (gitignored: machine-specific absolute paths). Each line is
-# pip-installed *separately* by python-appimage, in order -- the four libraries first (each from its own
+# pip-installed *separately* by python-appimage, in order -- the five libraries first (each from its own
 # source tree, built on the fly by pip via hatchling) so that rehuco-agent's own install last finds them
 # all already satisfied locally instead of reaching PyPI, where the same names already exist
 # as unrelated 0.0.x stub releases ([[packaging-deployment#linux-format]] point 5). Absolute paths are
@@ -353,6 +355,7 @@ agent-appimage-build: uis $(ICON_FILES)
 		"$(CURDIR)/packages/rehuco-core" \
 		"$(CURDIR)/packages/borco-pyside" \
 		"$(CURDIR)/packages/rehuco-node" \
+		"$(CURDIR)/packages/rehuco-vision" \
 		"$(CURDIR)/packages/rehuco-agent" \
 		> $(AGENT_APPIMAGE_DIR)/requirements.txt
 	mkdir -p $(AGENT_APPIMAGE_OUT)

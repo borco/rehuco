@@ -2846,6 +2846,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             analysis.redaction_enabled_changed,
             analysis.analyze_on_read_changed,
             analysis.redo_outdated_on_read_changed,
+            analysis.detector_changed,
         ):
             self.__connect(signal, self.__on_analysis_settings_changed)
 

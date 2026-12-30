@@ -44,6 +44,7 @@ rehuco/                   # monorepo root
     rehuco-agent/         # desktop GUI: depends on rehuco-core + PySide6/scintilla/ads
     rehuco-core/          # shared library: .rehu model, plugin identity, migrations — PUBLISHABLE
     rehuco-node/          # the local node: rehuco-core + borco-core + FastAPI/uvicorn; zeroconf to come
+    rehuco-vision/        # the image models: rehuco-core + ONNX Runtime + NumPy; optional, no GUI, ships no model
   pyproject.toml          # virtual workspace root: [tool.uv.workspace] only, no [project]
   uv.lock                 # single lockfile
 ```
@@ -52,6 +53,11 @@ The **virtual workspace root** (no `[project]` table, only `[tool.uv.workspace]`
 it can't itself be published and holds no app code, keeping the root clean. Shared libraries are publishable leaf
 packages (they depend only on PyPI packages, never on the apps, so they carry no workspace-internal dependencies that
 would block publishing).
+
+**`rehuco-vision` came beside the three** (#324, [[reference-images#inference-package]]). Nothing requires it: the agent
+is its only importer, in one module, and does without it. On PyPI it is the extra `rehuco-agent[vision]`, so a plain
+install stays small; the three installers include it. The bullet below still holds: the extra adds a package of its own
+and takes nothing away from the base.
 
 The `borco-*` packages (`borco-core`, `borco-pyside`) are **generic, non-rehuco** utilities under the author's own
 `borco` namespace — a home for reusable code with no rehuco coupling. They are **temporary guests** in this monorepo,
@@ -155,12 +161,16 @@ Concrete consequence for **docking**:
 `License ::` classifiers) or, when those are empty, its repository's license file:
 
 - **A runtime dependency** of a package that ships (the `dependencies` of `rehuco-core`, `rehuco-node`,
-  `rehuco-agent`, `borco-core`, `borco-pyside`) is permissive (MIT, BSD, Apache-2.0, ISC, PSF, MIT-CMU) or LGPL,
-  which the app links without taking its terms. **GPL and AGPL are refused**, and so is a library with no license
-  stated.
+  `rehuco-vision`, `rehuco-agent`, `borco-core`, `borco-pyside`) is permissive (MIT, BSD, Apache-2.0, ISC, PSF,
+  MIT-CMU) or LGPL, which the app links without taking its terms. **GPL and AGPL are refused**, and so is a library
+  with no license stated.
 - **A tool used only to develop or build** (the `dev`, `packaging` and `appimage` groups) may be GPL, since it is never
   distributed with the app: `pylint` (GPL-2.0+) and `python-appimage` (GPL-3.0+) are.
 - The comment above a dependency in its `pyproject.toml` names its license, as its neighbors' do.
+- **A model's weights are data the user fetches, not a dependency** (the owner's word, 2026-12-30, #324). Under GPL or
+  AGPL they are never bundled in a package or an installer, and their authors' code is neither imported nor copied.
+  They may be offered as a download that starts only when the user asks for it, with the license shown beside the
+  button. NudeNet's detectors, AGPL-3.0, are offered so, no usable detector with a permissive license having been found.
 
 Unidecode (GPL-2.0+) is how this was learned: it came in with the rename suggestions (#25) unchecked, and was found
 when #577 moved it into `rehuco-core`; `anyascii` (ISC) replaced it. An audit of every direct dependency on 2026-11-07
@@ -204,8 +214,8 @@ deleted (#20).
 
 Distribution splits by audience, structurally (as the package split does, [[packaging-deployment#three-packages]]):
 
-- **`rehuco-core` and `rehuco-node` are pure PyPI** ([[packaging-deployment#pypi-publishing]]) — a library and a
-  headless service; no GUI identity, no file association.
+- **`rehuco-core`, `rehuco-vision` and `rehuco-node` are pure PyPI** ([[packaging-deployment#pypi-publishing]]) — two
+  libraries and a headless service; no GUI identity, no file association.
 - **`rehuco-agent` is dual-channel.** `uv tool install` suffices for the author's own machines and developers
   ([[packaging-deployment#pypi-publishing]]); wider end-user distribution additionally needs a **native app identity** —
   icon, file association, taskbar pin/running indicator, an installer — that a bare install cannot provide.

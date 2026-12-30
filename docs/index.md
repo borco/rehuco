@@ -124,13 +124,14 @@ Developed and used daily on Windows; CI runs the tests on Windows, macOS and Lin
 
 ## rehuco packages
 
-rehuco is published as three separate packages on PyPI.
+rehuco is published as four separate packages on PyPI, `rehuco-vision` from 0.5.4 on.
 
 | Package | Description | PyPI | Downloads | Python |
 | --- | --- | --- | --- | --- |
 | [rehuco-agent](https://pypi.org/project/rehuco-agent/) | PySide6 desktop GUI | [![PyPI](https://img.shields.io/pypi/v/rehuco-agent)](https://pypi.org/project/rehuco-agent/) | [![Downloads](https://static.pepy.tech/badge/rehuco-agent)](https://pepy.tech/project/rehuco-agent) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-agent)](https://pypi.org/project/rehuco-agent/) |
 | [rehuco-core](https://pypi.org/project/rehuco-core/) | Shared library: models, `.rehu` I/O, `.rehuco` and `.rehudb` cache | [![PyPI](https://img.shields.io/pypi/v/rehuco-core)](https://pypi.org/project/rehuco-core/) | [![Downloads](https://static.pepy.tech/badge/rehuco-core)](https://pepy.tech/project/rehuco-core) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-core)](https://pypi.org/project/rehuco-core/) |
 | [rehuco-node](https://pypi.org/project/rehuco-node/) | The local node: a process the agent runs beside itself that answers a status request over HTTPS and logs a browser in with a one-time password, shows it the user's bookmarks, the tutorials they viewed last and each tutorial's details and files, plays its videos from where they left them, and serves it the open catalog's files, `rehuco-verify-checksums`, a read-only check of `.checksum` records, and `rehuco-scrape`, which scrapes web pages into resource folders | [![PyPI](https://img.shields.io/pypi/v/rehuco-node)](https://pypi.org/project/rehuco-node/) | [![Downloads](https://static.pepy.tech/badge/rehuco-node)](https://pepy.tech/project/rehuco-node) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-node)](https://pypi.org/project/rehuco-node/) |
+| [rehuco-vision](https://pypi.org/project/rehuco-vision/) | The image models: finds the regions of a picture that can be blurred, with an ONNX file or a server on this computer | [![PyPI](https://img.shields.io/pypi/v/rehuco-vision)](https://pypi.org/project/rehuco-vision/) | [![Downloads](https://static.pepy.tech/badge/rehuco-vision)](https://pepy.tech/project/rehuco-vision) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-vision)](https://pypi.org/project/rehuco-vision/) |
 
 ## Generic libraries (temporarily hosted)
 

@@ -1,10 +1,10 @@
 name: Publish packages
 
-# One tag, one package: the tag *is* the instruction -- `<package>-<version>` names which of the five
+# One tag, one package: the tag *is* the instruction -- `<package>-<version>` names which of the six
 # workspace packages to publish and at which version, so a run can never upload something nobody meant
 # to release (the failure mode `make publish`'s `--all-packages` had, #18). `rehuco-agent-X.Y.Z` also
 # matches release-agent.yml's narrower trigger, so that one tag builds the installers and publishes the
-# wheel; the other four packages fire this workflow alone.
+# wheel; the other five packages fire this workflow alone.
 #
 # workflow_dispatch is the dry run, and stops at TestPyPI: the real-PyPI job is gated on the ref being a
 # tag, so a manual run exercises the whole pipeline -- build, OIDC, upload -- without touching pypi.org
@@ -24,6 +24,7 @@ on:
           - borco-pyside
           - rehuco-core
           - rehuco-node
+          - rehuco-vision
           - rehuco-agent
 
 # Least-privilege default; the two publish jobs each declare the id-token: write that trusted

@@ -30,12 +30,17 @@ from .analysis_steps import (
     AnalysisStep,
     AnalysisSteps,
     AnalysisWish,
+    ModelIdentity,
+    StepFindings,
+    StepRecord,
+    StepUnavailableError,
 )
 from .app_file_names import is_app_file_name
 from .app_folders import APP_FOLDER_NAME, AppFolders, app_folders
 from .archive_cache import ArchiveCache, ContentUnreadableError
 from .archive_facts import ArchiveFacts, read_archive_facts
 from .asset_license import AssetLicense
+from .blur_regions import BlurBox, BlurClass
 from .bucket_joiner import BucketJoiner, BucketJunk, BucketSurvey, JoinResult
 from .bucketed_folders import Bucketing, BucketRules, bucketed_folders, record_levels
 from .catalog_snapshot import CatalogMatcher, CatalogSearchKey, CatalogSnapshot
@@ -159,6 +164,7 @@ from .image_scanning import (
     MAX_WORKING_IMAGE_SIZE,
     MIN_WORKING_IMAGE_SIZE,
 )
+from .inference import BLUR_REGIONS_CONTRACT, InferenceBackend, redact_step
 from .known_trash import is_known_trash
 from .learning_path_entries import (
     LearningPathEntry,
@@ -853,6 +859,7 @@ __all__ = [
     "AuthorEntry",
     "BACKUP_SUFFIX",
     "BLANK_PATTERN_PROBLEM",
+    "BLUR_REGIONS_CONTRACT",
     "BUCKETS_GUARD",
     "BUCKETS_AFTER_OPTIONAL_LEVEL_PROBLEM",
     "BUCKETS_IN_GROUP_PROBLEM",
@@ -865,6 +872,8 @@ __all__ = [
     "BUCKET_REBALANCE_KIND",
     "BUILTIN_PLUGINS",
     "BlockedVersion",
+    "BlurBox",
+    "BlurClass",
     "BucketChain",
     "BucketEntry",
     "BucketJoiner",
@@ -1106,6 +1115,7 @@ __all__ = [
     "MediaInfoDurationProbe",
     "MetadataDifference",
     "MissingFile",
+    "ModelIdentity",
     "MoveCleanup",
     "MoveMode",
     "MovePhase",
@@ -1258,6 +1268,7 @@ __all__ = [
     "TAG_STEP",
     "ImageExtractor",
     "ImageScan",
+    "InferenceBackend",
     "ScanImagesJob",
     "ScanKey",
     "ScanProgress",
@@ -1277,6 +1288,9 @@ __all__ = [
     "StagedCopy",
     "StagedFolderError",
     "StagedImageName",
+    "StepFindings",
+    "StepRecord",
+    "StepUnavailableError",
     "StopRequest",
     "StrandedManifestPlan",
     "SubtitleChoice",
@@ -1538,6 +1552,7 @@ __all__ = [
     "readers_must_yield_for_directory_rename",
     "reattach_renamed_progress",
     "rebase_payload",
+    "redact_step",
     "record_differences",
     "record_levels",
     "record_notes",

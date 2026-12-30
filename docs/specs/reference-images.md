@@ -13,9 +13,10 @@
 
 This document is the full treatment of what [[plugins#refimages-plugin]] lists in four bullets: tagging the
 images inside a reference-images resource's archives, using those tags to browse and search them, the
-non-destructive blur of intimate regions, and a timed practice mode. **Two parts of it are built**: the Content
-Images dock ([[reference-images#modes]], #221) and the scan sidecar with the stages that need no model
-([[reference-images#scan-sidecar]], #323). The rest is an overview and wish-list, written so that the parts already
+non-destructive blur of intimate regions, and a timed practice mode. **Three parts of it are built**: the Content
+Images dock ([[reference-images#modes]], #221), the scan sidecar with the stages that need no model
+([[reference-images#scan-sidecar]], #323), and the detector of the regions to blur, whose boxes nothing draws yet
+([[reference-images#inference-package]], #324). The rest is an overview and wish-list, written so that the parts already
 decided by other specs are named as such, and the parts still open are marked open rather than quietly designed. Each
 section opens with its status:
 
@@ -180,7 +181,8 @@ The timer, next/skip, and full-screen presentation are the **shared timed-presen
 
 [[[reference-images#scan-sidecar]]]
 
-**Status: built for the stages that need no model (#323); the others proposed.** What runs today is under *As built*
+**Status: built for the stages that need no model (#323) and for blur boxes (#324); the others proposed.** What runs
+today is under *As built*
 at the end of this section. A viewer may also ask for tagging and redaction as an image is shown
 ([[reference-images#analysis-on-read]], #805).
 
@@ -248,13 +250,14 @@ at the end of this section. A viewer may also ask for tagging and redaction as a
   sync as one sequential read per pack rather than thousands of stat calls over SMB; the storage budget and
   any eviction remain open ([[reference-images#open-questions]]).
 
-**As built (#323, #801, #802, #803, #804)** — tier 0, and of tier 1 the XXH3 and the working image:
+**As built (#323, #801, #802, #803, #804, #324)** — tier 0, and of tier 1 the XXH3, the working image and the blur
+boxes:
 
-- **Four tables**, version 2 of the file: `images`, a row per image with its tier-0 key, its size, its XXH3 or why it
+- **Five tables**, version 3 of the file: `images`, a row per image with its tier-0 key, its size, its XXH3 or why it
   could not be read; `working_images`, one WebP per row with the size setting it was made at; `members`, the listing;
-  and `image_stages`, the steps' stamps, none yet since no step has anything to run
+  `image_stages`, the steps' stamps, each naming its model; and `blur_boxes`, the regions a stamped step found
   ([[reference-images#analysis-on-read]]; [[reference-images#extraction]] has the columns). A
-  stage to come adds its own tables through the migration chain, as #324 will with its models.
+  stage to come adds its own tables through the migration chain, as #324 did.
 - **Upright.** Sizes and working images are turned as the app shows the image: a photo's EXIF orientation is applied, a
   PNG's or a WebP's is not, because Qt, which shows them, passes it over.
 - **A rollback journal, never WAL**, which does not work over a share. A crash in the middle of a write leaves
@@ -293,7 +296,7 @@ at the end of this section. A viewer may also ask for tagging and redaction as a
   record stops. A thumbnail is drawn from the working image where that is tall enough, or as large as the image itself,
   and where the image cannot be read; the full view always reads the original.
 - **`rehuco-dump-scan PATH`**, shipped with `rehuco-node`, prints the file as JSON: its header, its rows with their
-  stamps, a working image as its size only, and the listing.
+  stamps, models and blur boxes, a working image as its size only, and the listing.
 - **HEIC** is read through `pi-heif`, never `pillow-heif`, whose wheels bundle a GPL encoder
   ([[packaging-deployment#licensing-policy]]).
 
@@ -319,22 +322,24 @@ to its end is a pack scanned. The sidecar is created on the first view. A pack t
 share or under a lock held elsewhere, is shown from its originals with nothing said; so is a record nothing may be kept
 beside: one never saved or gone, a `.tc`, a move's staged copy.
 
-- **The sidecar is at version 2** (#801), four tables:
+- **The sidecar is at version 3** (#801, #324), five tables:
 
   ```text
   images(id, name, size, hash_value, modified, width, height, xxh3, error)
   working_images(image_id, made_for, width, height, webp)
   members(position, archive, image_id)
-  image_stages(image_id, stage, version)
+  image_stages(image_id, stage, version, model, model_sha256)
+  blur_boxes(image_id, stage, position, class, exposed, probability, left_edge, top_edge, right_edge, bottom_edge)
   ```
 
   `hash_value` is the source's own hash, kept only to tell a changed image ([[reference-images#image-identity]]),
   and `modified` a loose image's date. `members`
   is **the pack's listing**, in browse order, each image with the archive that holds it, relative to the record and
   empty for a loose image: with it a pack is listed and drawn from the sidecar alone, which is what browsing a retained
-  copy needs ([[mounts-and-storage#durable-retention]]). `image_stages` is for
+  copy needs ([[mounts-and-storage#durable-retention]]). `image_stages` and `blur_boxes` are for
   [[reference-images#analysis-on-read]]. **A version 1 file is rewritten empty**, the one step of the chain that
-  carries nothing over, since no release wrote one.
+  carries nothing over, since no release wrote one; from version 2 to 3 every row is kept. The upgrade comes with the
+  first write, and until then a viewer takes an older file as not scanned.
 - **One store per record**, shared by every viewer of the record and by its scan. It holds the rows and the results
   not yet written, so nothing is extracted twice, and writes them in batches under the record's lock: every 64 images,
   5 seconds after the first unwritten one, and when a dock is hidden, or its document closed or left for another.
@@ -380,10 +385,12 @@ beside: one never saved or gone, a `.tc`, a move's staged copy.
 
 - [#803: feat(core): the analysis stage — tag and redact as versioned steps on a pool of their own, with nothing to run yet](https://github.com/borco/rehuco/issues/803)
 - [#805: feat(agent): an analysis mark while an image is tagged and redacted; the three settings behind it](https://github.com/borco/rehuco/issues/805)
+- [#324: feat(vision): rehuco-vision skeleton — InferenceBackend protocol, blur-region detector stage, boxes with probabilities and a model stamp](https://github.com/borco/rehuco/issues/324)
 
-**Status: built (#803, #805), with steps that have nothing to run**; the detector (#324) and the tagger (#334) give them
-their work. *Scan Images* asks for the steps, and so does the Content Images dock as it shows an image. The settings
-have no page yet: their checkboxes come with #325.
+**Status: built (#803, #805), and `redact` has a detector to run (#324)**; `tag` has nothing to run until the tagger
+(#334). *Scan Images* asks for the steps, and so does the Content Images dock as it shows an image. **Nothing is drawn
+over a box yet** (#325). Of the three settings only *Redact images* has a checkbox, on *Settings* > *Images* > *Content
+Extensions* with the detector; the two *on read* ones come with #325.
 
 **Analysis is a second stage, and lazy like the first.** Once an image has its working image, the steps that look at
 it run on a pool of their own, so the picture is ready as early as it can be and its analysis follows. A viewer asks
@@ -391,8 +398,16 @@ for the steps on read; a scan asks for them over the whole pack. Nothing has to 
 
 - **A step has a name and a version**, and stamps each image it ran on (`image_stages`). `tag` and `redact` are the
   first two. **Version 0 means the step has nothing to run**: it stamps nothing and nothing waits for it, so an image
-  never counts as analyzed by a step that did nothing. With #324 a stamp names the model too, and an image stamped by
-  another model than the one set is outdated.
+  never counts as analyzed by a step that did nothing. `redact` is at version 0 while no detector is chosen, and at the
+  version of its contract with one ([[reference-images#model-contracts]]).
+- **A stamp names the model too** (#324): its name, and the SHA-256 of its file. An image stamped with another model than
+  the one chosen is outdated, as one stamped by an older version is; a model is told by its hash, so a renamed file is
+  the same one, and by its name where it has none, as a server's has. **The boxes are written with the stamp, or not at
+  all**, and replace the image's earlier ones. A stamp with no box says the image was looked at and nothing was found.
+- **A model that cannot be used now is nobody's failure** (#324): its file is gone or changed, or the server is off. It is
+  logged once, not for every image, and nothing is remembered against the images: each is shown, and tried again the
+  next time it is shown or scanned. A step is asked whether it can run before the working image is read and decoded,
+  so a scan with a missing model reads none.
 - **A step runs once per image.** Viewing, reopening or scanning a finished pack runs nothing, here or on another
   machine, and turning redaction off and on again runs nothing for an image that has it. Each step is judged alone: a
   tagged image that lacks its redaction gets that only. An image made again at another working image size keeps its
@@ -405,8 +420,8 @@ for the steps on read; a scan asks for them over the whole pack. Nothing has to 
   - **Redaction**: whether the `redact` step is wanted at all, and whether anything is drawn over a box. This replaces
     "detection always runs" in [[reference-images#modes]].
   - **Tag and redact on read**: an image that has no stamp for a wanted step is analyzed when it is shown.
-  - **Redo outdated results on read**: an image stamped by an older version is analyzed again when it is shown. Without
-    it, such an image is shown with what it has.
+  - **Redo outdated results on read**: an image stamped by an older version, or with another model, is analyzed again when
+    it is shown. Without it, such an image is shown with what it has.
 - **On read, the image waits.** With *Tag and redact on read* on, an image is held back until its wanted steps are
   done, and carries the analysis mark meanwhile (Phosphor's U+EBB6, centered), in the grid, in the full view and in its
   thumbnail row. A step that failed never keeps an image hidden. With the setting off, the image is shown at once,
@@ -417,8 +432,10 @@ for the steps on read; a scan asks for them over the whole pack. Nothing has to 
 - **A scan always brings a pack up to date**: *Scan Images* runs every wanted step on every image that lacks it or has
   it outdated, whatever the two *on read* settings say. It redacts only while redaction is on, as it was when the scan
   was asked for. An image that lacks its steps alone is analyzed from its working image, and no archive is read.
-- **The analyzer** (#803) has two threads, not measured while there is nothing to run, and the extractor's order: the
-  active viewer's images, other viewers', then a scan's. It goes through no gate, since it reads no archive.
+- **The analyzer** (#803) has two threads, and the extractor's order: the active viewer's images, other viewers', then a
+  scan's. It goes through no gate, since it reads no archive. Measured on 12 logical processors (#324): NudeNet 320n
+  takes 13 ms an image on one thread and 7 ms on two, 640m 184 ms on either, since ONNX Runtime spreads it over every
+  processor itself.
 
 ## §18.6 The cross-pack index
 
@@ -445,18 +462,26 @@ filters; pure keyword search is bad at "woman leaning backward over something"; 
 
 [[[reference-images#inference-package]]]
 
-**Status: proposed.**
+- [#324: feat(vision): rehuco-vision skeleton — InferenceBackend protocol, blur-region detector stage, boxes with probabilities and a model stamp](https://github.com/borco/rehuco/issues/324)
 
-The models and their runner are an **optional fourth package** — `rehuco-vision`, name provisional — for the
-same structural reason [[packaging-deployment#three-packages]] rejected extras: an extra cannot subtract a
-dependency, and a 2–3 GB torch wheel must never be reachable from a default install. It is non-GUI, runs on
-`onnxruntime` by default (its GPU and DirectML variants swap in with no change above the backend interface),
-and downloads models into a cache directory on first use — **nothing is bundled in a wheel**.
+**Status: built for one stage, the blur-region detector (#324)**; the other stages are proposed.
 
-The `reference_images` plugin's non-GUI core layer ([[plugins#core-vs-plugin]]) consumes it through one
-`InferenceBackend` protocol with a method per stage. When the package is absent every derived field is null
-and everything else — tier 0, the zip-order browse, the authored layers, favorites — keeps working. This is
-[[plugins#core-vs-plugin]]'s "a missing plugin degrades to the common fields" applied one layer down.
+The models' runners are an **optional package**, `rehuco-vision`, for the same structural reason
+[[packaging-deployment#three-packages]] rejected extras: an extra cannot subtract a dependency, and what a model needs
+to run must never be reachable from a default install. It is non-GUI and runs a model on `onnxruntime`, on the
+processor only: the GPU and DirectML variants have not been tried. **No model is bundled**, in a wheel or an installer;
+one is downloaded into the cache folder's `models` when the user asks.
+
+`rehuco-core` defines the `InferenceBackend` protocol, with a method and a model per stage, and never imports the
+package; the agent has one module that does (`redaction_detector`), and hands the chosen detector over as the `redact`
+step. When the package is absent every derived field is null and everything else — tier 0, the zip-order browse, the
+authored layers, favorites — keeps working. This is [[plugins#core-vs-plugin]]'s "a missing plugin degrades to the
+common fields" applied one layer down. The model is loaded with the first image, not as the app starts, and **one model
+is kept loaded**: choosing another detector loads and unloads nothing, and the first image that needs another model has
+it loaded in place of the one kept. What a model finds is learned once per file, so the settings load none twice, and
+never in place of the one kept. **A scan goes on
+to its end with the detector it began with**, also over images a viewer has done meanwhile with one chosen since; the
+next scan brings the pack up to date. A viewer changes over at once.
 
 Inference is **always local**. Hosted vision APIs refuse or sanitize nude figure reference, and the packs are
 not to be uploaded regardless.
@@ -465,7 +490,10 @@ not to be uploaded regardless.
 
 [[[reference-images#model-contracts]]]
 
-**Status: proposed.**
+- [#324: feat(vision): rehuco-vision skeleton — InferenceBackend protocol, blur-region detector stage, boxes with probabilities and a model stamp](https://github.com/borco/rehuco/issues/324)
+
+**Status: built for the blur-region detector (#324)**, as said at the end of this section; proposed for the other
+stages.
 
 Each scan stage — tagger, blur-region detector, pose and regions, embedding, inpainting (cover, optional,
 gated per-class like blur), and the optional caption and prop stages — is a **named contract**: an input
@@ -477,25 +505,24 @@ thing whichever model produced the boxes.
 The plugin's settings page (the "Plugins" settings group, [[appendices.settings-pages#overview]]) lists, per
 stage, *which model fills it*. Three kinds of entry are foreseen:
 
-1. **Built-in defaults** — permissively licensed ONNX models, declared as download descriptors (URL, hash,
-   license) and fetched on first use. The candidates the handover named are of the WD14 tagger, NudeNet
+1. **Models offered for download** — ONNX models declared as download descriptors (URL, hash, size, license) and
+   fetched when the user asks. The candidates the handover named are of the WD14 tagger, NudeNet
    detector, RTMPose/DWPose whole-body pose — run on the working image, its posture-rule set part of the stage's
    contract so a model with another skeleton is mapped onto it ([[reference-images#scan-sidecar]]) — and
    SigLIP/OpenCLIP embedding families; every one is a candidate,
-   not a commitment, and each is license-checked before it is added.
+   not a commitment, but NudeNet, which is in (#324). Each one's license is checked before it is added, and shown.
 2. **A user-supplied ONNX file** for the same contract — a different tagger, a newer detector, a fine-tune.
    The stage adapter validates the input/output shape and, for a tagger, requires a vocabulary map.
 3. **A local out-of-process endpoint** — HTTP on localhost, or a subprocess the user runs. The handover proposed
    this for captions (an Ollama- or LM Studio-style server); it generalizes to every stage.
 
 **Licensing, restated as a design rule rather than a prohibition** ([[packaging-deployment#licensing-policy]]).
-The author's freedom to license the application is compromised only by what rehuco *ships, imports or
-downloads*. So rehuco never depends on, imports, or fetches an AGPL package (Ultralytics YOLO is the concrete
-case) or AGPL-licensed weights — none is in the built-in list. A user who installs such a model themselves and
-points a stage at it, as an ONNX file they exported or as an endpoint they run, is making a choice about their
-own machine; rehuco's side is a contract and a configuration entry, and the out-of-process route keeps even
-the combined-work question away from the codebase. This is the project's position, not legal advice; the safe
-default is the permissive built-ins.
+The author's freedom to license the application is compromised only by what rehuco *ships or imports*. So rehuco never
+depends on or imports an AGPL package (Ultralytics YOLO is the concrete case), copies none of its code, and bundles no
+AGPL-licensed weights. **It may offer such weights for download** (the owner's word, 2026-12-30, #324; until then it was
+not to fetch them either): nothing is fetched until the user asks, with the license in front of them. That, like an ONNX
+file they exported or an endpoint they run, is the user's choice about their own machine; rehuco's side is a contract
+and a configuration entry. This is the project's position, not legal advice.
 
 **Every row records the model that produced it** — name, hash, contract version — and this is what makes
 user-chosen models workable rather than merely permitted: a pack scanned by tagger A and another by tagger B
@@ -504,6 +531,27 @@ years from now must not cost another six-week rescan of embeddings and working i
 can tell what it may merge. Two consequences are open ([[reference-images#open-questions]]): how an arbitrary
 tagger's vocabulary maps onto the search vocabulary, and the fact that embeddings from two different models
 are not comparable at all.
+
+**The blur-region detector, as built (#324).** It is chosen on *Settings* > *Images* > *Content Extensions*, until
+redaction has a page of its own (#325): none, a model to download, an ONNX file, or a server on this computer. The line
+below the choice says what the model finds, or what is wrong with it.
+
+- **The models offered are NudeNet 320n (12 MB) and 640m (104 MB)**, both AGPL-3.0. They come from copies on Hugging
+  Face, since GitHub asks for a login on NudeNet's own releases; each is pinned to one commit and checked against the
+  SHA-256 of the original, and anything else is refused and removed.
+- **An ONNX file** must be a YOLOv8-like export: a square RGB input, and an answer of boxes with a score per class, the
+  classes' names in its metadata. One that knows none of the three classes is refused. Its SHA-256 is taken as it is
+  chosen, and a file changed since is refused until it is chosen again.
+- **A server** is asked in the format of NudeNet's own. Only an address on this computer is taken, no proxy is used and
+  no redirect followed, so an image never leaves the machine. It has 3 seconds to take a connection and 60 to answer,
+  and one that does not is not asked again for 10 seconds. It says nothing of its model, so its address is the stamp's.
+- **Class names** are mapped onto the three classes, each exposed or covered, and any other class is dropped. **NudeNet
+  has no covered male class, and marks the breast, not the nipple**: with it, a box of female nipples is the whole
+  breast.
+- **An ONNX model's boxes are kept from a probability of 0.1 up**, a low bar, since how sure is sure enough is a setting
+  of the drawing (#325). Two boxes of one class that overlap by half are one region, and the surer one is kept. A
+  server decides both itself, and its boxes are taken as they come. Edges are fractions of the upright image, so one box
+  fits the working image and the original.
 
 ## §18.9 What a node needs
 

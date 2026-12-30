@@ -97,6 +97,32 @@ V2_STATEMENTS: Final = (
 nulls for different values, and the row would not be found again."""
 
 
+V3_STATEMENTS: Final = (
+    "ALTER TABLE image_stages ADD COLUMN model TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE image_stages ADD COLUMN model_sha256 TEXT NOT NULL DEFAULT ''",
+    """
+    CREATE TABLE blur_boxes (
+        image_id INTEGER NOT NULL,
+        stage TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        class TEXT NOT NULL,
+        exposed INTEGER NOT NULL,
+        probability REAL NOT NULL,
+        left_edge REAL NOT NULL,
+        top_edge REAL NOT NULL,
+        right_edge REAL NOT NULL,
+        bottom_edge REAL NOT NULL,
+        PRIMARY KEY (image_id, stage, position),
+        FOREIGN KEY (image_id, stage) REFERENCES image_stages (image_id, stage) ON DELETE CASCADE
+    ) WITHOUT ROWID
+    """,
+)
+"""What version 3 adds, statement by statement.
+
+A stamp names its model, both columns empty for a step that ran none. A box belongs to the stamp of the step that found
+it, so an image's stamp with no box says it was looked at and nothing was found."""
+
+
 def create_schema_v1(connection: sqlite3.Connection) -> None:
     """0 -> 1: the images, keyed by their tier-0 identity, and their working images in a table of their own.
 
@@ -116,7 +142,16 @@ def rewrite_schema_v2(connection: sqlite3.Connection) -> None:
         connection.execute(statement)
 
 
-CHAIN: Final[SchemaChain] = ((1, create_schema_v1), (2, rewrite_schema_v2))
+def add_blur_boxes_v3(connection: sqlite3.Connection) -> None:
+    """2 -> 3: the model in each stamp, and the regions that can be blurred (#324); every row is kept.
+
+    :param connection: the sidecar, inside the transaction the caller opened.
+    """
+    for statement in V3_STATEMENTS:
+        connection.execute(statement)
+
+
+CHAIN: Final[SchemaChain] = ((1, create_schema_v1), (2, rewrite_schema_v2), (3, add_blur_boxes_v3))
 """Every step, in order."""
 
 CURRENT_VERSION: Final = chain_head(CHAIN, BASE_VERSION)

@@ -13,7 +13,7 @@ import zipfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from threading import Event, Thread
-from typing import Final
+from typing import Any, Final
 
 from PySide6.QtGui import QImage
 from pytest import fixture, mark, param
@@ -25,6 +25,7 @@ from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.settings.reference_images_settings import shared_reference_images_settings
 from rehuco_core import (
     PRIORITY_IDLE,
+    REDACT_STEP,
     TAG_STEP,
     AnalysisStep,
     AnalysisSteps,
@@ -207,6 +208,39 @@ def test_a_change_of_the_analysis_settings_reaches_an_open_dock(
     assert images.source.is_held(0)
 
     settings.analyze_on_read = False
+    assert not images.source.is_held(0)
+
+
+def test_a_change_of_the_detector_reaches_an_open_dock(
+    mocker: MockerFixture, open_record: OpenRecord, record: Path
+) -> None:
+    """The images already on screen wait for the detector just chosen, and go on when there is none (#324).
+
+    **Test steps:**
+
+    * have the redaction step follow the setting, as the app does before any window
+    * open a record with redaction on and no detector, and verify no image is held
+    * choose a detector, and verify one is
+    * choose none, and verify none is
+    """
+    steps = AnalysisSteps(())
+    analyzer = ImageAnalyzer(steps, workers=1)
+    mocker.patch("rehuco_agent.documents.content_images.content_images_model.DEFAULT_IMAGE_ANALYZER", analyzer)
+    settings: Any = shared_reference_images_settings().analysis
+    settings.redaction_enabled = True
+    settings.analyze_on_read = True
+
+    def use(detector: str) -> None:
+        steps.register(AnalysisStep(REDACT_STEP, 1 if detector else 0))
+
+    settings.detector_changed.connect(use)
+    images = images_of(open_record(record))
+    assert not images.source.is_held(0)
+
+    settings.detector = "server:http://localhost"
+    assert images.source.is_held(0)
+
+    settings.detector = ""
     assert not images.source.is_held(0)
 
 

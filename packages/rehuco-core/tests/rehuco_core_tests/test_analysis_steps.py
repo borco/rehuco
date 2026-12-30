@@ -1,7 +1,17 @@
 """Tests for the steps that look at an image and who wants which (#803)."""
 
 from pytest import mark, param
-from rehuco_core import DEFAULT_ANALYSIS_STEPS, REDACT_STEP, TAG_STEP, AnalysisStep, AnalysisSteps, AnalysisWish
+from rehuco_core import (
+    DEFAULT_ANALYSIS_STEPS,
+    REDACT_STEP,
+    TAG_STEP,
+    AnalysisStep,
+    AnalysisSteps,
+    AnalysisWish,
+    ModelIdentity,
+    StepFindings,
+    StepRecord,
+)
 
 
 def names(wish: AnalysisWish) -> list[str]:
@@ -74,8 +84,49 @@ def test_a_step_registered_again_takes_its_place() -> None:
     * verify the wish holds it first, and the other unchanged
     """
     steps = AnalysisSteps((AnalysisStep(TAG_STEP), AnalysisStep(REDACT_STEP)))
-    better = AnalysisStep(TAG_STEP, 2, lambda _: None)
+    better = AnalysisStep(TAG_STEP, 2, lambda _: StepFindings())
 
     steps.register(better)
 
     assert steps.for_scan(redaction=True).steps == (better, AnalysisStep(REDACT_STEP))
+
+
+@mark.parametrize(
+    ("version", "model", "outdated"),
+    [
+        param(2, ModelIdentity("small", "aa"), False, id="the same"),
+        param(2, ModelIdentity("renamed", "aa"), False, id="the same file under another name"),
+        param(2, ModelIdentity("small", "bb"), True, id="another file under the same name"),
+        param(2, ModelIdentity("small"), True, id="no file"),
+        param(2, None, True, id="no model"),
+        param(1, ModelIdentity("small", "aa"), True, id="an older version"),
+        param(3, ModelIdentity("small", "bb"), False, id="another model by a newer version"),
+    ],
+)
+def test_another_model_outdates_what_the_same_version_left(
+    version: int, model: ModelIdentity | None, outdated: bool
+) -> None:
+    """A model is told by its file's hash; what a newer version left is never outdated, whatever its model (#324).
+
+    **Test steps:**
+
+    * ask a step at version 2 with a model whether it outdates what a version left with a model
+    * verify the answer
+    """
+    step = AnalysisStep(REDACT_STEP, 2, model=ModelIdentity("small", "aa"))
+
+    assert step.outdates(StepRecord(version, model)) is outdated
+
+
+def test_models_with_no_file_are_told_by_name() -> None:
+    """A server's model has no hash, so its name says which it is; a step with no model outdates one that had one.
+
+    **Test steps:**
+
+    * compare two models with no hash, of one name and of two
+    * verify a step without a model outdates a record with one, and not one without
+    """
+    assert ModelIdentity("server").is_same_as(ModelIdentity("server"))
+    assert not ModelIdentity("server").is_same_as(ModelIdentity("other"))
+    assert AnalysisStep(TAG_STEP, 1).outdates(StepRecord(1, ModelIdentity("server")))
+    assert not AnalysisStep(TAG_STEP, 1).outdates(StepRecord(1))

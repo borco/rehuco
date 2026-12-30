@@ -318,6 +318,35 @@ def test_only_the_primary_prunes_the_staged_images(mocker: MockerFixture, run_lo
     assert age == STAGED_IMAGES_MAX_AGE
 
 
+def test_the_primary_takes_its_detector_before_the_first_window(mocker: MockerFixture, run_log: MagicMock) -> None:
+    """The documents a window opens ask for the detector as they show their images (#324).
+
+    **Test steps:**
+
+    * run as a forwarder, and verify no detector was asked for
+    * run as the primary, and verify it was, before the window was shown
+    """
+    del run_log
+    application_cls = mocker.patch("rehuco_agent.app.Application")
+    singleton_cls = mocker.patch("rehuco_agent.app.ApplicationSingleton")
+    mocker.patch("rehuco_agent.app.prune_staged")
+    order = MagicMock()
+    order.attach_mock(mocker.patch("rehuco_agent.app.follow_detector_setting"), "detector")
+    order.attach_mock(application_cls.return_value.show_main_window, "window")
+
+    singleton_cls.return_value.setup.return_value = False
+    run(["rehuco-agent"])
+    order.detector.assert_not_called()
+    singleton_cls.return_value.setup.return_value = True
+    run(["rehuco-agent"])
+
+    order.detector.assert_called_once_with()
+    assert [name for name, _args, _kwargs in order.mock_calls if name in ("detector", "window")] == [
+        "detector",
+        "window",
+    ]
+
+
 def test_run_marks_the_primary_and_watches_the_application(mocker: MockerFixture, run_log: MagicMock) -> None:
     """The process that wins the single-instance role becomes the run log's primary, and is watched
     for how its `QGuiApplication` shuts down.

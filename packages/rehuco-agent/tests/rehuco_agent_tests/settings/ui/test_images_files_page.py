@@ -1,10 +1,11 @@
-"""Tests for ImagesFilesPage: the Images/Content Extensions settings page (#47, #222, #294, #323)."""
+"""Tests for ImagesFilesPage: the Images/Content Extensions settings page (#47, #222, #294, #323, #324)."""
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, Final
 
 from borco_pyside.widgets import StringListEditor
-from PySide6.QtWidgets import QSpinBox
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QCheckBox, QLineEdit, QSpinBox
 from pytest import fixture
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
@@ -18,6 +19,7 @@ from rehuco_agent.settings.markdown_rendering_settings import (
 from rehuco_agent.settings.reference_images_settings import ReferenceImagesSettings, shared_reference_images_settings
 from rehuco_agent.settings.ui import images_files_page
 from rehuco_agent.settings.ui.images_files_page import ImagesFilesPage
+from rehuco_agent.settings.ui.redaction_detector_editor import RedactionDetectorEditor
 from rehuco_agent.settings.ui.settings_frame_filter import SettingsFrameFilter
 from rehuco_core import (
     CONTENT_IMAGE_EXTENSIONS,
@@ -436,6 +438,132 @@ def test_the_working_image_size_is_dropped_and_reset_with_the_page(qtbot: QtBot)
     built.seed_defaults()
     assert size_spin_box(built).value() == DEFAULT_WORKING_IMAGE_SIZE
     assert built.is_dirty()
+
+
+# endregion
+
+# region redaction and its detector (#324)
+
+SERVER: Final = "server:http://localhost:8080/infer"
+
+
+def redaction_check_box(page: ImagesFilesPage) -> QCheckBox:
+    """The page's *Redact images*.
+
+    :param page: the page under test.
+    :returns: the check box.
+    """
+    check_box = page.findChild(QCheckBox, "redaction_check_box")
+    assert isinstance(check_box, QCheckBox)
+    return check_box
+
+
+def detector_editor(page: ImagesFilesPage) -> RedactionDetectorEditor:
+    """The page's detector.
+
+    :param page: the page under test.
+    :returns: the editor.
+    """
+    editor = page.findChild(RedactionDetectorEditor, "detector_editor")
+    assert isinstance(editor, RedactionDetectorEditor)
+    return editor
+
+
+def test_redaction_and_its_detector_are_staged_saved_and_persisted(
+    page: ImagesFilesPage, fake_persistent_settings: FakeSettings
+) -> None:
+    """Both are off to begin with, and each is a change of its own until it is saved.
+
+    **Test steps:**
+
+    * verify a fresh page, then turn redaction on, and verify the page is dirty
+    * turn it off, choose a server, and verify the page is dirty and the shared settings are not changed yet
+    * turn it on again and save, and verify the shared settings, a fresh load and a clean page
+    """
+    assert (redaction_check_box(page).isChecked(), detector_editor(page).settings_value()) == (False, "")
+
+    redaction_check_box(page).setChecked(True)
+    assert page.is_dirty()
+    redaction_check_box(page).setChecked(False)
+    assert not page.is_dirty()
+    detector_editor(page).set_settings_value(SERVER)
+    assert page.is_dirty()
+    analysis = shared_reference_images_settings().analysis
+    assert (analysis.redaction_enabled, analysis.detector) == (False, "")
+
+    redaction_check_box(page).setChecked(True)
+    page.save_changes()
+
+    assert not page.is_dirty()
+    assert (analysis.redaction_enabled, analysis.detector) == (True, SERVER)
+    reloaded = ReferenceImagesSettings()
+    reloaded.load(fake_persistent_settings)  # type: ignore[arg-type]
+    assert (reloaded.analysis.redaction_enabled, reloaded.analysis.detector) == (True, SERVER)
+
+
+def test_redaction_and_its_detector_are_dropped_and_reset_with_the_page(qtbot: QtBot) -> None:
+    """Dropping the changes brings the saved ones back; the page's defaults stage neither.
+
+    **Test steps:**
+
+    * build the page over a saved server with redaction on, stage neither and drop the changes
+    * seed the defaults
+    * verify the saved ones and a clean page, then neither and a dirty one
+    """
+    analysis = shared_reference_images_settings().analysis
+    analysis.redaction_enabled = True
+    analysis.detector = SERVER
+    built = ImagesFilesPage()
+    qtbot.addWidget(built)
+    redaction_check_box(built).setChecked(False)
+    detector_editor(built).set_settings_value("")
+
+    built.drop_changes()
+    assert (redaction_check_box(built).isChecked(), detector_editor(built).settings_value()) == (True, SERVER)
+    assert not built.is_dirty()
+
+    built.seed_defaults()
+    assert (redaction_check_box(built).isChecked(), detector_editor(built).settings_value()) == (False, "")
+    assert built.is_dirty()
+
+
+def test_a_detector_that_cannot_be_used_is_not_saved(page: ImagesFilesPage) -> None:
+    """The page asks not to be saved, and what is saved all the same keeps the detector there was.
+
+    **Test steps:**
+
+    * choose a server of another computer over a saved one, turn redaction on, and verify the page cannot be saved
+    * save all the same, and verify the detector is the one before and redaction is on
+    """
+    analysis = shared_reference_images_settings().analysis
+    analysis.detector = SERVER
+    page.drop_changes()
+    assert page.can_save()
+
+    detector_editor(page).set_settings_value("server:http://10.0.0.1/")
+    redaction_check_box(page).setChecked(True)
+    assert not page.can_save()
+
+    page.save_changes()
+    assert (analysis.redaction_enabled, analysis.detector) == (True, SERVER)
+
+
+def test_an_address_is_not_applied_letter_by_letter(page: ImagesFilesPage, qtbot: QtBot) -> None:
+    """Each letter would be another server, and another start for every image on screen.
+
+    **Test steps:**
+
+    * type an address, and verify the page can be saved but not applied by itself
+    * leave the field, and verify it can
+    """
+    edit = detector_editor(page).findChild(QLineEdit, "server_edit")
+    assert isinstance(edit, QLineEdit)
+
+    qtbot.keyClicks(edit, "http://localhost")
+    assert (page.can_save(), page.can_auto_apply()) == (True, False)
+
+    qtbot.keyClick(edit, Qt.Key.Key_Return)
+    assert page.can_auto_apply()
 
 
 # endregion

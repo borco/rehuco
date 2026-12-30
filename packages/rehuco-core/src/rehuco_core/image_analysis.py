@@ -13,7 +13,8 @@ told; one asked for with other steps waits for the first to end.
 
 **A step that raises is a result with its reason**, and the image's other steps still run. So is a working image that
 cannot be had, for all of them: nobody is left waiting. That one is not told to the store as a failure (#805), a share
-being away for a moment: whoever asks again has the steps tried again.
+being away for a moment: whoever asks again has the steps tried again. Neither is a step whose model cannot be used now
+(:class:`~rehuco_core.StepUnavailableError`, #324), which is logged once and not for every image.
 
 The threads are daemons, started when there is an image to look at and ending when there is not, and no caller's code
 runs under the lock, as in :mod:`~rehuco_core.image_extractor`.
@@ -29,7 +30,14 @@ from typing import Final, Self
 
 from PIL import Image
 
-from .analysis_steps import DEFAULT_ANALYSIS_STEPS, AnalysisStep, AnalysisSteps, AnalysisWish
+from .analysis_steps import (
+    DEFAULT_ANALYSIS_STEPS,
+    AnalysisStep,
+    AnalysisSteps,
+    AnalysisWish,
+    StepRecord,
+    StepUnavailableError,
+)
 from .image_scanning import decode_error_text
 from .preview_store import PreviewStore
 from .scan_sidecar import ScanKey
@@ -38,8 +46,9 @@ from .server_gate import GateTurn, ReadRank, next_turn
 LOG: Final = logging.getLogger(__name__)
 
 ANALYSIS_WORKERS: Final = 2
-"""How many images are analyzed at once. Not measured, there being no step with anything to run yet: the second keeps
-one slow read of a working image from holding up the rest."""
+"""How many images are analyzed at once. Measured on 12 logical processors with the two detectors that can be downloaded
+(#324): the small one takes 13 ms an image on one thread and 7 ms on two; the large one keeps every processor busy by
+itself, 184 ms either way."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +85,20 @@ class AnalysisWork:
     working: bytes | None
     requests: list[tuple[AnalysisAsker, AnalyzedListener]] = field(default_factory=list)
     started: bool = False
+
+
+@dataclass(slots=True)
+class StepsOutcome:
+    """What became of the steps run on one image.
+
+    :param records: what is to be kept of each step that ran, by its name.
+    :param failures: why each of the others did not, by its name.
+    :param failed: those of them that failed on the image itself, and are not tried on it again for now.
+    """
+
+    records: dict[str, StepRecord] = field(default_factory=dict)
+    failures: dict[str, str] = field(default_factory=dict)
+    failed: list[AnalysisStep] = field(default_factory=list)
 
 
 class AnalysisAsker:
@@ -152,9 +175,11 @@ class ImageAnalyzer:
         self.__steps: Final = steps
         self.__workers: Final = workers
         self.__lock: Final = threading.Lock()
-        # both under the lock
+        # all of it under the lock
         self.__running = 0
         self.__works: Final[dict[AnalysisKey, AnalysisWork]] = {}
+        self.__unavailable: Final[dict[str, tuple[AnalysisStep, str]]] = {}
+        """The steps that could not run when last tried, by name, and the reason logged."""
 
     @property
     def steps(self) -> AnalysisSteps:
@@ -272,12 +297,12 @@ class ImageAnalyzer:
             # one that ran since it was asked for, as part of another request, is not run again, nor is one that failed
             lacking = store.missing_steps(key, AnalysisWish(steps, redo_outdated=True, retry_failed=True))
             to_run = store.missing_steps(key, AnalysisWish(steps, redo_outdated=True, retry_failed=retry_failed))
-            failures, looked = self.__run_steps(work, to_run)
-            done = {step.name: step.version for step in to_run if step.name not in failures}
-            if done:
-                store.stamp(key, done)
-            if failures and looked:
-                store.fail(key, {step.name: step.version for step in to_run if step.name in failures})
+            outcome = self.__run_steps(work, to_run)
+            if outcome.records:
+                store.stamp(key, outcome.records)
+            if outcome.failed:
+                store.fail(key, outcome.failed)
+            failures = outcome.failures
             failures |= {step.name: "it failed on this image before" for step in lacking if step not in to_run}
         # whatever else goes wrong here, an asker left waiting for good would be worse
         except Exception as error:  # pylint: disable=broad-exception-caught
@@ -293,16 +318,17 @@ class ImageAnalyzer:
             except Exception:  # pylint: disable=broad-exception-caught
                 LOG.exception("Whoever asked for an image's analysis failed to take it.")
 
-    @staticmethod
-    def __run_steps(work: AnalysisWork, steps: tuple[AnalysisStep, ...]) -> tuple[dict[str, str], bool]:
-        """Decode an image's working image once, and run steps on it.
+    def __run_steps(self, work: AnalysisWork, steps: tuple[AnalysisStep, ...]) -> StepsOutcome:
+        """Decode an image's working image once, and run on it the steps that can run now.
 
         :param work: the image.
         :param steps: the steps.
-        :returns: why each step that failed did, by its name; and whether the steps had the image to look at.
+        :returns: what became of them.
         """
+        outcome = StepsOutcome()
+        steps = self.__available(steps, outcome)
         if not steps:
-            return {}, True
+            return outcome
         store, key, *_ = work.key
         try:
             webp = work.working if work.working is not None else store.working_image(key)
@@ -313,16 +339,55 @@ class ImageAnalyzer:
                 pixels = image.copy()
         except Exception as error:  # pylint: disable=broad-exception-caught
             LOG.warning("%s could not be analyzed: %s", key[0], error)
-            return {step.name: decode_error_text(error) for step in steps}, False
-        failures: dict[str, str] = {}
+            outcome.failures |= {step.name: decode_error_text(error) for step in steps}
+            return outcome
         for step in steps:
             try:
-                step.run(pixels)
+                findings = step.run(pixels)
+            except StepUnavailableError as error:
+                self.__log_unavailable(step, str(error))
+                outcome.failures[step.name] = str(error)
             # a step is a model somebody else wrote: whatever it raises costs this step on this image and nothing else
             except Exception as error:  # pylint: disable=broad-exception-caught
                 LOG.warning("%s: the step %r failed.", key[0], step.name, exc_info=True)
-                failures[step.name] = decode_error_text(error)
-        return failures, True
+                outcome.failures[step.name] = decode_error_text(error)
+                outcome.failed.append(step)
+            else:
+                outcome.records[step.name] = StepRecord(step.version, step.model, findings)
+                with self.__lock:
+                    self.__unavailable.pop(step.name, None)
+        return outcome
+
+    def __available(self, steps: tuple[AnalysisStep, ...], outcome: StepsOutcome) -> tuple[AnalysisStep, ...]:
+        """Ask each step whether it can run now, so no image is read and decoded for one that cannot.
+
+        :param steps: the steps.
+        :param outcome: told why each of those that cannot does not.
+        :returns: those that can.
+        """
+        available: list[AnalysisStep] = []
+        for step in steps:
+            try:
+                step.check()
+            except StepUnavailableError as error:
+                self.__log_unavailable(step, str(error))
+                outcome.failures[step.name] = str(error)
+            else:
+                available.append(step)
+        return tuple(available)
+
+    def __log_unavailable(self, step: AnalysisStep, reason: str) -> None:
+        """Say once why a step cannot run, not once for every image of a pack.
+
+        :param step: the step.
+        :param reason: why.
+        """
+        said = (step, reason)
+        with self.__lock:
+            if self.__unavailable.get(step.name) == said:
+                return
+            self.__unavailable[step.name] = said
+        LOG.warning("The step %r cannot run now: %s", step.name, reason)
 
     # endregion
 

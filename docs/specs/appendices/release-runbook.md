@@ -26,7 +26,7 @@ hand-typed, build jobs split per platform, TestPyPI ahead of PyPI — is in
 
 Both workflows read the same tag, so releasing a package is one push either way; the difference is only how
 much a tag produces. `rehuco-agent` is the only package with installers and the only one whose changelog
-becomes a GitHub Release body. The other four are PyPI-only: their tags run `publish-packages.yml` alone.
+becomes a GitHub Release body. The other five are PyPI-only: their tags run `publish-packages.yml` alone.
 
 ## 1. The version lives in exactly one file
 
@@ -109,14 +109,14 @@ Two consequences worth knowing before tagging:
 
 [[[appendices.release-runbook#cut-the-release]]]
 
-**All five packages are released together, under one number**, for as long as they live in this repository (the owner's
+**All six packages are released together, under one number**, for as long as they live in this repository (the owner's
 word, 2026-12-25): a release `X.Y.Z` bumps, tags and publishes every one of them, and a package with no changes gets a
 changelog section saying so. One number then names the whole set, and nobody has to look up which versions go together.
-So steps 1 and 2 are done for each package, in one commit, and step 4 pushes five tags. Up to 0.5.1 a package with no
+So steps 1 and 2 are done for each package, in one commit, and step 4 pushes six tags. Up to 0.5.1 a package with no
 changes was skipped, which is why the numbers before 0.5.2 have gaps. A package whose number is behind the others is
 brought level by an empty release, as `borco-pyside` was: its 0.5.1 went out on the day of 0.5.2, so it has both.
 
-The steps are the same for any of the five packages; `rehuco-agent` is used throughout as the example.
+The steps are the same for any of the six packages; `rehuco-agent` is used throughout as the example.
 
 1. In `packages/rehuco-agent/CHANGELOG.md`, turn the `## [Unreleased]` entries into a dated section for
    the new version — `## [X.Y.Z] - YYYY-MM-DD` — and leave a fresh empty `## [Unreleased]` above it.
@@ -131,14 +131,15 @@ git push origin rehuco-agent-0.1.0
 ```
 
 The tag must be `<package>-X.Y.Z`. `publish-packages.yml` triggers on `*-[0-9]+.[0-9]+.[0-9]+` and reads the
-package name out of the tag, so that one form covers all five; `release-agent.yml` triggers on the narrower
+package name out of the tag, so that one form covers all six; `release-agent.yml` triggers on the narrower
 `rehuco-agent-*.*.*`, which is why an agent tag fires both workflows and any other package's fires only the
 publish.
 
-**Libraries publish before the app**: tag `borco-core`, `borco-pyside`, `rehuco-core` and `rehuco-node` first, so the
-agent's release resolves the versions it was built against. The installers take them from PyPI, so a dry run of an agent
-that requires a library version not published yet fails on Windows and macOS. And **a tag runs the workflow files as of the tagged commit**, so
-a fix to a workflow reaches only tags cut after it — why the first agent release on PyPI is `0.1.1`.
+**Libraries publish before the app**: tag `borco-core`, `borco-pyside`, `rehuco-core`, `rehuco-node` and
+`rehuco-vision` first, so the agent's release resolves the versions it was built against. The installers take them from
+PyPI, so a dry run of an agent that requires a library version not published yet fails on Windows and macOS. And **a tag
+runs the workflow files as of the tagged commit**, so a fix to a workflow reaches only tags cut after it — why the first
+agent release on PyPI is `0.1.1`.
 
 ## 5. What the tagged run does, and how to redo it
 
@@ -181,21 +182,22 @@ whose package has none of it fails at the upload step with an authentication err
 rather than to the repository as a whole.
 
 **On each index** — <https://test.pypi.org/manage/account/publishing/> and
-<https://pypi.org/manage/account/publishing/> — one publisher per package per index, ten in all:
+<https://pypi.org/manage/account/publishing/> — one publisher per package per index, twelve in all:
 
 | Field | Value |
 | --- | --- |
-| PyPI project name | `borco-core`, `borco-pyside`, `rehuco-core`, `rehuco-node` or `rehuco-agent` |
+| PyPI project name | `borco-core`, `borco-pyside`, `rehuco-core`, `rehuco-node`, `rehuco-vision` or `rehuco-agent` |
 | Owner | `borco` |
 | Repository name | `rehuco` |
 | Workflow filename | `publish-packages.yml` |
 | Environment name | `testpypi` on TestPyPI, `pypi` on PyPI |
 
-All five projects already exist on pypi.org, so their publishers are added under each project's **Settings →
-Publishing** rather than through the pending-publisher form. On TestPyPI they may not exist at all — its
+Five of the projects already exist on pypi.org, so their publishers are added under each project's **Settings →
+Publishing** rather than through the pending-publisher form. `rehuco-vision` (#324) is on neither index until its first
+release, and needs a pending publisher on both before its tag is pushed. On TestPyPI they may not exist at all — its
 namespace is entirely separate from pypi.org's, and a name held on one is not reserved on the other — so
 those go in as *pending* publishers, which create the project on the first successful upload. A pending publisher is
-unique on owner, repository, workflow and environment, so all five cannot be pending at once: register one, publish
+unique on owner, repository, workflow and environment, so several cannot be pending at once: register one, publish
 it, then register the next.
 
 Once a package has published, the install is worth a check from a throwaway environment. TestPyPI hosts none

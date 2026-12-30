@@ -47,7 +47,7 @@ def test_a_scan_is_printed_by_its_record_or_its_own_name(
 
     out = capsys.readouterr().out
     dump = json.loads(out)
-    assert (dump["application_id"], dump["version"]) == ("RHIM", 2)
+    assert (dump["application_id"], dump["version"]) == ("RHIM", 3)
     assert [listed["archive"] for listed in dump["listing"]] == ["pack.zip", "pack.zip"]
     assert dump["images"][0]["hash_value"] == "00000001"
     assert [(image["name"], image["error"]) for image in dump["images"]] == [

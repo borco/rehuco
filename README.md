@@ -131,7 +131,8 @@ rehuco/                       # uv virtual-workspace root (no [project] table)
 │   ├── borco-pyside/         # generic PySide widgets/utilities — temporary guest, moving out
 │   ├── rehuco-core/          # shared models, .rehu I/O, .rehuco and .rehudb cache
 │   ├── rehuco-agent/         # PySide6 desktop GUI — the viewer/editor and catalog browser
-│   └── rehuco-node/          # the local node: a process the agent runs beside itself
+│   ├── rehuco-node/          # the local node: a process the agent runs beside itself
+│   └── rehuco-vision/        # the image models: finds the regions of a picture that can be blurred
 ├── docs/specs/               # design specs (see the document map)
 └── tools/                    # repo tooling (mkdocs hooks, slug checker)
 ```
@@ -146,12 +147,15 @@ there from where they left them, and serves it a file of the open catalog by its
 Node settings page turns it on or off, says where it listens and shows whether it runs. It also ships
 `rehuco-verify-checksums` (`rvc`), a command that checks `.checksum` records without the app and writes nothing,
 so it can run on the box that holds the disks, and `rehuco-scrape`, which scrapes a list of
-web pages from a terminal into resource folders with the agent's scrapers and settings.
+web pages from a terminal into resource folders with the agent's scrapers and settings. `rehuco-vision` finds the
+regions of a reference image that can be blurred, for the agent's image scan; it comes with no model, only with
+what fetches one when asked, and is on PyPI from 0.5.4 on.
 
 | Package | Version | Downloads | Python | Changelog |
 | --- | --- | --- | --- | --- |
 | [rehuco-core](https://pypi.org/project/rehuco-core/) | [![PyPI](https://img.shields.io/pypi/v/rehuco-core)](https://pypi.org/project/rehuco-core/) | [![Downloads](https://static.pepy.tech/badge/rehuco-core)](https://pepy.tech/project/rehuco-core) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-core)](https://pypi.org/project/rehuco-core/) | [changelog](packages/rehuco-core/CHANGELOG.md) |
 | [rehuco-node](https://pypi.org/project/rehuco-node/) | [![PyPI](https://img.shields.io/pypi/v/rehuco-node)](https://pypi.org/project/rehuco-node/) | [![Downloads](https://static.pepy.tech/badge/rehuco-node)](https://pepy.tech/project/rehuco-node) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-node)](https://pypi.org/project/rehuco-node/) | [changelog](packages/rehuco-node/CHANGELOG.md) |
+| [rehuco-vision](https://pypi.org/project/rehuco-vision/) | [![PyPI](https://img.shields.io/pypi/v/rehuco-vision)](https://pypi.org/project/rehuco-vision/) | [![Downloads](https://static.pepy.tech/badge/rehuco-vision)](https://pepy.tech/project/rehuco-vision) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-vision)](https://pypi.org/project/rehuco-vision/) | [changelog](packages/rehuco-vision/CHANGELOG.md) |
 | [rehuco-agent](https://pypi.org/project/rehuco-agent/) | [![PyPI](https://img.shields.io/pypi/v/rehuco-agent)](https://pypi.org/project/rehuco-agent/) | [![Downloads](https://static.pepy.tech/badge/rehuco-agent)](https://pepy.tech/project/rehuco-agent) | [![Python](https://img.shields.io/pypi/pyversions/rehuco-agent)](https://pypi.org/project/rehuco-agent/) | [changelog](packages/rehuco-agent/CHANGELOG.md) |
 | [borco-core](https://pypi.org/project/borco-core/) | [![PyPI](https://img.shields.io/pypi/v/borco-core)](https://pypi.org/project/borco-core/) | [![Downloads](https://static.pepy.tech/badge/borco-core)](https://pepy.tech/project/borco-core) | [![Python](https://img.shields.io/pypi/pyversions/borco-core)](https://pypi.org/project/borco-core/) | [changelog](packages/borco-core/CHANGELOG.md) |
 | [borco-pyside](https://pypi.org/project/borco-pyside/) | [![PyPI](https://img.shields.io/pypi/v/borco-pyside)](https://pypi.org/project/borco-pyside/) | [![Downloads](https://static.pepy.tech/badge/borco-pyside)](https://pepy.tech/project/borco-pyside) | [![Python](https://img.shields.io/pypi/pyversions/borco-pyside)](https://pypi.org/project/borco-pyside/) | [changelog](packages/borco-pyside/CHANGELOG.md) |

@@ -10,7 +10,7 @@ from typing import Final
 
 from PIL import ExifTags, Image
 from pytest_mock import MockerFixture
-from rehuco_core import TAG_STEP, AnalysisStep, ArchiveCache, ContentImageEntry
+from rehuco_core import TAG_STEP, AnalysisStep, ArchiveCache, ContentImageEntry, StepFindings
 
 WAIT_SECONDS: Final = 10.0
 """How long a test waits for another thread before it fails; never how long anything takes."""
@@ -87,16 +87,18 @@ class StandInStep:  # pylint: disable=too-few-public-methods
         """Let it go on, and every later run of it."""
         self.__released.set()
 
-    def __look(self, pixels: Image.Image) -> None:
+    def __look(self, pixels: Image.Image) -> StepFindings:
         """Run on an image.
 
         :param pixels: its working image.
+        :returns: that nothing was found.
         """
         self.seen.append(pixels.size)
         self.begun.set()
         assert self.__released.wait(WAIT_SECONDS)
         if self.__error is not None:
             raise self.__error
+        return StepFindings()
 
 
 def encoded(

@@ -245,6 +245,7 @@ packages/
 ├── rehuco-agent/    the desktop app: the field toolkit, the panels, the settings
 ├── rehuco-node/     the local node the agent runs beside itself, the read-only checksum command and the scrape
 │                    command — no GUI
+├── rehuco-vision/   the image models: finds the regions of a picture that can be blurred — no GUI, optional
 ├── borco-core/      generic non-GUI utilities, on their way out of this repo
 └── borco-pyside/    generic Qt widgets, likewise
 ```

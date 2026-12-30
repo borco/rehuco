@@ -20,6 +20,7 @@ from rehuco_core import (
     ScanKey,
     ScannedImage,
     ScanSidecar,
+    StepRecord,
     WorkingImage,
     read_sidecar,
     scan_sidecar_path,
@@ -42,7 +43,7 @@ REDACT: Final = AnalysisStep(REDACT_STEP, 2)
 BOTH: Final = (TAG, REDACT)
 
 
-def stamps(record: Path) -> dict[ScanKey, dict[str, int]]:
+def stamps(record: Path) -> dict[ScanKey, dict[str, StepRecord]]:
     """The stamps in a record's sidecar.
 
     :param record: the record.
@@ -77,7 +78,7 @@ def test_an_image_lacks_what_its_stamps_do_not_say(
     * verify the steps
     """
     store.put([result(1)])
-    store.stamp(key(1), stamped)
+    store.stamp(key(1), {name: StepRecord(version) for name, version in stamped.items()})
 
     assert store.missing_steps(key(1), AnalysisWish(BOTH, redo_outdated)) == missing
 
@@ -122,19 +123,19 @@ def test_a_failed_step_is_lacked_by_whoever_retries_it(record: Path, store: Prev
     * write, and verify the file has no stamp of a failed step
     """
     store.put([result(1), result(2)])
-    store.fail(key(1), {TAG_STEP: 2})
-    store.fail(key(2), {TAG_STEP: 2})
+    store.fail(key(1), [TAG])
+    store.fail(key(2), [TAG])
 
     assert store.missing_steps(key(1), AnalysisWish(BOTH)) == (REDACT,)
     assert store.missing_steps(key(1), AnalysisWish(BOTH, retry_failed=True)) == BOTH
     newer = AnalysisStep(TAG_STEP, 3)
     assert store.missing_steps(key(1), AnalysisWish((newer,))) == (newer,)
 
-    store.stamp(key(1), {TAG_STEP: 1})
+    store.stamp(key(1), {TAG_STEP: StepRecord(1)})
     assert store.missing_steps(key(1), AnalysisWish((TAG,), redo_outdated=True)) == (TAG,)
 
     store.write()
-    assert stamps(record) == {key(1): {TAG_STEP: 1}}
+    assert stamps(record) == {key(1): {TAG_STEP: StepRecord(1)}}
 
 
 # endregion
@@ -153,15 +154,15 @@ def test_stamps_are_written_after_a_while_and_read_back(record: Path, store: Pre
     """
     store.write([result(1)])
     timer.reset_mock()
-    store.stamp(key(1), {TAG_STEP: 2})
+    store.stamp(key(1), {TAG_STEP: StepRecord(2)})
     timer.assert_called_once()
     assert not stamps(record)
 
     timer.call_args.args[1]()
-    assert stamps(record) == {key(1): {TAG_STEP: 2}}
-    store.stamp(key(1), {REDACT_STEP: 2})
+    assert stamps(record) == {key(1): {TAG_STEP: StepRecord(2)}}
+    store.stamp(key(1), {REDACT_STEP: StepRecord(2)})
     store.write()
-    assert stamps(record) == {key(1): {TAG_STEP: 2, REDACT_STEP: 2}}
+    assert stamps(record) == {key(1): {TAG_STEP: StepRecord(2), REDACT_STEP: StepRecord(2)}}
 
     for load in (PreviewStore.load, PreviewStore.load_to_write):
         other = PreviewStore.of(record, RenameCoordinator())
@@ -180,14 +181,14 @@ def test_stamps_go_in_with_their_image(record: Path, store: PreviewStore) -> Non
     * put the other and write, and verify it has both
     """
     store.put([result(1)])
-    store.stamp(key(1), {TAG_STEP: 2})
-    store.stamp(key(2), {TAG_STEP: 2})
+    store.stamp(key(1), {TAG_STEP: StepRecord(2)})
+    store.stamp(key(2), {TAG_STEP: StepRecord(2)})
 
     store.write()
-    assert stamps(record) == {key(1): {TAG_STEP: 2}}
+    assert stamps(record) == {key(1): {TAG_STEP: StepRecord(2)}}
 
     store.write([result(2)])
-    assert stamps(record) == {key(1): {TAG_STEP: 2}, key(2): {TAG_STEP: 2}}
+    assert stamps(record) == {key(1): {TAG_STEP: StepRecord(2)}, key(2): {TAG_STEP: StepRecord(2)}}
 
 
 def test_loading_again_keeps_unwritten_stamps(store: PreviewStore) -> None:
@@ -199,9 +200,9 @@ def test_loading_again_keeps_unwritten_stamps(store: PreviewStore) -> None:
     * verify the image lacks neither step
     """
     store.put([result(1)])
-    store.stamp(key(1), {TAG_STEP: 2})
+    store.stamp(key(1), {TAG_STEP: StepRecord(2)})
     store.write()
-    store.stamp(key(1), {REDACT_STEP: 2})
+    store.stamp(key(1), {REDACT_STEP: StepRecord(2)})
 
     store.load()
 
@@ -217,13 +218,13 @@ def test_a_working_image_of_another_size_keeps_the_stamps(record: Path, store: P
     * verify the stamp is still in the file and in the store
     """
     store.put([result(1)])
-    store.stamp(key(1), {TAG_STEP: 2})
+    store.stamp(key(1), {TAG_STEP: StepRecord(2)})
     store.write()
 
     store.write([replace(result(1), working=WorkingImage(256, 20, 15, b"smaller"))])
 
     assert store.working_image(key(1)) == b"smaller"
-    assert stamps(record) == {key(1): {TAG_STEP: 2}}
+    assert stamps(record) == {key(1): {TAG_STEP: StepRecord(2)}}
     assert store.missing_steps(key(1), AnalysisWish((TAG,))) == ()
 
 
@@ -236,7 +237,7 @@ def test_a_held_lock_keeps_the_stamps(record: Path, store: PreviewStore, mocker:
     * remove the lock and flush, and verify it is
     """
     store.write([result(1)])
-    store.stamp(key(1), {TAG_STEP: 2})
+    store.stamp(key(1), {TAG_STEP: StepRecord(2)})
     mocker.patch(f"{MODULE}.locked_record", side_effect=lambda path, *, user: locked_record(path, user=user, timeout=0))
     lock_path_for(record).write_text("someone", encoding="utf-8")
 
@@ -245,7 +246,7 @@ def test_a_held_lock_keeps_the_stamps(record: Path, store: PreviewStore, mocker:
 
     lock_path_for(record).unlink()
     store.flush()
-    assert stamps(record) == {key(1): {TAG_STEP: 2}}
+    assert stamps(record) == {key(1): {TAG_STEP: StepRecord(2)}}
 
 
 def test_a_stamp_that_comes_during_a_write_is_kept(record: Path, store: PreviewStore, mocker: MockerFixture) -> None:
@@ -257,20 +258,20 @@ def test_a_stamp_that_comes_during_a_write_is_kept(record: Path, store: PreviewS
     * write again, and verify the file has both
     """
     store.put([result(1)])
-    store.stamp(key(1), {TAG_STEP: 2})
+    store.stamp(key(1), {TAG_STEP: StepRecord(2)})
     stamp = ScanSidecar.stamp
 
-    def another(sidecar: ScanSidecar, versions: dict[ScanKey, dict[str, int]]) -> set[ScanKey]:
-        store.stamp(key(1), {REDACT_STEP: 2})
+    def another(sidecar: ScanSidecar, versions: dict[ScanKey, dict[str, StepRecord]]) -> set[ScanKey]:
+        store.stamp(key(1), {REDACT_STEP: StepRecord(2)})
         return stamp(sidecar, versions)
 
     patched = mocker.patch.object(ScanSidecar, "stamp", autospec=True, side_effect=another)
     store.write()
-    assert stamps(record) == {key(1): {TAG_STEP: 2}}
+    assert stamps(record) == {key(1): {TAG_STEP: StepRecord(2)}}
 
     patched.side_effect = stamp
     store.write()
-    assert stamps(record) == {key(1): {TAG_STEP: 2, REDACT_STEP: 2}}
+    assert stamps(record) == {key(1): {TAG_STEP: StepRecord(2), REDACT_STEP: StepRecord(2)}}
 
 
 def test_stamps_wait_for_a_move_to_end(record: Path, store: PreviewStore, timer: MagicMock) -> None:
@@ -284,13 +285,13 @@ def test_stamps_wait_for_a_move_to_end(record: Path, store: PreviewStore, timer:
     store.write([result(1)])
     timer.reset_mock()
     store.pause_writes()
-    store.stamp(key(1), {TAG_STEP: 2})
+    store.stamp(key(1), {TAG_STEP: StepRecord(2)})
     timer.assert_not_called()
 
     store.resume_writes()
     timer.call_args.args[1]()
 
-    assert stamps(record) == {key(1): {TAG_STEP: 2}}
+    assert stamps(record) == {key(1): {TAG_STEP: StepRecord(2)}}
 
 
 def test_a_file_that_may_not_be_written_still_has_its_images_analyzed_once(
@@ -305,9 +306,9 @@ def test_a_file_that_may_not_be_written_still_has_its_images_analyzed_once(
     """
     mocker.patch(f"{MODULE}.locked_record", side_effect=PermissionError("Access is denied"))
     store.put([result(1), result(2)])
-    store.stamp(key(1), {TAG_STEP: 2})
+    store.stamp(key(1), {TAG_STEP: StepRecord(2)})
     store.flush()
-    store.stamp(key(2), {TAG_STEP: 2})
+    store.stamp(key(2), {TAG_STEP: StepRecord(2)})
 
     assert [store.missing_steps(key(number), AnalysisWish((TAG,))) for number in (1, 2)] == [(), ()]
     store.load()
@@ -325,11 +326,11 @@ def test_the_stamps_of_an_image_that_is_gone_go_with_it(record: Path, store: Pre
     * write, and verify the file has no stamp
     """
     store.put([result(1)])
-    store.stamp(key(1), {TAG_STEP: 2})
+    store.stamp(key(1), {TAG_STEP: StepRecord(2)})
     store.write()
     store.put([result(2)])
-    store.stamp(key(2), {TAG_STEP: 2})
-    store.fail(key(2), {REDACT_STEP: 2})
+    store.stamp(key(2), {TAG_STEP: StepRecord(2)})
+    store.fail(key(2), [REDACT])
 
     assert store.take_listing(listing_of(record), record) == 2
     store.load()
