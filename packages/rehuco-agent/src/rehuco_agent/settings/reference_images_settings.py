@@ -32,6 +32,7 @@ from rehuco_core import (
 from .detector_choice import DetectorChoice
 from .extension_lists import normalize_extensions as normalize_extension_list
 from .persistent_settings import persistent_settings, read_stored_strings
+from .redaction_rules import RedactionRules
 
 GROUP: Final = "reference_images"
 EXTENSIONS_KEY: Final = "extensions"
@@ -86,14 +87,18 @@ def read_working_image_size(value: object) -> int:
 
 
 class AnalysisSettings(QObject):
-    """Whether images are redacted and with which detector, and what a viewer has done to them as it shows them, all off
-    on a fresh install. Open Content Images docks follow a change.
+    """Whether images are redacted, how and with which detector, and what a viewer has done to them as it shows them.
+    All of it is off on a fresh install; turning redaction on redacts every part. Open Content Images docks follow a
+    change.
 
     :param parent: optional Qt parent.
     """
 
     redaction_enabled = SimpleProperty(False)
-    """Whether redaction is on: its step is wanted only then."""
+    """Whether redaction is on: its step is wanted, and what it found is drawn over, only then."""
+
+    rules = SimpleProperty(RedactionRules())
+    """Which parts are redacted, and with what effect (#325)."""
 
     analyze_on_read = SimpleProperty(False)
     """Whether an image lacking a wanted step is tagged and redacted as it is shown, and held back until it is."""
@@ -115,6 +120,7 @@ class AnalysisSettings(QObject):
         self.analyze_on_read = cast(bool, settings.value(ANALYZE_ON_READ_KEY, False, type=bool))
         self.redo_outdated_on_read = cast(bool, settings.value(REDO_OUTDATED_ON_READ_KEY, False, type=bool))
         self.detector = DetectorChoice.parse(cast(str, settings.value(DETECTOR_KEY, "", type=str))).text
+        self.rules = RedactionRules.load(settings)
 
     def save(self, settings: QSettings) -> None:
         """Save all of them, inside the group the caller opened.
@@ -125,6 +131,7 @@ class AnalysisSettings(QObject):
         settings.setValue(ANALYZE_ON_READ_KEY, self.analyze_on_read)
         settings.setValue(REDO_OUTDATED_ON_READ_KEY, self.redo_outdated_on_read)
         settings.setValue(DETECTOR_KEY, self.detector)
+        self.rules.save(settings)
 
 
 @dataclass

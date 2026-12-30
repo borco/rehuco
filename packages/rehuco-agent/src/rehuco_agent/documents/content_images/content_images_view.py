@@ -40,6 +40,7 @@ from ...commands import COPY_IMAGE, REFRESH_CONTENT_IMAGES, shared_command_regis
 from ...fields.widgets.analyzing_mark import paint_analyzing_mark
 from ...fields.widgets.image_export import ImageExporter
 from ...fields.widgets.image_strip import THUMBNAIL_BORDER
+from ...fields.widgets.redaction_effect import redacted
 from ...fields.widgets.thumbnail_loader import ThumbnailLoader, thumbnail_cache_key
 from ...glyphs import COPY_ACTION_GLYPH
 from ..files_view import REFRESH_ICON_RESOURCE
@@ -766,8 +767,9 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
         self.__paint_banner(painter, 0, BANNER_HEIGHT, pinned)
 
     def __paint_image(self, painter: QPainter, rect: QRect, index: int, height: int) -> None:
-        """Paint one image cell: its thumbnail, or a placeholder while it decodes or once it failed, or with the mark
-        while it is held back to be tagged and redacted (#805), and the selection ring when it is the selected one.
+        """Paint one image cell: its thumbnail, redacted (#325), or a placeholder while it decodes or once it failed, or
+        with the mark while it is held back to be tagged and redacted (#805), and the selection ring when it is the
+        selected one.
 
         :param painter: the painter.
         :param rect: the cell in viewport coordinates.
@@ -785,7 +787,7 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
             fitted = pixmap.deviceIndependentSize().toSize().scaled(rect.size(), Qt.AspectRatioMode.KeepAspectRatio)
             target = QRect(QPoint(0, 0), fitted)
             target.moveCenter(rect.center())
-            painter.drawPixmap(target, pixmap)
+            painter.drawPixmap(target, redacted(pixmap, self.__source.redaction(index)))
         else:
             color = self.palette().color(QPalette.ColorRole.Text)
             failed = not held and self.__loader.failed(self.__source.key(index), height, ratio)
@@ -891,7 +893,7 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
         self.viewport().update()
 
     def __on_released(self) -> None:
-        """Repaint as images are released, or are to be asked about anew (#805)."""
+        """Repaint as images are released, or are to be asked about anew (#805), or are redacted otherwise (#325)."""
         self.viewport().update()
 
     def __on_scrolled(self, value: int) -> None:

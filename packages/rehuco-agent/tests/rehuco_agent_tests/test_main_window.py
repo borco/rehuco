@@ -80,6 +80,7 @@ from rehuco_agent.settings.main_window_settings import WINDOW_VERSION, MainWindo
 from rehuco_agent.settings.maximized_view import PLAYER_KIND, MaximizedView
 from rehuco_agent.settings.persistent_settings import folders
 from rehuco_agent.settings.recent_files_settings import RecentFilesSettings
+from rehuco_agent.settings.reference_images_settings import REDACTION_ENABLED_KEY, shared_reference_images_settings
 from rehuco_agent.settings.rehuco_settings import RehucoSettings
 from rehuco_agent.settings.root_catalog_settings import shared_root_catalog_settings
 from rehuco_agent.settings.session_restore_settings import SessionRestoreSettings
@@ -97,6 +98,7 @@ from rehuco_agent.settings.ui.images_files_page import ImagesFilesPage
 from rehuco_agent.settings.ui.local_node_page import LocalNodePage
 from rehuco_agent.settings.ui.location_templates_page import LocationTemplatesPage
 from rehuco_agent.settings.ui.logs_page import LogsPage
+from rehuco_agent.settings.ui.redaction_page import RedactionPage
 from rehuco_agent.settings.ui.screenshot_patterns_page import ScreenshotPatternsPage
 from rehuco_agent.settings.ui.settings_dialog import SettingsDialog
 from rehuco_agent.settings.ui.settings_frame_filter import SettingsFrameFilter
@@ -706,7 +708,7 @@ def test_the_category_tree_is_one_flat_alphabetical_list(qtbot: QtBot) -> None:
     * construct a real ``MainWindow``
     * verify only "Images", "Locations", "Roots" and "Videos" have children, the cross-platform pages are all
       top-level rows, and the whole top-level list is sorted case-insensitively
-    * verify "Images" nests exactly Display, Content Extensions and Sidecar Names, in that order
+    * verify "Images" nests exactly Display, Content Extensions, Redaction and Sidecar Names, in that order
     * verify "Locations" nests one page per installed plugin main key and Root Layout Templates, alphabetically by title
     * verify "Roots" nests Catalog Caches, New Root Presets and Root Catalog
     * verify "Videos" nests Duration Probe, Extensions and Player, in that order
@@ -718,7 +720,7 @@ def test_the_category_tree_is_one_flat_alphabetical_list(qtbot: QtBot) -> None:
     model = settings_dialog._SettingsDialog__model  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
     items = [model.item(row) for row in range(model.rowCount())]
     titles = [item.text() for item in items]
-    grouped_row_counts = {"Images": 3, "Locations": len(DEFAULT_PLUGIN_REGISTRY.main_keys) + 1, "Roots": 3, "Videos": 3}
+    grouped_row_counts = {"Images": 4, "Locations": len(DEFAULT_PLUGIN_REGISTRY.main_keys) + 1, "Roots": 3, "Videos": 3}
     assert [item.rowCount() for item in items] == [grouped_row_counts.get(title, 0) for title in titles]
     assert set(titles) >= {
         "Checksums",
@@ -741,7 +743,7 @@ def test_the_category_tree_is_one_flat_alphabetical_list(qtbot: QtBot) -> None:
 
     images_item = items[titles.index("Images")]
     child_titles = [images_item.child(row).text() for row in range(images_item.rowCount())]
-    assert child_titles == ["Display", "Content Extensions", "Sidecar Names"]
+    assert child_titles == ["Display", "Content Extensions", "Redaction", "Sidecar Names"]
 
     locations_item = items[titles.index("Locations")]
     location_child_titles = [locations_item.child(row).text() for row in range(locations_item.rowCount())]
@@ -852,15 +854,15 @@ def test_registers_the_screenshot_patterns_page(qtbot: QtBot) -> None:
 
 
 @mark.usefixtures("real_settings_pages")
-def test_selecting_the_images_group_stacks_every_block_of_its_three_pages(qtbot: QtBot) -> None:
-    """The "Images" group row shows Display, Content Extensions and Sidecar Names together in one column
-    (#230, #294, #298) -- so the group behaves exactly as the one flat Images page did before the
+def test_selecting_the_images_group_stacks_every_block_of_its_pages(qtbot: QtBot) -> None:
+    """The "Images" group row shows Display, Content Extensions, Redaction and Sidecar Names together in one column
+    (#230, #294, #298, #325) -- so the group behaves exactly as the one flat Images page did before the
     split.
 
     **Test steps:**
 
     * construct a real ``MainWindow`` and select the "Images" group row in the settings tree
-    * verify the shown column holds every block each of the three pages declared
+    * verify the shown column holds every block each of the four pages declared
     """
     window = MainWindow()
     qtbot.addWidget(window)
@@ -874,7 +876,7 @@ def test_selecting_the_images_group_stacks_every_block_of_its_three_pages(qtbot:
     column_layout = dialog_ui.page_stack.currentWidget().widget().layout()
     stacked = {column_layout.itemAt(index).widget() for index in range(column_layout.count())}
     page_blocks = settings_dialog._SettingsDialog__page_blocks  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
-    for page_type in (ImagesDisplayPage, ImagesFilesPage, ScreenshotPatternsPage):
+    for page_type in (ImagesDisplayPage, ImagesFilesPage, RedactionPage, ScreenshotPatternsPage):
         page = next(page for page in page_blocks if isinstance(page, page_type))
         declared = {block for block, _, _ in page_blocks[page]}
         assert declared, page_type.__name__
@@ -5546,6 +5548,70 @@ def test_the_image_previews_toggle_is_in_the_view_menu_checked_by_default(qtbot:
     assert ui.image_previews_action.shortcut() == QKeySequence("Ctrl+Shift+`")
 
 
+def test_redact_images_is_in_the_view_menu_off_by_default(qtbot: QtBot) -> None:
+    """``redact_images_action`` follows the image previews in the View menu, and its key works in a torn-out dock too
+    (#325).
+
+    **Test steps:**
+
+    * construct a real ``MainWindow``
+    * verify the action comes right after the image previews, unchecked, on ``Ctrl+Shift+B``, app-wide
+    """
+    window = MainWindow()
+    qtbot.addWidget(window)
+    ui = window._MainWindow__ui  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+
+    actions = ui.view_menu.actions()
+    assert actions.index(ui.redact_images_action) == actions.index(ui.image_previews_action) + 1
+    assert ui.redact_images_action.isCheckable()
+    assert not ui.redact_images_action.isChecked()
+    assert ui.redact_images_action.shortcut() == QKeySequence("Ctrl+Shift+B")
+    assert ui.redact_images_action.shortcutContext() == Qt.ShortcutContext.ApplicationShortcut
+
+
+def test_redact_images_writes_its_setting_and_follows_it(mock_persistent_settings: Any, qtbot: QtBot) -> None:
+    """The menu and the settings page are two places for one setting (#325).
+
+    **Test steps:**
+
+    * construct a real ``MainWindow`` and click the action; verify the setting is on and written out
+    * change the setting, as the page does; verify the action follows and nothing more is written
+    """
+    window = MainWindow()
+    qtbot.addWidget(window)
+    ui = window._MainWindow__ui  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+    analysis = shared_reference_images_settings().analysis
+    stored = mock_persistent_settings.return_value
+
+    ui.redact_images_action.trigger()
+
+    assert analysis.redaction_enabled
+    stored.setValue.assert_any_call(REDACTION_ENABLED_KEY, True)
+
+    stored.setValue.reset_mock()
+    analysis.redaction_enabled = False
+
+    assert not ui.redact_images_action.isChecked()
+    stored.setValue.assert_not_called()
+
+
+def test_a_launch_with_redaction_on_opens_with_redact_images_ticked(qtbot: QtBot) -> None:
+    """The action opens as the setting was stored (#325).
+
+    **Test steps:**
+
+    * turn redaction on before the window exists, then construct a real ``MainWindow``
+    * verify the action opens checked
+    """
+    shared_reference_images_settings().analysis.redaction_enabled = True
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    ui = window._MainWindow__ui  # type: ignore[reportAttributeAccessIssue]  # pylint: disable=protected-access
+
+    assert ui.redact_images_action.isChecked()
+
+
 def test_the_image_previews_shortcut_is_application_wide(qtbot: QtBot) -> None:
     """The toggle's shortcut fires from anywhere in the app, not only while the main window itself is
     the active window (#71).
@@ -8286,7 +8352,7 @@ def test_view_no_longer_lists_documents_and_tools_holds_the_library_scan_and_the
     **Test steps:**
 
     * construct a real ``MainWindow`` and show ``View``
-    * verify its last two entries are the image previews toggle and the Bookmarks toolbar's
+    * verify its last three entries are the toggles of the image previews, redaction and the Bookmarks toolbar
     * verify ``Tools``'s six actions in order
     """
     window = MainWindow()
@@ -8295,7 +8361,7 @@ def test_view_no_longer_lists_documents_and_tools_holds_the_library_scan_and_the
 
     ui.view_menu.aboutToShow.emit()
 
-    assert ui.view_menu.actions()[-2] is ui.image_previews_action
+    assert ui.view_menu.actions()[-3:-1] == [ui.image_previews_action, ui.redact_images_action]
     assert ui.view_menu.actions()[-1].text() == "Bookmarks Toolbar"
     assert ui.tools_menu.actions() == [
         ui.scan_library_action,

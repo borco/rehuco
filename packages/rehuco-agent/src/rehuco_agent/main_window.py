@@ -10,7 +10,7 @@ import sys
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
-from typing import Final, cast, override
+from typing import Any, Final, cast, override
 from uuid import UUID
 
 import PySide6QtAds as QtAds
@@ -95,6 +95,7 @@ from .commands import (
     OPEN_REHU,
     OPEN_REHUCO,
     QUIT,
+    REDACT_IMAGES,
     SAVE_ALL,
     TOGGLE_LOCAL_NODE,
     TOGGLE_WEB_SERVER,
@@ -165,6 +166,7 @@ from .settings.move_settings import shared_move_settings
 from .settings.node_settings import shared_node_settings
 from .settings.persistent_settings import persistent_settings
 from .settings.recent_files_settings import RecentFilesSettings
+from .settings.reference_images_settings import shared_reference_images_settings
 from .settings.rehuco_settings import RehucoSettings
 from .settings.root_catalog_settings import shared_root_catalog_settings
 from .settings.session_restore_settings import SessionRestoreSettings
@@ -185,6 +187,7 @@ from .settings.ui.location_replacements_page import LocationReplacementsPage
 from .settings.ui.location_templates_page import LocationTemplatesPage
 from .settings.ui.logs_page import LogsPage
 from .settings.ui.new_root_presets_page import NewRootPresetsPage
+from .settings.ui.redaction_page import RedactionPage
 from .settings.ui.root_catalog_page import RootCatalogPage
 from .settings.ui.root_layout_templates_page import RootLayoutTemplatesPage
 from .settings.ui.scrapers_page import ScrapersPage
@@ -963,7 +966,27 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         self.__ui.view_menu.addAction(self.__ui.log_action)
         self.__ui.view_menu.addAction(self.__ui.tasks_action)
         self.__ui.view_menu.addAction(self.__ui.image_previews_action)
+        self.__setup_redact_images_action()
+        self.__ui.view_menu.addAction(self.__ui.redact_images_action)
         self.__ui.view_menu.addAction(self.__bookmarks_toolbar.toggleViewAction())
+
+    def __setup_redact_images_action(self) -> None:
+        """Have ``View`` > ``Redact Images`` show the setting and write it as it is clicked (#325), as
+        :meth:`__make_auto_preview_action`'s toggle does its own: a change here is one on the settings page too, and
+        the other way round."""
+        section = shared_reference_images_settings()
+        # the signal is what `SimpleProperty` synthesizes; the checker cannot see it
+        analysis: Any = section.analysis
+        action = self.__ui.redact_images_action
+        action.setChecked(analysis.redaction_enabled)
+
+        def write(checked: bool) -> None:
+            if checked != analysis.redaction_enabled:
+                analysis.redaction_enabled = checked
+                section.save(persistent_settings())
+
+        action.toggled.connect(write)
+        analysis.redaction_enabled_changed.connect(action.setChecked)
 
     def __bind_ui_actions(self) -> None:
         """Bind the `.ui`'s actions to their commands (#343): the catalog, not the `.ui`, holds their keys.
@@ -990,6 +1013,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
             (ui.quit_action, QUIT),
             (ui.theme_action, CYCLE_THEME),
             (ui.image_previews_action, IMAGE_PREVIEWS),
+            (ui.redact_images_action, REDACT_IMAGES),
         ):
             self.__command_registry.bind(action, command.id)
         self.__command_registry.bind(ui.image_previews_toggle_action, IMAGE_PREVIEWS.id, role=BindingRole.LABEL)
@@ -1646,12 +1670,13 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         folder can start with, and Root Catalog, how the Roots view behaves.
 
         **Images was the first group in use** (#294): the grouping overload `add_page` has kept since
-        #277 for "the next tree that wants a tier" finally has one. "Images" groups three children --
-        Display, Content Extensions, Sidecar Names -- the first named for how an image is
+        #277 for "the next tree that wants a tier" finally has one. "Images" groups four children --
+        Display, Content Extensions, Redaction, Sidecar Names -- the first named for how an image is
         *shown*, the second for which files count as a resource's content images, inside its archives
         and loose in its folder (#650 renamed it from "Sidecar Extensions": the list never governed the sidecars), the
-        third for a resource's **sidecar images**, the files kept beside it that its thumbnail strip
-        curates from and its description references with ``![]()``. "Files"/"Screenshots" and
+        third for what is drawn over them (#325), the last for a resource's **sidecar images**, the files
+        kept beside it that its thumbnail strip curates from and its description references with
+        ``![]()``. "Files"/"Screenshots" and
         "File Extensions"/"File Names" were tried and dropped -- the first pair read as though the
         pages covered every file or the screenshots themselves, the second lost that they are about
         images at all. "Sidecar" is the vocabulary the specs already use, kept over a plainer word
@@ -1691,6 +1716,7 @@ class MainWindow(QMainWindow):  # pylint: disable=too-many-instance-attributes
         # a group's pages keep the order they are added in: Display stays first, ahead of the alphabet
         self.__settings_dialog.add_page("Images", "Display", ImagesDisplayPage())
         self.__settings_dialog.add_page("Images", "Content Extensions", ImagesFilesPage())
+        self.__settings_dialog.add_page("Images", "Redaction", RedactionPage())
         self.__settings_dialog.add_page("Images", "Sidecar Names", ScreenshotPatternsPage())
         self.__settings_dialog.add_page(
             "Local Node",

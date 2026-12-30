@@ -11,6 +11,7 @@ as a test needs it to.
 import json
 import zipfile
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from threading import Event, Thread
 from typing import Any, Final
@@ -20,8 +21,12 @@ from pytest import fixture, mark, param
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.content_images import ContentImagesModel
+from rehuco_agent.documents.content_images.scan_reader import ScanReader
 from rehuco_agent.documents.document_widget import DocumentWidget
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
+from rehuco_agent.fields.widgets.image_source import redaction_of
+from rehuco_agent.fields.widgets.redaction_effect import RedactionEffect
+from rehuco_agent.settings.redaction_rules import PartRule
 from rehuco_agent.settings.reference_images_settings import shared_reference_images_settings
 from rehuco_core import (
     PRIORITY_IDLE,
@@ -30,6 +35,8 @@ from rehuco_core import (
     AnalysisStep,
     AnalysisSteps,
     ArchiveCache,
+    BlurBox,
+    BlurClass,
     ContentImageEntry,
     ImageAnalyzer,
     LockReason,
@@ -242,6 +249,41 @@ def test_a_change_of_the_detector_reaches_an_open_dock(
 
     settings.detector = ""
     assert not images.source.is_held(0)
+
+
+def test_an_open_dock_redraws_as_the_redaction_settings_change(
+    open_record: OpenRecord, record: Path, mocker: MockerFixture, qtbot: QtBot
+) -> None:
+    """What is drawn over an image is as the settings say now, with nothing scanned again (#325).
+
+    **Test steps:**
+
+    * open a record whose images each have one region stored, redaction off, and verify nothing is to be drawn
+    * turn redaction on, change the effect, then switch the region's part off; verify each reaches the open dock, which
+      is told to redraw
+    """
+    box = BlurBox(BlurClass.FEMALE_NIPPLES, True, 0.5, 0.25, 0.25, 0.75, 0.75)
+    mocker.patch.object(ScanReader, "blur_boxes", return_value=(box,))
+    settings: Any = shared_reference_images_settings().analysis
+    images = images_of(open_record(record))
+    assert redaction_of(images.source, 0) is None
+
+    with qtbot.waitSignal(images.released):
+        settings.redaction_enabled = True
+    drawn = redaction_of(images.source, 0)
+    assert drawn is not None
+    assert (len(drawn.regions), drawn.effect) == (1, RedactionEffect.BLUR)
+
+    with qtbot.waitSignal(images.released):
+        settings.rules = replace(settings.rules, effect=RedactionEffect.SOLID)
+    drawn = redaction_of(images.source, 0)
+    assert drawn is not None
+    assert drawn.effect is RedactionEffect.SOLID
+
+    with qtbot.waitSignal(images.released):
+        settings.rules = replace(settings.rules, female_nipples=PartRule(redacted=False))
+    drawn = redaction_of(images.source, 0)
+    assert drawn is None or not drawn.regions
 
 
 def test_a_change_of_the_analysis_settings_passes_a_document_without_content_images(

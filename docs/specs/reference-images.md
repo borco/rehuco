@@ -13,10 +13,11 @@
 
 This document is the full treatment of what [[plugins#refimages-plugin]] lists in four bullets: tagging the
 images inside a reference-images resource's archives, using those tags to browse and search them, the
-non-destructive blur of intimate regions, and a timed practice mode. **Three parts of it are built**: the Content
+non-destructive blur of intimate regions, and a timed practice mode. **Four parts of it are built**: the Content
 Images dock ([[reference-images#modes]], #221), the scan sidecar with the stages that need no model
-([[reference-images#scan-sidecar]], #323), and the detector of the regions to blur, whose boxes nothing draws yet
-([[reference-images#inference-package]], #324). The rest is an overview and wish-list, written so that the parts already
+([[reference-images#scan-sidecar]], #323), the detector of the regions to blur
+([[reference-images#inference-package]], #324), and the redaction drawn over them
+([[reference-images#modes]], #325). The rest is an overview and wish-list, written so that the parts already
 decided by other specs are named as such, and the parts still open are marked open rather than quietly designed. Each
 section opens with its status:
 
@@ -66,7 +67,7 @@ per-image data, and each already has a home in the data model.
 | --- | --- | --- | --- |
 | **Machine-derived** | per-image tags with confidences, an image embedding, detected person / head / hand / foot boxes, detected blur boxes, keypoints and the posture and head-angle tags derived from them, face boxes with their landmarks and face embeddings, the continuous head pose ([[reference-images#construction-overlays]]), 360° sequence membership, a ~512 px working image, and the model that produced each | the **scan sidecar** beside the `.rehu` ([[reference-images#scan-sidecar]]) | resource metadata: written only by the resource's primary node ([[mounts-and-storage#folder-add]]); travels with the folder; a bookkeeping suffix like `.checksum`, so it never counts as content ([[data-model#checksums]]). **Rebuildable in principle, at GPU-weeks cost — so retained and copied like screenshots, never treated as `.rehudb`-disposable** |
 | **Shared authored — the admin default** | an admin's corrections: regions and blur boxes added, moved, resized or deleted; manual 360° groupings; per-image shared tags; actor verdicts on a face — *this is X*, *this is not X* ([[reference-images#actors]]) | the `reference_images` block of the `.rehu`, inline, **sparse** (only images someone touched) | resource metadata: single writer, online-only edit in v1 ([[sync#overview]]); the layer every user sees by default |
-| **Per-user** | favorites (image keys), per-user region and blur overrides, the user's blur preference (on/off plus the per-class switches), a construction overlay's fit per image ([[reference-images#construction-overlays]]) | the block's `users.<name>` map ([[field-schema#per-user-shared]]), sparse | per-user state: mergeable, offline-editable, writable through any node |
+| **Per-user** | favorites (image keys), per-user region overrides, a construction overlay's fit per image ([[reference-images#construction-overlays]]) | the block's `users.<name>` map ([[field-schema#per-user-shared]]), sparse | per-user state: mergeable, offline-editable, writable through any node |
 
 **Render-time merge rule: the scan provides, the admin layer overrides, the current user's layer overrides
 that.** "Other users" is a *view* of their `users.<name>` entries and is never merged into anyone's rendering.
@@ -74,6 +75,11 @@ The viewer offers the three as a toggle — **default (admin)** / **current user
 presentation rule in the spirit of [[field-schema#per-user-shared]]'s table rather than an access boundary:
 private is not secret, and the file is readable by anyone who has it. Editing a region while viewing another
 user's layer writes into the **current user's** entry, never theirs — that is the requested "user override".
+
+**Redaction has no per-user layer: every user sees the same.** A blur box drawn, moved or deleted by hand is kept
+once for the record, in the shared authored layer, and so are a document's and an image's redaction overrides
+([[reference-images#redaction-scope]]). Whether images are redacted, which parts and with what effect are settings of
+the app, the same for whoever is its current user.
 
 Why the machine layer is not `.rehudb`-class, restated: the design's rule that a derived cache is disposable
 ([[data-model#local-file-trio]]) assumes rebuilding is cheap. Here it is the most expensive thing the system
@@ -386,11 +392,12 @@ beside: one never saved or gone, a `.tc`, a move's staged copy.
 - [#803: feat(core): the analysis stage — tag and redact as versioned steps on a pool of their own, with nothing to run yet](https://github.com/borco/rehuco/issues/803)
 - [#805: feat(agent): an analysis mark while an image is tagged and redacted; the three settings behind it](https://github.com/borco/rehuco/issues/805)
 - [#324: feat(vision): rehuco-vision skeleton — InferenceBackend protocol, blur-region detector stage, boxes with probabilities and a model stamp](https://github.com/borco/rehuco/issues/324)
+- [#325: feat(agent): blur, render-only — effects drawn over enabled boxes in the Content Images grid and lightbox; Redaction settings page with the Safe checkboxes, effect type and threshold](https://github.com/borco/rehuco/issues/325)
 
-**Status: built (#803, #805), and `redact` has a detector to run (#324)**; `tag` has nothing to run until the tagger
-(#334). *Scan Images* asks for the steps, and so does the Content Images dock as it shows an image. **Nothing is drawn
-over a box yet** (#325). Of the three settings only *Redact images* has a checkbox, on *Settings* > *Images* > *Content
-Extensions* with the detector; the two *on read* ones come with #325.
+**Status: built (#803, #805), with a detector for `redact` to run (#324) and its boxes drawn over (#325)**; `tag` has
+nothing to run until the tagger (#334). *Scan Images* asks for the steps, and so does the Content Images dock as it
+shows an image. The three settings are on *Settings* > *Images* > *Redaction*, with the detector; what is drawn over a
+box is in [[reference-images#modes]].
 
 **Analysis is a second stage, and lazy like the first.** Once an image has its working image, the steps that look at
 it run on a pool of their own, so the picture is ready as early as it can be and its analysis follows. A viewer asks
@@ -532,9 +539,9 @@ can tell what it may merge. Two consequences are open ([[reference-images#open-q
 tagger's vocabulary maps onto the search vocabulary, and the fact that embeddings from two different models
 are not comparable at all.
 
-**The blur-region detector, as built (#324).** It is chosen on *Settings* > *Images* > *Content Extensions*, until
-redaction has a page of its own (#325): none, a model to download, an ONNX file, or a server on this computer. The line
-below the choice says what the model finds, or what is wrong with it.
+**The blur-region detector, as built (#324).** It is chosen on *Settings* > *Images* > *Redaction*: none, a
+model to download, an ONNX file, or a server on this computer. The line below the choice says what the model finds, or
+what is wrong with it.
 
 - **The models offered are NudeNet 320n (12 MB) and 640m (104 MB)**, both AGPL-3.0. They come from copies on Hugging
   Face, since GitHub asks for a login on NudeNet's own releases; each is pinned to one commit and checked against the
@@ -676,7 +683,7 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   favorited or used as a "similar" seed afterward. Display transforms that cost nothing and help — random
   horizontal flip, grayscale, value posterization — belong here.
 - **Favorites** — per image, per user ([[reference-images#layers]]).
-- **Blur** — off by default, an app-wide toggle with a keyboard shortcut, remembered per user. Detection
+- **Blur** — off by default, an app-wide toggle with a keyboard shortcut, the same for every user. Detection
   always runs regardless of the toggle: boxes cost nothing to store and cannot be added retroactively without
   a rescan. Exposure attributes remain useful for *filtering* ("clothed only" is a legitimate practice
   filter), which is selection rather than occlusion. Blur is the **first stage the inference package
@@ -686,11 +693,20 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   enabled in the settings, off by default, as an image is read or by a scan
   ([[reference-images#analysis-on-read]]); a pack viewed with it off gets its boxes the first time it is viewed, or
   scanned, with it on.
+- **As built (#325)**: *View* > *Redact Images* (`Ctrl+Shift+B`) and *Settings* > *Images* > *Redaction* are two places
+  for the one toggle. The page also has a checkbox and a threshold for each of the three classes, all ticked and at 25%
+  to start with, and the effect: a blur, a mosaic or a solid color.
+  - **It is drawn as an image is shown**, over the boxes the sidecar keeps, in the Content Images grid, the maximized
+    view and its thumbnail row. One detection finds all the classes, so a change of a class, a threshold or the effect
+    is seen at once, with nothing scanned or decoded again.
+  - An image in which nobody has looked for anything, or whose detector cannot run, is shown as it is.
+  - Blur and mosaic leave a fixed number of colors along a box's longer side, so a thumbnail hides as much as the
+    original does.
+  - *Copy* and a drag out take the original, and the Roots browser's own maximized view shows it (#812).
 - **Blur is per class, and the classes are distinct.** There are three: **male genitals**, **female
   genitals**, **female nipples**. The master toggle above switches blurring on and off; *what* is blurred
-  while it is on is a per-user preference of three independent switches, one per class, plus an **"all
-  genitals"** control that is derived, not a fourth state: it reads as on exactly when both genital switches
-  are on, and setting it sets both. So a user can blur all genitals, only male, only female, and/or female
+  while it is on is a setting of three independent switches, one per class, with no control that
+  sets several at once (#325). So a user can blur all genitals, only male, only female, and/or female
   nipples, in any combination. The class vocabulary is part of the detector's contract
   ([[reference-images#model-contracts]]): a user-supplied detector maps its own classes onto these three, and
   a class it cannot supply leaves that switch inert for images it scanned.
@@ -809,46 +825,37 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
 
 [[[reference-images#redaction-scope]]]
 
-**Status: proposed.**
+**Status: the app-wide scope is built (#325); the document and image scopes are proposed.**
 
-- The master toggle above ([[reference-images#modes]]) is **app-wide, per-user**, and applies uniformly
-  across every dock. This adds two narrower scopes beneath it that can **override** the app-wide default:
+- The master toggle above ([[reference-images#modes]]) is **app-wide, the same for every user**, and applies
+  uniformly across every dock. This adds two narrower scopes beneath it that can **override** the app-wide default:
   **per document** (a whole pack/zip) and **per image**. Each scope is either **Inherit** (follow the scope
   above) or **Override** (show its own control group, below); cascading app → document → image mirrors the
   override direction the three data layers already establish for region content
-  ([[reference-images#layers]]'s "the scan provides, the admin layer overrides, the current user's layer
-  overrides that") applied to *visibility* rather than *box geometry*. There is no existing override-cascade
+  ([[reference-images#layers]]'s "the scan provides, the admin layer overrides") applied to *visibility*
+  rather than *box geometry*. There is no existing override-cascade
   pattern elsewhere in the codebase; this is the first of its kind, so it should be built as a small reusable
   helper rather than duplicated per scope.
-- **The control group at every scope is the same four checkboxes**, not a single on/off plus separate
-  per-class switches:
+- **The control group at every scope is the same three checkboxes**, one per class, under *Redact these parts*:
 
   ```text
-  [ ] Safe
-  [ ] Safe — male genitals
-  [ ] Safe — female genitals
-  [ ] Safe — female nipples
+  [ ] Male genitals
+  [ ] Female genitals
+  [ ] Female nipples
   ```
 
-  All four flush left, no visual nesting — "Safe" is distinguished by being first and by its cascade
-  behavior, not by indentation. A class checkbox checked means that class **is being redacted** (the effect
-  type applies) — "safe to view" — unchecked means shown raw; all unchecked is the existing decided default
-  ("off by default", [[reference-images#modes]]). Cascade rules: clicking **Safe** sets all three class boxes
-  to the same state; unchecking **any** class box also unchecks **Safe** (since not everything is safe
-  anymore); when all three class boxes end up checked, **Safe** becomes checked too. This is plain boolean
-  logic (`Safe == AND(the three)`, with `Safe` itself also writable to force all three) — no
-  indeterminate/tri-state widget is required, though Qt's native `Qt::PartiallyChecked` checkbox state
-  remains available later if a visual distinction between "some classes safe" and "none safe" turns out to
-  be wanted. This same four-checkbox group is reused verbatim at all three scopes (app settings, per-document
-  override, per-image override) — only what it writes to differs.
-- Storage follows the existing per-user layer ([[reference-images#layers]]): the document-scope override
-  lives in the `.rehu`'s `reference_images` block under `users.<name>` at the document level (a new sparse
-  field, not per-image); the image-scope override reuses the same per-image override slot the region editor
-  already needs ([[reference-images#region-editor]]), extended with the same four-checkbox override state
-  alongside the region/class edits. Neither override needs a new file or sync class — both are per-user
-  state, syncing exactly as favorites and blur preferences already do.
+  Checked means that class **is being redacted** (the effect type applies), unchecked that it is shown as it
+  is. The names are plain, and there is no fourth box that sets all three: an earlier *Safe* one said nothing
+  the three do not (#325). At the app-wide scope all three start checked, below the master toggle, which starts
+  off, and each has its threshold beside it. The same group is reused at all three scopes (app settings,
+  per-document override, per-image override) — only what it writes to differs.
+- Storage is the shared authored layer ([[reference-images#layers]]), so **an override is the record's and every
+  user sees it**: the document-scope override lives in the `.rehu`'s `reference_images` block at the document
+  level (a new sparse field, not per-image, and not under `users.<name>`); the image-scope override is in the
+  block's per-image entry, beside the image's hand-drawn regions ([[reference-images#region-editor]]), with the
+  same three-checkbox state. Neither override needs a new file or sync class.
 - **The effect-type choice (blur/mosaic/solid/cover) cascades the same way**, independently of the
-  four-checkbox on/off state — a document can inherit the app's checkboxes but override to "cover" instead
+  three-checkbox state — a document can inherit the app's checkboxes but override to "cover" instead
   of the app's default "blur", for instance.
 - **Open, but framed for where it would actually bind**: a hard floor a viewer's own preference cannot undo
   only means something on a surface that controls the bytes it hands out — the **node-served web front**
@@ -856,7 +863,7 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   ever sends pixels. It means little on the **desktop agent**, which already has the raw archive on disk
   regardless of any in-app toggle, so a client-side "lock" there is closer to theater than enforcement.
   Nothing in this shape needs to change to leave room for this later: the override already lives in the
-  per-user layer that whichever node serves the image reads
+  record that whichever node serves the image reads
   ([[reference-images#node-requirements]]'s table), so a future access-control check is an additional gate
   the **serving node** applies before honoring the requester's preference — not a redesign of where the
   preference is stored. Natural home for that gate is [[discovery-trust-access#access-control]], and it is
@@ -883,7 +890,8 @@ what is wanted so the decision is made later on purpose rather than fallen into.
 - Which layer is shown and edited follows [[reference-images#layers]]: the admin default, the current user,
   or other users; editing while viewing someone else's layer creates the current user's override. Whether a
   logged-in admin edits the shared layer directly or the same override path with a "promote to default"
-  action is one of the open questions.
+  action is one of the open questions. **Blur regions are the exception**: they have the shared layer only, so
+  an edit of one is everyone's ([[reference-images#layers]]).
 - A user edit is marked as such and is **never overwritten by a re-run** of the stage that first produced
   the region.
 

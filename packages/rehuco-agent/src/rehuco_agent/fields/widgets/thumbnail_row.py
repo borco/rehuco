@@ -24,8 +24,9 @@ from PySide6.QtWidgets import QAbstractItemView, QFrame, QListView, QStyledItemD
 
 from .analyzing_mark import paint_analyzing_mark
 from .image_export import ImageExporter, PressTracker
-from .image_source import ImageSource, is_held
+from .image_source import ImageSource, is_held, redaction_of
 from .image_strip import THUMBNAIL_BORDER
+from .redaction_effect import redacted
 from .thumbnail_loader import ThumbnailLoader
 
 type ModelIndex = QModelIndex | QPersistentModelIndex
@@ -323,8 +324,8 @@ class ThumbnailRow(QListView):  # pylint: disable=too-many-instance-attributes
         self.setVisible(visible)
 
     def thumbnail(self, index: int) -> QPixmap | None:
-        """The cached thumbnail for ``index``, requesting a decode when there is none yet -- what a
-        paint asks for.
+        """The cached thumbnail for ``index``, redacted (#325), requesting a decode when there is none yet -- what a
+        paint asks for, and what a drag shows under the pointer.
 
         :param index: the position.
         :returns: the pixmap, or ``None`` while it is pending or held back, or after it failed.
@@ -332,7 +333,8 @@ class ThumbnailRow(QListView):  # pylint: disable=too-many-instance-attributes
         source = self.__model.source
         if source is None or self.is_held(index):
             return None
-        return self.__loader.request(self.__requester, source, index, self.__height, self.devicePixelRatio())
+        pixmap = self.__loader.request(self.__requester, source, index, self.__height, self.devicePixelRatio())
+        return None if pixmap is None else redacted(pixmap, redaction_of(source, index))
 
     def is_held(self, index: int) -> bool:
         """Whether ``index``'s image is held back to be tagged and redacted (#805).

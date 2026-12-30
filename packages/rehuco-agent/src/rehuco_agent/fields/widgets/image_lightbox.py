@@ -48,8 +48,9 @@ from ...glyphs import LIGHTBOX_CLOSE_GLYPH
 from .analyzing_mark import LIGHTBOX_MARK_SIZE, mark_color_on, paint_analyzing_mark
 from .image_export import ImageExporter
 from .image_selector import PreviewLabel
-from .image_source import HeldImageSource, ImageDescription, ImageSource, is_held
+from .image_source import HeldImageSource, ImageDescription, ImageSource, is_held, redaction_of
 from .overlay_surface import OverlayMode, OverlaySurface
+from .redaction_effect import Redaction, redacted
 from .thumbnail_loader import ThumbnailLoader
 from .thumbnail_row import ThumbnailRow
 
@@ -536,6 +537,9 @@ class ImageLightbox(OverlaySurface):  # pylint: disable=too-many-instance-attrib
         self.__strip.set_source(self.__source)
         self.__held = False
         """Whether the current image is held back to be tagged and redacted, so its mark is up instead (#805)."""
+        self.__picture = QPixmap()
+        """The current image without its redaction, so another one is drawn with no reading of the image (#325)."""
+        self.__redaction: Redaction | None = None
         self.__follow(self.__source)
         self.__show_current()
 
@@ -817,7 +821,8 @@ class ImageLightbox(OverlaySurface):  # pylint: disable=too-many-instance-attrib
         self.setWindowTitle(self.__source.name(index))
         self.__held = is_held(self.__source, index)
         image = QImage() if self.__held else self.__source.load(index, None)
-        self.__preview.set_source(QPixmap.fromImage(image))
+        self.__picture = QPixmap.fromImage(image)
+        self.__show_redacted(redaction_of(self.__source, index))
         self.update()
         description = self.__source.describe(index)
         self.__info.describe(
@@ -843,11 +848,22 @@ class ImageLightbox(OverlaySurface):  # pylint: disable=too-many-instance-attrib
         if isinstance(source, HeldImageSource) and source.releases is not None:
             source.releases.connect(self.__on_released)
 
+    def __show_redacted(self, redaction: Redaction | None) -> None:
+        """Put the current image up with its regions drawn over (#325).
+
+        :param redaction: what to draw; ``None`` for nothing.
+        """
+        self.__redaction = redaction
+        self.__preview.set_source(redacted(self.__picture, redaction))
+
     def __on_released(self) -> None:
-        """Show the current image once it is released, or hold it once it is not to be shown any more (#805), and
-        repaint the thumbnail row."""
-        if len(self.__source) and is_held(self.__source, self.__index) != self.__held:
-            self.__show_current()
+        """Show the current image once it is released, or hold it once it is not to be shown any more (#805), or draw
+        over it what is to be now (#325), and repaint the thumbnail row."""
+        if len(self.__source):
+            if is_held(self.__source, self.__index) != self.__held:
+                self.__show_current()
+            elif (redaction := redaction_of(self.__source, self.__index)) != self.__redaction:
+                self.__show_redacted(redaction)
         self.__strip.viewport().update()
 
     def __step(self, delta: int) -> None:

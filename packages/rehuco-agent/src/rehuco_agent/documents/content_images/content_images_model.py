@@ -12,6 +12,7 @@ the rest. Any other is read here, beside the extractor, and keeps nothing.
 
 import threading
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, cast, override
 
@@ -45,6 +46,8 @@ from rehuco_core import (
 )
 
 from ...fields.widgets.image_source import ImageDescription, decode_image, image_size
+from ...fields.widgets.redaction_effect import Redaction
+from ...settings.redaction_rules import RedactionRules
 from .banners import archive_relative_path
 from .jpeg_header import jpeg_header_is_cut
 from .pack_extraction import PackExtraction, screen_rank
@@ -56,7 +59,18 @@ type ModelIndex = QModelIndex | QPersistentModelIndex
 type TierZeroKey = tuple[str, str, int, int]
 
 
-class ArchiveImageSource:
+@dataclass(slots=True)
+class Redacting:
+    """What a model's images are redacted by, shared with every source it has handed out, so a viewer already open
+    follows a change. Not the model itself, which a source on a pool thread must not keep.
+
+    :param rules: which parts and how; ``None`` while redaction is off.
+    """
+
+    rules: RedactionRules | None = None
+
+
+class ArchiveImageSource:  # pylint: disable=too-many-instance-attributes
     """An `ImageSource` over a pack's content images -- archive members and loose files (#392) -- read
     through the one extractor (#804) or an `ArchiveCache` (#221), or a thumbnail of one from its working image (#323).
 
@@ -68,7 +82,8 @@ class ArchiveImageSource:
     :param images: what has them extracted as they are drawn; ``None`` reads them through ``cache``, and so does one
         closed since, for a viewer still open over a listing that was replaced.
     :param analysis: what holds images back for tagging and redaction (#805); ``None`` holds none.
-    :param releases: what fires when that changes.
+    :param releases: what fires when that changes, or what is redacted does.
+    :param redacting: what is redacted (#325); ``None`` redacts nothing.
     """
 
     def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
@@ -80,6 +95,7 @@ class ArchiveImageSource:
         images: ScreenImages | None = None,
         analysis: ScreenAnalysis | None = None,
         releases: SignalInstance | None = None,
+        redacting: Redacting | None = None,
     ) -> None:
         self.__entries: Final = list(entries)
         self.__cache: Final = cache
@@ -88,6 +104,7 @@ class ArchiveImageSource:
         self.__images: Final = images
         self.__analysis: Final = analysis
         self.__releases: Final = releases
+        self.__redacting: Final = redacting if redacting is not None else Redacting()
 
     def __len__(self) -> int:
         return len(self.__entries)
@@ -100,6 +117,12 @@ class ArchiveImageSource:
     def is_held(self, index: int) -> bool:
         """Whether the image waits to be tagged and redacted (#805)."""
         return self.__analysis is not None and self.__analysis.holds(self.__entries[index])
+
+    def redaction(self, index: int) -> Redaction | None:
+        """What is to be drawn over the image, by the settings as they are now (#325); nothing over one in which nobody
+        has looked for anything yet."""
+        rules = self.__redacting.rules
+        return None if rules is None else rules.redaction_of(self.__scan.blur_boxes(self.__entries[index]))
 
     def key(self, index: int) -> TierZeroKey:
         """The member's tier-0 key ([[reference-images#image-identity]])."""
@@ -296,7 +319,8 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
     """
 
     released = Signal()
-    """Fires when which images are held back for tagging and redaction may have changed (#805)."""
+    """Fires when which images are held back for tagging and redaction may have changed (#805), or what is drawn over
+    them (#325)."""
 
     enumerated = Signal(int, list, object)
     """Where an `EnumerateJob`'s generation, entries and `~rehuco_core.PreviewStore` land on the GUI thread, relayed
@@ -323,6 +347,7 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         self.__on_read: tuple[bool, bool, bool] = (False, False, False)
         """Whether images are analyzed as they are shown, redaction is on, and outdated results are made again."""
         self.__analysis: ScreenAnalysis | None = None
+        self.__redacting: Final = Redacting()
         self.__cache: Final = ArchiveCache(coordinator)
         self.__entries: list[ContentImageEntry] = []
         self.__scan = ScanReader()
@@ -387,6 +412,7 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
             images,
             self.__analysis,
             self.released,
+            self.__redacting,
         )
 
     @property
@@ -446,6 +472,15 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         self.__on_read = (enabled, redaction, redo_outdated)
         if self.__analysis is not None:
             self.__analysis.set_wish(self.__wish())
+
+    def set_redaction(self, rules: RedactionRules | None) -> None:
+        """Say what is drawn over the images (#325).
+
+        :param rules: which parts and how, or ``None`` while redaction is off.
+        """
+        if rules != self.__redacting.rules:
+            self.__redacting.rules = rules
+            self.released.emit()
 
     def __wish(self) -> AnalysisWish:
         """The steps a viewer waits for."""
