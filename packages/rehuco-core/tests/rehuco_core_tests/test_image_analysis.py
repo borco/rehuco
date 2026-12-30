@@ -266,6 +266,32 @@ def test_an_image_without_a_working_image_is_a_failure(store: PreviewStore, work
     assert not tag.seen
 
 
+def test_a_working_image_out_of_reach_is_not_remembered_as_a_failure(
+    store: PreviewStore, mocker: MockerFixture
+) -> None:
+    """A share away for a moment fails the request and no more: whoever asks again has the step run (#805).
+
+    **Test steps:**
+
+    * ask for an image whose working image cannot be read, and verify the answer says so
+    * have it readable again, ask again, and verify the step ran
+    """
+    tag = StandInStep()
+    analyzer = analyzer_of(tag)
+    answers = Answers()
+    unreadable = mocker.patch.object(PreviewStore, "working_image", return_value=None)
+
+    with analyzer.asker(store, ReadRank.VIEWER) as viewer:
+        assert viewer.ask(key(1), on_read(analyzer), answers)
+        assert answers.next().failures[TAG_STEP]
+        mocker.stop(unreadable)
+
+        assert viewer.ask(key(1), on_read(analyzer), answers)
+        assert not answers.next().failures
+
+    assert len(tag.seen) == 1
+
+
 def test_a_pack_that_cannot_be_written_is_analyzed_from_what_is_handed_over(
     store: PreviewStore, mocker: MockerFixture
 ) -> None:

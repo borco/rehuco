@@ -181,8 +181,8 @@ The timer, next/skip, and full-screen presentation are the **shared timed-presen
 [[[reference-images#scan-sidecar]]]
 
 **Status: built for the stages that need no model (#323); the others proposed.** What runs today is under *As built*
-at the end of this section. One change is decided and not built: a viewer asking for tagging and redaction as an image is
-read ([[reference-images#analysis-on-read]], #805).
+at the end of this section. A viewer may also ask for tagging and redaction as an image is shown
+([[reference-images#analysis-on-read]], #805).
 
 - **Name:** `<stem>.rehuimg` — `info.rehu` → `info.rehuimg`, the same stem rule as `info.checksum`. It joins
   the `.rehu*` family ([[architecture-design#overview]]) because it is a rehuco-owned format; `.checksum`
@@ -379,11 +379,11 @@ beside: one never saved or gone, a `.tc`, a move's staged copy.
 [[[reference-images#analysis-on-read]]]
 
 - [#803: feat(core): the analysis stage — tag and redact as versioned steps on a pool of their own, with nothing to run yet](https://github.com/borco/rehuco/issues/803)
-- [#805: feat(agent): an hourglass while an image is tagged and redacted; the three settings behind it](https://github.com/borco/rehuco/issues/805)
+- [#805: feat(agent): an analysis mark while an image is tagged and redacted; the three settings behind it](https://github.com/borco/rehuco/issues/805)
 
-**Status: the stage is built and *Scan Images* asks for it (#803), with steps that have nothing to run**; the detector
-(#324) and the tagger (#334) give them their work. Not built: the settings, a viewer asking on read, and the hourglass
-(#805).
+**Status: built (#803, #805), with steps that have nothing to run**; the detector (#324) and the tagger (#334) give them
+their work. *Scan Images* asks for the steps, and so does the Content Images dock as it shows an image. The settings
+have no page yet: their checkboxes come with #325.
 
 **Analysis is a second stage, and lazy like the first.** Once an image has its working image, the steps that look at
 it run on a pool of their own, so the picture is ready as early as it can be and its analysis follows. A viewer asks
@@ -399,6 +399,8 @@ for the steps on read; a scan asks for them over the whole pack. Nothing has to 
   stamps, and one stamped by a newer version of a step than this app has is left as it is.
 - **A step that failed on an image** is remembered while the record is in use and not in the sidecar: no viewer waits
   for it again until the record is reopened. *Scan Images* tries it again, and says how many images were not analyzed.
+  **A working image that cannot be read is not remembered** (#805), a share being away for a moment: the image is shown
+  that once, and its steps are tried again the next time it is shown, the dock reopened or the document switched back.
 - **Three settings, all off by default**:
   - **Redaction**: whether the `redact` step is wanted at all, and whether anything is drawn over a box. This replaces
     "detection always runs" in [[reference-images#modes]].
@@ -406,8 +408,12 @@ for the steps on read; a scan asks for them over the whole pack. Nothing has to 
   - **Redo outdated results on read**: an image stamped by an older version is analyzed again when it is shown. Without
     it, such an image is shown with what it has.
 - **On read, the image waits.** With *Tag and redact on read* on, an image is held back until its wanted steps are
-  done, and its cell shows an hourglass meanwhile, in the grid and in the full view. A step that failed never keeps an
-  image hidden. With the setting off, the image is shown at once, redacted by whatever boxes it already has.
+  done, and carries the analysis mark meanwhile (Phosphor's U+EBB6, centered), in the grid, in the full view and in its
+  thumbnail row. A step that failed never keeps an image hidden. With the setting off, the image is shown at once,
+  redacted by whatever boxes it already has.
+  - Only what is shown is analyzed; the rest of an open pack is extracted and left as it is (#805).
+  - *Copy* and a drag out take the original, held back or not.
+  - A record nothing may be kept of holds nothing back: there is nowhere to stamp what ran.
 - **A scan always brings a pack up to date**: *Scan Images* runs every wanted step on every image that lacks it or has
   it outdated, whatever the two *on read* settings say. It redacts only while redaction is on, as it was when the scan
   was asked for. An image that lacks its steps alone is analyzed from its working image, and no archive is read.

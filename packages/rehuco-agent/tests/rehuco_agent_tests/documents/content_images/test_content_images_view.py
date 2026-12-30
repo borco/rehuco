@@ -18,12 +18,12 @@ from rehuco_agent.documents.content_images import (
     ContentImagesPanel,
     ContentImagesView,
 )
+from rehuco_agent.documents.content_images.banners import banner_parts
 from rehuco_agent.documents.content_images.content_images_view import (
     BANNER_HEIGHT,
     BANNER_INSET,
     BANNER_MARK_WIDTH,
     ITEM_SPACING,
-    banner_parts,
 )
 from rehuco_agent.fields.widgets import ThumbnailLoader
 from rehuco_core import ContentImageEntry

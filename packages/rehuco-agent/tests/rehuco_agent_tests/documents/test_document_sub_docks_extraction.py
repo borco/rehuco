@@ -22,10 +22,15 @@ from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.content_images import ContentImagesModel
 from rehuco_agent.documents.document_widget import DocumentWidget
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
+from rehuco_agent.settings.reference_images_settings import shared_reference_images_settings
 from rehuco_core import (
     PRIORITY_IDLE,
+    TAG_STEP,
+    AnalysisStep,
+    AnalysisSteps,
     ArchiveCache,
     ContentImageEntry,
+    ImageAnalyzer,
     LockReason,
     LockReasonKind,
     MoveRecordJob,
@@ -179,6 +184,51 @@ class Load(Thread):
 
 
 # region leaving the record
+
+
+def test_a_change_of_the_analysis_settings_reaches_an_open_dock(
+    mocker: MockerFixture, open_record: OpenRecord, record: Path
+) -> None:
+    """The dock follows the settings as they change, with no need to list the images again (#805).
+
+    **Test steps:**
+
+    * open a record with analysis off, its analyzer holding a step that has something to run
+    * turn analysis on, and verify an image is held
+    * turn it off, and verify none is
+    """
+    analyzer = ImageAnalyzer(AnalysisSteps((AnalysisStep(TAG_STEP, 1),)), workers=1)
+    mocker.patch("rehuco_agent.documents.content_images.content_images_model.DEFAULT_IMAGE_ANALYZER", analyzer)
+    images = images_of(open_record(record))
+    settings = shared_reference_images_settings().analysis
+    assert not images.source.is_held(0)
+
+    settings.analyze_on_read = True
+    assert images.source.is_held(0)
+
+    settings.analyze_on_read = False
+    assert not images.source.is_held(0)
+
+
+def test_a_change_of_the_analysis_settings_passes_a_document_without_content_images(
+    qtbot: QtBot, queue: TaskQueue, tmp_path: Path
+) -> None:
+    """A document of another type has no dock to tell (#805).
+
+    **Test steps:**
+
+    * open a tutorial, then turn analysis on
+    * verify it has no content images dock still
+    """
+    record = tmp_path / "info.rehu"
+    record.write_text(json.dumps({"type": "Tutorial", "id": "other"}), encoding="utf-8")
+    model = RehuDocumentModel(RehuDocument(json.loads(record.read_text(encoding="utf-8")), record))
+    widget = DocumentWidget(model, task_queue=queue)
+    qtbot.addWidget(widget, before_close_func=DocumentWidget.detach)
+
+    shared_reference_images_settings().analysis.analyze_on_read = True
+
+    assert widget.findChild(ContentImagesModel) is None
 
 
 def test_closing_a_document_queues_a_scan_of_what_is_left(

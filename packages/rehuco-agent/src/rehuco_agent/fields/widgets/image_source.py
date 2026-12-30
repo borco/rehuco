@@ -14,11 +14,11 @@ from collections.abc import Hashable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import BinaryIO, Final, Protocol
+from typing import BinaryIO, Final, Protocol, runtime_checkable
 
 from pi_heif import register_heif_opener
 from PIL import Image, ImageOps
-from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt
+from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, SignalInstance
 from PySide6.QtGui import QImage, QImageIOHandler, QImageReader
 
 register_heif_opener()
@@ -117,6 +117,33 @@ class ImageSource(Protocol):
         :param index: the position.
         :returns: the bytes, or ``None`` when they cannot be read.
         """
+
+
+@runtime_checkable
+class HeldImageSource(Protocol):
+    """An `ImageSource` that may hold an image back until it is tagged and redacted
+    ([[reference-images#analysis-on-read]], #805). A surface asks before it shows one."""
+
+    @property
+    def releases(self) -> SignalInstance | None:
+        """Fires when what is held may have changed; ``None`` for a source that never holds anything."""
+
+    def is_held(self, index: int) -> bool:  # pyright: ignore[reportReturnType]
+        """Whether the image at ``index`` is not to be shown yet; asking has what it lacks done. GUI thread only.
+
+        :param index: the position.
+        :returns: whether it is held.
+        """
+
+
+def is_held(source: ImageSource, index: int) -> bool:
+    """:meth:`HeldImageSource.is_held`, of any source.
+
+    :param source: the images.
+    :param index: the position.
+    :returns: whether the image is held back; never for a source that holds none.
+    """
+    return isinstance(source, HeldImageSource) and source.is_held(index)
 
 
 DECODE_OVERSAMPLE: Final = 2

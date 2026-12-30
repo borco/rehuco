@@ -37,12 +37,13 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QFrame, QMenu, QToolBar, QVBoxLayout, QWidget
 
 from ...commands import COPY_IMAGE, REFRESH_CONTENT_IMAGES, shared_command_registry
+from ...fields.widgets.analyzing_mark import paint_analyzing_mark
 from ...fields.widgets.image_export import ImageExporter
 from ...fields.widgets.image_strip import THUMBNAIL_BORDER
 from ...fields.widgets.thumbnail_loader import ThumbnailLoader, thumbnail_cache_key
 from ...glyphs import COPY_ACTION_GLYPH
 from ..files_view import REFRESH_ICON_RESOURCE
-from .banners import ContentDisplayFlags, banner_rows, group_of
+from .banners import ContentDisplayFlags, banner_label, banner_parts, banner_rows, group_of
 from .content_images_model import ArchiveImageSource, ContentImagesModel
 from .justified_layout import LayoutItem, PackedLayout, Row, pack_rows
 
@@ -55,10 +56,6 @@ BANNER_HEIGHT: Final = 24
 BANNER_INSET: Final = 6
 """How far in from the left edge a banner's text starts, in pixels."""
 
-EXPANDED_MARK: Final = "-"
-COLLAPSED_MARK: Final = "+"
-"""What a banner is prefixed with: the mark says what a click on it does next."""
-
 BANNER_MARK_WIDTH: Final = 14
 """The column the mark is centered in, in pixels. Fixed, and wider than either glyph: ``-`` is narrower
 than ``+``, and a label that started right after the mark would shift sideways on every toggle."""
@@ -70,28 +67,6 @@ PLACEHOLDER_ALPHA: Final = 28
 BROKEN_ALPHA: Final = 70
 """How faint the placeholders are: a pending thumbnail is a hint of the text color, a member that
 could not be decoded a stronger one, so a broken pack reads as broken rather than as still loading."""
-
-
-def banner_label(key: str, count: int, *, collapsed: bool) -> str:
-    """The text a banner row shows for group ``key``: its mark, the key, and how many images it holds.
-
-    :param key: the group's key (`banner_text`).
-    :param count: how many images the group holds.
-    :param collapsed: whether the group is collapsed.
-    :returns: e.g. ``- foo.zip [32]``.
-    """
-    return " ".join(banner_parts(key, count, collapsed=collapsed))
-
-
-def banner_parts(key: str, count: int, *, collapsed: bool) -> tuple[str, str]:
-    """`banner_label` in its two painted parts: the mark, and the key with its count.
-
-    :param key: the group's key (`banner_text`).
-    :param count: how many images the group holds.
-    :param collapsed: whether the group is collapsed.
-    :returns: e.g. ``("-", "foo.zip [32]")``.
-    """
-    return COLLAPSED_MARK if collapsed else EXPANDED_MARK, f"{key} [{count}]"
 
 
 class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instance-attributes,too-many-public-methods
@@ -183,6 +158,7 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
         self.__repack_timer.timeout.connect(self.__repack)
         model.modelReset.connect(self.__on_model_reset)
         model.dimensions_changed.connect(self.schedule_repack)
+        model.released.connect(self.__on_released)
         loader.ready.connect(self.__on_thumbnail_ready)
         self.verticalScrollBar().valueChanged.connect(self.__on_scrolled)
 
@@ -790,8 +766,8 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
         self.__paint_banner(painter, 0, BANNER_HEIGHT, pinned)
 
     def __paint_image(self, painter: QPainter, rect: QRect, index: int, height: int) -> None:
-        """Paint one image cell: its thumbnail, or a placeholder while it decodes or once it failed,
-        and the selection ring when it is the selected one.
+        """Paint one image cell: its thumbnail, or a placeholder while it decodes or once it failed, or with the mark
+        while it is held back to be tagged and redacted (#805), and the selection ring when it is the selected one.
 
         :param painter: the painter.
         :param rect: the cell in viewport coordinates.
@@ -799,7 +775,8 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
         :param height: the row height the thumbnail is decoded at.
         """
         ratio = self.devicePixelRatio()
-        pixmap = self.__loader.request(self, self.__source, index, height, ratio)
+        held = self.__source.is_held(index)
+        pixmap = None if held else self.__loader.request(self, self.__source, index, height, ratio)
         if pixmap is not None:
             # fitted and centered, never stretched: the cell was packed from the header's aspect, and
             # a thumbnail that disagrees with it (a header still unread, or a format whose stored size
@@ -811,9 +788,11 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
             painter.drawPixmap(target, pixmap)
         else:
             color = self.palette().color(QPalette.ColorRole.Text)
-            failed = self.__loader.failed(self.__source.key(index), height, ratio)
+            failed = not held and self.__loader.failed(self.__source.key(index), height, ratio)
             color.setAlpha(BROKEN_ALPHA if failed else PLACEHOLDER_ALPHA)
             painter.fillRect(rect, color)
+            if held:
+                paint_analyzing_mark(painter, rect, QPalette.ColorRole.PlaceholderText)
         if index == self.__selected:
             # the same odd-even-filled ring the thumbnail row marks its current item with
             border = THUMBNAIL_BORDER
@@ -909,6 +888,10 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
         :param cache_key: the thumbnail's cache key; unused.
         """
         del cache_key
+        self.viewport().update()
+
+    def __on_released(self) -> None:
+        """Repaint as images are released, or are to be asked about anew (#805)."""
         self.viewport().update()
 
     def __on_scrolled(self, value: int) -> None:

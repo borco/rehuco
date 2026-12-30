@@ -29,7 +29,8 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   or a scan. An image a step ran on is stamped with the step's version in the `.rehuimg`, so it is not run again until
   the step has a newer version. The two steps there are, `tag` and `redact` (`AnalysisSteps`), have nothing to run yet
   and stamp nothing. `ScanImagesJob` asks for them, `redact` only with its new `redaction` parameter, and
-  `PreviewStore.missing_steps` says what an image still lacks (#803).
+  `PreviewStore.missing_steps` says what an image still lacks (#803). A working image that cannot be read fails the
+  request and is not remembered, so asking again tries again (#805).
 - **`ServerGate`** and `ServerGates`: one read at a time per server and two per local volume, the active viewer's first,
   then other viewers', then a job's (#802).
 - **For a viewer that fills the `.rehuimg`** (#804): the read ranks `FULL_VIEW`, before every other, and `OPEN_PACK`,

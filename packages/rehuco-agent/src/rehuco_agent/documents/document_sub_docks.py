@@ -771,6 +771,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         changes while it sits open."""
 
         self.__follow_image_settings(shared_image_viewer_settings())
+        self.__follow_analysis_settings()
 
         self.__log_scope: Hashable | None = None
         """What this document's log surface is currently attached under -- its path, or ``None`` while it
@@ -2148,6 +2149,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             self.__content_images_model = ContentImagesModel(self.__model.rename_coordinator, self)
             self.__content_images_model.set_active(ACTIVE_VIEWER.is_held_by(self))
             self.__content_images_model.set_moving(self.__is_record_moving())
+            self.__set_analysis(self.__content_images_model)
             self.__content_images_view = self.__build_content_images_view(self.__content_images_model)
             # connected after the view is built, so the view has taken the new source by the time this asks it
             self.__content_images_model.modelReset.connect(self.__open_held_view)
@@ -2835,6 +2837,35 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         """
         if self.__image_viewer is not None:
             self.__image_viewer.set_strip_height(height)
+
+    def __follow_analysis_settings(self) -> None:
+        """Have the Content Images dock follow the settings of tagging and redaction as they change (#805)."""
+        # the `<name>_changed` signals are what `SimpleProperty` synthesizes; the checker cannot see them
+        analysis: Any = shared_reference_images_settings().analysis
+        for signal in (
+            analysis.redaction_enabled_changed,
+            analysis.analyze_on_read_changed,
+            analysis.redo_outdated_on_read_changed,
+        ):
+            self.__connect(signal, self.__on_analysis_settings_changed)
+
+    def __on_analysis_settings_changed(self) -> None:
+        """Tell the images listed what is to be done to each before it is shown."""
+        if self.__content_images_model is not None:
+            self.__set_analysis(self.__content_images_model)
+
+    @staticmethod
+    def __set_analysis(content_model: ContentImagesModel) -> None:
+        """Hand a model the settings of tagging and redaction as they are now.
+
+        :param content_model: the images' model.
+        """
+        analysis = shared_reference_images_settings().analysis
+        content_model.set_analysis(
+            enabled=analysis.analyze_on_read,
+            redaction=analysis.redaction_enabled,
+            redo_outdated=analysis.redo_outdated_on_read,
+        )
 
     def __follow_image_settings(self, image_settings: ImageViewerSettings) -> None:
         """Subscribe to every image setting this document applies live: the maximized viewer's row,

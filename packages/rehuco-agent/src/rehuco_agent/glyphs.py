@@ -10,6 +10,10 @@ from borco_pyside.theming import Glyph
 CALENDAR_ACTION_GLYPH: Final = Glyph("\ue108", "Phosphor-Bold")
 """`DateField`'s popup-calendar trailing action icon."""
 
+ANALYZING_GLYPH: Final = Glyph("\uebb6", "Phosphor-Bold")
+"""An image held back while it is tagged and redacted (`~rehuco_agent.fields.widgets.analyzing_mark`, #805): Phosphor's
+U+EBB6, the owner's choice."""
+
 COPY_ACTION_GLYPH: Final = Glyph("\ue1ca", "Phosphor-Bold")
 """Copy an image out of the app, on the Content Images toolbar (#395): Phosphor's ``copy``."""
 

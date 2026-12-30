@@ -37,6 +37,15 @@ IMAGES_ASKED_PER_WORKER: Final = 2
 the GUI thread to ask for the next."""
 
 
+def screen_rank(active: bool) -> ReadRank:
+    """Whose images the ones on screen are.
+
+    :param active: whether the document is the active one.
+    :returns: the rank.
+    """
+    return ReadRank.ACTIVE_VIEWER if active else ReadRank.VIEWER
+
+
 class PackExtraction(QObject):  # pylint: disable=too-many-instance-attributes
     """One listing's extraction, for as long as the listing is shown.
 
@@ -68,7 +77,7 @@ class PackExtraction(QObject):  # pylint: disable=too-many-instance-attributes
         self.__relay: Final = PoolRelay.instance()
         # a stored image of another size than the setting's now is good enough to look at: only a scan the user asks
         # for makes those again
-        self.__screen: Final = extractor.asker(store, coordinator, self.__screen_rank(active), keeps_other_sizes=True)
+        self.__screen: Final = extractor.asker(store, coordinator, screen_rank(active), keeps_other_sizes=True)
         self.__rest: Final = extractor.asker(store, coordinator, ReadRank.OPEN_PACK, keeps_other_sizes=True)
         full = extractor.asker(store, coordinator, ReadRank.FULL_VIEW, keeps_other_sizes=True)
         self.__images: Final = ScreenImages(ScanReader(store), full, self.__screen, working_size)
@@ -123,7 +132,7 @@ class PackExtraction(QObject):  # pylint: disable=too-many-instance-attributes
 
         :param active: whether it is.
         """
-        self.__screen.rank = self.__screen_rank(active)
+        self.__screen.rank = screen_rank(active)
 
     def withdraw_screen(self) -> None:
         """Take back what was asked for to be shown and still waits, the sizes too; whoever waits is released."""
@@ -147,15 +156,6 @@ class PackExtraction(QObject):  # pylint: disable=too-many-instance-attributes
         self.__waiting.clear()
         self.__images.close()
         self.__rest.close()
-
-    @staticmethod
-    def __screen_rank(active: bool) -> ReadRank:
-        """Whose images the ones on screen are.
-
-        :param active: whether the document is the active one.
-        :returns: the rank.
-        """
-        return ReadRank.ACTIVE_VIEWER if active else ReadRank.VIEWER
 
     def __missing(self) -> list[ContentImageEntry]:
         """The images listed with neither a working image nor an error, in browse order."""
