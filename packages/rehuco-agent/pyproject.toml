@@ -52,6 +52,11 @@ dependencies = [
     "segno>=1.6.6",
 ]
 
+[project.optional-dependencies]
+# finds what to redact in reference images (#324): optional, as ONNX Runtime and NumPy come with it
+# ([[reference-images#inference-package]]). The installers include it, see `requires` below
+vision = ["rehuco-vision>=0.5.3"]
+
 [project.urls]
 Homepage = "https://borco.github.io/rehuco/"
 Repository = "https://github.com/borco/rehuco/tree/master/packages/rehuco-agent"
@@ -116,22 +121,24 @@ sources = ["src/rehuco_agent"]
 # workspace packages -- which arrive from [project].dependencies as bare names -- need a direct
 # reference each. pip resolves a name that has a direct reference to that reference, so the bare
 # names never reach PyPI (where `borco-*` do not exist and `rehuco-core` is a 0.0.0 stub).
+# The fifth, `rehuco-vision`, is here alone: an extra on PyPI, part of every installer (#324).
 # Relative to this file; Briefcase absolutizes any entry starting with ./ or ../.
 requires = [
     "../rehuco-core",
     "../borco-core",
     "../borco-pyside",
     "../rehuco-node",
+    "../rehuco-vision",
 ]
 
 [tool.briefcase.app.rehuco-agent.macOS]
 # Briefcase's macOS stdout/stderr -> unified-log shim; the version tracks the app template, not an
 # older pin ([[appendices.briefcase-packaging#hurdles]]).
 requires = ["std-nslog~=2.0.0"]
-# PySide6's macOS wheel is tagged macosx_13_0_universal2. Briefcase asks pip for a wheel compatible
-# with the bundle's minimum macOS, and its own default of 11.0 matches none -- the build then fails
-# with a bare "No matching distribution found for PySide6" ([[appendices.briefcase-packaging#hurdles]]).
-min_os_version = "13.0"
+# onnxruntime's macOS wheel is tagged macosx_14_0_arm64 (#324), PySide6's macosx_13_0_universal2. Briefcase asks
+# pip for a wheel compatible with the bundle's minimum macOS, and its own default of 11.0 matches neither -- the
+# build then fails with a bare "No matching distribution found" ([[appendices.briefcase-packaging#hurdles]]).
+min_os_version = "14.0"
 # Apple-silicon only, forced by a dependency rather than chosen. Briefcase's default universal2 build
 # installs the dependency set twice -- once per arch, pinned to the same versions so the two halves
 # match -- and `cbor2` publishes no x86_64 macOS wheel at 6.x (that platform stops at 5.9.0), so the
@@ -177,5 +184,6 @@ pre_uninstall_script = "installer/pre_uninstall.bat"
 [tool.uv.sources]
 rehuco-core = { workspace = true }
 rehuco-node = { workspace = true }
+rehuco-vision = { workspace = true }
 borco-core = { workspace = true }
 borco-pyside = { workspace = true }

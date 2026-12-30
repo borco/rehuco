@@ -33,6 +33,7 @@ from rehuco_core import (
     ImageExtractor,
     PreviewStore,
     ServerGates,
+    StepFindings,
     enumerate_content_images,
 )
 
@@ -60,15 +61,17 @@ class Step:  # pylint: disable=too-few-public-methods
         self.runs: Final[list[int]] = []
         self.step: Final = AnalysisStep(TAG_STEP, version, self.__run)
 
-    def __run(self, pixels: Image.Image) -> None:
+    def __run(self, pixels: Image.Image) -> StepFindings:
         """Take an image.
 
         :param pixels: it.
+        :returns: that nothing was found.
         """
         self.runs.append(pixels.width)
         assert self.released.wait(WAIT_SECONDS)
         if self.fails:
             raise ValueError("no")
+        return StepFindings()
 
 
 @fixture(name="step")

@@ -26,6 +26,15 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 - A scan takes the images this machine's *Excluded Files* leave out as well, since its file is everyone's. It leaves out
   what is trash on every machine: `Thumbs.db` and the like, and the folders `__MACOSX`, `.Trash`, `$RECYCLE.BIN`,
   `@Recycle`, `@eaDir` and their kind (#804).
+- **Redaction**, on *Settings* > *Images* > *Content Extensions*, chooses what finds the genitals and nipples in reference
+  images: a NudeNet model, downloaded from there with its size and its AGPL-3.0 license shown, an ONNX file of your own,
+  or a detection server on this computer. With **Redact images** on, *Scan Images* finds them and keeps their places in
+  the `.rehuimg` file. **Nothing is drawn over them yet.** Images never leave the computer, and nothing is downloaded
+  unasked. The installers include what this needs; with pip it is `rehuco-agent[vision]` (#324).
+
+### Changed
+
+- **The macOS app needs macOS 14 or later**, for the library that runs the detectors (#324).
 
 ## [0.5.3] - 2026-12-28
 

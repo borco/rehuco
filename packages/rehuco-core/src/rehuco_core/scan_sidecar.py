@@ -6,7 +6,7 @@
 image** in a table of its own, so reading the rows never drags image pages along. Sizes and working images are
 **upright**, as the app shows the image (:mod:`rehuco_core.image_scanning`). Beside the rows, the **listing**: the
 record's images in browse order, each with the archive that holds it, so the pack can be listed from this file alone;
-and the **stamps** of the steps that ran on an image.
+and the **stamps** of the steps that ran on an image, each with what the step found.
 
 **A file that is not a scan of ours is never written and never deleted**: one with another ``application_id``, one that
 is no database, one a newer version wrote. Opening it raises :class:`ScanSidecarError`. An empty file is ours: it is
@@ -29,6 +29,8 @@ from types import TracebackType
 from typing import Any, Final, Self
 from urllib.parse import quote
 
+from .analysis_steps import ModelIdentity, StepFindings, StepRecord
+from .blur_regions import BlurBox, BlurClass
 from .migrations import rehuimg
 from .rehu_content_images import ContentImageEntry
 from .scan_sidecar_names import scan_sidecar_path
@@ -378,20 +380,32 @@ class ScanSidecar:
         )
         return tuple(ListedImage(row[0], (row[1], row[2], row[3], row[4])) for row in rows)
 
-    def stamps(self) -> dict[ScanKey, dict[str, int]]:
-        """Which steps ran on which image.
+    def stamps(self) -> dict[ScanKey, dict[str, StepRecord]]:
+        """Which steps ran on which image, and what each found.
 
-        :returns: the steps' versions by their names, for each image that has any.
+        :returns: what is kept of each step, by its name, for each image that has any.
         """
-        found: dict[ScanKey, dict[str, int]] = {}
-        for name, size, hash_value, modified, stage, version in self.__connection.execute(
+        boxes: dict[tuple[int, str], list[BlurBox]] = {}
+        for image_id, stage, blur_class, exposed, *numbers in self.__connection.execute(
             """
-            SELECT name, size, hash_value, modified, stage, version
+            SELECT image_id, stage, class, exposed, probability, left_edge, top_edge, right_edge, bottom_edge
+            FROM blur_boxes ORDER BY image_id, stage, position
+            """
+        ):
+            boxes.setdefault((image_id, stage), []).append(BlurBox(BlurClass(blur_class), bool(exposed), *numbers))
+        found: dict[ScanKey, dict[str, StepRecord]] = {}
+        for image_id, name, size, hash_value, modified, stage, version, model, sha256 in self.__connection.execute(
+            """
+            SELECT image_id, name, size, hash_value, modified, stage, version, model, model_sha256
             FROM image_stages JOIN images ON image_id = id
             ORDER BY image_id, stage
             """
         ):
-            found.setdefault((name, size, hash_value, modified), {})[stage] = version
+            found.setdefault((name, size, hash_value, modified), {})[stage] = StepRecord(
+                version,
+                ModelIdentity(model, sha256) if model or sha256 else None,
+                StepFindings(blur_boxes=tuple(boxes.get((image_id, stage), ()))),
+            )
         return found
 
     def working_image(self, key: ScanKey) -> bytes | None:
@@ -457,28 +471,70 @@ class ScanSidecar:
                         (image_id, working.made_for, working.width, working.height, working.webp),
                     )
 
-    def stamp(self, stamps: Mapping[ScanKey, Mapping[str, int]]) -> set[ScanKey]:
-        """Say which steps ran on which image, in one transaction. A newer version's stamp, put there by another machine
-        meanwhile, stays.
+    def stamp(self, stamps: Mapping[ScanKey, Mapping[str, StepRecord]]) -> set[ScanKey]:
+        """Say which steps ran on which image and what each found, in one transaction. A newer version's stamp, put
+        there by another machine meanwhile, stays, with what that one found.
 
-        :param stamps: the steps' versions by their names, for each image; the images' other stamps stay.
+        :param stamps: what is kept of each step, by its name, for each image; the images' other stamps stay.
         :returns: the images that have no row, and so got no stamp.
         """
         unknown: set[ScanKey] = set()
         with self.__transaction(self.__connection) as connection:
-            for key, versions in stamps.items():
-                for stage, version in versions.items():
-                    written = connection.execute(
-                        """
-                        INSERT INTO image_stages (image_id, stage, version)
-                        SELECT id, ?, ? FROM images WHERE name = ? AND size = ? AND hash_value = ? AND modified = ?
-                        ON CONFLICT (image_id, stage) DO UPDATE SET version = max(version, excluded.version)
-                        """,
-                        (stage, version, *key),
-                    )
-                    if not written.rowcount:
-                        unknown.add(key)
+            for key, records in stamps.items():
+                row = connection.execute(
+                    "SELECT id FROM images WHERE name = ? AND size = ? AND hash_value = ? AND modified = ?", key
+                ).fetchone()
+                if row is None:
+                    unknown.add(key)
+                    continue
+                for stage, record in records.items():
+                    self.__stamp_image(connection, row[0], stage, record)
         return unknown
+
+    @staticmethod
+    def __stamp_image(connection: sqlite3.Connection, image_id: int, stage: str, record: StepRecord) -> None:
+        """Write one step's stamp on one image, and what it found in place of what the step had found before.
+
+        :param connection: the open file, inside a transaction.
+        :param image_id: the image's row.
+        :param stage: the step's name.
+        :param record: what is kept of it.
+        """
+        model = record.model or ModelIdentity("")
+        written = connection.execute(
+            """
+            INSERT INTO image_stages (image_id, stage, version, model, model_sha256) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (image_id, stage) DO UPDATE SET
+                version = excluded.version, model = excluded.model, model_sha256 = excluded.model_sha256
+                WHERE excluded.version >= version
+            """,
+            (image_id, stage, record.version, model.name, model.sha256),
+        )
+        if not written.rowcount:
+            return
+        connection.execute("DELETE FROM blur_boxes WHERE image_id = ? AND stage = ?", (image_id, stage))
+        connection.executemany(
+            """
+            INSERT INTO blur_boxes (image_id, stage, position, class, exposed, probability,
+                                    left_edge, top_edge, right_edge, bottom_edge)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    image_id,
+                    stage,
+                    position,
+                    box.blur_class.value,
+                    box.exposed,
+                    box.probability,
+                    box.left,
+                    box.top,
+                    box.right,
+                    box.bottom,
+                )
+                for position, box in enumerate(record.findings.blur_boxes)
+            ],
+        )
 
     def drop(self, keys: Collection[ScanKey]) -> None:
         """Forget images, their working images and stamps with them, in one transaction.
@@ -553,6 +609,27 @@ def read_sidecar[T](record: Path, read: Callable[[ScanSidecar], T], missing: T) 
         return missing
 
 
+def step_dump(record: StepRecord) -> dict[str, Any]:
+    """What is kept of a step on one image as JSON-able data.
+
+    :param record: it.
+    :returns: the data.
+    """
+    return {
+        "version": record.version,
+        "model": None if record.model is None else {"name": record.model.name, "sha256": record.model.sha256},
+        "blur_boxes": [
+            {
+                "class": box.blur_class.value,
+                "exposed": box.exposed,
+                "probability": box.probability,
+                "edges": [box.left, box.top, box.right, box.bottom],
+            }
+            for box in record.findings.blur_boxes
+        ],
+    }
+
+
 def scan_dump(path: Path) -> dict[str, Any]:
     """A sidecar's contents as JSON-able data, for reading by eye: its header, its rows with their stamps, each working
     image as its size only, and its listing.
@@ -590,7 +667,7 @@ def scan_dump(path: Path) -> dict[str, Any]:
                         "height": scan.working_height,
                         "bytes": scan.working_bytes,
                     },
-                    "stages": stamps.get(key, {}),
+                    "stages": {stage: step_dump(record) for stage, record in stamps.get(key, {}).items()},
                 }
                 for key, scan in sidecar.scans().items()
             ],

@@ -72,12 +72,13 @@ def fixture_analyzer(steps: AnalysisSteps) -> ImageAnalyzer:
 
 
 def stamps(record: Path) -> dict[str, dict[str, int]]:
-    """The stamps in a record's sidecar.
+    """The versions of the steps stamped in a record's sidecar.
 
     :param record: the record.
     :returns: them, by the images' names.
     """
-    return {key[0]: versions for key, versions in read_sidecar(record, ScanSidecar.stamps, {}).items()}
+    stamped = read_sidecar(record, ScanSidecar.stamps, {})
+    return {key[0]: {step: kept.version for step, kept in records.items()} for key, records in stamped.items()}
 
 
 def test_a_scan_with_nothing_to_run_stamps_nothing(record: Path, analyzer: ImageAnalyzer) -> None:

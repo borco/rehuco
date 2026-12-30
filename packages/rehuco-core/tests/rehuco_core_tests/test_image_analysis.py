@@ -27,6 +27,8 @@ from rehuco_core import (
     RenameCoordinator,
     ScanKey,
     ScannedImage,
+    StepFindings,
+    StepRecord,
 )
 from rehuco_core.image_scanning import scan_image
 
@@ -562,10 +564,11 @@ def test_a_scan_retries_a_step_a_viewers_running_request_passed_over(store: Prev
     tag, redact = StandInStep(TAG_STEP, held=True), StandInStep(REDACT_STEP, held=True)
     failing = [ValueError("no such layer")]
 
-    def flaky(pixels: Image.Image) -> None:
+    def flaky(pixels: Image.Image) -> StepFindings:
         tag.step.run(pixels)
         if failing:
             raise failing.pop()
+        return StepFindings()
 
     analyzer = ImageAnalyzer(AnalysisSteps((AnalysisStep(TAG_STEP, 1, flaky), redact.step)), workers=1)
     viewed, told_scan = Answers(), Answers()
@@ -601,7 +604,7 @@ def test_a_step_that_ran_for_someone_else_meanwhile_is_not_run_again(store: Prev
         job.ask(key(1), on_read(analyzer), answers)
         job.ask(key(2), tags_only, answers)
         # stamped while it waits, by whoever else
-        store.stamp(key(2), {TAG_STEP: 1})
+        store.stamp(key(2), {TAG_STEP: StepRecord(1)})
         tag.release()
         assert [answers.next().failures for _ in range(3)] == [{}] * 3
 

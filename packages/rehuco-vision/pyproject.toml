@@ -1,0 +1,51 @@
+[project]
+name = "rehuco-vision"
+dynamic = ["version"]
+description = "rehuco image models: finds the regions of a picture that can be blurred, with an ONNX file or a server on this computer"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Ioan Calin", email = "iborco@gmail.com" },
+]
+keywords = ["rehuco", "reference-images", "onnx", "detection", "redaction"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries",
+]
+requires-python = ">=3.14"
+# No model is among them, and none ever is: a model is a file the user downloads or has
+# ([[packaging-deployment#licensing-policy]]).
+dependencies = [
+    "rehuco-core>=0.5.3",
+    # runs the models: MIT. Its macOS wheels are for Apple silicon and macOS 14 up
+    "onnxruntime>=1.24",
+    # the pixels and the models' answers: BSD-3-Clause
+    "numpy>=2.3",
+    # HPND, as every package here
+    "pillow",
+    # the models' downloads and the detection server on this computer: Apache-2.0
+    "requests>=2.32.0",
+]
+
+[project.urls]
+Homepage = "https://borco.github.io/rehuco/"
+Repository = "https://github.com/borco/rehuco/tree/master/packages/rehuco-vision"
+Issues = "https://github.com/borco/rehuco/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/rehuco_vision/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/rehuco_vision"]
+
+[tool.uv.sources]
+rehuco-core = { workspace = true }

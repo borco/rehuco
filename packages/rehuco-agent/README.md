@@ -66,8 +66,9 @@ videos. Developed and used daily on Windows; CI runs the tests on Windows, macOS
 pip install rehuco-agent
 ```
 
-Requires Python 3.14+; PySide6 6.9+ is installed automatically as a dependency. Windows, macOS and Linux installers
-are attached to each [GitHub release](https://github.com/borco/rehuco/releases).
+Requires Python 3.14+; PySide6 6.9+ is installed automatically as a dependency. `rehuco-agent[vision]` adds what finds
+the regions to redact in reference images. Windows, macOS (14 or later, Apple silicon) and Linux installers are attached
+to each [GitHub release](https://github.com/borco/rehuco/releases) and include it. Both are so from 0.5.4 on.
 
 ## License
 

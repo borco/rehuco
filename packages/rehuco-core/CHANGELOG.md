@@ -27,10 +27,16 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   it, so a scan decodes several images at once, and it now has the priority 10 (#802).
 - **`ImageAnalyzer`**: runs the steps that look at an image, on its working image and threads of its own, for a viewer
   or a scan. An image a step ran on is stamped with the step's version in the `.rehuimg`, so it is not run again until
-  the step has a newer version. The two steps there are, `tag` and `redact` (`AnalysisSteps`), have nothing to run yet
-  and stamp nothing. `ScanImagesJob` asks for them, `redact` only with its new `redaction` parameter, and
-  `PreviewStore.missing_steps` says what an image still lacks (#803). A working image that cannot be read fails the
-  request and is not remembered, so asking again tries again (#805).
+  the step has a newer version. Of the two steps there are (`AnalysisSteps`), `tag` has nothing to run yet and stamps
+  nothing, and `redact` has once a detector is given to it. `ScanImagesJob` asks for them, `redact` only with its new
+  `redaction` parameter, and `PreviewStore.missing_steps` says what an image still lacks (#803). A working image that
+  cannot be read fails the request and is not remembered, so asking again tries again (#805).
+- **The regions of an image that can be blurred** (`BlurBox`, `BlurClass`): `redact_step` makes the `redact` step of
+  whatever finds them (`InferenceBackend`). The `.rehuimg`, at version 3, keeps the boxes, exposed or covered, each with
+  its probability, and which model found them; an older file is upgraded with every row kept. An image done with another
+  model is outdated. A model that cannot be used now (`StepUnavailableError`) is logged once and is not the image's
+  failure, and says so before the working image is read (`AnalysisStep.check`, `InferenceBackend.check_blur_regions`).
+  `PreviewStore.blur_boxes` tells an image never looked at from one with nothing found (#324).
 - **`ServerGate`** and `ServerGates`: one read at a time per server and two per local volume, the active viewer's first,
   then other viewers', then a job's (#802).
 - **For a viewer that fills the `.rehuimg`** (#804): the read ranks `FULL_VIEW`, before every other, and `OPEN_PACK`,

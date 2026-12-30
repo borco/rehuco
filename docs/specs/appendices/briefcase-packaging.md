@@ -64,12 +64,12 @@ bundle = "io.github.borco"                 # + the app name -> bundle identifier
 formal_name = "Rehuco"                     # Rehuco.exe / Rehuco.app, Start-menu entry, install folder
 icon = "../../design/icons/rehuco-agent"   # basename only: .ico on Windows, .icns on macOS
 sources = ["src/rehuco_agent"]
-requires = ["../rehuco-core", "../borco-core", "../borco-pyside"]
+requires = ["../rehuco-core", "../borco-core", "../borco-pyside", "../rehuco-node", "../rehuco-vision"]
 
 [tool.briefcase.app.rehuco-agent.macOS]
 requires = ["std-nslog~=2.0.0"]
-# PySide6's macOS wheel is macosx_13_0_universal2; Briefcase's 11.0 default is too low (see "Hurdles" below).
-min_os_version = "13.0"
+# onnxruntime's macOS wheel is macosx_14_0_arm64; Briefcase's 11.0 default is too low (see "Hurdles" below).
+min_os_version = "14.0"
 
 # Under macOS, not at app level: on Windows this would add a second, competing ProgID (see below).
 [tool.briefcase.app.rehuco-agent.macOS.document_type.rehu]
@@ -277,7 +277,7 @@ Start-menu entry and the ARP row, leaving nothing aimed at the deleted exe.
 
 Recorded in the order they bite when building a Briefcase macOS bundle for a PySide6 app.
 
-### `min_os_version` must be ≥ the PySide6 wheel's floor
+### `min_os_version` must be ≥ the highest floor among the wheels
 
 **Symptom:** `briefcase build macOS` fails during dependency install with
 `No matching distribution found for PySide6>=6.9` / `Could not find a version that satisfies the
@@ -287,8 +287,9 @@ requirement PySide6`, even though PySide6 installs fine into a normal venv.
 minimum macOS to its own default (`11.0`) and asks pip for a wheel compatible with *that* floor —
 no `13.0`-tagged wheel qualifies, so pip reports "no matching distribution."
 
-**Fix:** set `min_os_version = "13.0"` under `[tool.briefcase.app.<name>.macOS]`. Carry this into
-`rehuco-agent`'s production config; revisit only if PySide6 lowers its wheel floor.
+**Fix:** set `min_os_version` under `[tool.briefcase.app.<name>.macOS]` to the highest floor any dependency's
+wheel has. For PySide6 alone that was `"13.0"`; since `rehuco-vision` is in the installers (#324) it is `"14.0"`,
+`onnxruntime`'s wheels being tagged `macosx_14_0_arm64`. The app then does not run on macOS 13.
 
 ### A universal2 build needs an x86_64 wheel for *every* dependency
 

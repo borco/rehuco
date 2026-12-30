@@ -154,6 +154,7 @@ nav:
       - rehuco-agent: changelog/rehuco-agent.md
       - rehuco-core: changelog/rehuco-core.md
       - rehuco-node: changelog/rehuco-node.md
+      - rehuco-vision: changelog/rehuco-vision.md
       - borco-core: changelog/borco-core.md
       - borco-pyside: changelog/borco-pyside.md
   - License: license.md

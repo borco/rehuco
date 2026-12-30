@@ -408,6 +408,30 @@ def test_each_analysis_setting_round_trips_on_its_own(settings: FakeSettings, na
     assert [getattr(restored.analysis, one) for one in names] == [one == name for one in names]
 
 
+@mark.parametrize(
+    ("stored", "read"),
+    [("model:nudenet_320n", "model:nudenet_320n"), ("file:aa:C:/mine.onnx", "file:aa:C:/mine.onnx"), ("nonsense", "")],
+)
+def test_the_detector_round_trips(settings: FakeSettings, stored: str, read: str) -> None:
+    """There is none on a fresh install, and none for a value this version did not write (#324).
+
+    **Test steps:**
+
+    * verify a fresh instance has none
+    * save a value, and load it into a fresh instance
+    """
+    section = ReferenceImagesSettings()
+    section.load(settings)  # type: ignore[arg-type]
+    assert section.analysis.detector == ""
+    section.analysis.detector = stored
+
+    section.save(settings)  # type: ignore[arg-type]
+    restored = ReferenceImagesSettings()
+    restored.load(settings)  # type: ignore[arg-type]
+
+    assert restored.analysis.detector == read
+
+
 # endregion
 
 # region the shared instance

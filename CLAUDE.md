@@ -70,7 +70,7 @@ instead.
 
 ### Releases
 
-**All five packages are released together, under one number**, until a package leaves this repository: a release `X.Y.Z`
+**All six packages are released together, under one number**, until a package leaves this repository: a release `X.Y.Z`
 bumps, tags and publishes every one of them as `X.Y.Z`, changed or not. A package with nothing new gets an empty
 release, its changelog section saying so; one that fell behind or got a number of its own is brought to the common one
 the same way. Never skip a package or number it separately. The steps are in
@@ -84,6 +84,7 @@ packages/borco-pyside/    # generic PySide widgets/utilities — temporary guest
 packages/rehuco-agent/    # PySide6 desktop GUI
 packages/rehuco-core/     # shared library: models, .rehu I/O, sync primitives, the site scrapers
 packages/rehuco-node/     # the local node: a process the agent runs beside itself
+packages/rehuco-vision/   # the image models: runs them, ships none; optional, only the agent imports it
 ```
 
 Root `pyproject.toml` is a **virtual workspace** — no `[project]` table, only `[tool.uv.workspace]`.

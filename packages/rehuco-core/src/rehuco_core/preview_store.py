@@ -17,9 +17,9 @@ There are two ways to have it done:
 compares the original's files by size and date, and one that changed in the middle fails it
 ([[mounts-and-storage#staged-move]]). The store follows the record, so the batch is written where it ends up.
 
-**The steps that ran on an image** (:mod:`~rehuco_core.analysis_steps`, #803) are held and written the same way, after
-the images. A step that failed is remembered here and not in the file, so nobody waits for it again while the store
-lives, and a later one tries it again.
+**The steps that ran on an image** (:mod:`~rehuco_core.analysis_steps`, #803), and what each found, are held and written
+the same way, after the images. A step that failed is remembered here and not in the file, so nobody waits for it again
+while the store lives, and a later one tries it again.
 
 **No method here is called inside** :meth:`~rehuco_core.RenameCoordinator.holding`: each enters it itself, and entering
 it twice would keep a rename waiting for the very reader that waits for it.
@@ -36,7 +36,8 @@ from pathlib import Path, PurePosixPath
 from typing import ClassVar, Final, Self
 from weakref import WeakSet
 
-from .analysis_steps import AnalysisStep, AnalysisWish
+from .analysis_steps import REDACT_STEP, AnalysisStep, AnalysisWish, ModelIdentity, StepRecord
+from .blur_regions import BlurBox
 from .record_file_lock import locked_record
 from .rehu_content_images import ContentImageListing, ContentImageScanner
 from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator
@@ -94,9 +95,10 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
         # all of it under the lock
         self.__scans: dict[ScanKey, ImageScan] = {}
         self.__unwritten: dict[ScanKey, ScannedImage] = {}
-        self.__stamps: dict[ScanKey, dict[str, int]] = {}
-        self.__unwritten_stamps: Final[dict[ScanKey, dict[str, int]]] = {}
-        self.__failed: Final[dict[ScanKey, dict[str, int]]] = {}
+        self.__stamps: dict[ScanKey, dict[str, StepRecord]] = {}
+        self.__unwritten_stamps: Final[dict[ScanKey, dict[str, StepRecord]]] = {}
+        self.__failed: Final[dict[ScanKey, dict[str, tuple[int, ModelIdentity | None]]]] = {}
+        """The version and the model of each step that failed on an image, by the step's name."""
         self.__gone: set[ScanKey] = set()
         self.__listing: tuple[ListedImage, ...] | None = None
         self.__gathered = 0
@@ -175,12 +177,23 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
         with self.__coordinator.holding():
             return read_sidecar(self.record, lambda sidecar: sidecar.working_image(key), None)
 
+    def blur_boxes(self, key: ScanKey) -> tuple[BlurBox, ...] | None:
+        """The regions of an image that can be blurred, written or not (#324).
+
+        :param key: the image.
+        :returns: them, whatever version or model found them; ``None`` when nobody has looked for any yet.
+        """
+        with self.__lock:
+            record = self.__stamps.get(key, {}).get(REDACT_STEP)
+        return None if record is None else record.findings.blur_boxes
+
     def missing_steps(self, key: ScanKey, wish: AnalysisWish) -> tuple[AnalysisStep, ...]:
         """Which of the steps someone wants an image still lacks, written or not: what is to run on it, and what a
         viewer that waits for the steps still waits for.
 
-        A step at version 0 is never lacked. An image stamped by a newer version than the step's does not lack it, so
-        two versions of the app never undo each other's work.
+        A step at version 0 is never lacked. An image stamped by an older version, or with another model, lacks the step
+        only for a wish that redoes the outdated; one stamped by a newer version never does, so two versions of the app
+        never undo each other's work.
 
         :param key: the image.
         :param wish: what is wanted.
@@ -194,9 +207,9 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
             failed = {} if wish.retry_failed else self.__failed.get(key, {})
         missing: list[AnalysisStep] = []
         for step in wish.steps:
-            stamped = stamps.get(step.name, 0)
-            lacks = stamped < step.version and (wish.redo_outdated or not stamped)
-            if lacks and failed.get(step.name) != step.version:
+            stamped = stamps.get(step.name)
+            lacks = step.version > 0 and (stamped is None or (wish.redo_outdated and step.outdates(stamped)))
+            if lacks and failed.get(step.name) != (step.version, step.model):
                 missing.append(step)
         return tuple(missing)
 
@@ -227,7 +240,7 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
             with locked_record(self.record, user=None), ScanSidecar.open_to_write(path) as sidecar:
                 self.__adopt(sidecar.scans(), sidecar.stamps())
 
-    def __adopt(self, scans: dict[ScanKey, ImageScan], stamps: dict[ScanKey, dict[str, int]]) -> None:
+    def __adopt(self, scans: dict[ScanKey, ImageScan], stamps: dict[ScanKey, dict[str, StepRecord]]) -> None:
         """Take the file's rows and stamps, with what is not in it yet on top.
 
         :param scans: the rows.
@@ -239,8 +252,8 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
                 stamps.pop(key, None)
             for key, result in self.__unwritten.items():
                 scans[key] = result.scan
-            for key, versions in self.__unwritten_stamps.items():
-                stamps.setdefault(key, {}).update(versions)
+            for key, records in self.__unwritten_stamps.items():
+                stamps.setdefault(key, {}).update(records)
             self.__scans = scans
             self.__stamps = stamps
 
@@ -262,29 +275,29 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
         if due:
             self.flush()
 
-    def stamp(self, key: ScanKey, versions: Mapping[str, int]) -> None:
-        """Take word that steps ran on an image; written by the timer, or with the next batch.
+    def stamp(self, key: ScanKey, records: Mapping[str, StepRecord]) -> None:
+        """Take word that steps ran on an image, and what they found; written by the timer, or with the next batch.
 
         :param key: the image.
-        :param versions: the steps' versions by their names.
+        :param records: what is to be kept of each step, by its name.
         """
         with self.__lock:
-            self.__stamps.setdefault(key, {}).update(versions)
+            self.__stamps.setdefault(key, {}).update(records)
             failed = self.__failed.get(key, {})
-            for name in versions:
+            for name in records:
                 failed.pop(name, None)
             # held though writing was refused, unlike a working image: a few bytes, which loading again must not lose
-            self.__unwritten_stamps.setdefault(key, {}).update(versions)
+            self.__unwritten_stamps.setdefault(key, {}).update(records)
             self.__start_timer()
 
-    def fail(self, key: ScanKey, versions: Mapping[str, int]) -> None:
+    def fail(self, key: ScanKey, steps: Iterable[AnalysisStep]) -> None:
         """Take word that steps failed on an image; held in memory only.
 
         :param key: the image.
-        :param versions: the steps' versions by their names.
+        :param steps: the steps.
         """
         with self.__lock:
-            self.__failed.setdefault(key, {}).update(versions)
+            self.__failed.setdefault(key, {}).update({step.name: (step.version, step.model) for step in steps})
 
     def take_listing(self, listing: ContentImageListing, record: Path) -> int:
         """Take a listing of the record's images, and forget the images that are gone; written with the next batch.
@@ -398,7 +411,7 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
                 self.__stop_timer()
                 self.__gathered = 0
                 batch = list(self.__unwritten.values())
-                stamps = {key: dict(versions) for key, versions in self.__unwritten_stamps.items()}
+                stamps = {key: dict(records) for key, records in self.__unwritten_stamps.items()}
                 gone = set(self.__gone)
                 listing = self.__listing
             if not batch and not stamps and not gone and listing is None:
@@ -425,7 +438,7 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
     def __forget_written(
         self,
         batch: list[ScannedImage],
-        stamps: dict[ScanKey, dict[str, int]],
+        stamps: dict[ScanKey, dict[str, StepRecord]],
         gone: set[ScanKey],
         listing: tuple[ListedImage, ...] | None,
     ) -> None:
@@ -440,9 +453,9 @@ class PreviewStore:  # pylint: disable=too-many-instance-attributes
             for result in batch:
                 if self.__unwritten.get(result.key) is result:
                     del self.__unwritten[result.key]
-            for key, versions in stamps.items():
+            for key, records in stamps.items():
                 # one image's stamps that changed meanwhile are written again, all of them
-                if self.__unwritten_stamps.get(key) == versions:
+                if self.__unwritten_stamps.get(key) == records:
                     del self.__unwritten_stamps[key]
             self.__gone -= gone
             if self.__listing is listing:

@@ -11,7 +11,7 @@ every reference-images resource count zero images.
 
 A plain ``@dataclass``, unlike `ImageViewerSettings`: that one earns ``SimpleProperty`` because applying it
 visibly resizes strips already on screen, whereas these are read only when an enumeration or a scan starts, so there
-is nothing to watch it change. Same shape as `ExcludedFilesSettings`, and for the same reason. The three settings of
+is nothing to watch it change. Same shape as `ExcludedFilesSettings`, and for the same reason. The settings of
 tagging and redaction do change what is on screen, so they are `AnalysisSettings`, a ``QObject`` held by it
 ([[reference-images#analysis-on-read]], #805).
 """
@@ -29,6 +29,7 @@ from rehuco_core import (
     MIN_WORKING_IMAGE_SIZE,
 )
 
+from .detector_choice import DetectorChoice
 from .extension_lists import normalize_extensions as normalize_extension_list
 from .persistent_settings import persistent_settings, read_stored_strings
 
@@ -38,6 +39,7 @@ WORKING_IMAGE_SIZE_KEY: Final = "working_image_size"
 REDACTION_ENABLED_KEY: Final = "redaction_enabled"
 ANALYZE_ON_READ_KEY: Final = "analyze_on_read"
 REDO_OUTDATED_ON_READ_KEY: Final = "redo_outdated_on_read"
+DETECTOR_KEY: Final = "redaction_detector"
 
 
 def normalize_extensions(values: object) -> tuple[str, ...]:
@@ -84,8 +86,8 @@ def read_working_image_size(value: object) -> int:
 
 
 class AnalysisSettings(QObject):
-    """Whether images are redacted, and what a viewer has done to them as it shows them, all off on a fresh install.
-    Open Content Images docks follow a change.
+    """Whether images are redacted and with which detector, and what a viewer has done to them as it shows them, all off
+    on a fresh install. Open Content Images docks follow a change.
 
     :param parent: optional Qt parent.
     """
@@ -97,25 +99,32 @@ class AnalysisSettings(QObject):
     """Whether an image lacking a wanted step is tagged and redacted as it is shown, and held back until it is."""
 
     redo_outdated_on_read = SimpleProperty(False)
-    """Whether a result made by an older version of a step is made again as its image is shown."""
+    """Whether a result made by an older version of a step, or with another model, is made again as its image is
+    shown."""
+
+    detector = SimpleProperty("")
+    """What finds the regions to redact, as :class:`~rehuco_agent.settings.detector_choice.DetectorChoice` writes it;
+    empty for nothing (#324)."""
 
     def load(self, settings: QSettings) -> None:
-        """Replace all three with what's in persistent storage, inside the group the caller opened.
+        """Replace all of them with what's in persistent storage, inside the group the caller opened.
 
         :param settings: the ``QSettings`` to read from.
         """
         self.redaction_enabled = cast(bool, settings.value(REDACTION_ENABLED_KEY, False, type=bool))
         self.analyze_on_read = cast(bool, settings.value(ANALYZE_ON_READ_KEY, False, type=bool))
         self.redo_outdated_on_read = cast(bool, settings.value(REDO_OUTDATED_ON_READ_KEY, False, type=bool))
+        self.detector = DetectorChoice.parse(cast(str, settings.value(DETECTOR_KEY, "", type=str))).text
 
     def save(self, settings: QSettings) -> None:
-        """Save all three, inside the group the caller opened.
+        """Save all of them, inside the group the caller opened.
 
         :param settings: the ``QSettings`` to write to.
         """
         settings.setValue(REDACTION_ENABLED_KEY, self.redaction_enabled)
         settings.setValue(ANALYZE_ON_READ_KEY, self.analyze_on_read)
         settings.setValue(REDO_OUTDATED_ON_READ_KEY, self.redo_outdated_on_read)
+        settings.setValue(DETECTOR_KEY, self.detector)
 
 
 @dataclass

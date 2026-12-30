@@ -179,6 +179,28 @@ def test_a_closed_listing_holds_nothing_and_takes_no_answer(held: Held) -> None:
     held.released.assert_not_called()
 
 
+def test_a_failure_of_the_detector_before_does_not_show_the_image(held: Held) -> None:
+    """The one chosen since is still to look at it, and only its own failure lets the image go (#324).
+
+    **Test steps:**
+
+    * ask for the steps, take another wish, and have the first ones fail
+    * verify the image is held and the new steps were asked for
+    * have those fail too, and verify the image is shown
+    """
+    held.extraction.ask.return_value = False
+    assert held.screen.holds(ENTRY)
+    newer = AnalysisWish((AnalysisStep(TAG_STEP, 2),))
+    held.screen.set_wish(newer)
+
+    held.analyzed({TAG_STEP: "the server is off"})
+    assert held.screen.holds(ENTRY)
+    assert held.analysis.ask.call_args.args[1] == newer
+
+    held.analyzed({TAG_STEP: "no"})
+    assert not held.screen.holds(ENTRY)
+
+
 def test_the_same_wish_again_is_not_announced(held: Held) -> None:
     """A settings change that leaves the steps as they were moves nothing.
 

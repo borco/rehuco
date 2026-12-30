@@ -32,6 +32,7 @@ from .app_logging import shared_log_bridge
 from .fields.colors import ERROR_COLOR, INFO_COLOR, WARNING_COLOR
 from .main_window import MainWindow
 from .playback_libraries import shared_playback_libraries
+from .redaction_detector import follow_detector_setting
 from .registration_linux import DESKTOP_FILE_NAME
 from .run_log import shared_run_log
 from .settings.persistent_settings import (
@@ -285,6 +286,8 @@ def run(argv: list[str]) -> int:
         run_log.watch(app)
         # the primary alone: a second launch only forwards, and must not delete what the running one just staged
         prune_staged(staging_folder(), STAGED_IMAGES_MAX_AGE, time.time())
+        # before the first window: the documents it opens ask for the steps as they show their images
+        follow_detector_setting()
 
         def open_forwarded(paths: list[str]) -> None:
             """Bring this instance forward, then open whatever it was handed.
