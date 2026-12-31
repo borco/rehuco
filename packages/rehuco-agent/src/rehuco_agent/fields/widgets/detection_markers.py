@@ -1,5 +1,5 @@
-"""The dots on a thumbnail for what the detector found in its image ([[reference-images#modes]], #813), painted the same
-by the Content Images grid and the lightbox's thumbnail row.
+"""The markers on a thumbnail for what the detector found in its image ([[reference-images#modes]], #813): small colored
+squares, painted the same by the Content Images grid and the lightbox's thumbnail row.
 
 They say what was **found**, not what is drawn over: every region kept counts, a covered one, one under its threshold
 and one of a part that is not redacted too.
@@ -14,8 +14,8 @@ from PySide6.QtGui import QColor, QPainter
 from rehuco_core import BlurBox, BlurClass
 
 
-class DetectionDot(StrEnum):
-    """One dot; its value is the color it is painted."""
+class DetectionMarker(StrEnum):
+    """One marker; its value is the color it is painted."""
 
     RED = "#e53935"
     """A region of genitals."""
@@ -27,21 +27,21 @@ class DetectionDot(StrEnum):
     """Looked at, and nothing found."""
 
 
-DOT_SIZE: Final = 8
-"""A dot's diameter, in pixels."""
+MARKER_SIZE: Final = 8
+"""A marker's side, in pixels."""
 
-DOT_INSET: Final = 4
-"""How far the first dot is from the image's left and top edges: clear of the current image's ring."""
+MARKER_INSET: Final = 4
+"""How far the first marker is from the image's left and top edges: clear of the current image's ring."""
 
-DOT_GAP: Final = 3
-"""The room between two dots, one under the other."""
+MARKER_GAP: Final = 3
+"""The room between two markers, one under the other."""
 
 OUTLINE: Final = QColor(0, 0, 0, 170)
-"""What a dot is ringed with, so it reads on a picture of its own color."""
+"""What a marker is outlined with, so it reads on a picture of its own color."""
 
 
-def detection_dots(boxes: Iterable[BlurBox] | None) -> tuple[DetectionDot, ...]:
-    """The dots of one image.
+def detection_markers(boxes: Iterable[BlurBox] | None) -> tuple[DetectionMarker, ...]:
+    """The markers of one image.
 
     :param boxes: the regions found in it, or ``None`` when nobody has looked.
     :returns: them, from the top; none for an image nobody has looked at.
@@ -50,38 +50,38 @@ def detection_dots(boxes: Iterable[BlurBox] | None) -> tuple[DetectionDot, ...]:
         return ()
     found = {box.blur_class for box in boxes}
     if not found:
-        return (DetectionDot.GRAY,)
-    dots: list[DetectionDot] = []
+        return (DetectionMarker.GRAY,)
+    markers: list[DetectionMarker] = []
     if found & {BlurClass.MALE_GENITALS, BlurClass.FEMALE_GENITALS}:
-        dots.append(DetectionDot.RED)
+        markers.append(DetectionMarker.RED)
     if BlurClass.FEMALE_NIPPLES in found:
-        dots.append(DetectionDot.YELLOW)
-    return tuple(dots)
+        markers.append(DetectionMarker.YELLOW)
+    return tuple(markers)
 
 
-def paint_detection_dots(painter: QPainter, image: QRect, dots: tuple[DetectionDot, ...]) -> None:
-    """Paint an image's dots over its top left corner, one under the other.
+def paint_detection_markers(painter: QPainter, image: QRect, markers: tuple[DetectionMarker, ...]) -> None:
+    """Paint an image's markers over its top left corner, one under the other.
 
     :param painter: the painter; left as it was.
     :param image: where the image is drawn.
-    :param dots: the dots, from the top.
+    :param markers: the markers, from the top.
     """
-    if not dots:
+    if not markers:
         return
     # laid out in the screen's own pixels and handed back in the painter's: on a screen scaled by 125% or 150% a
     # square whose edges fall between pixels gets sides of unequal width
     to_device = painter.deviceTransform()
     to_painter, _ = to_device.inverted()
     scale = to_device.m11()
-    corner = to_device.map(QPointF(image.left() + DOT_INSET, image.top() + DOT_INSET))
+    corner = to_device.map(QPointF(image.left() + MARKER_INSET, image.top() + MARKER_INSET))
     left, first = round(corner.x()), round(corner.y())
-    side, step = round(DOT_SIZE * scale), round((DOT_SIZE + DOT_GAP) * scale)
+    side, step = round(MARKER_SIZE * scale), round((MARKER_SIZE + MARKER_GAP) * scale)
     border = max(1, round(scale))
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-    for position, dot in enumerate(dots):
+    for position, marker in enumerate(markers):
         square = QRectF(left, first + position * step, side, side)
         painter.fillRect(to_painter.mapRect(square), OUTLINE)
         square.adjust(border, border, -border, -border)
-        painter.fillRect(to_painter.mapRect(square), QColor(dot.value))
+        painter.fillRect(to_painter.mapRect(square), QColor(marker.value))
     painter.restore()

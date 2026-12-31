@@ -23,9 +23,9 @@ from PySide6.QtGui import QColor, QContextMenuEvent, QMouseEvent, QPainter, QPai
 from PySide6.QtWidgets import QAbstractItemView, QFrame, QListView, QStyledItemDelegate, QStyleOptionViewItem, QWidget
 
 from .analyzing_mark import paint_analyzing_mark
-from .detection_dots import DetectionDot, paint_detection_dots
+from .detection_markers import DetectionMarker, paint_detection_markers
 from .image_export import ImageExporter, PressTracker
-from .image_source import ImageSource, dots_of, is_held, redaction_of
+from .image_source import ImageSource, is_held, markers_of, redaction_of
 from .image_strip import THUMBNAIL_BORDER
 from .redaction_effect import redacted
 from .thumbnail_loader import ThumbnailLoader
@@ -125,7 +125,7 @@ class ThumbnailDelegate(QStyledItemDelegate):
         if pixmap is not None:
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             painter.drawPixmap(rect.topLeft(), pixmap)
-            paint_detection_dots(painter, rect, self.__row.dots(index.row()))
+            paint_detection_markers(painter, rect, self.__row.markers(index.row()))
         else:
             color = option.palette.color(QPalette.ColorRole.Text)
             color.setAlpha(PLACEHOLDER_ALPHA)
@@ -347,14 +347,14 @@ class ThumbnailRow(QListView):  # pylint: disable=too-many-instance-attributes
         source = self.__model.source
         return source is not None and is_held(source, index)
 
-    def dots(self, index: int) -> tuple[DetectionDot, ...]:
-        """The dots on ``index``'s thumbnail, for what was found in its image (#813).
+    def markers(self, index: int) -> tuple[DetectionMarker, ...]:
+        """The markers on ``index``'s thumbnail, for what was found in its image (#813).
 
         :param index: the position.
         :returns: them.
         """
         source = self.__model.source
-        return () if source is None else dots_of(source, index)
+        return () if source is None else markers_of(source, index)
 
     def cached_thumbnail(self, index: int) -> QPixmap | None:
         """The thumbnail for ``index`` if it is already decoded, requesting nothing -- what a size hint

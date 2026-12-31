@@ -37,7 +37,7 @@ ARCHIVE_PATH: Final = DIRECTORY / "foo.zip"
 SWITCHES: Final = (
     "redaction_enabled",
     "redact_exports",
-    "show_detection_dots",
+    "show_detection_markers",
     "analyze_on_read",
     "redo_outdated_on_read",
 )
@@ -410,22 +410,22 @@ def test_analysis_is_off_on_a_fresh_install(settings: FakeSettings) -> None:
     analysis = section.analysis
     assert not any(getattr(analysis, one) for one in SWITCHES)
     assert not analysis.exports_redacted
-    assert not analysis.shows_detection_dots
+    assert not analysis.shows_detection_markers
 
 
-@mark.parametrize(("redaction", "dots", "shown"), [(False, True, False), (True, False, False), (True, True, True)])
-def test_the_dots_are_shown_only_while_images_are_redacted(redaction: bool, dots: bool, shown: bool) -> None:
+@mark.parametrize(("redaction", "markers", "shown"), [(False, True, False), (True, False, False), (True, True, True)])
+def test_the_markers_are_shown_only_while_images_are_redacted(redaction: bool, markers: bool, shown: bool) -> None:
     """Their own switch counts only with redaction on (#813).
 
     **Test steps:**
 
-    * set the two switches, and verify whether dots are shown
+    * set the two switches, and verify whether markers are shown
     """
     analysis = ReferenceImagesSettings().analysis
     analysis.redaction_enabled = redaction
-    analysis.show_detection_dots = dots
+    analysis.show_detection_markers = markers
 
-    assert analysis.shows_detection_dots is shown
+    assert analysis.shows_detection_markers is shown
 
 
 @mark.parametrize("name", SWITCHES)

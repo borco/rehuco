@@ -2853,7 +2853,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             analysis.redo_outdated_on_read_changed,
             analysis.detector_changed,
             analysis.rules_changed,
-            analysis.show_detection_dots_changed,
+            analysis.show_detection_markers_changed,
         ):
             self.__connect(signal, self.__on_analysis_settings_changed)
 
@@ -2875,7 +2875,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             redo_outdated=analysis.redo_outdated_on_read,
         )
         content_model.set_redaction(
-            analysis.rules if analysis.redaction_enabled else None, analysis.shows_detection_dots
+            analysis.rules if analysis.redaction_enabled else None, analysis.shows_detection_markers
         )
 
     def __follow_image_settings(self, image_settings: ImageViewerSettings) -> None:

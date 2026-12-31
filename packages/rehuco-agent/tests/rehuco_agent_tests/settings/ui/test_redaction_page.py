@@ -153,7 +153,7 @@ def test_a_fresh_page_shows_redaction_off_and_every_part_chosen(page: RedactionP
     names = (
         "redaction_check_box",
         "redact_exports_check_box",
-        "detection_dots_check_box",
+        "detection_markers_check_box",
         "analyze_on_read_check_box",
         "redo_outdated_check_box",
     )
@@ -167,8 +167,8 @@ def test_a_fresh_page_shows_redaction_off_and_every_part_chosen(page: RedactionP
 
 
 def test_the_parts_can_be_chosen_only_while_images_are_redacted(page: RedactionPage) -> None:
-    """The parts, the effect, the redaction of copies and the dots are disabled with redaction off; the detector and the
-    other switches are not.
+    """The parts, the effect, the redaction of copies and the markers are disabled with redaction off; the detector and
+    the other switches are not.
 
     **Test steps:**
 
@@ -178,16 +178,16 @@ def test_the_parts_can_be_chosen_only_while_images_are_redacted(page: RedactionP
     part = child(page, QSpinBox, "male_genitals_spin_box")
     effect = child(page, QComboBox, "effect_combo_box")
     exports = child(page, QCheckBox, "redact_exports_check_box")
-    dots = child(page, QCheckBox, "detection_dots_check_box")
-    assert not part.isEnabled() and not effect.isEnabled() and not exports.isEnabled() and not dots.isEnabled()
+    markers = child(page, QCheckBox, "detection_markers_check_box")
+    assert not part.isEnabled() and not effect.isEnabled() and not exports.isEnabled() and not markers.isEnabled()
     assert child(page, QCheckBox, "analyze_on_read_check_box").isEnabled()
     assert detector_editor(page).isEnabled()
 
     redaction_check_box(page).setChecked(True)
-    assert part.isEnabled() and effect.isEnabled() and exports.isEnabled() and dots.isEnabled()
+    assert part.isEnabled() and effect.isEnabled() and exports.isEnabled() and markers.isEnabled()
 
     redaction_check_box(page).setChecked(False)
-    assert not part.isEnabled() and not effect.isEnabled() and not exports.isEnabled() and not dots.isEnabled()
+    assert not part.isEnabled() and not effect.isEnabled() and not exports.isEnabled() and not markers.isEnabled()
 
 
 def test_a_page_built_over_redaction_that_is_on_has_its_parts_enabled(qtbot: QtBot, analysis: AnalysisSettings) -> None:
@@ -210,7 +210,7 @@ def test_a_page_built_over_redaction_that_is_on_has_its_parts_enabled(qtbot: QtB
     [
         ("redaction_check_box", "redaction_enabled"),
         ("redact_exports_check_box", "redact_exports"),
-        ("detection_dots_check_box", "show_detection_dots"),
+        ("detection_markers_check_box", "show_detection_markers"),
         ("analyze_on_read_check_box", "analyze_on_read"),
         ("redo_outdated_check_box", "redo_outdated_on_read"),
     ],
@@ -231,7 +231,13 @@ def test_each_switch_is_a_setting_of_its_own(
 
     page.save_changes()
 
-    names = ("redaction_enabled", "redact_exports", "show_detection_dots", "analyze_on_read", "redo_outdated_on_read")
+    names = (
+        "redaction_enabled",
+        "redact_exports",
+        "show_detection_markers",
+        "analyze_on_read",
+        "redo_outdated_on_read",
+    )
     assert [getattr(analysis, name) for name in names] == [name == setting for name in names]
     assert not page.is_dirty()
 

@@ -394,7 +394,7 @@ beside: one never saved or gone, a `.tc`, a move's staged copy.
 - [#324: feat(vision): rehuco-vision skeleton — InferenceBackend protocol, blur-region detector stage, boxes with probabilities and a model stamp](https://github.com/borco/rehuco/issues/324)
 - [#325: feat(agent): blur, render-only — effects drawn over enabled boxes in the Content Images grid and lightbox; Redaction settings page with the Safe checkboxes, effect type and threshold](https://github.com/borco/rehuco/issues/325)
 - [#812: feat(agent): redaction everywhere an image is shown or taken out — every lightbox and thumbnail row; a setting for copy and drag](https://github.com/borco/rehuco/issues/812)
-- [#813: feat(agent): a dot on a thumbnail for what the detector found in it — red for genitals, yellow for female nipples, gray for nothing found; a setting on the Redaction page](https://github.com/borco/rehuco/issues/813)
+- [#813: feat(agent): markers on a thumbnail for what the detector found in it — a red square for genitals, a yellow one for female nipples, a gray one for nothing found; a setting on the Redaction page](https://github.com/borco/rehuco/issues/813)
 
 **Status: built (#803, #805), with a detector for `redact` to run (#324) and its boxes drawn over (#325)**; `tag` has
 nothing to run until the tagger (#334). *Scan Images* asks for the steps, and so does the Content Images dock as it
@@ -719,12 +719,13 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
     screenshot, and an image of a legacy `.tc` have nothing stored and are shown as they are. The details pane's
     picture is not redacted.
   - *Copy* and a drag out take the original unless the setting above redacts them.
-- **As built (#813)**: *Show detection dots*, on the same page, off to start with and counted only while redaction is
-  on, puts 8 px dots at the top left of a thumbnail, one under the other, in the Content Images grid and the maximized
-  view's thumbnail row. **Red** is a region of male or female genitals, **yellow** one of female nipples, **gray** an
-  image looked at with nothing found. An image nobody has looked at yet has no dot.
-  - A dot says what was **found**, not what is drawn over: every stored region counts, a covered one, one under its
+- **As built (#813)**: *Show detection markers*, on the same page, off to start with and counted only while redaction
+  is on, puts markers, 8 px squares, at the top left of a thumbnail, one under the other, in the Content Images grid
+  and the maximized view's thumbnail row. **Red** is a region of male or female genitals, **yellow** one of female
+  nipples, **gray** an image looked at with nothing found. An image nobody has looked at yet has no marker.
+  - A marker says what was **found**, not what is drawn over: every stored region counts, a covered one, one under its
     threshold and one of a part that is not redacted too.
+  - A square is laid out in the screen's own pixels, so its outline is as wide on every side at any display scale.
   - The maximized image has none, and nothing is filtered by them.
 - **Blur is per class, and the classes are distinct.** There are three: **male genitals**, **female
   genitals**, **female nipples**. The master toggle above switches blurring on and off; *what* is blurred

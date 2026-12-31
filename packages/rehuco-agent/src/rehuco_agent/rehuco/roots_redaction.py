@@ -25,7 +25,7 @@ from ..documents.content_images.pack_extraction import screen_rank
 from ..documents.content_images.scan_reader import ScanReader
 from ..documents.content_images.screen_analysis import ScreenAnalysis
 from ..fields.widgets import PathImageSource
-from ..fields.widgets.detection_dots import DetectionDot, detection_dots
+from ..fields.widgets.detection_markers import DetectionMarker, detection_markers
 from ..fields.widgets.redaction_effect import Redaction
 from ..settings.reference_images_settings import shared_reference_images_settings
 
@@ -69,12 +69,12 @@ class RecordImageSource(PathImageSource):
             return None
         return rules.redaction_of(self.__redaction.scan.blur_boxes(entry))
 
-    def dots(self, index: int) -> tuple[DetectionDot, ...]:
-        """The dots on the image's thumbnail (#813); none while they are not shown."""
+    def markers(self, index: int) -> tuple[DetectionMarker, ...]:
+        """The markers on the image's thumbnail (#813); none while they are not shown."""
         entry = self.__entries.get(self.key(index))
-        if entry is None or not self.__redaction.redacting.dots:
+        if entry is None or not self.__redaction.redacting.markers:
             return ()
-        return detection_dots(self.__redaction.scan.blur_boxes(entry))
+        return detection_markers(self.__redaction.scan.blur_boxes(entry))
 
 
 class RootsRedaction(QObject):
@@ -124,7 +124,7 @@ class RootsRedaction(QObject):
             analysis.redo_outdated_on_read_changed,
             analysis.detector_changed,
             analysis.rules_changed,
-            analysis.show_detection_dots_changed,
+            analysis.show_detection_markers_changed,
         ):
             signal.connect(self.__follow)
 
@@ -147,7 +147,7 @@ class RootsRedaction(QObject):
         """Draw what the settings say to now."""
         settings = shared_reference_images_settings().analysis
         self.redacting.rules = settings.rules if settings.redaction_enabled else None
-        self.redacting.dots = settings.shows_detection_dots
+        self.redacting.markers = settings.shows_detection_markers
 
     def __follow(self) -> None:
         """Take the settings as they have just become."""
