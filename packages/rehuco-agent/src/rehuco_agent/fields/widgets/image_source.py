@@ -21,6 +21,7 @@ from PIL import Image, ImageOps
 from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, SignalInstance
 from PySide6.QtGui import QImage, QImageIOHandler, QImageReader
 
+from .detection_markers import DetectionMarker
 from .redaction_effect import Redaction
 
 register_heif_opener()
@@ -170,6 +171,29 @@ def redaction_of(source: ImageSource, index: int) -> Redaction | None:
     :returns: what is to be drawn; nothing for a source that never has any.
     """
     return source.redaction(index) if isinstance(source, RedactedImageSource) else None
+
+
+@runtime_checkable
+class MarkedImageSource(Protocol):  # pylint: disable=too-few-public-methods
+    """An `ImageSource` whose thumbnails may carry markers for what a detector found ([[reference-images#modes]], #813),
+    painted with :func:`~rehuco_agent.fields.widgets.detection_markers.paint_detection_markers`."""
+
+    def markers(self, index: int) -> tuple[DetectionMarker, ...]:  # pyright: ignore[reportReturnType]
+        """The markers of the image at ``index``, as the settings are now. GUI thread only.
+
+        :param index: the position.
+        :returns: them; none while markers are not shown.
+        """
+
+
+def markers_of(source: ImageSource, index: int) -> tuple[DetectionMarker, ...]:
+    """:meth:`MarkedImageSource.markers`, of any source.
+
+    :param source: the images.
+    :param index: the position.
+    :returns: the markers; none for a source that never has any.
+    """
+    return source.markers(index) if isinstance(source, MarkedImageSource) else ()
 
 
 DECODE_OVERSAMPLE: Final = 2

@@ -90,3 +90,6 @@ continue_prompt*
 # Profiling output
 .prof/
 profile.svg
+
+/temp*
+/tmp*

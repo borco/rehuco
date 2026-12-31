@@ -32,8 +32,8 @@ Changelogs are per package in this monorepo, matching the per-package release ta
   `redaction` parameter, and `PreviewStore.missing_steps` says what an image still lacks (#803). A working image that
   cannot be read fails the request and is not remembered, so asking again tries again (#805).
 - **The regions of an image that can be blurred** (`BlurBox`, `BlurClass`): `redact_step` makes the `redact` step of
-  whatever finds them (`InferenceBackend`). The `.rehuimg`, at version 3, keeps the boxes, exposed or covered, each with
-  its probability, and which model found them; an older file is upgraded with every row kept. An image done with another
+  whatever finds them (`InferenceBackend`). The `.rehuimg`, at version 3, keeps the boxes, each with its probability,
+  and which model found them; an older file is upgraded with every row kept. An image done with another
   model is outdated. A model that cannot be used now (`StepUnavailableError`) is logged once and is not the image's
   failure, and says so before the working image is read (`AnalysisStep.check`, `InferenceBackend.check_blur_regions`).
   `PreviewStore.blur_boxes` tells an image never looked at from one with nothing found (#324).

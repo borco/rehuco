@@ -233,6 +233,32 @@ def test_an_image_is_stamped_by_the_steps_that_ran(sidecar_path: Path) -> None:
         assert not sidecar.stamps()
 
 
+def test_a_covered_part_kept_by_an_earlier_build_is_no_region(sidecar_path: Path) -> None:
+    """Its row is skipped when read, the image still one that was looked at, and gone with the step's next run.
+
+    **Test steps:**
+
+    * stamp an image with two regions, and mark one of them as a covered part, as an earlier build wrote it
+    * verify the other alone is read
+    * stamp the image by a newer version of the step, and verify the file has the new region's row alone
+    """
+    known = ("a.jpg", 1, "00000001", 0)
+    bare = BlurBox(BlurClass.FEMALE_NIPPLES, 0.75, 0.25, 0.125, 0.5, 0.375)
+    other = BlurBox(BlurClass.MALE_GENITALS, 0.5, 0.0, 0.5, 1.0, 1.0)
+    with ScanSidecar.open_to_write(sidecar_path) as sidecar:
+        sidecar.write([ScannedImage(known, 40, 30)])
+        sidecar.stamp({known: {"redact": StepRecord(1, findings=StepFindings(blur_boxes=(bare, other)))}})
+    raw(sidecar_path, "UPDATE blur_boxes SET exposed = 0 WHERE class = 'male_genitals'")
+
+    with ScanSidecar.open_to_write(sidecar_path) as sidecar:
+        assert sidecar.stamps() == {known: {"redact": StepRecord(1, findings=StepFindings(blur_boxes=(bare,)))}}
+        sidecar.stamp({known: {"redact": StepRecord(2, findings=StepFindings(blur_boxes=(bare,)))}})
+
+    connection = sqlite3.connect(sidecar_path)
+    assert connection.execute("SELECT class, exposed FROM blur_boxes").fetchall() == [("female_nipples", 1)]
+    connection.close()
+
+
 def test_a_member_is_found_again_whatever_archive_holds_it(sidecar_path: Path) -> None:
     """A member and a loose image share the table, each found by what its container or its folder says of it; a member
     in another archive with the same name, size and value is the same image, and one of another value is not.
@@ -553,7 +579,7 @@ def test_a_dump_says_everything_but_the_pixels(sidecar_path: Path) -> None:
         ScannedImage(FIRST, 3000, 2000, "abc", working=WORKING),
         ScannedImage(SECOND, xxh3="def", error="broken"),
     )
-    box = BlurBox(BlurClass.FEMALE_NIPPLES, True, 0.75, 0.25, 0.125, 0.5, 0.375)
+    box = BlurBox(BlurClass.FEMALE_NIPPLES, 0.75, 0.25, 0.125, 0.5, 0.375)
     with ScanSidecar.open_to_write(sidecar_path) as sidecar:
         redacted = StepRecord(1, ModelIdentity("small", "aa"), StepFindings(blur_boxes=(box,)))
         sidecar.stamp({FIRST: {"tag": StepRecord(3), "redact": redacted}})
@@ -580,7 +606,6 @@ def test_a_dump_says_everything_but_the_pixels(sidecar_path: Path) -> None:
                         "blur_boxes": [
                             {
                                 "class": "female_nipples",
-                                "exposed": True,
                                 "probability": 0.75,
                                 "edges": [0.25, 0.125, 0.5, 0.375],
                             }

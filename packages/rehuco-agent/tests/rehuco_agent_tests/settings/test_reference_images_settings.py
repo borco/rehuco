@@ -34,6 +34,15 @@ DIRECTORY: Final = Path("/fake/refimages")
 FILE_SCOPED_PATH: Final = DIRECTORY / "foo.rehu"
 ARCHIVE_PATH: Final = DIRECTORY / "foo.zip"
 
+SWITCHES: Final = (
+    "redaction_enabled",
+    "redact_exports",
+    "show_detection_markers",
+    "analyze_on_read",
+    "redo_outdated_on_read",
+)
+"""The analysis settings that are on or off."""
+
 
 # region fixtures
 # Mirrors every other settings test's FakeSettings exactly -- kept as a separate copy rather than a
@@ -399,12 +408,27 @@ def test_analysis_is_off_on_a_fresh_install(settings: FakeSettings) -> None:
     section.load(settings)  # type: ignore[arg-type]
 
     analysis = section.analysis
-    names = ("redaction_enabled", "redact_exports", "analyze_on_read", "redo_outdated_on_read")
-    assert not any(getattr(analysis, one) for one in names)
+    assert not any(getattr(analysis, one) for one in SWITCHES)
     assert not analysis.exports_redacted
+    assert not analysis.shows_detection_markers
 
 
-@mark.parametrize("name", ["redaction_enabled", "redact_exports", "analyze_on_read", "redo_outdated_on_read"])
+@mark.parametrize(("redaction", "markers", "shown"), [(False, True, False), (True, False, False), (True, True, True)])
+def test_the_markers_are_shown_only_while_images_are_redacted(redaction: bool, markers: bool, shown: bool) -> None:
+    """Their own switch counts only with redaction on (#813).
+
+    **Test steps:**
+
+    * set the two switches, and verify whether markers are shown
+    """
+    analysis = ReferenceImagesSettings().analysis
+    analysis.redaction_enabled = redaction
+    analysis.show_detection_markers = markers
+
+    assert analysis.shows_detection_markers is shown
+
+
+@mark.parametrize("name", SWITCHES)
 def test_each_analysis_setting_round_trips_on_its_own(settings: FakeSettings, name: str) -> None:
     """Each is saved under a key of its own.
 
@@ -420,8 +444,7 @@ def test_each_analysis_setting_round_trips_on_its_own(settings: FakeSettings, na
     restored = ReferenceImagesSettings()
     restored.load(settings)  # type: ignore[arg-type]
 
-    names = ("redaction_enabled", "redact_exports", "analyze_on_read", "redo_outdated_on_read")
-    assert [getattr(restored.analysis, one) for one in names] == [one == name for one in names]
+    assert [getattr(restored.analysis, one) for one in SWITCHES] == [one == name for one in SWITCHES]
 
 
 @mark.parametrize(

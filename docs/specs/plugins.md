@@ -1911,7 +1911,7 @@ sidecar, user-configurable models, what a node needs, and scan dispatch — is [
   [[reference-images#modes]]), stored as app-managed metadata ([[data-model#image-meanings]]) and applied at render
   time — the original image inside the zip stays byte-identical and covered by the checksum manifest
   ([[data-model#checksums]]). A toggle controls whether redaction is shown; it is the same for every user,
-  and overridable per document and per image ([[reference-images#redaction-scope]]).
+  overridable per document, and set aside per image ([[reference-images#redaction-scope]]).
 - **Search**: tag-based filtering (select from existing tags, e.g. `female`, `back`, `3/4`) is straightforward.
   Free-text natural-language search (e.g. "3/4 view of male face") is harder and should be scoped as: a cheap fallback
   (fuzzy match against existing tags/synonyms) now, with a semantic/embedding-based approach as a possible later upgrade

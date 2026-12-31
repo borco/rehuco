@@ -11,9 +11,7 @@ from threading import Lock
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 from PIL import Image
-from rehuco_core import BlurBox, ModelIdentity, StepUnavailableError
-
-from .region_classes import RegionClass
+from rehuco_core import BlurBox, BlurClass, ModelIdentity, StepUnavailableError
 
 if TYPE_CHECKING:
     from .onnx_model import OnnxModel
@@ -42,7 +40,7 @@ class LoadedModels:
         self.__lock: Final = Lock()
         # all of it under the lock
         self.__kept: tuple[ModelFile, OnnxModel] | None = None
-        self.__finds: Final[dict[ModelFile, frozenset[RegionClass]]] = {}
+        self.__finds: Final[dict[ModelFile, frozenset[BlurClass]]] = {}
         self.__refused: Final[dict[ModelFile, str]] = {}
 
     def model(self, path: Path, sha256: str) -> OnnxModel:
@@ -59,7 +57,7 @@ class LoadedModels:
                 self.__kept = (file, self.__load(file))
             return self.__kept[1]
 
-    def finds(self, path: Path, sha256: str) -> frozenset[RegionClass]:
+    def finds(self, path: Path, sha256: str) -> frozenset[BlurClass]:
         """Which classes the model in a file knows. A file not looked at before is loaded for it, and kept only when no
         model is: asking never takes away the model images are looked at with.
 
@@ -161,7 +159,7 @@ class OnnxDetector:
         """The model, known without loading it."""
         return self.__identity
 
-    def finds(self) -> frozenset[RegionClass]:
+    def finds(self) -> frozenset[BlurClass]:
         """Say which classes the model knows; it is loaded for that only if its file was never looked at.
 
         :returns: the classes.

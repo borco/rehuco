@@ -73,7 +73,7 @@ class RedactionRules:
         return replace(self, **{blur_class.value: rule})
 
     def redaction_of(self, boxes: Iterable[BlurBox] | None) -> Redaction | None:
-        """What is to be drawn over an image. A covered region never is.
+        """What is to be drawn over an image.
 
         :param boxes: the regions found in it, or ``None`` when nobody has looked.
         :returns: it, or ``None`` for nothing.
@@ -88,7 +88,7 @@ class RedactionRules:
         :returns: whether it is.
         """
         rule = self.rule(box.blur_class)
-        return box.exposed and rule.redacted and box.probability >= rule.threshold / 100
+        return rule.redacted and box.probability >= rule.threshold / 100
 
     @classmethod
     def load(cls, settings: QSettings) -> Self:

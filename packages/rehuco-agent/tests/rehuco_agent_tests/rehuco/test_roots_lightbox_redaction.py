@@ -19,8 +19,9 @@ from pytest import LogCaptureFixture, fixture, mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.fields.widgets import ImageLightbox
+from rehuco_agent.fields.widgets.detection_markers import DetectionMarker
 from rehuco_agent.fields.widgets.image_selector import PreviewLabel
-from rehuco_agent.fields.widgets.image_source import is_held, redaction_of
+from rehuco_agent.fields.widgets.image_source import is_held, markers_of, redaction_of
 from rehuco_agent.fields.widgets.redaction_effect import SOLID_COLOR, RedactionEffect
 from rehuco_agent.fields.widgets.thumbnail_row import ThumbnailRow
 from rehuco_agent.rehuco.roots_lightbox import ImagesOwner, RootsLightbox
@@ -49,7 +50,7 @@ WAIT_TIMEOUT_MS: Final = 10_000
 PAPER: Final = "#ffffff"
 """The images' color."""
 
-BOX: Final = BlurBox(BlurClass.FEMALE_NIPPLES, True, 0.9, 0.25, 0.25, 0.75, 0.75)
+BOX: Final = BlurBox(BlurClass.FEMALE_NIPPLES, 0.9, 0.25, 0.25, 0.75, 0.75)
 """What the step finds in every image: its middle."""
 
 
@@ -255,6 +256,7 @@ def test_loose_images_of_a_record_are_redacted_and_its_screenshot_is_not(
 
     * open a loose picture and a screenshot beside it, the step already finished
     * verify the content picture is redacted and the screenshot is neither held nor redacted
+    * turn the detection markers on, and verify only the content picture has one (#813)
     """
     del analysis
     step.released.set()
@@ -266,6 +268,10 @@ def test_loose_images_of_a_record_are_redacted_and_its_screenshot_is_not(
     qtbot.waitUntil(lambda: middle_color(viewer) == SOLID_COLOR, timeout=WAIT_TIMEOUT_MS)
     assert not is_held(viewer.source, 1)
     assert redaction_of(viewer.source, 1) is None
+
+    shared_reference_images_settings().analysis.show_detection_markers = True
+
+    assert [markers_of(viewer.source, index) for index in range(2)] == [(DetectionMarker.YELLOW,), ()]
 
 
 def test_a_records_store_that_cannot_be_read_still_shows_the_images(  # pylint: disable=too-many-arguments,too-many-positional-arguments

@@ -11,9 +11,9 @@ an ONNX file or a server on this computer.*
 
 ## What it does today
 
-It finds male genitals, female genitals and female nipples in a picture, each as a box with a probability and whether
-it is exposed or covered. It has no GUI. [rehuco-agent](https://pypi.org/project/rehuco-agent/) uses it for its
-**Scan Images** task.
+It finds male genitals, female genitals and female nipples in a picture, each as a box with a probability, where it is
+bare: a part that is covered is not found. It has no GUI.
+[rehuco-agent](https://pypi.org/project/rehuco-agent/) uses it for its **Scan Images** task.
 
 ```python
 from pathlib import Path
@@ -24,7 +24,7 @@ from rehuco_vision import OnnxDetector, file_sha256
 path = Path("detector.onnx")
 detector = OnnxDetector(path, file_sha256(path), "my detector")
 for box in detector.blur_regions(Image.open("figure.jpg")):
-    print(box.blur_class, box.exposed, box.probability, box.left, box.top, box.right, box.bottom)
+    print(box.blur_class, box.probability, box.left, box.top, box.right, box.bottom)
 ```
 
 The edges are fractions of the picture's width and height, so a box found on a small copy fits the original.
@@ -47,8 +47,8 @@ The edges are fractions of the picture's width and height, so a box found on a s
 | NudeNet 320n | 12 MB | AGPL-3.0 |
 | NudeNet 640m | 104 MB | AGPL-3.0 |
 
-Their license is their author's, not this package's, and applies to whoever downloads and uses them. NudeNet has no
-class for covered male genitals, and marks the breast where the nipple is asked for.
+Their license is their author's, not this package's, and applies to whoever downloads and uses them. NudeNet marks the
+breast where the nipple is asked for.
 
 ## Installation
 

@@ -130,26 +130,27 @@ def test_no_proxy_and_no_redirect_takes_them_elsewhere(session: MagicMock) -> No
 
 
 def test_the_boxes_are_said_in_parts_of_the_image(session: MagicMock) -> None:
-    """Pixels become parts of the image, cut at its edges; a class that is none to blur and a box of no size are left
-    out.
+    """Pixels become parts of the image, cut at its edges; a class that is none to blur, a covered part and a box of no
+    size are left out.
 
     **Test steps:**
 
-    * answer with a box partly outside a 200 by 100 image, a face, and a box with no width
+    * answer with a box partly outside a 200 by 100 image, a face, a covered breast, and a box with no width
     * verify the one box
     """
     answer_with(
         session,
         said(
-            {"class": "FEMALE_BREAST_COVERED", "score": 0.5, "box": [150, 20, 100, 40]},
+            {"class": "FEMALE_BREAST_EXPOSED", "score": 0.5, "box": [150, 20, 100, 40]},
             {"class": "FACE_FEMALE", "score": 0.9, "box": [0, 0, 50, 50]},
+            {"class": "FEMALE_BREAST_COVERED", "score": 0.9, "box": [0, 0, 50, 50]},
             {"class": "FEMALE_BREAST_EXPOSED", "score": 0.9, "box": [10, 10, 0, 40]},
         ),
     )
 
     detector = ServerDetector(ADDRESS)
 
-    assert detector.blur_regions(IMAGE) == (BlurBox(BlurClass.FEMALE_NIPPLES, False, 0.5, 0.75, 0.2, 1.0, 0.6),)
+    assert detector.blur_regions(IMAGE) == (BlurBox(BlurClass.FEMALE_NIPPLES, 0.5, 0.75, 0.2, 1.0, 0.6),)
     assert detector.blur_region_model == ModelIdentity(ADDRESS)
 
 
@@ -265,7 +266,7 @@ def test_an_image_goes_to_a_real_server_and_back(server: HTTPServer) -> None:
 
     found = detector.blur_regions(IMAGE)
 
-    assert found == (BlurBox(BlurClass.MALE_GENITALS, True, 0.75, 0.0, 0.0, 0.5, 1.0),)
+    assert found == (BlurBox(BlurClass.MALE_GENITALS, 0.75, 0.0, 0.0, 0.5, 1.0),)
 
 
 # endregion

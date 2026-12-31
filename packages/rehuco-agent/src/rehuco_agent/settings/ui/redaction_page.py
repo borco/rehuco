@@ -50,9 +50,11 @@ class RedactionPage(QWidget):
             ui.effect_combo_box.addItem(text, effect)
         ui.redaction_check_box.toggled.connect(ui.parts_widget.setEnabled)
         ui.redaction_check_box.toggled.connect(ui.redact_exports_check_box.setEnabled)
+        ui.redaction_check_box.toggled.connect(ui.detection_markers_check_box.setEnabled)
         self.drop_changes()
         ui.parts_widget.setEnabled(ui.redaction_check_box.isChecked())
         ui.redact_exports_check_box.setEnabled(ui.redaction_check_box.isChecked())
+        ui.detection_markers_check_box.setEnabled(ui.redaction_check_box.isChecked())
         # the signal is what `SimpleProperty` synthesizes; the checker cannot see it
         analysis: Any = shared_reference_images_settings().analysis
         analysis.redaction_enabled_changed.connect(lambda _value: self.saved_changed.emit())
@@ -71,6 +73,7 @@ class RedactionPage(QWidget):
         return (
             self.__ui.redaction_check_box.isChecked() != analysis.redaction_enabled
             or self.__ui.redact_exports_check_box.isChecked() != analysis.redact_exports
+            or self.__ui.detection_markers_check_box.isChecked() != analysis.show_detection_markers
             or self.__ui.analyze_on_read_check_box.isChecked() != analysis.analyze_on_read
             or self.__ui.redo_outdated_check_box.isChecked() != analysis.redo_outdated_on_read
             or self.__staged_rules() != analysis.rules
@@ -94,6 +97,7 @@ class RedactionPage(QWidget):
         # all read before any is set: setting one has the dialog fill the page again with what is saved
         enabled = self.__ui.redaction_check_box.isChecked()
         exports = self.__ui.redact_exports_check_box.isChecked()
+        markers = self.__ui.detection_markers_check_box.isChecked()
         analyze = self.__ui.analyze_on_read_check_box.isChecked()
         redo = self.__ui.redo_outdated_check_box.isChecked()
         rules = self.__staged_rules()
@@ -101,6 +105,7 @@ class RedactionPage(QWidget):
         analysis.rules = rules
         analysis.redo_outdated_on_read = redo
         analysis.redact_exports = exports
+        analysis.show_detection_markers = markers
         analysis.analyze_on_read = analyze
         analysis.detector = detector
         analysis.redaction_enabled = enabled
@@ -121,6 +126,7 @@ class RedactionPage(QWidget):
         """
         self.__ui.redaction_check_box.setChecked(analysis.redaction_enabled)
         self.__ui.redact_exports_check_box.setChecked(analysis.redact_exports)
+        self.__ui.detection_markers_check_box.setChecked(analysis.show_detection_markers)
         self.__ui.analyze_on_read_check_box.setChecked(analysis.analyze_on_read)
         self.__ui.redo_outdated_check_box.setChecked(analysis.redo_outdated_on_read)
         for one, (check_box, spin_box) in self.__parts.items():

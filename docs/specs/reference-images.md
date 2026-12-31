@@ -66,7 +66,7 @@ per-image data, and each already has a home in the data model.
 | Layer | Holds | Home | Ownership and sync class |
 | --- | --- | --- | --- |
 | **Machine-derived** | per-image tags with confidences, an image embedding, detected person / head / hand / foot boxes, detected blur boxes, keypoints and the posture and head-angle tags derived from them, face boxes with their landmarks and face embeddings, the continuous head pose ([[reference-images#construction-overlays]]), 360° sequence membership, a ~512 px working image, and the model that produced each | the **scan sidecar** beside the `.rehu` ([[reference-images#scan-sidecar]]) | resource metadata: written only by the resource's primary node ([[mounts-and-storage#folder-add]]); travels with the folder; a bookkeeping suffix like `.checksum`, so it never counts as content ([[data-model#checksums]]). **Rebuildable in principle, at GPU-weeks cost — so retained and copied like screenshots, never treated as `.rehudb`-disposable** |
-| **Shared authored — the admin default** | an admin's corrections: regions and blur boxes added, moved, resized or deleted; manual 360° groupings; per-image shared tags; actor verdicts on a face — *this is X*, *this is not X* ([[reference-images#actors]]) | the `reference_images` block of the `.rehu`, inline, **sparse** (only images someone touched) | resource metadata: single writer, online-only edit in v1 ([[sync#overview]]); the layer every user sees by default |
+| **Shared authored — the admin default** | an admin's corrections: body regions added, moved, resized or deleted; per image its **redaction mode, skip flag and hand-drawn layers** ([[reference-images#region-editor]]); manual 360° groupings; per-image shared tags; actor verdicts on a face — *this is X*, *this is not X* ([[reference-images#actors]]) | the `reference_images` block of the `.rehu`, inline, **sparse** (only images someone touched) | resource metadata: single writer, online-only edit in v1 ([[sync#overview]]); the layer every user sees by default |
 | **Per-user** | favorites (image keys), per-user region overrides, a construction overlay's fit per image ([[reference-images#construction-overlays]]) | the block's `users.<name>` map ([[field-schema#per-user-shared]]), sparse | per-user state: mergeable, offline-editable, writable through any node |
 
 **Render-time merge rule: the scan provides, the admin layer overrides, the current user's layer overrides
@@ -76,10 +76,16 @@ presentation rule in the spirit of [[field-schema#per-user-shared]]'s table rath
 private is not secret, and the file is readable by anyone who has it. Editing a region while viewing another
 user's layer writes into the **current user's** entry, never theirs — that is the requested "user override".
 
-**Redaction has no per-user layer: every user sees the same.** A blur box drawn, moved or deleted by hand is kept
-once for the record, in the shared authored layer, and so are a document's and an image's redaction overrides
-([[reference-images#redaction-scope]]). Whether images are redacted, which parts and with what effect are settings of
-the app, the same for whoever is its current user.
+**Redaction has no per-user layer: every user sees the same.** What is made by hand for an image, its mode, its skip
+flag and its layers ([[reference-images#region-editor]]), is kept once for the record, in the shared authored layer,
+and so is a document's redaction override ([[reference-images#redaction-scope]]). Whether images are redacted, which
+parts and with what effect are settings of the app, the same for whoever is its current user.
+
+**Redaction is not merged either: the two layers are kept apart, and an image's mode says which is drawn.** The
+scanner's finds stay in the sidecar, untouched by an edit, and what is drawn by hand stays in the block, untouched by
+a scan. An image on *Auto* is drawn from the first, one on *Manual* from the second, and a skipped one from neither.
+That is what lets an image be reset to what the scanner found, and what keeps a later scan from changing an image
+someone corrected.
 
 Why the machine layer is not `.rehudb`-class, restated: the design's rule that a derived cache is disposable
 ([[data-model#local-file-trio]]) assumes rebuilding is cheap. Here it is the most expensive thing the system
@@ -338,6 +344,9 @@ beside: one never saved or gone, a `.tc`, a move's staged copy.
   blur_boxes(image_id, stage, position, class, exposed, probability, left_edge, top_edge, right_edge, bottom_edge)
   ```
 
+  `exposed` is always 1: a covered part was a region when the table was made (#324). A row with 0 is skipped when
+  read, and is gone when its image's step runs again.
+
   `hash_value` is the source's own hash, kept only to tell a changed image ([[reference-images#image-identity]]),
   and `modified` a loose image's date. `members`
   is **the pack's listing**, in browse order, each image with the archive that holds it, relative to the record and
@@ -394,6 +403,7 @@ beside: one never saved or gone, a `.tc`, a move's staged copy.
 - [#324: feat(vision): rehuco-vision skeleton — InferenceBackend protocol, blur-region detector stage, boxes with probabilities and a model stamp](https://github.com/borco/rehuco/issues/324)
 - [#325: feat(agent): blur, render-only — effects drawn over enabled boxes in the Content Images grid and lightbox; Redaction settings page with the Safe checkboxes, effect type and threshold](https://github.com/borco/rehuco/issues/325)
 - [#812: feat(agent): redaction everywhere an image is shown or taken out — every lightbox and thumbnail row; a setting for copy and drag](https://github.com/borco/rehuco/issues/812)
+- [#813: feat(agent): markers on a thumbnail for what the detector found in it — a red square for genitals, a yellow one for female nipples, a gray one for nothing found; a setting on the Redaction page](https://github.com/borco/rehuco/issues/813)
 
 **Status: built (#803, #805), with a detector for `redact` to run (#324) and its boxes drawn over (#325)**; `tag` has
 nothing to run until the tagger (#334). *Scan Images* asks for the steps, and so does the Content Images dock as it
@@ -508,7 +518,7 @@ Each scan stage — tagger, blur-region detector, pose and regions, embedding, i
 gated per-class like blur), and the optional caption and prop stages — is a **named contract**: an input
 shape, an output schema, and for taggers a vocabulary map.
 For the blur detector the output schema fixes the **class vocabulary**: male genitals, female genitals,
-female nipples, each with an exposed and a covered variant ([[reference-images#modes]]); a model that emits a
+female nipples, where they are bare ([[reference-images#modes]]); a model that emits a
 different class list is mapped onto it, never the other way round, so the per-class switches mean the same
 thing whichever model produced the boxes.
 The plugin's settings page (the "Plugins" settings group, [[appendices.settings-pages#overview]]) lists, per
@@ -554,9 +564,9 @@ what is wrong with it.
 - **A server** is asked in the format of NudeNet's own. Only an address on this computer is taken, no proxy is used and
   no redirect followed, so an image never leaves the machine. It has 3 seconds to take a connection and 60 to answer,
   and one that does not is not asked again for 10 seconds. It says nothing of its model, so its address is the stamp's.
-- **Class names** are mapped onto the three classes, each exposed or covered, and any other class is dropped. **NudeNet
-  has no covered male class, and marks the breast, not the nipple**: with it, a box of female nipples is the whole
-  breast.
+- **Class names** are mapped onto the three classes, and any other class is dropped: a face, a belly, and **a covered
+  part**, NudeNet's `FEMALE_BREAST_COVERED` say. **NudeNet marks the breast, not the nipple**: with it, a box of female
+  nipples is the whole breast.
 - **An ONNX model's boxes are kept from a probability of 0.1 up**, a low bar, since how sure is sure enough is a setting
   of the drawing (#325). Two boxes of one class that overlap by half are one region, and the surer one is kept. A
   server decides both itself, and its boxes are taken as they come. Edges are fractions of the upright image, so one box
@@ -630,7 +640,7 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   pack's grid is laid out and drawn from its sidecar (#323), because a first grid over a 20 000-image pack otherwise
   decodes for the better part of an hour.
 - **Where pixels come from, by surface** — the rule tutorials already follow for video. Grids, Pinterest
-  walls, similar-image views, practice history and the region sub-dock's overview render the sidecar's
+  walls, similar-image views, practice history and every thumbnail render the sidecar's
   **working image** ([[reference-images#scan-sidecar]]), so the whole browse front works from sidecars alone,
   archive reachable or not. Full view, the practice display on a large screen, region editing at zoom, and
   export read the **original from the archive** — a 512 px image upscaled to a 3440 px monitor is
@@ -672,6 +682,11 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
     One with nothing to redact, or in which nobody has looked, goes out unchanged. It covers *Copy* and a drag
     from the Content Images grid, its lightbox and thumbnail row, and the Roots view's lightbox; a drag of a Roots
     row or of the picture in its details pane takes the original.
+  - **Several at once** (#817, decided, not built). The Content Images grid selects several images: Ctrl and Shift
+    with a click and with the arrows, and Ctrl+A for all of them, keys of that dock alone. *Copy* and a drag then
+    take the whole selection out as a list of staged files, so an app that accepts several dropped files gets them
+    all. One image alone also carries its pixels, as above; several carry files only, a clipboard having room for
+    one picture. An image still held back is left out.
   - **A record's own screenshots are not taken back in.** The Images dock declines a drop whose image *is* one of that
     record's screenshots — the original of a drag out of this app (carried beside the staged copy), or the dropped file
     itself from a file manager — and acquires anything else: an image out of the pack (the way to make screenshots
@@ -718,6 +733,14 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
     screenshot, and an image of a legacy `.tc` have nothing stored and are shown as they are. The details pane's
     picture is not redacted.
   - *Copy* and a drag out take the original unless the setting above redacts them.
+- **As built (#813)**: *Show detection markers*, on the same page, off to start with and counted only while redaction
+  is on, puts markers, 8 px squares, at the top left of a thumbnail, one under the other, in the Content Images grid
+  and the maximized view's thumbnail row. **Red** is a region of male or female genitals, **yellow** one of female
+  nipples, **gray** an image looked at with nothing found. An image nobody has looked at yet has no marker.
+  - A marker says what was **found**, not what is drawn over: every stored region counts, one under its threshold
+    and one of a part that is not redacted too.
+  - A square is laid out in the screen's own pixels, so its outline is as wide on every side at any display scale.
+  - The maximized image has none, and nothing is filtered by them.
 - **Blur is per class, and the classes are distinct.** There are three: **male genitals**, **female
   genitals**, **female nipples**. The master toggle above switches blurring on and off; *what* is blurred
   while it is on is a setting of three independent switches, one per class, with no control that
@@ -725,22 +748,20 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   nipples, in any combination. The class vocabulary is part of the detector's contract
   ([[reference-images#model-contracts]]): a user-supplied detector maps its own classes onto these three, and
   a class it cannot supply leaves that switch inert for images it scanned.
-- **A blur area carries a *set* of classes, not one.** A detector emits one class per box and the scan
+- **An area has one class, found or drawn.** A detector emits one class per box and the scan
   stores them exactly so — one box, one class, one probability — because that is the precise form and the
   one that keeps per-class thresholds meaningful; the scan never merges. Overlapping boxes need no merging
   to *render*: every box whose class is enabled is drawn, and overlapping enabled boxes coalesce on screen by
-  themselves. Sets arise in the **authored** layer: a box drawn by hand over an area large enough to hold
-  several parts is given every class that applies, and the sub-dock can **merge** selected areas into one
-  whose classes are the union ([[reference-images#region-editor]]). The rule for a multi-class area is that
-  it is blurred when **any** of its classes is enabled — deliberately imprecise, because whoever merged
-  chose one area over several, and the way back is to delete it and redraw. Whether the scan should ever
-  auto-merge near-duplicate detections of one class is open ([[reference-images#open-questions]]).
+  themselves. What is drawn by hand is **three layers, one per class**, each whatever area its outlines enclose
+  ([[reference-images#region-editor]]): there is no area of several classes, and nothing to merge. Whether the scan
+  should ever auto-merge near-duplicate detections of one class is open ([[reference-images#open-questions]]).
 - **Only what is visible is ever blurred.** A blur box exists where the detector *saw* the part; a back or
   profile view in which the genitals or nipples are not visible yields no box, so nothing is blurred — there
   is no rule to write, since a detector cannot box what is not in the picture. Detectors of the candidate
-  family also report **covered** variants; those are stored, because they are useful for the "clothed only"
-  filter, but they are **never** blurred: blur applies to the exposed classes alone. A part the detector
-  missed is what the authored layer's hand-drawn box is for.
+  family also report **covered** variants; those are **not regions at all**: a covered part is dropped as the
+  detector's answer is read, so it is never stored, blurred, marked or shown (the owner's decision, 2026-12-31). A
+  search for clothed figures is the tagger's to answer ([[reference-images#model-contracts]]). A part the detector
+  missed is what an image's *Manual* mode is for ([[reference-images#region-editor]]).
 - **Cover is a second render mode over the same boxes, not a second class system.** The detector, the class
   vocabulary and the per-class switches are all shared with blur unchanged — cover only changes *what
   happens* to an enabled box: instead of occluding the pixels, it draws a generated fill over them.
@@ -799,8 +820,8 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   well.
 - **Recompute is a user-triggered action, not a one-shot scan artifact.** Because engines/models for this
   stage are expected to change ([[reference-images#model-contracts]]'s "swap the tagger in two years" case
-  applies here too, plus the explicit expectation that cover quality will need tuning), the region/blur
-  sub-dock ([[reference-images#region-editor]]) gets a **"Recompute cover" action per box** (and a
+  applies here too, plus the explicit expectation that cover quality will need tuning), the redaction
+  panel ([[reference-images#region-editor]]) gets a **"Recompute cover" action per box** (and a
   whole-image variant), letting the user re-run just that box's patch with a different registered engine or
   a different reconstruct setting without rescanning the pack. This reuses the existing "every row records
   the model that produced it" rule ([[reference-images#model-contracts]]) unchanged — a recomputed patch
@@ -840,18 +861,19 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
 
 [[[reference-images#redaction-scope]]]
 
-**Status: the app-wide scope is built (#325); the document and image scopes are proposed.**
+**Status: the app-wide scope is built (#325); the document scope and the image's own say are decided, not built
+(#326 to #329, #814, #815, #818).**
 
 - The master toggle above ([[reference-images#modes]]) is **app-wide, the same for every user**, and applies
-  uniformly across every dock. This adds two narrower scopes beneath it that can **override** the app-wide default:
-  **per document** (a whole pack/zip) and **per image**. Each scope is either **Inherit** (follow the scope
-  above) or **Override** (show its own control group, below); cascading app → document → image mirrors the
-  override direction the three data layers already establish for region content
-  ([[reference-images#layers]]'s "the scan provides, the admin layer overrides") applied to *visibility*
-  rather than *box geometry*. There is no existing override-cascade
-  pattern elsewhere in the codebase; this is the first of its kind, so it should be built as a small reusable
-  helper rather than duplicated per scope.
-- **The control group at every scope is the same three checkboxes**, one per class, under *Redact these parts*:
+  uniformly across every dock. Beneath it a **document** (a whole pack/zip) can **override** the app-wide default:
+  it is either **Inherit** (follow the app) or **Override** (show its own control group, below). There is no
+  existing override-cascade pattern elsewhere in the codebase; this is the first of its kind, so it is built as a
+  small reusable helper.
+- **An image has no override of that kind. Its own say is a mode and a skip flag**
+  ([[reference-images#region-editor]]): on *Auto* it follows the scope above it, on *Manual* it shows its own
+  hand-drawn layers, and skipped it shows nothing. So the cascade is app → document, two scopes, and the image
+  decides only whether it takes part in it.
+- **The control group at both scopes is the same three checkboxes**, one per class, under *Redact these parts*:
 
   ```text
   [ ] Male genitals
@@ -862,16 +884,24 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   Checked means that class **is being redacted** (the effect type applies), unchecked that it is shown as it
   is. The names are plain, and there is no fourth box that sets all three: an earlier *Safe* one said nothing
   the three do not (#325). At the app-wide scope all three start checked, below the master toggle, which starts
-  off, and each has its threshold beside it. The same group is reused at all three scopes (app settings,
-  per-document override, per-image override) — only what it writes to differs.
+  off, and each has its threshold beside it. The same group is reused at the document scope, in the Content Images
+  toolbar (#329) — only what it writes to differs.
+- **A part switched off is off for a *Manual* image too**: its layer of that class is not drawn. A threshold plays
+  no part there, a layer having no confidence.
 - Storage is the shared authored layer ([[reference-images#layers]]), so **an override is the record's and every
   user sees it**: the document-scope override lives in the `.rehu`'s `reference_images` block at the document
-  level (a new sparse field, not per-image, and not under `users.<name>`); the image-scope override is in the
-  block's per-image entry, beside the image's hand-drawn regions ([[reference-images#region-editor]]), with the
-  same three-checkbox state. Neither override needs a new file or sync class.
+  level (a new sparse field, not per-image, and not under `users.<name>`). It needs no new file or sync class.
 - **The effect-type choice (blur/mosaic/solid/cover) cascades the same way**, independently of the
   three-checkbox state — a document can inherit the app's checkboxes but override to "cover" instead
   of the app's default "blur", for instance.
+- **Skip Redaction for several images at once** (#818) is an entry of the Content Images grid's context menu, over
+  its selection (#817): a checkbox with three states, checked when every selected image is skipped, unchecked when
+  none is, partly checked when some are. A click from unchecked or partly checked skips them all; from checked, none
+  is skipped any more, and each is Auto or Manual again as it was. It is how the three images of a tank in a pack of
+  figures are told to be left alone.
+- **The analysis stage leaves a *Manual* or skipped image alone** (#815): its `redact` step is not asked for, by a
+  scan or on read, and such an image is never held back for it ([[reference-images#analysis-on-read]]). The other
+  steps still run. Its stored finds stay as they are, whatever detector made them.
 - **Open, but framed for where it would actually bind**: a hard floor a viewer's own preference cannot undo
   only means something on a surface that controls the bytes it hands out — the **node-served web front**
   ([[reference-images#node-requirements]]), which can decline to honor a session's own override before it
@@ -886,29 +916,73 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   feed dynamic access grants" bullet ([[reference-images#open-questions]]). Recorded there as a
   forward-compatible note, not a commitment.
 
-## §18.12 The region and blur sub-dock
+## §18.12 The redaction panel
 
 [[[reference-images#region-editor]]]
 
-**Status: open — wish-list only.** The interaction design is deliberately not started; this section records
-what is wanted so the decision is made later on purpose rather than fallen into.
+**Status: decided, not built** (the owner's design of 2026-12-31; the storage is #326, the drawing #814, the panel #327
+and the lasso #816). An earlier wish-list had a sub-dock with two previews, boxes that were moved and scaled, areas of
+several classes and a per-user toggle: none of it is kept for redaction. How **body regions** (person, head, hands,
+feet) are corrected is still open ([[reference-images#open-questions]]).
 
-- Every reference-images document gets a **sub-dock** for one image at a time.
-- It shows **two previews**: one with every region drawn and the selected region editable; one showing only
-  the blur regions, with the blur on/off toggle applied so the effect is seen as it will render.
-- **Body regions** (person, head, hands, feet, …) can be selected, moved, scaled and deleted; **blur regions**
-  can additionally be added and **merged**. A box drawn by hand is given one or more of the three blur
-  classes — male genitals, female genitals, female nipples ([[reference-images#modes]]) — so it obeys the
-  same per-class switches as a detected one; merging selected areas yields one area whose classes are the
-  union, blurred when any of them is enabled. There is no split: the way back from a merge is delete and
-  redraw.
-- Which layer is shown and edited follows [[reference-images#layers]]: the admin default, the current user,
-  or other users; editing while viewing someone else's layer creates the current user's override. Whether a
-  logged-in admin edits the shared layer directly or the same override path with a "promote to default"
-  action is one of the open questions. **Blur regions are the exception**: they have the shared layer only, so
-  an edit of one is everyone's ([[reference-images#layers]]).
-- A user edit is marked as such and is **never overwritten by a re-run** of the stage that first produced
-  the region.
+A detector is wrong in two ways: it redacts what is not there, and it misses or misplaces what is. The fix for
+both is the same: the image is taken out of the detector's hands.
+
+- **Per image, a mode**: *Auto*, the default, or *Manual*.
+  - **Auto**: the app decides. The scanner's stored finds are drawn, by the app's part switches and thresholds
+    ([[reference-images#redaction-scope]]).
+  - **Manual**: the image is edited by hand. Its own layers are drawn, and **no scan changes it until it is reset**:
+    manual always beats automatic, even when a newer detector would find something else.
+- **Per image, a skip flag** beside the mode: nothing is drawn and nothing is scanned. It is a flag and not a third
+  mode, so an image no longer skipped is what it was before, Auto or Manual with its layers.
+- **Three layers and no more**: female nipples, female genitals, male genitals. A layer is shown or hidden, and
+  holds a set of closed **outlines**: polygons in fractions of the image, upright as the app shows it. There may be
+  several (two nipples), any shape (long, curved), and one inside another is a hole. No curves are stored and no
+  point is ever shown or dragged.
+- **Both are kept** ([[reference-images#layers]]): the scanner's finds in the sidecar, the mode, the flag and the
+  layers in the `.rehu`'s `reference_images` block, shared.
+  - Setting an image to Manual for the first time fills its layers with what the scanner found of each class, each
+    box a four-point outline, at any confidence.
+  - Setting it back to Auto keeps the layers; they are not drawn until it is Manual again.
+- **The panel** is in the maximized view of a record's content images, shown and hidden with **N**, at the right of
+  the picture, as **T** shows and hides the thumbnail row. The Roots lightbox has none.
+
+  ```text
+  (o) Auto   ( ) Manual          [ ] Skip
+  +--------------------------------------+
+  | [x] Female Nipples               25% |
+  | [ ] Female Genitals              35% |
+  | [ ] Male Genitals                 0% |
+  +--------------------------------------+
+                                   Reset
+  ```
+
+  - **Three rows**, drawn as the app's lists are, the current one highlighted. A row's **checkbox** shows or hides
+    its layer, on Manual. A click on a row, or **1**, **2**, **3**, makes it current.
+  - **The percentage** is the highest confidence the scanner found for that class, 0% for none. It says how low a
+    threshold would have to be for Auto to draw it; on Manual it plays no part.
+  - **While the panel is shown, everything is on the picture, whatever the settings say**: every layer, and every
+    find of the scanner at any confidence as a read-only outline with its confidence beside it. The current layer
+    is in one color, the others in another.
+- **The lasso is the only tool** (#816). On Manual, a freehand stroke on the picture is closed and **added to the
+  current layer**; with **Ctrl** it is **removed** from it. There is no button to add an area and none to delete
+  one. A stroke over an outline merges with it, one elsewhere is a second outline, one removed from the middle
+  leaves a hole, one removed across leaves two. A layer is always the plain result, thinned to a few dozen points
+  an outline, never many small pieces. A misplaced area is removed and drawn again.
+- **Reset**, a label that acts as a link, sets the image's layers back to what the scanner found, at once, in
+  whichever mode it is.
+  - With a detector installed that is newer than the one whose finds are stored, the image is run again first.
+  - With no detector installed, it resets to the stored finds.
+  - With neither a detector nor stored finds it is disabled, the same text, its tooltip saying why.
+- **Outside the panel a Manual image is drawn from its layers** (#814): each layer that is ticked and whose part is
+  switched on, the effect clipped to its outlines, on every surface and in a redacted copy
+  ([[reference-images#modes]]). A detected box is a four-point outline, so one code path draws both.
+- **The detection markers** ([[reference-images#modes]]) of a Manual image follow its layers' checkboxes: yellow for
+  nipples ticked, red for either genitals layer ticked, gray for none. A skipped image has the gray one.
+- **Proposed, not yet the owner's**: the panel at the right and not the left; the digits only while the panel is
+  shown; areas as see-through tints while the panel is shown, the real effect back as it is hidden; the radios, the
+  rows and Reset disabled while Skip is ticked; and a drag on the picture being the lasso, not a drag out (#395),
+  while the lasso can be used.
 
 ## §18.13 360° sequences
 
@@ -1129,8 +1203,12 @@ working reference until #588 lands, which deletes it.
 
 Local to this document; the global list is [[appendices.open-questions#still-open]].
 
-- The sub-dock's interaction design ([[reference-images#region-editor]]), and whether an admin edits the
-  shared layer directly or promotes an override.
+- How body regions (person, head, hands, feet) are corrected, and whether an admin edits the shared layer directly
+  or promotes an override; redaction's own editor is decided ([[reference-images#region-editor]]).
+- **Redaction on an image with no person in it**: a detector finds parts in a mountain, a tank, an insect. *Skip*
+  fixes one image, or a selection, by hand ([[reference-images#region-editor]]). Undecided: a person gate before the
+  detector or before the drawing, which waits for the tagger or the part boxes
+  ([[reference-images#model-contracts]]); and a switch per pack for detection, opt-in or opt-out.
 - Tag-vocabulary mapping for a user-supplied tagger ([[reference-images#model-contracts]]) — a mapping file
   per model with the built-ins' shipped, unmapped tags kept raw and searchable, is the likely floor.
 - Mixed-model embeddings: the index either refuses to merge them or keeps one index per embedding model.
@@ -1151,7 +1229,7 @@ Local to this document; the global list is [[appendices.open-questions#still-ope
   ([[reference-images#modes]]), and whether reconstruct ships as a built-in default at all.
 - Whether cover patches should get matched synthetic grain injected to blend with a lossy-JPEG original's
   compression noise, beyond the feathered alpha edge already proposed ([[reference-images#modes]]).
-- Whether a document/image-scope visibility override ([[reference-images#redaction-scope]]) could ever be
+- Whether a document-scope visibility override ([[reference-images#redaction-scope]]) could ever be
   locked past a viewer's own preference — framed as a future **serving-node** gate (the desktop agent has
   the raw archive regardless, so a client-side lock there enforces nothing), nothing to design until access
   grants exist (same bullet above).

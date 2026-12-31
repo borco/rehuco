@@ -42,6 +42,7 @@ ANALYZE_ON_READ_KEY: Final = "analyze_on_read"
 REDO_OUTDATED_ON_READ_KEY: Final = "redo_outdated_on_read"
 DETECTOR_KEY: Final = "redaction_detector"
 REDACT_EXPORTS_KEY: Final = "redact_exports"
+SHOW_DETECTION_MARKERS_KEY: Final = "show_detection_markers"
 
 
 def normalize_extensions(values: object) -> tuple[str, ...]:
@@ -104,6 +105,10 @@ class AnalysisSettings(QObject):
     redact_exports = SimpleProperty(False)
     """Whether an image copied or dragged out is redacted too (#812); it counts only while redaction is on."""
 
+    show_detection_markers = SimpleProperty(False)
+    """Whether a thumbnail carries a marker for what the detector found in its image (#813); it counts only while
+    redaction is on."""
+
     analyze_on_read = SimpleProperty(False)
     """Whether an image lacking a wanted step is tagged and redacted as it is shown, and held back until it is."""
 
@@ -120,6 +125,11 @@ class AnalysisSettings(QObject):
         """Whether what is copied or dragged out is redacted now."""
         return bool(self.redaction_enabled and self.redact_exports)
 
+    @property
+    def shows_detection_markers(self) -> bool:
+        """Whether thumbnails carry their markers now."""
+        return bool(self.redaction_enabled and self.show_detection_markers)
+
     def load(self, settings: QSettings) -> None:
         """Replace all of them with what's in persistent storage, inside the group the caller opened.
 
@@ -127,6 +137,7 @@ class AnalysisSettings(QObject):
         """
         self.redaction_enabled = cast(bool, settings.value(REDACTION_ENABLED_KEY, False, type=bool))
         self.redact_exports = cast(bool, settings.value(REDACT_EXPORTS_KEY, False, type=bool))
+        self.show_detection_markers = cast(bool, settings.value(SHOW_DETECTION_MARKERS_KEY, False, type=bool))
         self.analyze_on_read = cast(bool, settings.value(ANALYZE_ON_READ_KEY, False, type=bool))
         self.redo_outdated_on_read = cast(bool, settings.value(REDO_OUTDATED_ON_READ_KEY, False, type=bool))
         self.detector = DetectorChoice.parse(cast(str, settings.value(DETECTOR_KEY, "", type=str))).text
@@ -139,6 +150,7 @@ class AnalysisSettings(QObject):
         """
         settings.setValue(REDACTION_ENABLED_KEY, self.redaction_enabled)
         settings.setValue(REDACT_EXPORTS_KEY, self.redact_exports)
+        settings.setValue(SHOW_DETECTION_MARKERS_KEY, self.show_detection_markers)
         settings.setValue(ANALYZE_ON_READ_KEY, self.analyze_on_read)
         settings.setValue(REDO_OUTDATED_ON_READ_KEY, self.redo_outdated_on_read)
         settings.setValue(DETECTOR_KEY, self.detector)

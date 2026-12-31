@@ -55,8 +55,8 @@ from rehuco_core_tests.test_preview_store import (  # noqa: F401  # pylint: disa
 SMALL: Final = ModelIdentity("small", "aa")
 LARGE: Final = ModelIdentity("large", "bb")
 
-FIRST_BOX: Final = BlurBox(BlurClass.FEMALE_NIPPLES, True, 0.75, 0.25, 0.125, 0.5, 0.375)
-SECOND_BOX: Final = BlurBox(BlurClass.FEMALE_GENITALS, False, 0.1, 0.0, 0.5, 1.0, 1.0)
+FIRST_BOX: Final = BlurBox(BlurClass.FEMALE_NIPPLES, 0.75, 0.25, 0.125, 0.5, 0.375)
+SECOND_BOX: Final = BlurBox(BlurClass.FEMALE_GENITALS, 0.1, 0.0, 0.5, 1.0, 1.0)
 
 
 class StandInBackend:
@@ -365,7 +365,7 @@ def test_a_stamp_and_its_boxes_land_together_or_not_at_all(tmp_path: Path) -> No
     * stamp an image, then again with a box the file refuses
     * verify it raises, and that the first stamp and its box are there
     """
-    refused = BlurBox(BlurClass.MALE_GENITALS, True, None, 0, 0, 1, 1)  # type: ignore[arg-type]
+    refused = BlurBox(BlurClass.MALE_GENITALS, None, 0, 0, 1, 1)  # type: ignore[arg-type]
     with ScanSidecar.open_to_write(scan_sidecar_path(tmp_path / "info.rehu")) as sidecar:
         sidecar.write([ScannedImage(key(1), 40, 30)])
         sidecar.stamp({key(1): found(FIRST_BOX)})

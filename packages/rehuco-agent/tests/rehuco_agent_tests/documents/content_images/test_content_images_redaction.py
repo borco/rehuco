@@ -25,6 +25,7 @@ from rehuco_agent.documents.content_images import (
     ContentImagesView,
 )
 from rehuco_agent.fields.widgets import ThumbnailLoader
+from rehuco_agent.fields.widgets.detection_markers import MARKER_INSET, MARKER_SIZE, DetectionMarker
 from rehuco_agent.fields.widgets.image_export import ImageExporter
 from rehuco_agent.fields.widgets.image_lightbox import ImageLightbox
 from rehuco_agent.fields.widgets.image_selector import PreviewLabel
@@ -56,7 +57,7 @@ SOLID: Final = RedactionRules(effect=RedactionEffect.SOLID)
 PAPER: Final = "#ffffff"
 """The images' color."""
 
-BOX: Final = BlurBox(BlurClass.FEMALE_NIPPLES, True, 0.5, 0.25, 0.25, 0.75, 0.75)
+BOX: Final = BlurBox(BlurClass.FEMALE_NIPPLES, 0.5, 0.25, 0.25, 0.75, 0.75)
 """What the step finds in every image: its middle."""
 
 type MakeModel = Callable[[], ContentImagesModel]
@@ -359,3 +360,87 @@ def test_an_image_taken_out_is_the_original(model: ContentImagesModel, tmp_path:
     assert Path(mime.urls()[0].toLocalFile()).read_bytes() == source.read(0)
     picture = QImage(mime.imageData())
     assert color_at(picture, picture.rect(), 0.5) == PAPER
+
+
+def corner_colors(picture: QImage, image: QRect) -> str:
+    """The color where an image's first marker is.
+
+    :param picture: a picture of a widget.
+    :param image: where in it the image is.
+    :returns: its name.
+    """
+    middle = MARKER_INSET + MARKER_SIZE // 2
+    return picture.pixelColor(image.left() + middle, image.top() + middle).name()
+
+
+def grid_marker(view: ContentImagesView) -> str:
+    """The color where the first cell's first marker is.
+
+    :param view: the grid.
+    :returns: its name.
+    """
+    return corner_colors(view.viewport().grab().toImage(), QRect(0, 0, 1, 1))
+
+
+def test_the_grid_marks_what_was_found_and_follows_the_setting(
+    qtbot: QtBot, model: ContentImagesModel, view: ContentImagesView
+) -> None:
+    """An open grid gets and loses its markers as the setting changes, whatever is redacted.
+
+    **Test steps:**
+
+    * show the images with markers off, and verify the corner of the first is white
+    * turn markers on with a part switched off, and verify the marker is yellow all the same
+    * turn them off, and verify the corner is white
+    """
+    qtbot.waitUntil(lambda: PAPER in {view.viewport().grab().toImage().pixelColor(30, 30).name()})
+    model.set_redaction(SOLID)
+    assert grid_marker(view) == PAPER
+
+    with qtbot.waitSignal(model.released):
+        model.set_redaction(replace(SOLID, female_nipples=PartRule(redacted=False)), markers=True)
+    assert grid_marker(view) == DetectionMarker.YELLOW.value
+    assert model.source.markers(1) == (DetectionMarker.YELLOW,)
+
+    model.set_redaction(SOLID)
+    assert grid_marker(view) == PAPER
+
+
+def test_an_image_nobody_has_looked_at_has_no_marker(make_model: MakeModel) -> None:
+    """A gray marker is for one looked at.
+
+    **Test steps:**
+
+    * list the images with markers on and no region found yet
+    * verify neither has a marker
+    """
+    model = make_model()
+    model.set_redaction(SOLID, markers=True)
+
+    assert [model.source.markers(index) for index in range(2)] == [()] * 2
+
+
+def test_the_thumbnail_row_marks_what_was_found(qtbot: QtBot, model: ContentImagesModel, document: QWidget) -> None:
+    """The row under the maximized image carries the markers, and follows them being turned off.
+
+    **Test steps:**
+
+    * open an image with its row shown and markers on, and verify the first thumbnail's corner is yellow
+    * turn markers off, and verify it is white
+    """
+    model.set_redaction(SOLID, markers=True)
+    viewer = ImageLightbox(model.source, 0, OverlayMode.DOCUMENT_OVERLAY, document, strip_visible=True)
+    viewer.reveal()
+    row = viewer.findChild(ThumbnailRow)
+    assert row is not None
+    qtbot.waitUntil(lambda: row.thumbnail(0) is not None)
+
+    def row_marker() -> str:
+        area = row.visualRect(row.model().index(0, 0))
+        return corner_colors(row.viewport().grab().toImage(), area)
+
+    qtbot.waitUntil(lambda: row_marker() == DetectionMarker.YELLOW.value)
+
+    model.set_redaction(SOLID)
+
+    qtbot.waitUntil(lambda: row_marker() == PAPER)

@@ -24,7 +24,8 @@ from rehuco_agent.documents.content_images import ContentImagesModel
 from rehuco_agent.documents.content_images.scan_reader import ScanReader
 from rehuco_agent.documents.document_widget import DocumentWidget
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
-from rehuco_agent.fields.widgets.image_source import redaction_of
+from rehuco_agent.fields.widgets.detection_markers import DetectionMarker
+from rehuco_agent.fields.widgets.image_source import markers_of, redaction_of
 from rehuco_agent.fields.widgets.redaction_effect import RedactionEffect
 from rehuco_agent.settings.redaction_rules import PartRule
 from rehuco_agent.settings.reference_images_settings import shared_reference_images_settings
@@ -261,8 +262,10 @@ def test_an_open_dock_redraws_as_the_redaction_settings_change(
     * open a record whose images each have one region stored, redaction off, and verify nothing is to be drawn
     * turn redaction on, change the effect, then switch the region's part off; verify each reaches the open dock, which
       is told to redraw
+    * turn the detection markers on, and verify the dock is told to redraw and has the region's marker (#813)
+    * turn redaction off with the markers still on, and verify the marker is gone
     """
-    box = BlurBox(BlurClass.FEMALE_NIPPLES, True, 0.5, 0.25, 0.25, 0.75, 0.75)
+    box = BlurBox(BlurClass.FEMALE_NIPPLES, 0.5, 0.25, 0.25, 0.75, 0.75)
     mocker.patch.object(ScanReader, "blur_boxes", return_value=(box,))
     settings: Any = shared_reference_images_settings().analysis
     images = images_of(open_record(record))
@@ -284,6 +287,15 @@ def test_an_open_dock_redraws_as_the_redaction_settings_change(
         settings.rules = replace(settings.rules, female_nipples=PartRule(redacted=False))
     drawn = redaction_of(images.source, 0)
     assert drawn is None or not drawn.regions
+
+    assert markers_of(images.source, 0) == ()
+    with qtbot.waitSignal(images.released):
+        settings.show_detection_markers = True
+    assert markers_of(images.source, 0) == (DetectionMarker.YELLOW,)
+
+    with qtbot.waitSignal(images.released):
+        settings.redaction_enabled = False
+    assert markers_of(images.source, 0) == ()
 
 
 def test_a_change_of_the_analysis_settings_passes_a_document_without_content_images(

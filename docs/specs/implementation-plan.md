@@ -216,9 +216,8 @@ fields, checksums, and the **Content Images** dock (#221 — a grid over a pack'
 its loose images, a decode-on-demand lightbox) all shipped; so is the `.rehuimg` sidecar with sizes, hashes and working
 images (#323, [[reference-images#scan-sidecar]]), and the `rehuco-vision` inference package with its first stage, the
 detector of the regions to redact (#324, [[reference-images#inference-package]]). What's unbuilt is the *richness* layer
-on top: redaction itself (blur, per-user overrides,
-a region sub-dock, the scope cascade, a cover/inpainting effect), tagging and embeddings, a Pinterest-style
-in-pack and cross-pack search, and pose-driven ranking ([[reference-images]]). This is its own wave of GH
+on top: redaction by hand (a mode, a skip flag and hand-drawn layers per image, the per-document override, a
+cover/inpainting effect), tagging and embeddings, a Pinterest-style in-pack and cross-pack search, and pose-driven ranking ([[reference-images]]). This is its own wave of GH
 issues (category `reference images`); the current sequencing lives in the work queue and on those issues
 rather than here. Order decided at filing: sidecar and vision skeleton first, then **redaction** and **search**
 interleave; 360° identification and practice mode are deliberately last.

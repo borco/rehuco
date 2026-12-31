@@ -38,6 +38,7 @@ from PySide6.QtWidgets import QAbstractScrollArea, QApplication, QFrame, QMenu, 
 
 from ...commands import COPY_IMAGE, REFRESH_CONTENT_IMAGES, shared_command_registry
 from ...fields.widgets.analyzing_mark import paint_analyzing_mark
+from ...fields.widgets.detection_markers import paint_detection_markers
 from ...fields.widgets.image_export import ImageExporter
 from ...fields.widgets.image_strip import THUMBNAIL_BORDER
 from ...fields.widgets.redaction_effect import redacted
@@ -788,6 +789,7 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
             target = QRect(QPoint(0, 0), fitted)
             target.moveCenter(rect.center())
             painter.drawPixmap(target, redacted(pixmap, self.__source.redaction(index)))
+            paint_detection_markers(painter, target, self.__source.markers(index))
         else:
             color = self.palette().color(QPalette.ColorRole.Text)
             failed = not held and self.__loader.failed(self.__source.key(index), height, ratio)
@@ -893,7 +895,8 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
         self.viewport().update()
 
     def __on_released(self) -> None:
-        """Repaint as images are released, or are to be asked about anew (#805), or are redacted otherwise (#325)."""
+        """Repaint as images are released, or are to be asked about anew (#805), or are redacted or marked otherwise
+        (#325, #813)."""
         self.viewport().update()
 
     def __on_scrolled(self, value: int) -> None:
