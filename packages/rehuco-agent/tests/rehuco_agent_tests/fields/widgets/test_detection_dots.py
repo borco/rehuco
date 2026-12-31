@@ -99,3 +99,40 @@ def test_painting_no_dots_leaves_the_picture_as_it_is() -> None:
 
     painter.end()
     assert picture == before
+
+
+def first_run(colors: list[str]) -> list[str]:
+    """The first stretch of a line of pixels that is not white.
+
+    :param colors: the line's colors.
+    :returns: the stretch's.
+    """
+    start = next(at for at, color in enumerate(colors) if color != PAPER)
+    end = next(at for at in range(start, len(colors)) if colors[at] == PAPER)
+    return colors[start:end]
+
+
+@mark.parametrize(("ratio", "side", "border"), [(1.0, 8, 1), (1.25, 10, 1), (1.5, 12, 2), (2.0, 16, 2)])
+def test_a_square_has_sides_of_one_width_on_a_scaled_screen(ratio: float, side: int, border: int) -> None:
+    """Its edges are on the screen's own pixels, whatever the scale and wherever the image is.
+
+    **Test steps:**
+
+    * paint a dot on a picture of a screen's scale, over an image at an odd place
+    * verify a line across it and one down it each cross the same outline on both sides of the fill
+    """
+    picture = QImage(200, 200, QImage.Format.Format_ARGB32)
+    picture.setDevicePixelRatio(ratio)
+    picture.fill(PAPER)
+    painter = QPainter(picture)
+
+    paint_detection_dots(painter, QRect(21, 31, 60, 60), (RED,))
+
+    painter.end()
+    across = round((21 + DOT_INSET) * ratio) + side // 2
+    down = round((31 + DOT_INSET) * ratio) + side // 2
+    row = first_run([picture.pixelColor(x, down).name() for x in range(picture.width())])
+    column = first_run([picture.pixelColor(across, y).name() for y in range(picture.height())])
+    outline = row[0]
+    assert outline not in (PAPER, RED.value)
+    assert row == column == [outline] * border + [RED.value] * (side - 2 * border) + [outline] * border

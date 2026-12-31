@@ -9,8 +9,8 @@ from collections.abc import Iterable
 from enum import StrEnum
 from typing import Final
 
-from PySide6.QtCore import QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QPointF, QRect, QRectF
+from PySide6.QtGui import QColor, QPainter
 from rehuco_core import BlurBox, BlurClass
 
 
@@ -68,11 +68,20 @@ def paint_detection_dots(painter: QPainter, image: QRect, dots: tuple[DetectionD
     """
     if not dots:
         return
+    # laid out in the screen's own pixels and handed back in the painter's: on a screen scaled by 125% or 150% a
+    # square whose edges fall between pixels gets sides of unequal width
+    to_device = painter.deviceTransform()
+    to_painter, _ = to_device.inverted()
+    scale = to_device.m11()
+    corner = to_device.map(QPointF(image.left() + DOT_INSET, image.top() + DOT_INSET))
+    left, first = round(corner.x()), round(corner.y())
+    side, step = round(DOT_SIZE * scale), round((DOT_SIZE + DOT_GAP) * scale)
+    border = max(1, round(scale))
     painter.save()
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    painter.setPen(QPen(OUTLINE, 1, Qt.PenStyle.SolidLine))
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     for position, dot in enumerate(dots):
-        top = image.top() + DOT_INSET + position * (DOT_SIZE + DOT_GAP)
-        painter.setBrush(QColor(dot.value))
-        painter.drawEllipse(QRectF(image.left() + DOT_INSET, top, DOT_SIZE, DOT_SIZE))
+        square = QRectF(left, first + position * step, side, side)
+        painter.fillRect(to_painter.mapRect(square), OUTLINE)
+        square.adjust(border, border, -border, -border)
+        painter.fillRect(to_painter.mapRect(square), QColor(dot.value))
     painter.restore()
