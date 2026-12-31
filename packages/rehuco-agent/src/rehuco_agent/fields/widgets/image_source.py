@@ -21,6 +21,7 @@ from PIL import Image, ImageOps
 from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, SignalInstance
 from PySide6.QtGui import QImage, QImageIOHandler, QImageReader
 
+from .detection_dots import DetectionDot
 from .redaction_effect import Redaction
 
 register_heif_opener()
@@ -170,6 +171,29 @@ def redaction_of(source: ImageSource, index: int) -> Redaction | None:
     :returns: what is to be drawn; nothing for a source that never has any.
     """
     return source.redaction(index) if isinstance(source, RedactedImageSource) else None
+
+
+@runtime_checkable
+class DottedImageSource(Protocol):  # pylint: disable=too-few-public-methods
+    """An `ImageSource` whose thumbnails may carry dots for what a detector found ([[reference-images#modes]], #813),
+    painted with :func:`~rehuco_agent.fields.widgets.detection_dots.paint_detection_dots`."""
+
+    def dots(self, index: int) -> tuple[DetectionDot, ...]:  # pyright: ignore[reportReturnType]
+        """The dots of the image at ``index``, as the settings are now. GUI thread only.
+
+        :param index: the position.
+        :returns: them; none while dots are not shown.
+        """
+
+
+def dots_of(source: ImageSource, index: int) -> tuple[DetectionDot, ...]:
+    """:meth:`DottedImageSource.dots`, of any source.
+
+    :param source: the images.
+    :param index: the position.
+    :returns: the dots; none for a source that never has any.
+    """
+    return source.dots(index) if isinstance(source, DottedImageSource) else ()
 
 
 DECODE_OVERSAMPLE: Final = 2

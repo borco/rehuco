@@ -45,6 +45,7 @@ from rehuco_core import (
     enumerate_content_images,
 )
 
+from ...fields.widgets.detection_dots import DetectionDot, detection_dots
 from ...fields.widgets.image_source import ImageDescription, decode_image, image_size
 from ...fields.widgets.redaction_effect import Redaction
 from ...settings.redaction_rules import RedactionRules
@@ -65,9 +66,11 @@ class Redacting:
     follows a change. Not the model itself, which a source on a pool thread must not keep.
 
     :param rules: which parts and how; ``None`` while redaction is off.
+    :param dots: whether thumbnails carry dots for what was found (#813).
     """
 
     rules: RedactionRules | None = None
+    dots: bool = False
 
 
 class ArchiveImageSource:  # pylint: disable=too-many-instance-attributes
@@ -123,6 +126,12 @@ class ArchiveImageSource:  # pylint: disable=too-many-instance-attributes
         has looked for anything yet."""
         rules = self.__redacting.rules
         return None if rules is None else rules.redaction_of(self.__scan.blur_boxes(self.__entries[index]))
+
+    def dots(self, index: int) -> tuple[DetectionDot, ...]:
+        """The dots on the image's thumbnail (#813); none while they are not shown."""
+        if not self.__redacting.dots:
+            return ()
+        return detection_dots(self.__scan.blur_boxes(self.__entries[index]))
 
     def key(self, index: int) -> TierZeroKey:
         """The member's tier-0 key ([[reference-images#image-identity]])."""
@@ -473,13 +482,15 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         if self.__analysis is not None:
             self.__analysis.set_wish(self.__wish())
 
-    def set_redaction(self, rules: RedactionRules | None) -> None:
+    def set_redaction(self, rules: RedactionRules | None, dots: bool = False) -> None:
         """Say what is drawn over the images (#325).
 
         :param rules: which parts and how, or ``None`` while redaction is off.
+        :param dots: whether thumbnails carry dots for what was found (#813).
         """
-        if rules != self.__redacting.rules:
+        if (rules, dots) != (self.__redacting.rules, self.__redacting.dots):
             self.__redacting.rules = rules
+            self.__redacting.dots = dots
             self.released.emit()
 
     def __wish(self) -> AnalysisWish:

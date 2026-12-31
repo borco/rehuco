@@ -25,6 +25,7 @@ from rehuco_agent.documents.content_images import (
     ContentImagesView,
 )
 from rehuco_agent.fields.widgets import ThumbnailLoader
+from rehuco_agent.fields.widgets.detection_dots import DOT_INSET, DOT_SIZE, DetectionDot
 from rehuco_agent.fields.widgets.image_export import ImageExporter
 from rehuco_agent.fields.widgets.image_lightbox import ImageLightbox
 from rehuco_agent.fields.widgets.image_selector import PreviewLabel
@@ -359,3 +360,87 @@ def test_an_image_taken_out_is_the_original(model: ContentImagesModel, tmp_path:
     assert Path(mime.urls()[0].toLocalFile()).read_bytes() == source.read(0)
     picture = QImage(mime.imageData())
     assert color_at(picture, picture.rect(), 0.5) == PAPER
+
+
+def corner_colors(picture: QImage, image: QRect) -> str:
+    """The color where an image's first dot is.
+
+    :param picture: a picture of a widget.
+    :param image: where in it the image is.
+    :returns: its name.
+    """
+    middle = DOT_INSET + DOT_SIZE // 2
+    return picture.pixelColor(image.left() + middle, image.top() + middle).name()
+
+
+def grid_dot(view: ContentImagesView) -> str:
+    """The color where the first cell's first dot is.
+
+    :param view: the grid.
+    :returns: its name.
+    """
+    return corner_colors(view.viewport().grab().toImage(), QRect(0, 0, 1, 1))
+
+
+def test_the_grid_dots_what_was_found_and_follows_the_setting(
+    qtbot: QtBot, model: ContentImagesModel, view: ContentImagesView
+) -> None:
+    """An open grid gets and loses its dots as the setting changes, whatever is redacted.
+
+    **Test steps:**
+
+    * show the images with dots off, and verify the corner of the first is white
+    * turn dots on with a part switched off, and verify the dot is yellow all the same
+    * turn them off, and verify the corner is white
+    """
+    qtbot.waitUntil(lambda: PAPER in {view.viewport().grab().toImage().pixelColor(30, 30).name()})
+    model.set_redaction(SOLID)
+    assert grid_dot(view) == PAPER
+
+    with qtbot.waitSignal(model.released):
+        model.set_redaction(replace(SOLID, female_nipples=PartRule(redacted=False)), dots=True)
+    assert grid_dot(view) == DetectionDot.YELLOW.value
+    assert model.source.dots(1) == (DetectionDot.YELLOW,)
+
+    model.set_redaction(SOLID)
+    assert grid_dot(view) == PAPER
+
+
+def test_an_image_nobody_has_looked_at_has_no_dot(make_model: MakeModel) -> None:
+    """A gray dot is for one looked at.
+
+    **Test steps:**
+
+    * list the images with dots on and no region found yet
+    * verify neither has a dot
+    """
+    model = make_model()
+    model.set_redaction(SOLID, dots=True)
+
+    assert [model.source.dots(index) for index in range(2)] == [()] * 2
+
+
+def test_the_thumbnail_row_dots_what_was_found(qtbot: QtBot, model: ContentImagesModel, document: QWidget) -> None:
+    """The row under the maximized image carries the dots, and follows them being turned off.
+
+    **Test steps:**
+
+    * open an image with its row shown and dots on, and verify the first thumbnail's corner is yellow
+    * turn dots off, and verify it is white
+    """
+    model.set_redaction(SOLID, dots=True)
+    viewer = ImageLightbox(model.source, 0, OverlayMode.DOCUMENT_OVERLAY, document, strip_visible=True)
+    viewer.reveal()
+    row = viewer.findChild(ThumbnailRow)
+    assert row is not None
+    qtbot.waitUntil(lambda: row.thumbnail(0) is not None)
+
+    def row_dot() -> str:
+        area = row.visualRect(row.model().index(0, 0))
+        return corner_colors(row.viewport().grab().toImage(), area)
+
+    qtbot.waitUntil(lambda: row_dot() == DetectionDot.YELLOW.value)
+
+    model.set_redaction(SOLID)
+
+    qtbot.waitUntil(lambda: row_dot() == PAPER)

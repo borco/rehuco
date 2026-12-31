@@ -65,6 +65,16 @@
        </widget>
       </item>
       <item>
+       <widget class="QCheckBox" name="detection_dots_check_box">
+        <property name="toolTip">
+         <string>Put dots on a thumbnail for what the detector found in its image: red for genitals, yellow for female nipples, gray for nothing. Covered and unsure finds count too, and parts that are not redacted.</string>
+        </property>
+        <property name="text">
+         <string>Show detection dots</string>
+        </property>
+       </widget>
+      </item>
+      <item>
        <widget class="QCheckBox" name="analyze_on_read_check_box">
         <property name="toolTip">
          <string>Run the detector on an image as it is shown, if it was not run on it yet. The image shows a mark until that is done.</string>
