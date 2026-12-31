@@ -721,7 +721,12 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         grid decoded is the one the lightbox's row paints. As wide as the extractor is, whose turns a pack's
         thumbnails wait for (#804)."""
 
-        self.__image_exporter: Final = ImageExporter(staging_folder(), self.__staging_origin, self.__record_folder)
+        self.__image_exporter: Final = ImageExporter(
+            staging_folder(),
+            self.__staging_origin,
+            self.__record_folder,
+            lambda: shared_reference_images_settings().analysis.exports_redacted,
+        )
         """What stages an image dragged or copied out of this document (#395) -- from the Content Images grid and
         from every lightbox it opens, named by this resource whichever surface it left from."""
 

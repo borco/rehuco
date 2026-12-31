@@ -1,5 +1,8 @@
 """Taking an image out of the app -- a drag or Ctrl+C from the Content Images grid or a lightbox (#395).
 
+With redacted exports on (#812), both are redacted: a new file under a marked name, and nothing at all for an image
+still held back to be redacted. Otherwise:
+
 Another app gets two things at once, and takes whichever it understands: the **file** -- a byte-identical copy staged
 under a name that says where it came from (:mod:`rehuco_core.staged_images`), which Explorer, Finder, PureRef, GIMP,
 Krita and Blender pick up by name -- and the decoded **pixels**, for a target that takes a bitmap only (a browser, a
@@ -15,14 +18,23 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Final, override
 
-from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, QSize, Qt, QUrl
-from PySide6.QtGui import QDrag, QGuiApplication, QImage, QMouseEvent, QPixmap
+from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QObject, QPoint, QSize, Qt, QUrl
+from PySide6.QtGui import QDrag, QGuiApplication, QImage, QImageWriter, QMouseEvent, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 from rehuco_core import stage_image, staged_name
 
-from .image_source import ImageSource, PathImageSource, ScreenshotKey
+from .image_source import ImageSource, PathImageSource, ScreenshotKey, decode_image, is_held, redaction_of
+from .redaction_effect import Redaction, redacted
 
 LOG: Final = logging.getLogger(__name__)
+
+JPEG_SUFFIXES: Final = (".jpg", ".jpeg")
+
+JPEG_QUALITY: Final = 95
+"""What a redacted JPEG is written again at: high enough that writing it a second time does not show."""
+
+FALLBACK_SUFFIX: Final = ".png"
+"""What a redacted copy is written as when Qt cannot write the image's own format."""
 
 DRAG_PIXMAP_SIZE: Final = 256
 """The most a dragged image's picture under the pointer measures either way, in pixels: big enough to recognize,
@@ -65,6 +77,35 @@ def source_file(source: ImageSource, index: int) -> Path | None:
     if isinstance(key, ScreenshotKey):
         return key.path
     return key if isinstance(key, Path) else None
+
+
+def redacted_file(data: bytes, suffix: str, redaction: Redaction) -> tuple[bytes, str] | None:
+    """An image with its regions drawn over, as the bytes of a new file (#812): in its own format where Qt can write
+    it, else as PNG. Turned upright, as it is shown, and with none of the original's metadata.
+
+    :param data: the image's bytes.
+    :param suffix: its extension, dot included.
+    :param redaction: what to draw.
+    :returns: the new bytes and their extension; ``None`` when the image does not decode or cannot be written.
+    """
+    image = decode_image(data, None)
+    if image.isNull():
+        return None
+    picture = redacted(QPixmap.fromImage(image), redaction).toImage()
+    name = suffix.lower().removeprefix(".")
+    if suffix.lower() in JPEG_SUFFIXES:
+        name = "jpeg"
+    elif name.encode() not in [bytes(one.data()) for one in QImageWriter.supportedImageFormats()]:
+        name, suffix = "png", FALLBACK_SUFFIX
+    array = QByteArray()
+    buffer = QBuffer(array)
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    writer = QImageWriter(buffer, QByteArray(name.encode()))
+    if name == "jpeg":
+        writer.setQuality(JPEG_QUALITY)
+    if not writer.write(picture):
+        return None
+    return bytes(array.data()), suffix
 
 
 class PressTracker:
@@ -168,12 +209,21 @@ class ImageExporter:
     :param base: the folder an image *file*'s name is taken relative to when it is exported by path
         (:meth:`drag_path`) -- the record's, as in a document; asked at every export; ``None``, the default, names a
         file by its own name.
+    :param redacts: whether what is taken out is to be redacted (#812); asked at every export; ``None``, the
+        default, never.
     """
 
-    def __init__(self, folder: Path, origin: Callable[[], str], base: Callable[[], Path | None] | None = None) -> None:
+    def __init__(
+        self,
+        folder: Path,
+        origin: Callable[[], str],
+        base: Callable[[], Path | None] | None = None,
+        redacts: Callable[[], bool] | None = None,
+    ) -> None:
         self.__folder: Final = folder
         self.__origin: Final = origin
         self.__base: Final = base
+        self.__redacts: Final = redacts
 
     def mime_data(self, source: ImageSource, index: int) -> QMimeData | None:
         """Stage one image and describe it for a drop or a paste.
@@ -181,17 +231,34 @@ class ImageExporter:
         The staged name carries the image's path as the source describes it -- relative to its record. A file the
         source names in full, being outside the record's folder, is named by its file name alone.
 
+        With redaction of exports on, an image that is redacted goes out as a new file under a marked name, and one
+        still held back to be redacted does not go out at all, so an original never leaves by accident.
+
         :param source: the images.
         :param index: the one to stage.
-        :returns: the mime data; ``None`` when the image could not be read or staged, which is logged.
+        :returns: the mime data; ``None`` when the image is held back, or could not be read, redacted or staged, all
+            of which is logged.
         """
-        data = source.read(index)
         path_text = source.describe(index).path_text
+        redaction = None
+        if self.__redacts is not None and self.__redacts():
+            if is_held(source, index):
+                LOG.info("Not copying %s out before it is redacted", path_text)
+                return None
+            redaction = redaction_of(source, index)
+        data = source.read(index)
         if data is None:
             LOG.warning("Could not read %s to copy it out", path_text)
             return None
         relative = Path(path_text).name if Path(path_text).is_absolute() else path_text
-        staged = stage_image(self.__folder, staged_name(self.__origin(), relative), data)
+        redacted_suffix = None
+        if redaction is not None:
+            written = redacted_file(data, Path(relative).suffix, redaction)
+            if written is None:
+                LOG.warning("Could not redact %s to copy it out", path_text)
+                return None
+            data, redacted_suffix = written
+        staged = stage_image(self.__folder, staged_name(self.__origin(), relative, redacted_suffix), data)
         return image_mime(staged, data, source_file(source, index)) if staged is not None else None
 
     def copy(self, source: ImageSource, index: int) -> bool:

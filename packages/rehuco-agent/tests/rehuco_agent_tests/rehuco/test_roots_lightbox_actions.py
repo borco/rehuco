@@ -104,7 +104,10 @@ def test_a_pack_archive_opens_in_the_lightbox_and_offers_the_external_app_and_it
     roots.roots_view.doubleClicked.emit(pack)
 
     # named by its own record, which the cache has no id for until a scan: by the record's stem (#395)
-    opened.assert_called_once_with(folders / "my folder" / "pack.zip", ImagesOwner("pack", folders / "my folder"))
+    record = folders / "my folder" / "pack.rehu"
+    opened.assert_called_once_with(
+        folders / "my folder" / "pack.zip", ImagesOwner("pack", folders / "my folder", record=record)
+    )
 
 
 @mark.usefixtures("served")
@@ -380,4 +383,7 @@ def test_a_pack_under_a_scanned_record_is_named_by_the_records_id(
 
     dock.roots.roots_view.doubleClicked.emit(pack)
 
-    opened.assert_called_once_with(folders / "alpha" / "inner.zip", ImagesOwner(identifier, folders / "alpha"))
+    record = folders / "alpha" / "info.rehu"
+    opened.assert_called_once_with(
+        folders / "alpha" / "inner.zip", ImagesOwner(identifier, folders / "alpha", record=record)
+    )

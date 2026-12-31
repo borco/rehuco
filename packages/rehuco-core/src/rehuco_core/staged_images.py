@@ -47,6 +47,10 @@ SHORTENED_MARK: Final = "~"
 MIDDLE_SEGMENT_FLOOR: Final = 8
 """How many bytes of a folder or archive segment are kept, before the mark, when one is cut short."""
 
+REDACTED_SEGMENT: Final = "redacted"
+"""The stem of a segment of its own after a redacted copy's name (#812): ``...__a__redacted.jpg`` is ``a.jpg`` with
+parts drawn over. A redacted copy is new bytes, so it may not take the original's name."""
+
 UNSAFE_CHARACTERS: Final = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 """What Windows or macOS refuses in a file name, replaced by ``_``."""
 
@@ -63,10 +67,13 @@ class StagedImageName:
     :ivar origin: the resource's id, or the location folder or file stem of a record that has none.
     :ivar path: the image's path relative to its record, ``/``-separated -- **as sanitized** for the name, so a
         segment that held an unsafe character, or was cut short to fit, reads as it does in the name.
+    :ivar redacted: whether the copy is a redacted one; :attr:`path` then ends in the copy's extension, which is
+        the image's own unless it had to be written in another format.
     """
 
     origin: str
     path: str
+    redacted: bool = False
 
     @property
     def uuid(self) -> str | None:
@@ -113,7 +120,7 @@ def shortened(text: str, max_bytes: int) -> str:
     return encoded.decode(errors="ignore") + SHORTENED_MARK
 
 
-def staged_name(origin: str, relative_path: str) -> str:
+def staged_name(origin: str, relative_path: str, redacted_suffix: str | None = None) -> str:
     """The name an image is staged under: ``rehu-<origin>__<segments joined by __>``.
 
     Shortened to :data:`MAX_NAME_BYTES` in this order, until it fits: the folder and archive segments between the
@@ -123,15 +130,21 @@ def staged_name(origin: str, relative_path: str) -> str:
 
     :param origin: what :func:`staging_origin` says.
     :param relative_path: the image's path relative to its record, ``/``-separated, an archive a segment of its own.
+    :param redacted_suffix: for a redacted copy (#812), the extension it is written with, dot included: the name is
+        then the basename's stem, :data:`REDACTED_SEGMENT` and that extension. ``None`` for the image itself.
     :returns: the name.
     """
     parts = [sanitized_segment(part) for part in PurePosixPath(relative_path).parts if part != "/"]
     basename = parts[-1] if parts else "-"
     middles = parts[:-1]
     origin = sanitized_segment(origin)
+    mark = ""
+    if redacted_suffix is not None:
+        basename = sanitized_segment(PurePosixPath(basename).stem)
+        mark = SEGMENT_SEPARATOR + REDACTED_SEGMENT + redacted_suffix
 
     def excess() -> int:
-        name = STAGED_PREFIX + SEGMENT_SEPARATOR.join([origin, *middles, basename])
+        name = STAGED_PREFIX + SEGMENT_SEPARATOR.join([origin, *middles, basename]) + mark
         return len(name.encode()) - MAX_NAME_BYTES
 
     floor = MIDDLE_SEGMENT_FLOOR + len(SHORTENED_MARK.encode())
@@ -147,18 +160,21 @@ def staged_name(origin: str, relative_path: str) -> str:
         origin = shortened(origin, max(len(origin.encode()) - excess(), 1 + len(SHORTENED_MARK.encode())))
     if excess() > 0:
         stem, dot, suffix = basename.rpartition(".")
-        if not dot:
-            stem, suffix = basename, ""
+        # a redacted copy's basename is its stem already: its extension is in the mark, so a dot here is the name's
+        if not dot or mark:
+            stem, dot, suffix = basename, "", ""
         kept = max(len(stem.encode()) - excess(), 1 + len(SHORTENED_MARK.encode()))
         basename = shortened(stem, kept) + dot + suffix
-    return STAGED_PREFIX + SEGMENT_SEPARATOR.join([origin, *middles, basename])
+    return STAGED_PREFIX + SEGMENT_SEPARATOR.join([origin, *middles, basename]) + mark
 
 
 def parse_staged_name(name: str) -> StagedImageName | None:
     """Read back where a staged image came from -- the inverse of :func:`staged_name`.
 
     What round-trips is the **sanitized** path: a segment that held an unsafe character or was cut short to fit
-    reads as the name has it. The content hash, not the name, is what identifies the image for certain.
+    reads as the name has it. The content hash, not the name, is what identifies the image for certain. A redacted
+    copy's mark is taken off again (#812); an image that is itself called ``redacted.<ext>``, inside a folder or an
+    archive, is read as such a copy.
 
     :param name: a file name, as another app may have kept it.
     :returns: the origin and path; ``None`` for a name that is not a staged one.
@@ -168,6 +184,9 @@ def parse_staged_name(name: str) -> StagedImageName | None:
     parts = name.removeprefix(STAGED_PREFIX).split(SEGMENT_SEPARATOR)
     if len(parts) < 2 or not all(parts):
         return None
+    last = PurePosixPath(parts[-1])
+    if len(parts) > 2 and last.stem == REDACTED_SEGMENT and last.suffix:
+        return StagedImageName(parts[0], "/".join(parts[1:-1]) + last.suffix, redacted=True)
     return StagedImageName(parts[0], "/".join(parts[1:]))
 
 

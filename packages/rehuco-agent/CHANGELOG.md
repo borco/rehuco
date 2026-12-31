@@ -29,9 +29,14 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 - **Redact Images**, in the *View* menu (`Ctrl+Shift+B`), hides genitals and nipples in the *Content Images* dock and in
   its maximized view, under a blur, a mosaic or a solid color. The new *Settings* > *Images* > **Redaction** page chooses
   which parts, how sure a detection has to be, and the effect; a change is seen at once, with nothing scanned again. The
-  images themselves are never changed, and *Copy* or a drag still takes the original. An image nobody has looked for them
-  in yet is shown as it is: *Scan Images* finds them in a whole pack, and **Tag and redact on read** in each image as it
-  is shown, which then waits for it. It is off to start with (#325).
+  images themselves are never changed, and *Copy* or a drag takes the original unless it is redacted too (below).
+  An image nobody has looked for them in yet is shown as it is: *Scan Images* finds them in a whole pack, and
+  **Tag and redact on read** in each image as it is shown, which then waits for it. It is off to start with (#325).
+- The **Roots** view's maximized view holds back and redacts the images of a resource the same way the document's does.
+  An image that belongs to no `.rehu` resource is shown as it is (#812).
+- **Redact images copied or dragged out**, on the same page and off to start with, hands over a redacted copy, named
+  `…__redacted`, from the *Content Images* dock and from a maximized view. An image still waiting to be redacted is not
+  handed over. A drag of a row in the *Roots* view still takes the original (#812).
 - **What finds them** is chosen on the same page: a NudeNet model, downloaded from there with its size and its AGPL-3.0
   license shown, an ONNX file of your own, or a detection server on this computer. Their places are kept in the
   `.rehuimg` file. Images never leave the computer, and nothing is downloaded unasked. The installers include what this

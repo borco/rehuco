@@ -95,6 +95,52 @@ def test_a_long_name_shortens_the_middle_segments_and_keeps_the_id_and_basename(
     assert basename == "basename.jpg"
 
 
+@mark.parametrize(
+    ("relative", "suffix", "expected", "path"),
+    [
+        ("a.jpg", ".jpg", f"rehu-{ID}__a__redacted.jpg", "a.jpg"),
+        ("foo.zip/bar/a.gif", ".png", f"rehu-{ID}__foo.zip__bar__a__redacted.png", "foo.zip/bar/a.png"),
+    ],
+)
+def test_a_redacted_copy_is_marked_and_read_back_as_one(relative: str, suffix: str, expected: str, path: str) -> None:
+    """A redacted copy has a name of its own, from which its image's path is read back with the extension it has now.
+
+    **Test steps:**
+
+    * name a redacted copy, and verify the mark stands before the extension it is written with
+    * parse the name, and verify it says so, with the path
+    """
+    name = staged_name(ID, relative, suffix)
+
+    assert name == expected
+    assert parse_staged_name(name) == StagedImageName(ID, path, redacted=True)
+
+
+def test_a_long_redacted_name_keeps_its_mark() -> None:
+    """The stem gives way, never the mark, even when it holds a dot.
+
+    **Test steps:**
+
+    * name a redacted copy of an image with a very long dotted name
+    * verify the name fits and ends in the cut stem and the whole mark
+    """
+    name = staged_name(ID, "b." + "c" * 300 + ".jpg", ".jpg")
+
+    assert len(name.encode()) <= MAX_NAME_BYTES
+    assert name.endswith(f"{SHORTENED_MARK}__redacted.jpg")
+
+
+def test_an_unmarked_image_called_redacted_alone_is_not_taken_for_a_copy() -> None:
+    """With no segment before it there is nothing for the mark to belong to.
+
+    **Test steps:**
+
+    * parse the name of an image at the record's root called ``redacted.jpg``
+    * verify it reads as that image
+    """
+    assert parse_staged_name(staged_name(ID, "redacted.jpg")) == StagedImageName(ID, "redacted.jpg")
+
+
 def test_the_byte_cap_counts_multi_byte_characters() -> None:
     """APFS counts bytes: a name of two-byte characters fits in bytes, and no character is cut in half.
 

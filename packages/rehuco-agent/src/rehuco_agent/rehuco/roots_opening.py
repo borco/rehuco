@@ -12,7 +12,7 @@ from typing import Final, Protocol
 from PySide6.QtCore import QModelIndex, Qt
 from PySide6.QtGui import QAction, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
-from rehuco_core import FileType, RenameCoordinator, staging_origin
+from rehuco_core import REHU_SUFFIX, FileType, RenameCoordinator, staging_origin
 
 from ..fields.widgets import ImageExporter
 from ..settings.persistent_settings import staging_folder
@@ -171,4 +171,8 @@ class RootsOpening:
         if managing is None:
             return None
         record = managing.record
-        return ImagesOwner(staging_origin(self.__types.resource_uuid(record) or "", record), record.parent)
+        # only a `.rehu` has a scan sidecar, so only its images have anything to be redacted by (#812)
+        redacting = record if record.suffix.lower() == REHU_SUFFIX else None
+        return ImagesOwner(
+            staging_origin(self.__types.resource_uuid(record) or "", record), record.parent, record=redacting
+        )

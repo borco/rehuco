@@ -49,7 +49,11 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 - `ArchiveCache`, moved here from `rehuco-agent`: reads images out of archives kept open between reads. Its `fetch`
   tells an archive that could not be read (`ContentUnreadableError`) from an image that is broken (#801).
 - `ContentImageScanner.listing`: a resource's content images, and the archives and folders that could not be read
-  (#323).
+  (#323). `ContentImageScanner.loose_entries` says which of some files are its loose images, opening no archive
+  (#812).
+- A staged image may be a redacted copy: `staged_name` takes `redacted_suffix`, the extension it is written with,
+  and marks the name `…__redacted.<ext>`; `parse_staged_name` reads the mark back (`StagedImageName.redacted`)
+  (#812).
 - `PROGRESS_UNIT_IMAGES`: a job that counts images (#323).
 
 ### Changed
