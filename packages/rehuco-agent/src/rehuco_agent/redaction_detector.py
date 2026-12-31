@@ -18,7 +18,7 @@ from .settings.persistent_settings import cache_folder
 from .settings.reference_images_settings import shared_reference_images_settings
 
 if TYPE_CHECKING:
-    from rehuco_vision import ModelDescriptor, OnnxDetector, RegionClass, ServerDetector
+    from rehuco_vision import ModelDescriptor, OnnxDetector, ServerDetector
 
 try:
     import rehuco_vision as vision
@@ -161,18 +161,13 @@ def try_detector(choice: DetectorChoice) -> str:
         raise ValueError(sentence(error)) from error
 
 
-def finds_text(finds: frozenset[RegionClass]) -> str:
+def finds_text(finds: frozenset[BlurClass]) -> str:
     """Say what a model finds.
 
     :param finds: the classes it knows.
     :returns: a sentence.
     """
-    parts: list[str] = []
-    for blur_class, words in CLASS_WORDS.items():
-        states = [word for exposed, word in ((True, "exposed"), (False, "covered")) if (blur_class, exposed) in finds]
-        if states:
-            parts.append(f"{words} ({' or '.join(states)})")
-    return f"Finds {', '.join(parts)}."
+    return f"Finds {', '.join(words for blur_class, words in CLASS_WORDS.items() if blur_class in finds)}."
 
 
 def use_detector(text: str) -> None:

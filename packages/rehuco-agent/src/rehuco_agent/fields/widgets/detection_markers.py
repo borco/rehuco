@@ -1,8 +1,8 @@
 """The markers on a thumbnail for what the detector found in its image ([[reference-images#modes]], #813): small colored
 squares, painted the same by the Content Images grid and the lightbox's thumbnail row.
 
-They say what was **found**, not what is drawn over: every region kept counts, a covered one, one under its threshold
-and one of a part that is not redacted too.
+They say what was **found**, not what is drawn over: every region kept counts, one under its threshold and one of a
+part that is not redacted too.
 """
 
 from collections.abc import Iterable

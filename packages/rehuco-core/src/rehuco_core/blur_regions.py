@@ -15,14 +15,13 @@ class BlurClass(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class BlurBox:
-    """One region found: one box, one class, one probability. Boxes are never merged, and never dropped for a low
-    probability: what is blurred is decided as the image is drawn.
+    """One region found bare: one box, one class, one probability. A covered part is no region. Boxes are never merged,
+    and never dropped for a low probability: what is blurred is decided as the image is drawn.
 
     The edges are fractions of the image's width and height, upright as the app shows it, so one box fits the working
     image and the original alike.
 
     :param blur_class: what it shows.
-    :param exposed: whether that is bare; a covered region is kept for filtering, and never blurred.
     :param probability: how sure the detector is, 0 to 1.
     :param left: its left edge.
     :param top: its top edge.
@@ -31,7 +30,6 @@ class BlurBox:
     """
 
     blur_class: BlurClass
-    exposed: bool
     probability: float
     left: float
     top: float

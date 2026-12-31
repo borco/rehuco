@@ -265,7 +265,7 @@ def test_an_open_dock_redraws_as_the_redaction_settings_change(
     * turn the detection markers on, and verify the dock is told to redraw and has the region's marker (#813)
     * turn redaction off with the markers still on, and verify the marker is gone
     """
-    box = BlurBox(BlurClass.FEMALE_NIPPLES, True, 0.5, 0.25, 0.25, 0.75, 0.75)
+    box = BlurBox(BlurClass.FEMALE_NIPPLES, 0.5, 0.25, 0.25, 0.75, 0.75)
     mocker.patch.object(ScanReader, "blur_boxes", return_value=(box,))
     settings: Any = shared_reference_images_settings().analysis
     images = images_of(open_record(record))

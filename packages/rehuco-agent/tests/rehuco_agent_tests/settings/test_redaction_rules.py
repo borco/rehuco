@@ -1,6 +1,5 @@
 """Tests for RedactionRules: which of the regions found in an image are redacted, and how (#325)."""
 
-from dataclasses import replace
 from typing import Any, Final
 
 from pytest import fixture, mark, param
@@ -59,15 +58,14 @@ def fixture_settings() -> Any:
 # endregion
 
 
-def box(blur_class: BlurClass, probability: float = 0.9, exposed: bool = True) -> BlurBox:
+def box(blur_class: BlurClass, probability: float = 0.9) -> BlurBox:
     """A region found.
 
     :param blur_class: what it shows.
     :param probability: how sure the detector is.
-    :param exposed: whether it is bare.
     :returns: it.
     """
-    return BlurBox(blur_class, exposed, probability, *EDGES)
+    return BlurBox(blur_class, probability, *EDGES)
 
 
 def test_every_part_is_redacted_by_default() -> None:
@@ -118,21 +116,6 @@ def test_a_region_is_redacted_from_its_classs_threshold_up(threshold: int, proba
     rules = RedactionRules(strict, PartRule(threshold=threshold), strict)
 
     assert (rules.redaction_of([box(BlurClass.FEMALE_GENITALS, probability)]) is not None) is drawn
-
-
-def test_a_covered_region_is_never_redacted() -> None:
-    """What is covered is kept for filtering only.
-
-    **Test steps:**
-
-    * ask for the redaction of an image with a covered region, and of one with a bare one beside it
-    * verify nothing is drawn over the first, and the bare one alone over the second
-    """
-    covered = replace(box(BlurClass.FEMALE_NIPPLES, 1.0, exposed=False), left=0.0)
-    rules = RedactionRules()
-
-    assert rules.redaction_of([covered]) is None
-    assert rules.redaction_of([covered, box(BlurClass.FEMALE_NIPPLES)]) == Redaction((EDGES,), rules.effect)
 
 
 @mark.parametrize("found", [None, ()])

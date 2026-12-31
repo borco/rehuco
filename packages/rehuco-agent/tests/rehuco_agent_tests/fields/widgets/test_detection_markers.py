@@ -24,15 +24,14 @@ RED: Final = DetectionMarker.RED
 YELLOW: Final = DetectionMarker.YELLOW
 
 
-def box(blur_class: BlurClass, exposed: bool = True, probability: float = 0.9) -> BlurBox:
+def box(blur_class: BlurClass, probability: float = 0.9) -> BlurBox:
     """A region of one class.
 
     :param blur_class: what it shows.
-    :param exposed: whether that is bare.
     :param probability: how sure the detector is.
     :returns: it.
     """
-    return BlurBox(blur_class, exposed, probability, 0.25, 0.25, 0.75, 0.75)
+    return BlurBox(blur_class, probability, 0.25, 0.25, 0.75, 0.75)
 
 
 @mark.parametrize(
@@ -44,13 +43,13 @@ def box(blur_class: BlurClass, exposed: bool = True, probability: float = 0.9) -
         ((box(BlurClass.FEMALE_GENITALS),), (RED,)),
         ((box(BlurClass.FEMALE_NIPPLES),), (YELLOW,)),
         ((box(BlurClass.FEMALE_NIPPLES), box(BlurClass.MALE_GENITALS), box(BlurClass.FEMALE_GENITALS)), (RED, YELLOW)),
-        ((box(BlurClass.FEMALE_GENITALS, exposed=False, probability=0.1),), (RED,)),
+        ((box(BlurClass.FEMALE_GENITALS, probability=0.1),), (RED,)),
     ],
 )
 def test_an_image_gets_a_marker_for_each_kind_found(
     boxes: tuple[BlurBox, ...] | None, markers: tuple[DetectionMarker, ...]
 ) -> None:
-    """Every stored region counts, covered and unsure ones too; nothing found is not the same as not looked at.
+    """Every stored region counts, however unsure; nothing found is not the same as not looked at.
 
     **Test steps:**
 

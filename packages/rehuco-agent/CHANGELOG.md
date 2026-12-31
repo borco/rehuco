@@ -39,7 +39,7 @@ released becomes the body of the GitHub Release, so each entry is written to be 
   handed over. A drag of a row in the *Roots* view still takes the original (#812).
 - **Show detection markers**, on the same page and off to start with, puts small colored squares on each thumbnail of
   the *Content Images* dock and of a maximized view for what was found in its image: red for genitals, yellow for female
-  nipples, gray for nothing. Every find counts, covered or unsure ones too, whatever is redacted. An image the detector
+  nipples, gray for nothing. Every find counts, an unsure one too, whatever is redacted. An image the detector
   was not run on yet has none (#813).
 - **What finds them** is chosen on the same page: a NudeNet model, downloaded from there with its size and its AGPL-3.0
   license shown, an ONNX file of your own, or a detection server on this computer. Their places are kept in the

@@ -50,7 +50,7 @@ WAIT_TIMEOUT_MS: Final = 10_000
 PAPER: Final = "#ffffff"
 """The images' color."""
 
-BOX: Final = BlurBox(BlurClass.FEMALE_NIPPLES, True, 0.9, 0.25, 0.25, 0.75, 0.75)
+BOX: Final = BlurBox(BlurClass.FEMALE_NIPPLES, 0.9, 0.25, 0.25, 0.75, 0.75)
 """What the step finds in every image: its middle."""
 
 

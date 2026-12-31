@@ -9,7 +9,7 @@ Importing the package loads neither ONNX Runtime nor NumPy; the first image does
 
 from .models import DOWNLOADABLE_MODELS, ModelDescriptor, ModelDownloadError, download_model, file_sha256
 from .onnx_detector import OnnxDetector
-from .region_classes import RegionClass, region_class_of
+from .region_classes import region_class_of
 from .server_detector import ServerDetector, server_address
 
 __version__ = "0.5.3"
@@ -19,7 +19,6 @@ __all__ = [
     "ModelDescriptor",
     "ModelDownloadError",
     "OnnxDetector",
-    "RegionClass",
     "ServerDetector",
     "__version__",
     "download_model",

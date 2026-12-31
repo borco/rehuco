@@ -33,7 +33,7 @@ from rehuco_core import (
     StepUnavailableError,
     redact_step,
 )
-from rehuco_vision import ModelDownloadError, OnnxDetector, RegionClass, ServerDetector
+from rehuco_vision import ModelDownloadError, OnnxDetector, ServerDetector
 
 ADDRESS: Final = "http://localhost:8080/infer"
 SERVER: Final = DetectorChoice(DetectorKind.SERVER, ADDRESS)
@@ -128,29 +128,25 @@ def test_a_model_that_was_tried_says_what_it_finds(mocker: MockerFixture) -> Non
     * try a model that is not downloaded, and verify the reason
     * have it be there, and verify the sentence
     """
-    mocker.patch.object(OnnxDetector, "finds", return_value=frozenset({RegionClass(BlurClass.MALE_GENITALS, True)}))
+    mocker.patch.object(OnnxDetector, "finds", return_value=frozenset({BlurClass.MALE_GENITALS}))
     with raises(ValueError, match="NudeNet 320n is not downloaded"):
         try_detector(MODEL)
 
     mocker.patch("rehuco_vision.ModelDescriptor.is_downloaded", return_value=True)
-    assert try_detector(MODEL) == "Finds male genitals (exposed)."
+    assert try_detector(MODEL) == "Finds male genitals."
 
 
 def test_what_is_found_is_said_class_by_class() -> None:
-    """Bare and covered are told apart.
+    """In the order of the settings page, whatever order the model has them in.
 
     **Test steps:**
 
-    * describe a model with two classes, one of them bare or covered and one covered only
+    * describe a model with two of the three classes
     * verify the sentence
     """
-    finds = {
-        RegionClass(BlurClass.FEMALE_NIPPLES, False),
-        RegionClass(BlurClass.FEMALE_GENITALS, True),
-        RegionClass(BlurClass.FEMALE_GENITALS, False),
-    }
+    finds = frozenset({BlurClass.FEMALE_NIPPLES, BlurClass.FEMALE_GENITALS})
 
-    assert finds_text(frozenset(finds)) == "Finds female genitals (exposed or covered), female nipples (covered)."
+    assert finds_text(finds) == "Finds female genitals, female nipples."
 
 
 def test_a_server_is_tried_with_a_blank_image(mocker: MockerFixture) -> None:

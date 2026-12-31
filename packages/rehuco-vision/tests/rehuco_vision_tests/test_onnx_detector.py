@@ -22,7 +22,7 @@ SHA256: Final = hashlib.sha256(CONTENTS).hexdigest()
 OTHER_CONTENTS: Final = b"a larger model"
 OTHER_SHA256: Final = hashlib.sha256(OTHER_CONTENTS).hexdigest()
 IMAGE: Final = Image.new("RGB", (10, 10))
-BOX: Final = BlurBox(BlurClass.MALE_GENITALS, True, 0.9, 0, 0, 1, 1)
+BOX: Final = BlurBox(BlurClass.MALE_GENITALS, 0.9, 0, 0, 1, 1)
 
 
 @fixture(autouse=True)

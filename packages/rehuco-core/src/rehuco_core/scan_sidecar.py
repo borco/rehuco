@@ -386,13 +386,13 @@ class ScanSidecar:
         :returns: what is kept of each step, by its name, for each image that has any.
         """
         boxes: dict[tuple[int, str], list[BlurBox]] = {}
-        for image_id, stage, blur_class, exposed, *numbers in self.__connection.execute(
+        for image_id, stage, blur_class, *numbers in self.__connection.execute(
             """
-            SELECT image_id, stage, class, exposed, probability, left_edge, top_edge, right_edge, bottom_edge
-            FROM blur_boxes ORDER BY image_id, stage, position
+            SELECT image_id, stage, class, probability, left_edge, top_edge, right_edge, bottom_edge
+            FROM blur_boxes WHERE exposed ORDER BY image_id, stage, position
             """
         ):
-            boxes.setdefault((image_id, stage), []).append(BlurBox(BlurClass(blur_class), bool(exposed), *numbers))
+            boxes.setdefault((image_id, stage), []).append(BlurBox(BlurClass(blur_class), *numbers))
         found: dict[ScanKey, dict[str, StepRecord]] = {}
         for image_id, name, size, hash_value, modified, stage, version, model, sha256 in self.__connection.execute(
             """
@@ -525,7 +525,9 @@ class ScanSidecar:
                     stage,
                     position,
                     box.blur_class.value,
-                    box.exposed,
+                    # a covered part was a region once (#324): a row of one is skipped when read, and gone with the
+                    # next run of its step
+                    True,
                     box.probability,
                     box.left,
                     box.top,
@@ -621,7 +623,6 @@ def step_dump(record: StepRecord) -> dict[str, Any]:
         "blur_boxes": [
             {
                 "class": box.blur_class.value,
-                "exposed": box.exposed,
                 "probability": box.probability,
                 "edges": [box.left, box.top, box.right, box.bottom],
             }

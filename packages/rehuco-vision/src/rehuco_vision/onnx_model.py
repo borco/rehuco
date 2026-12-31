@@ -13,9 +13,9 @@ from typing import Any, Final
 import numpy as np
 import onnxruntime
 from PIL import Image
-from rehuco_core import BlurBox, StepUnavailableError
+from rehuco_core import BlurBox, BlurClass, StepUnavailableError
 
-from .region_classes import RegionClass, region_class_of
+from .region_classes import region_class_of
 
 MINIMUM_PROBABILITY: Final = 0.1
 """The least sure box kept. Low, since how sure one has to be for a region to be blurred is chosen as the image is
@@ -63,7 +63,7 @@ class OnnxModel:
         self.__check_shapes(self.__classes)
         self.__input_name: Final[str] = self.__session.get_inputs()[0].name
         self.__side: Final = self.__input_side(metadata)
-        self.__rows: Final[dict[RegionClass, list[int]]] = {}
+        self.__rows: Final[dict[BlurClass, list[int]]] = {}
         for index, name in names.items():
             if (region := region_class_of(name)) is not None:
                 self.__rows.setdefault(region, []).append(BOX_ROWS + index)
@@ -71,7 +71,7 @@ class OnnxModel:
             raise StepUnavailableError(f"it finds nothing that can be blurred, only {', '.join(names.values())}")
 
     @property
-    def finds(self) -> frozenset[RegionClass]:
+    def finds(self) -> frozenset[BlurClass]:
         """The classes it knows."""
         return frozenset(self.__rows)
 
@@ -109,7 +109,7 @@ class OnnxModel:
             scores = answer[rows].max(axis=0)
             kept = has_area & (scores >= MINIMUM_PROBABILITY)
             for box, score in distinct_boxes(edges[kept], scores[kept]):
-                found.append(BlurBox(*region, min(score, 1.0), *box))
+                found.append(BlurBox(region, min(score, 1.0), *box))
         return tuple(found)
 
     @staticmethod

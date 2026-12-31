@@ -11,8 +11,8 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ### Added
 
-- **The first version**: finds the regions of a picture that can be blurred, as boxes of three classes, exposed or
-  covered, each with its probability (#324).
+- **The first version**: finds the regions of a picture that can be blurred, as boxes of three classes, each with
+  its probability. A part that is covered is not one (#324).
 - **`OnnxDetector`** runs an ONNX file of the YOLOv8 kind on the processor, loaded with the first picture and only if it
   is still the file that was chosen. One model is kept loaded, whichever detector asked for it (#324).
 - **`ServerDetector`** asks a server on this computer that speaks NudeNet's format. No other address is accepted, no

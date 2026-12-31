@@ -13,7 +13,6 @@ from PIL import Image
 from pytest import approx, fixture, mark, param, raises
 from pytest_mock import MockerFixture
 from rehuco_core import BlurClass, StepUnavailableError
-from rehuco_vision import RegionClass
 from rehuco_vision.onnx_model import PADDING_COLOR, OnnxModel
 
 SIDE: Final = 100
@@ -22,8 +21,8 @@ SIDE: Final = 100
 NAMES: Final = {0: "FACE_FEMALE", 1: "FEMALE_BREAST_EXPOSED", 2: "MALE_GENITALIA_EXPOSED", 3: "penis"}
 """The model's classes: one not to blur, and two that are the same."""
 
-NIPPLES: Final = RegionClass(BlurClass.FEMALE_NIPPLES, True)
-MALE: Final = RegionClass(BlurClass.MALE_GENITALS, True)
+NIPPLES: Final = BlurClass.FEMALE_NIPPLES
+MALE: Final = BlurClass.MALE_GENITALS
 
 type Shape = list[int | str | None]
 type Answer = list[tuple[float, ...]]
@@ -181,7 +180,7 @@ def test_a_box_is_said_in_parts_of_the_image(
 
     (box,) = model.blur_regions(Image.new("RGB", size))
 
-    assert (box.blur_class, box.exposed) == NIPPLES
+    assert box.blur_class == NIPPLES
     assert box.probability == approx(0.9)
     assert (box.left, box.top, box.right, box.bottom) == approx(expected)
 

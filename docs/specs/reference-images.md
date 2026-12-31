@@ -338,6 +338,9 @@ beside: one never saved or gone, a `.tc`, a move's staged copy.
   blur_boxes(image_id, stage, position, class, exposed, probability, left_edge, top_edge, right_edge, bottom_edge)
   ```
 
+  `exposed` is always 1: a covered part was a region when the table was made (#324). A row with 0 is skipped when
+  read, and is gone when its image's step runs again.
+
   `hash_value` is the source's own hash, kept only to tell a changed image ([[reference-images#image-identity]]),
   and `modified` a loose image's date. `members`
   is **the pack's listing**, in browse order, each image with the archive that holds it, relative to the record and
@@ -509,7 +512,7 @@ Each scan stage — tagger, blur-region detector, pose and regions, embedding, i
 gated per-class like blur), and the optional caption and prop stages — is a **named contract**: an input
 shape, an output schema, and for taggers a vocabulary map.
 For the blur detector the output schema fixes the **class vocabulary**: male genitals, female genitals,
-female nipples, each with an exposed and a covered variant ([[reference-images#modes]]); a model that emits a
+female nipples, where they are bare ([[reference-images#modes]]); a model that emits a
 different class list is mapped onto it, never the other way round, so the per-class switches mean the same
 thing whichever model produced the boxes.
 The plugin's settings page (the "Plugins" settings group, [[appendices.settings-pages#overview]]) lists, per
@@ -555,9 +558,9 @@ what is wrong with it.
 - **A server** is asked in the format of NudeNet's own. Only an address on this computer is taken, no proxy is used and
   no redirect followed, so an image never leaves the machine. It has 3 seconds to take a connection and 60 to answer,
   and one that does not is not asked again for 10 seconds. It says nothing of its model, so its address is the stamp's.
-- **Class names** are mapped onto the three classes, each exposed or covered, and any other class is dropped. **NudeNet
-  has no covered male class, and marks the breast, not the nipple**: with it, a box of female nipples is the whole
-  breast.
+- **Class names** are mapped onto the three classes, and any other class is dropped: a face, a belly, and **a covered
+  part**, NudeNet's `FEMALE_BREAST_COVERED` say. **NudeNet marks the breast, not the nipple**: with it, a box of female
+  nipples is the whole breast.
 - **An ONNX model's boxes are kept from a probability of 0.1 up**, a low bar, since how sure is sure enough is a setting
   of the drawing (#325). Two boxes of one class that overlap by half are one region, and the surer one is kept. A
   server decides both itself, and its boxes are taken as they come. Edges are fractions of the upright image, so one box
@@ -723,8 +726,8 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   is on, puts markers, 8 px squares, at the top left of a thumbnail, one under the other, in the Content Images grid
   and the maximized view's thumbnail row. **Red** is a region of male or female genitals, **yellow** one of female
   nipples, **gray** an image looked at with nothing found. An image nobody has looked at yet has no marker.
-  - A marker says what was **found**, not what is drawn over: every stored region counts, a covered one, one under its
-    threshold and one of a part that is not redacted too.
+  - A marker says what was **found**, not what is drawn over: every stored region counts, one under its threshold
+    and one of a part that is not redacted too.
   - A square is laid out in the screen's own pixels, so its outline is as wide on every side at any display scale.
   - The maximized image has none, and nothing is filtered by them.
 - **Blur is per class, and the classes are distinct.** There are three: **male genitals**, **female
@@ -747,8 +750,9 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
 - **Only what is visible is ever blurred.** A blur box exists where the detector *saw* the part; a back or
   profile view in which the genitals or nipples are not visible yields no box, so nothing is blurred — there
   is no rule to write, since a detector cannot box what is not in the picture. Detectors of the candidate
-  family also report **covered** variants; those are stored, because they are useful for the "clothed only"
-  filter, but they are **never** blurred: blur applies to the exposed classes alone. A part the detector
+  family also report **covered** variants; those are **not regions at all**: a covered part is dropped as the
+  detector's answer is read, so it is never stored, blurred, marked or shown (the owner's decision, 2026-12-31). A
+  search for clothed figures is the tagger's to answer ([[reference-images#model-contracts]]). A part the detector
   missed is what the authored layer's hand-drawn box is for.
 - **Cover is a second render mode over the same boxes, not a second class system.** The detector, the class
   vocabulary and the per-class switches are all shared with blur unchanged — cover only changes *what

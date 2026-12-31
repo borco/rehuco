@@ -168,7 +168,7 @@ class ServerDetector:
             if region is None:
                 continue
             parts = (left / width, top / height, (left + wide) / width, (top + high) / height)
-            box = BlurBox(*region, score, *(min(max(part, 0.0), 1.0) for part in parts))
+            box = BlurBox(region, score, *(min(max(part, 0.0), 1.0) for part in parts))
             if box.right > box.left and box.bottom > box.top:
                 found.append(box)
         return found
