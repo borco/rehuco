@@ -368,27 +368,43 @@ def test_a_stored_size_is_read_into_the_range_the_page_offers(stored: object, ex
 # region tagging and redaction (#805)
 
 
+@mark.parametrize(
+    ("redaction", "exports", "redacted"), [(True, True, True), (True, False, False), (False, True, False)]
+)
+def test_exports_are_redacted_only_while_images_are(redaction: bool, exports: bool, redacted: bool) -> None:
+    """The fourth switch counts only while redaction is on (#812).
+
+    **Test steps:**
+
+    * set the two switches
+    * verify whether exports are redacted
+    """
+    analysis = ReferenceImagesSettings().analysis
+    analysis.redaction_enabled = redaction
+    analysis.redact_exports = exports
+
+    assert analysis.exports_redacted is redacted
+
+
 def test_analysis_is_off_on_a_fresh_install(settings: FakeSettings) -> None:
-    """All three settings are off until turned on.
+    """All the switches are off until turned on.
 
     **Test steps:**
 
     * load from an empty store
-    * verify all three are off
+    * verify all of them are off
     """
     section = ReferenceImagesSettings()
 
     section.load(settings)  # type: ignore[arg-type]
 
     analysis = section.analysis
-    assert (analysis.redaction_enabled, analysis.analyze_on_read, analysis.redo_outdated_on_read) == (
-        False,
-        False,
-        False,
-    )
+    names = ("redaction_enabled", "redact_exports", "analyze_on_read", "redo_outdated_on_read")
+    assert not any(getattr(analysis, one) for one in names)
+    assert not analysis.exports_redacted
 
 
-@mark.parametrize("name", ["redaction_enabled", "analyze_on_read", "redo_outdated_on_read"])
+@mark.parametrize("name", ["redaction_enabled", "redact_exports", "analyze_on_read", "redo_outdated_on_read"])
 def test_each_analysis_setting_round_trips_on_its_own(settings: FakeSettings, name: str) -> None:
     """Each is saved under a key of its own.
 
@@ -404,7 +420,7 @@ def test_each_analysis_setting_round_trips_on_its_own(settings: FakeSettings, na
     restored = ReferenceImagesSettings()
     restored.load(settings)  # type: ignore[arg-type]
 
-    names = ("redaction_enabled", "analyze_on_read", "redo_outdated_on_read")
+    names = ("redaction_enabled", "redact_exports", "analyze_on_read", "redo_outdated_on_read")
     assert [getattr(restored.analysis, one) for one in names] == [one == name for one in names]
 
 

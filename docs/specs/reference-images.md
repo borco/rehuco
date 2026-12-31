@@ -393,10 +393,11 @@ beside: one never saved or gone, a `.tc`, a move's staged copy.
 - [#805: feat(agent): an analysis mark while an image is tagged and redacted; the three settings behind it](https://github.com/borco/rehuco/issues/805)
 - [#324: feat(vision): rehuco-vision skeleton — InferenceBackend protocol, blur-region detector stage, boxes with probabilities and a model stamp](https://github.com/borco/rehuco/issues/324)
 - [#325: feat(agent): blur, render-only — effects drawn over enabled boxes in the Content Images grid and lightbox; Redaction settings page with the Safe checkboxes, effect type and threshold](https://github.com/borco/rehuco/issues/325)
+- [#812: feat(agent): redaction everywhere an image is shown or taken out — every lightbox and thumbnail row; a setting for copy and drag](https://github.com/borco/rehuco/issues/812)
 
 **Status: built (#803, #805), with a detector for `redact` to run (#324) and its boxes drawn over (#325)**; `tag` has
 nothing to run until the tagger (#334). *Scan Images* asks for the steps, and so does the Content Images dock as it
-shows an image. The three settings are on *Settings* > *Images* > *Redaction*, with the detector; what is drawn over a
+shows an image. These three settings are on *Settings* > *Images* > *Redaction*, with the detector; what is drawn over a
 box is in [[reference-images#modes]].
 
 **Analysis is a second stage, and lazy like the first.** Once an image has its working image, the steps that look at
@@ -434,7 +435,8 @@ for the steps on read; a scan asks for them over the whole pack. Nothing has to 
   thumbnail row. A step that failed never keeps an image hidden. With the setting off, the image is shown at once,
   redacted by whatever boxes it already has.
   - Only what is shown is analyzed; the rest of an open pack is extracted and left as it is (#805).
-  - *Copy* and a drag out take the original, held back or not.
+  - *Copy* and a drag out take the original, held back or not, unless they are redacted too (#812,
+    [[reference-images#modes]]): then an image still held back is not handed over.
   - A record nothing may be kept of holds nothing back: there is nowhere to stamp what ran.
 - **A scan always brings a pack up to date**: *Scan Images* runs every wanted step on every image that lacks it or has
   it outdated, whatever the two *on read* settings say. It redacts only while redaction is on, as it was when the scan
@@ -638,9 +640,9 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
 - **Taking an image out** (#395) — a drag from almost anywhere an image is shown — the Content Images grid, the
   picture and the thumbnail row of any lightbox, the Description's image strip, the images editor's list and its
   preview, and a Roots row or the picture in its details pane — or **Copy** (Ctrl+C, a toolbar button, the context menu)
-  on the grid and in a lightbox, hands another app two things at once: a **byte-identical copy** staged in the
-  app's cache folder (`staged/`), and the decoded pixels. File-aware apps (Explorer, Finder, PureRef, GIMP, Krita,
-  Blender) take the file; bitmap-only ones take the pixels.
+  on the grid and in a lightbox, hands another app two things at once: a **copy** staged in the app's cache
+  folder (`staged/`), byte-identical unless it is redacted (#812, below), and the decoded pixels. File-aware apps
+  (Explorer, Finder, PureRef, GIMP, Krita, Blender) take the file; bitmap-only ones take the pixels.
   - **The name says where the image came from.** An archive member has no file of its own and a loose image's name says
     nothing of its resource, so the copy is named `rehu-<origin>__<path segments joined by __>` — the image's path
     relative to its record, an archive a segment of its own: `foo.zip/bar/a.jpg` becomes
@@ -654,13 +656,22 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
     pack's image exported from the Roots lightbox and from the document carries the same name. An image no record
     manages is named by its folder. The lightbox's info box reads relative to the same folder.
   - **The bytes are never changed** — no EXIF, XMP or PNG text — so a copy found later in a board or a downloads folder
-    stays identifiable by its content hash even once renamed. The drag is a copy and nothing else, so a file manager
-    never moves the staged file away; staged files outlive the drop and a paste hours later, a re-export of the same
-    image reuses its file, and files unused for seven days are pruned when the app starts.
+    stays identifiable by its content hash even once renamed. A redacted copy is the one exception. The drag
+    is a copy and nothing else, so a file manager never moves the staged file away; staged files outlive the drop and a
+    paste hours later, a re-export of the same image reuses its file, and files unused for seven days are pruned when
+    the app starts.
   - **In a lightbox the drag starts on the picture**, not the backdrop beside it, so a double-click still closes the
     viewer. That holds while the whole image is in view: once the viewer can zoom, a zoomed-in image **pans** under the
     same gesture instead, and is dragged out from its thumbnail or by Copy (`ImageLightbox.drag_enabled` is where that
     answer goes).
+  - **Redacted copies** (#812) are a setting of their own, *Redact images copied or dragged out*, off by default
+    and counting only while redaction is on. An image with something to redact goes out as a **new file**, in its
+    own format where it can be written and else as PNG, turned upright and with none of its metadata; the pixels
+    are the same. Its name marks it, `rehu-<origin>__foo.zip__bar__a__redacted.jpg`, so it never replaces a staged
+    original, and `parse_staged_name` reads the mark back. An image still held back is not handed over at all.
+    One with nothing to redact, or in which nobody has looked, goes out unchanged. It covers *Copy* and a drag
+    from the Content Images grid, its lightbox and thumbnail row, and the Roots view's lightbox; a drag of a Roots
+    row or of the picture in its details pane takes the original.
   - **A record's own screenshots are not taken back in.** The Images dock declines a drop whose image *is* one of that
     record's screenshots — the original of a drag out of this app (carried beside the staged copy), or the dropped file
     itself from a file manager — and acquires anything else: an image out of the pack (the way to make screenshots
@@ -702,7 +713,11 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   - An image in which nobody has looked for anything, or whose detector cannot run, is shown as it is.
   - Blur and mosaic leave a fixed number of colors along a box's longer side, so a thumbnail hides as much as the
     original does.
-  - *Copy* and a drag out take the original, and the Roots browser's own maximized view shows it (#812).
+  - **The Roots view's lightbox** (#812) holds back and redacts the content images of the `.rehu` that manages
+    what it shows, in the same way, extracting and analyzing only what is shown. An image no record manages, a
+    screenshot, and an image of a legacy `.tc` have nothing stored and are shown as they are. The details pane's
+    picture is not redacted.
+  - *Copy* and a drag out take the original unless the setting above redacts them.
 - **Blur is per class, and the classes are distinct.** There are three: **male genitals**, **female
   genitals**, **female nipples**. The master toggle above switches blurring on and off; *what* is blurred
   while it is on is a setting of three independent switches, one per class, with no control that

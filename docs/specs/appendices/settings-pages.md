@@ -205,7 +205,8 @@ a description (`MarkdownRenderingSettings`). "Images/Content Extensions" says wh
 images, inside its archives and loose in its folder (`ReferenceImagesSettings`, #222; it was "Sidecar Extensions"
 until #650, though the list never governed the sidecars), and how large a working image the image scan makes of each
 (#323, [[reference-images#scan-sidecar]]). "Images/Redaction" (#325) says whether content images are redacted, which
-parts, from how sure a detection and with what effect ([[reference-images#modes]]), when they are analyzed
+parts, from how sure a detection and with what effect, whether a copy taken out is redacted too (#812)
+([[reference-images#modes]]), when they are analyzed
 ([[reference-images#analysis-on-read]]), and which detector finds the regions (`RedactionDetectorEditor`, #324,
 [[reference-images#model-contracts]]). "Images/Sidecar Names" (`ScreenshotPatternsPage`, #53, #287)
 describes a resource's **sidecar images** — the image files kept beside it, which its thumbnail strip curates from and

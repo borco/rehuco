@@ -148,10 +148,10 @@ def test_a_fresh_page_shows_redaction_off_and_every_part_chosen(page: RedactionP
     **Test steps:**
 
     * build the page over fresh settings
-    * verify the three switches are off, the three parts are on within the range that is stored, and the page is clean
+    * verify the four switches are off, the three parts are on within the range that is stored, and the page is clean
     """
-    names = ("redaction_check_box", "analyze_on_read_check_box", "redo_outdated_check_box")
-    assert [child(page, QCheckBox, name).isChecked() for name in names] == [False] * 3
+    names = ("redaction_check_box", "redact_exports_check_box", "analyze_on_read_check_box", "redo_outdated_check_box")
+    assert [child(page, QCheckBox, name).isChecked() for name in names] == [False] * 4
     for name in ("male_genitals", "female_genitals", "female_nipples"):
         spin_box = child(page, QSpinBox, f"{name}_spin_box")
         assert child(page, QCheckBox, f"{name}_check_box").isChecked()
@@ -161,7 +161,8 @@ def test_a_fresh_page_shows_redaction_off_and_every_part_chosen(page: RedactionP
 
 
 def test_the_parts_can_be_chosen_only_while_images_are_redacted(page: RedactionPage) -> None:
-    """The parts and the effect are disabled with redaction off; the detector and the switches are not.
+    """The parts, the effect and the redaction of copies are disabled with redaction off; the detector and the other
+    switches are not.
 
     **Test steps:**
 
@@ -170,15 +171,16 @@ def test_the_parts_can_be_chosen_only_while_images_are_redacted(page: RedactionP
     """
     part = child(page, QSpinBox, "male_genitals_spin_box")
     effect = child(page, QComboBox, "effect_combo_box")
-    assert not part.isEnabled() and not effect.isEnabled()
+    exports = child(page, QCheckBox, "redact_exports_check_box")
+    assert not part.isEnabled() and not effect.isEnabled() and not exports.isEnabled()
     assert child(page, QCheckBox, "analyze_on_read_check_box").isEnabled()
     assert detector_editor(page).isEnabled()
 
     redaction_check_box(page).setChecked(True)
-    assert part.isEnabled() and effect.isEnabled()
+    assert part.isEnabled() and effect.isEnabled() and exports.isEnabled()
 
     redaction_check_box(page).setChecked(False)
-    assert not part.isEnabled() and not effect.isEnabled()
+    assert not part.isEnabled() and not effect.isEnabled() and not exports.isEnabled()
 
 
 def test_a_page_built_over_redaction_that_is_on_has_its_parts_enabled(qtbot: QtBot, analysis: AnalysisSettings) -> None:
@@ -200,6 +202,7 @@ def test_a_page_built_over_redaction_that_is_on_has_its_parts_enabled(qtbot: QtB
     ("check_box", "setting"),
     [
         ("redaction_check_box", "redaction_enabled"),
+        ("redact_exports_check_box", "redact_exports"),
         ("analyze_on_read_check_box", "analyze_on_read"),
         ("redo_outdated_check_box", "redo_outdated_on_read"),
     ],
@@ -220,7 +223,7 @@ def test_each_switch_is_a_setting_of_its_own(
 
     page.save_changes()
 
-    names = ("redaction_enabled", "analyze_on_read", "redo_outdated_on_read")
+    names = ("redaction_enabled", "redact_exports", "analyze_on_read", "redo_outdated_on_read")
     assert [getattr(analysis, name) for name in names] == [name == setting for name in names]
     assert not page.is_dirty()
 

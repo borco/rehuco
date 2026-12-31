@@ -5,8 +5,9 @@ from pathlib import Path
 from typing import Final
 from unittest.mock import MagicMock
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication, QImage, QPixmap
+from PIL import Image
+from PySide6.QtCore import QMimeData, Qt
+from PySide6.QtGui import QGuiApplication, QImage, QImageWriter, QPixmap
 from PySide6.QtWidgets import QWidget
 from pytest import fixture, mark
 from pytest_mock import MockerFixture
@@ -20,6 +21,7 @@ from rehuco_agent.fields.widgets import (
     image_mime,
 )
 from rehuco_agent.fields.widgets.image_export import DRAG_PIXMAP_SIZE
+from rehuco_agent.fields.widgets.redaction_effect import Redaction, RedactionEffect
 from rehuco_core import ArchiveCache, ContentImageEntry
 
 pytestmark = mark.usefixtures("real_path_stat")
@@ -106,6 +108,146 @@ def test_an_export_stages_the_unchanged_bytes_under_the_resource_name(staging: P
     staged = Path(url.toLocalFile())
     assert staged == staging / f"rehu-{ID}__screenshots__a.png"
     assert staged.read_bytes() == (resource / "screenshots" / "a.png").read_bytes()
+
+
+class RedactedSource(PathImageSource):
+    """A source that holds its images back, or has a region drawn over them, as a test says."""
+
+    held = False
+    found: Redaction | None = Redaction(((0.0, 0.0, 0.5, 1.0),), RedactionEffect.SOLID)
+
+    @property
+    def releases(self) -> None:
+        """Never fires."""
+        return None
+
+    def is_held(self, index: int) -> bool:
+        """See `~rehuco_agent.fields.widgets.image_source.HeldImageSource`."""
+        del index
+        return self.held
+
+    def redaction(self, index: int) -> Redaction | None:
+        """See `~rehuco_agent.fields.widgets.image_source.RedactedImageSource`."""
+        del index
+        return self.found
+
+
+def exported(mime: QMimeData) -> Path:
+    """The staged file a drop receives.
+
+    :param mime: what was built.
+    :returns: it.
+    """
+    return Path(mime.urls()[0].toLocalFile())
+
+
+@mark.parametrize(
+    ("name", "written"),
+    [("a.png", "a__redacted.png"), ("a.jpg", "a__redacted.jpg"), ("a.gif", "a__redacted.png")],
+)
+def test_a_redacted_export_is_a_new_file_of_redacted_pixels(
+    staging: Path, resource: Path, name: str, written: str
+) -> None:
+    """In the image's own format where Qt writes it, else as PNG, under a marked name; the pixels too.
+
+    **Test steps:**
+
+    * export, with redaction of exports on, an image whose left half is a region, in each of three formats
+    * verify the staged file's name, its filled left half and untouched right half, and the same in the pixels
+    """
+    image = resource / name
+    picture = Image.new("RGB", (40, 20), "#ffffff")
+    picture.save(image)
+    exporter = ImageExporter(staging, lambda: ID, redacts=lambda: True)
+
+    mime = exporter.mime_data(RedactedSource([image], resource), 0)
+
+    assert mime is not None
+    assert exported(mime).name == f"rehu-{ID}__{written}"
+    for pixels in (QImage(str(exported(mime))), mime.imageData()):
+        assert isinstance(pixels, QImage)
+        assert pixels.pixelColor(5, 10).lightness() < 80
+        assert pixels.pixelColor(35, 10).lightness() > 240
+    assert image.read_bytes() != exported(mime).read_bytes()
+
+
+@mark.parametrize(("redacts", "found"), [(False, True), (True, False)])
+def test_an_export_with_nothing_to_redact_is_the_original(
+    staging: Path, resource: Path, redacts: bool, found: bool
+) -> None:
+    """With the setting off, or nothing found in the image, the bytes and the name are the image's own.
+
+    **Test steps:**
+
+    * export with redaction of exports off, and, with it on, an image with no region
+    * verify the unmarked name and the unchanged bytes
+    """
+    image = resource / "screenshots" / "a.png"
+    source = RedactedSource([image], resource)
+    if not found:
+        source.found = None
+
+    mime = ImageExporter(staging, lambda: ID, redacts=lambda: redacts).mime_data(source, 0)
+
+    assert mime is not None
+    assert exported(mime).name == f"rehu-{ID}__screenshots__a.png"
+    assert exported(mime).read_bytes() == image.read_bytes()
+
+
+@mark.parametrize("redacts", [False, True])
+def test_a_held_image_goes_out_only_while_exports_are_not_redacted(
+    staging: Path, resource: Path, redacts: bool
+) -> None:
+    """An original never leaves by accident.
+
+    **Test steps:**
+
+    * export a held image with redaction of exports on and off
+    * verify nothing is handed over with it on, and the original with it off
+    """
+    source = RedactedSource([resource / "screenshots" / "a.png"], resource)
+    source.held = True
+    source.found = None
+
+    mime = ImageExporter(staging, lambda: ID, redacts=lambda: redacts).mime_data(source, 0)
+
+    assert (mime is None) is redacts
+
+
+def test_an_image_that_cannot_be_redacted_is_not_handed_over(staging: Path, resource: Path) -> None:
+    """Bytes that do not decode have no redacted copy, and the original does not stand in.
+
+    **Test steps:**
+
+    * export, with redaction of exports on, a file that is no image but has a region
+    * verify nothing is handed over and nothing staged
+    """
+    broken = resource / "broken.png"
+    broken.write_bytes(b"not an image")
+
+    mime = ImageExporter(staging, lambda: ID, redacts=lambda: True).mime_data(RedactedSource([broken], resource), 0)
+
+    assert mime is None
+    assert not staging.exists()
+
+
+def test_a_redacted_copy_that_cannot_be_written_is_not_handed_over(
+    staging: Path, resource: Path, mocker: MockerFixture
+) -> None:
+    """With no redacted bytes, the original does not stand in.
+
+    **Test steps:**
+
+    * export, with redaction of exports on, an image whose encoding fails
+    * verify nothing is handed over and nothing staged
+    """
+    mocker.patch.object(QImageWriter, "write", return_value=False)
+    source = RedactedSource([resource / "screenshots" / "a.png"], resource)
+
+    mime = ImageExporter(staging, lambda: ID, redacts=lambda: True).mime_data(source, 0)
+
+    assert mime is None
+    assert not staging.exists()
 
 
 def test_a_file_outside_the_record_folder_is_named_by_its_file_name(staging: Path, tmp_path: Path) -> None:

@@ -6,6 +6,9 @@ double-click on an image takes the images beside it, and the same :class:`~..fie
 
 An image copied or dragged out of it (#395) is named as one taken out of a document is: by the record that manages it
 -- its id, else its location -- and its path relative to that record; an image no record manages, by its folder.
+
+The images of a ``.rehu``'s content are held back and redacted as the document's are, by the same settings (#812,
+:mod:`~.roots_redaction`). Any other image is shown as it is.
 """
 
 import logging
@@ -17,9 +20,21 @@ from typing import Final
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QWidget
-from rehuco_core import ArchiveCache, ContentImageEntry, RenameCoordinator, list_archive_images
+from rehuco_core import (
+    DEFAULT_IMAGE_ANALYZER,
+    DEFAULT_IMAGE_EXTRACTOR,
+    ArchiveCache,
+    ContentImageEntry,
+    ContentImageScanner,
+    ImageAnalyzer,
+    ImageExtractor,
+    PreviewStore,
+    RenameCoordinator,
+    list_archive_images,
+)
 
 from ..documents.content_images.content_images_model import ArchiveImageSource
+from ..documents.content_images.scan_reader import ScanReader
 from ..fields.widgets import (
     ImageExporter,
     ImageLightbox,
@@ -29,9 +44,11 @@ from ..fields.widgets import (
     ThumbnailLoader,
     viewer_mode_for,
 )
+from ..settings.excluded_files_settings import shared_excluded_files_settings
 from ..settings.image_viewer_settings import shared_image_viewer_settings
 from ..settings.persistent_settings import staging_folder
 from ..settings.reference_images_settings import shared_reference_images_settings
+from .roots_redaction import RecordImageSource, RootsRedaction
 
 LOG: Final = logging.getLogger(__name__)
 
@@ -44,10 +61,13 @@ class ImagesOwner:
 
     :ivar origin: what the staged name says the images came from (:func:`rehuco_core.staging_origin`).
     :ivar folder: what an image's path is named relative to -- the record's folder, as in a document.
+    :ivar record: the ``.rehu`` whose stored results redact the images (#812); ``None`` when no record manages them,
+        or one that keeps none.
     """
 
     origin: str
     folder: Path
+    record: Path | None = None
 
     @classmethod
     def folder_of(cls, file: Path) -> ImagesOwner:
@@ -66,58 +86,98 @@ class ListingSignals(QObject):
     :param pool: the pool the job runs on, which owns the sender.
     """
 
-    listed = Signal(int, object, list)
-    """``(generation, archive, entries)``: an archive's images, in pack order."""
+    listed = Signal(int, list, object)
+    """``(generation, entries, store)``: what was found, and the record's `~rehuco_core.PreviewStore`, or ``None``
+    with no record."""
 
     def __init__(self, pool: QThreadPool) -> None:
         super().__init__(pool)
 
 
+@dataclass(frozen=True, slots=True)
+class ListingRequest:
+    """What one viewer was asked to open.
+
+    :ivar mode: the surface it was asked for on, read from the keys at the activation.
+    :ivar owner: whose images it shows.
+    :ivar archive: the zip to list; ``None`` for loose files.
+    :ivar images: the loose files, in the order to browse them.
+    :ivar start: the loose file to open on.
+    """
+
+    mode: OverlayMode
+    owner: ImagesOwner
+    archive: Path | None = None
+    images: tuple[Path, ...] = ()
+    start: int = 0
+
+
 class ListingJob(QRunnable):
-    """Lists an archive's images off the GUI thread: the central directory is one read, but over a share it is a slow
-    one.
+    """Reads what a viewer needs before it opens, off the GUI thread, over a share being slow to: an archive's
+    directory, which of some loose files are a record's content, and what is stored of the record's images.
 
     :param signals: the sender to answer through, already wired; released when the job is done.
     :param generation: which request this answers.
-    :param archive: the archive file.
+    :param request: what was asked for.
     :param extensions: the recognized image extensions.
-    :param coordinator: the rename barrier the read is held under.
+    :param excluded_patterns: the junk globs the record's content leaves out.
+    :param coordinator: the rename barrier the reads are held under.
     """
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         signals: ListingSignals,
         generation: int,
-        archive: Path,
+        request: ListingRequest,
         extensions: tuple[str, ...],
+        excluded_patterns: tuple[str, ...],
         coordinator: RenameCoordinator,
     ) -> None:
         super().__init__()
         self.__signals: Final = signals
         self.__generation: Final = generation
-        self.__archive: Final = archive
+        self.__request: Final = request
         self.__extensions: Final = extensions
+        self.__excluded_patterns: Final = excluded_patterns
         self.__coordinator: Final = coordinator
 
     def run(self) -> None:
         try:
+            entries: list[ContentImageEntry] = []
+            store: PreviewStore | None = None
             try:
-                entries = list_archive_images(self.__archive, self.__extensions, self.__coordinator)
+                entries = self.__entries()
+                record = self.__request.owner.record
+                if record is not None:
+                    loading = PreviewStore.of(record, self.__coordinator)
+                    loading.load()
+                    store = loading
             except Exception:  # pylint: disable=broad-exception-caught
-                # the pool would swallow it and no answer would ever arrive: the owner is told there is nothing
-                LOG.exception("Listing the images of %s failed", self.__archive)
-                entries = []
-            self.__signals.listed.emit(self.__generation, self.__archive, entries)
+                # the pool would swallow it and no answer would ever arrive: what was listed is shown as it is
+                LOG.exception("Listing the images of %s failed", self.__request.archive or self.__request.owner.folder)
+            self.__signals.listed.emit(self.__generation, entries, store)
         finally:
             self.__signals.deleteLater()
 
+    def __entries(self) -> list[ContentImageEntry]:
+        """The archive's images, in pack order, or those of the loose files that are the record's content."""
+        archive, record = self.__request.archive, self.__request.owner.record
+        if archive is not None:
+            return list_archive_images(archive, self.__extensions, self.__coordinator)
+        if record is None:
+            # not reached: loose files with no record are shown with nothing listed
+            return []  # pragma: no cover
+        scanner = ContentImageScanner(record, self.__extensions, self.__coordinator, self.__excluded_patterns)
+        return scanner.loose_entries(self.__request.images)
 
-class RootsLightbox(QObject):
+
+class RootsLightbox(QObject):  # pylint: disable=too-many-instance-attributes
     """Opens the lightbox for the Roots view: over a zip's images, or over the images of a folder.
 
-    **One viewer at a time**: opening another closes the previous one and lets go of its archive handles. Nothing is
-    written to disk -- an archive's open handles are the cache's, and the thumbnails are Qt's in-process pixmap
-    cache, as in a document's lightbox -- so everything goes with the viewer.
+    **One viewer at a time**: opening another closes the previous one and lets go of its archive handles. An
+    archive's open handles are the cache's, and the thumbnails are Qt's in-process pixmap cache, as in a document's
+    lightbox, so everything goes with the viewer. What is written to disk is what redaction needs of a record (#812):
+    the working image and the regions of each image shown, in the record's ``.rehuimg``.
 
     The surface it paints on follows the settings, and **Shift**, **Ctrl** and **Ctrl+Shift** held at the activation
     pick the dock, the app window or the whole screen
@@ -126,22 +186,31 @@ class RootsLightbox(QObject):
 
     :param host: the widget the viewer belongs to and covers -- the Roots panel.
     :param coordinator: what every archive read is held under, so it never blocks a rename.
+    :param extractor: who makes the working images of those redacted.
+    :param analyzer: who tags and redacts them.
     """
 
     nothing_to_show = Signal(str)
     """Emitted with a sentence when an archive holds no images, for the owner to say where the user will see it."""
 
-    def __init__(self, host: QWidget, coordinator: RenameCoordinator) -> None:
+    def __init__(
+        self,
+        host: QWidget,
+        coordinator: RenameCoordinator,
+        extractor: ImageExtractor = DEFAULT_IMAGE_EXTRACTOR,
+        analyzer: ImageAnalyzer = DEFAULT_IMAGE_ANALYZER,
+    ) -> None:
         super().__init__(host)
         self.__host: Final = host
         self.__coordinator: Final = coordinator
+        self.__extractor: Final = extractor
+        self.__analyzer: Final = analyzer
         self.__loader: Final = ThumbnailLoader(self)
         self.__generation = 0
         self.__viewer: ImageLightbox | None = None
         self.__strip_visible: bool | None = None
-        self.__pending = (OverlayMode.DOCUMENT_OVERLAY, ImagesOwner("", Path()))
-        """The surface the archive whose listing is out was asked for, read from the keys at the activation, and
-        whose images it holds."""
+        self.__pending = ListingRequest(OverlayMode.DOCUMENT_OVERLAY, ImagesOwner("", Path()))
+        """What the listing that is out was asked for."""
 
     @property
     def viewer(self) -> ImageLightbox | None:
@@ -158,17 +227,12 @@ class RootsLightbox(QObject):
         """
         self.__generation += 1
         # the keys are read now, at the activation: the listing lands later, when they are no longer held
-        self.__pending = (self.__mode(), owner if owner is not None else ImagesOwner.folder_of(archive))
-        pool = QThreadPool.globalInstance()
-        signals = ListingSignals(pool)
-        signals.listed.connect(self.__on_listed)
-        extensions = shared_reference_images_settings().content_image_extensions
-        job = ListingJob(signals, self.__generation, archive, extensions, self.__coordinator)
-        job.setAutoDelete(True)
-        pool.start(job)
+        owner = owner if owner is not None else ImagesOwner.folder_of(archive)
+        self.__list(ListingRequest(self.__mode(), owner, archive=archive))
 
     def open_images(self, images: Sequence[Path], start: int, owner: ImagesOwner | None = None) -> None:
-        """Show loose image files, starting on one of them.
+        """Show loose image files, starting on one of them: at once for files no record manages, else once it is known
+        which of them are its content.
 
         :param images: the files, in the order to browse them; never empty, as the one asked for is among them.
         :param start: the position to open on.
@@ -176,24 +240,72 @@ class RootsLightbox(QObject):
         """
         self.__generation += 1
         owner = owner if owner is not None else ImagesOwner.folder_of(images[0])
-        self.__show(PathImageSource(images, owner.folder), start, None, self.__mode(), owner)
+        if owner.record is None:
+            self.__show(PathImageSource(images, owner.folder), start, None, None, self.__mode(), owner)
+            return
+        self.__list(ListingRequest(self.__mode(), owner, images=tuple(images), start=start))
 
-    @Slot(int, object, list)
-    def __on_listed(self, generation: int, archive: Path, entries: list[ContentImageEntry]) -> None:
+    def __list(self, request: ListingRequest) -> None:
+        """Read on the pool what a viewer needs before it opens.
+
+        :param request: what was asked for.
+        """
+        self.__pending = request
+        pool = QThreadPool.globalInstance()
+        signals = ListingSignals(pool)
+        signals.listed.connect(self.__on_listed)
+        job = ListingJob(
+            signals,
+            self.__generation,
+            request,
+            shared_reference_images_settings().content_image_extensions,
+            shared_excluded_files_settings().excluded_file_patterns,
+            self.__coordinator,
+        )
+        job.setAutoDelete(True)
+        pool.start(job)
+
+    @Slot(int, list, object)
+    def __on_listed(self, generation: int, entries: list[ContentImageEntry], store: PreviewStore | None) -> None:
         """Open the viewer on a listing, unless a newer request has gone out since.
 
         :param generation: which request this answers.
-        :param archive: the archive listed.
-        :param entries: its images.
+        :param entries: the archive's images, or the loose files that are the record's content.
+        :param store: what is stored of the record's images; ``None`` with no record.
         """
         if generation != self.__generation:
             return
-        if not entries:
-            self.nothing_to_show.emit(EMPTY_PACK_MESSAGE.format(name=archive.name))
+        request = self.__pending
+        owner = request.owner
+        if request.archive is not None and not entries:
+            self.nothing_to_show.emit(EMPTY_PACK_MESSAGE.format(name=request.archive.name))
             return
-        mode, owner = self.__pending
-        cache = ArchiveCache(self.__coordinator)
-        self.__show(ArchiveImageSource(entries, cache, owner.folder), 0, cache, mode, owner)
+        redaction = None
+        if store is not None:
+            redaction = RootsRedaction(store, self.__coordinator, self.__extractor, self.__analyzer, self)
+        cache: ArchiveCache | None = None
+        source: ImageSource
+        if request.archive is not None:
+            cache = ArchiveCache(self.__coordinator)
+            source = (
+                ArchiveImageSource(entries, cache, owner.folder)
+                if redaction is None
+                else ArchiveImageSource(
+                    entries,
+                    cache,
+                    owner.folder,
+                    ScanReader(store),
+                    analysis=redaction.analysis,
+                    releases=redaction.released,
+                    redacting=redaction.redacting,
+                )
+            )
+        elif redaction is None:
+            source = PathImageSource(request.images, owner.folder)
+        else:
+            content = {entry.file: entry for entry in entries if entry.file is not None}
+            source = RecordImageSource(request.images, owner.folder, content, redaction)
+        self.__show(source, request.start, cache, redaction, request.mode, owner)
 
     @staticmethod
     def __mode() -> OverlayMode:
@@ -204,14 +316,21 @@ class RootsLightbox(QObject):
         """
         return viewer_mode_for(QApplication.keyboardModifiers(), shared_image_viewer_settings().mode)
 
-    def __show(
-        self, source: ImageSource, index: int, cache: ArchiveCache | None, mode: OverlayMode, owner: ImagesOwner
+    def __show(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self,
+        source: ImageSource,
+        index: int,
+        cache: ArchiveCache | None,
+        redaction: RootsRedaction | None,
+        mode: OverlayMode,
+        owner: ImagesOwner,
     ) -> None:
         """Build the viewer over a source, as the settings ask, replacing any open one.
 
         :param source: the images to navigate.
         :param index: where to start.
         :param cache: the archive handles the source reads through, closed with the viewer; ``None`` for files.
+        :param redaction: what holds the source's images back and draws over them, closed with the viewer.
         :param mode: the surface to paint on, chosen when the viewer was asked for.
         :param owner: whose images they are, as one copied out is named.
         """
@@ -229,12 +348,16 @@ class RootsLightbox(QObject):
             info_visible=settings.lightbox_info_visible,
             backdrop=QColor(settings.lightbox_backdrop),
             double_click_closes=settings.lightbox_double_click_closes,
-            exporter=ImageExporter(staging_folder(), lambda: owner.origin),
+            exporter=ImageExporter(
+                staging_folder(),
+                lambda: owner.origin,
+                redacts=lambda: shared_reference_images_settings().analysis.exports_redacted,
+            ),
         )
         self.__viewer = viewer
         # the closure holds the cache itself: by the time `destroyed` fires the viewer's wrapper is gone, and the
         # next viewer must not close the handles of this one's successor
-        viewer.destroyed.connect(lambda: self.__on_viewer_gone(viewer, cache))
+        viewer.destroyed.connect(lambda: self.__on_viewer_gone(viewer, cache, redaction))
         viewer.strip_visible_changed.connect(self.__remember_strip)
         viewer.reveal()
 
@@ -245,12 +368,18 @@ class RootsLightbox(QObject):
         """
         self.__strip_visible = visible
 
-    def __on_viewer_gone(self, viewer: ImageLightbox, cache: ArchiveCache | None) -> None:
+    def __on_viewer_gone(
+        self, viewer: ImageLightbox, cache: ArchiveCache | None, redaction: RootsRedaction | None
+    ) -> None:
         """Let go of what a viewer read through, once it is destroyed.
 
         :param viewer: the viewer that went.
         :param cache: its archive handles, if it had any.
+        :param redaction: its redaction, if it had any.
         """
+        if redaction is not None:
+            redaction.close()
+            redaction.deleteLater()
         if cache is not None:
             cache.close()
         if self.__viewer is viewer:

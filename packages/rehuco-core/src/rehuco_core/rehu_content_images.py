@@ -11,6 +11,7 @@ Core-side and GUI-free, like its screenshot counterparts.
 """
 
 import zipfile
+from collections.abc import Iterable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -246,6 +247,27 @@ class ContentImageScanner:
         for group in sorted(groups, key=self.__group_order):
             entries.extend(sorted(groups[group], key=image_order))
         return ContentImageListing(tuple(entries), tuple(unreadable))
+
+    def loose_entries(self, paths: Iterable[Path]) -> list[ContentImageEntry]:
+        """Those of some files that are loose images of this resource, as :meth:`scan` lists them, without opening any
+        archive: for a viewer over one folder's files.
+
+        A file that is not content (a screenshot, an excluded file, another record's) or not an image, and one that
+        cannot be measured, is left out.
+
+        :param paths: files under the ``.rehu``'s directory.
+        :returns: their entries, in the order of ``paths``.
+        """
+        directory = self.__rehu_path.parent
+        content = set(enumerate_content_files(self.__rehu_path, self.__excluded_patterns).files)
+        entries: list[ContentImageEntry] = []
+        for path in paths:
+            if path not in content:
+                continue
+            relative = PurePosixPath(path.relative_to(directory).as_posix())
+            if is_content_image(relative, self.__extensions) and (entry := self.__loose_image(path, relative)):
+                entries.append(entry)
+        return entries
 
     @staticmethod
     def __group_order(group: str) -> tuple[tuple[NaturalRun, ...], ...]:

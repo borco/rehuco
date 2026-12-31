@@ -55,6 +55,16 @@
        </widget>
       </item>
       <item>
+       <widget class="QCheckBox" name="redact_exports_check_box">
+        <property name="toolTip">
+         <string>An image copied or dragged out is a redacted copy, under a name ending in __redacted. One still being redacted is not handed over at all.</string>
+        </property>
+        <property name="text">
+         <string>Redact images copied or dragged out</string>
+        </property>
+       </widget>
+      </item>
+      <item>
        <widget class="QCheckBox" name="analyze_on_read_check_box">
         <property name="toolTip">
          <string>Run the detector on an image as it is shown, if it was not run on it yet. The image shows a mark until that is done.</string>
@@ -77,7 +87,7 @@
       <item>
        <widget class="WrappingLabel" name="redaction_note_label">
         <property name="text">
-         <string>The images themselves are never changed, and one copied or dragged out is the original. An image the detector was not run on yet is shown as it is: turn on Tag and redact on read, or use Scan Images.</string>
+         <string>The images themselves are never changed, and one copied or dragged out is the original unless the box above says otherwise. An image the detector was not run on yet is shown as it is: turn on Tag and redact on read, or use Scan Images.</string>
         </property>
         <property name="wordWrap">
          <bool>true</bool>
