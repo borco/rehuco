@@ -66,15 +66,15 @@ per-image data, and each already has a home in the data model.
 | Layer | Holds | Home | Ownership and sync class |
 | --- | --- | --- | --- |
 | **Machine-derived** | per-image tags with confidences, an image embedding, detected person / head / hand / foot boxes, detected blur boxes, keypoints and the posture and head-angle tags derived from them, face boxes with their landmarks and face embeddings, the continuous head pose ([[reference-images#construction-overlays]]), 360° sequence membership, a ~512 px working image, and the model that produced each | the **scan sidecar** beside the `.rehu` ([[reference-images#scan-sidecar]]) | resource metadata: written only by the resource's primary node ([[mounts-and-storage#folder-add]]); travels with the folder; a bookkeeping suffix like `.checksum`, so it never counts as content ([[data-model#checksums]]). **Rebuildable in principle, at GPU-weeks cost — so retained and copied like screenshots, never treated as `.rehudb`-disposable** |
-| **Shared authored — the admin default** | an admin's corrections: body regions added, moved, resized or deleted; per image its **redaction mode, skip flag and hand-drawn layers** ([[reference-images#region-editor]]); manual 360° groupings; per-image shared tags; actor verdicts on a face — *this is X*, *this is not X* ([[reference-images#actors]]) | the `reference_images` block of the `.rehu`, inline, **sparse** (only images someone touched) | resource metadata: single writer, online-only edit in v1 ([[sync#overview]]); the layer every user sees by default |
-| **Per-user** | favorites (image keys), per-user region overrides, a construction overlay's fit per image ([[reference-images#construction-overlays]]) | the block's `users.<name>` map ([[field-schema#per-user-shared]]), sparse | per-user state: mergeable, offline-editable, writable through any node |
+| **Shared authored — the admin default** | per image its **regions**, each a rectangle with tags, an enabled flag and an id, and the image's own tags, the *Whole image* row ([[reference-images#region-editor]]); per image its **redaction mode, skip flag and hand-drawn layers** ([[reference-images#region-editor]]); manual 360° groupings; actor verdicts on a face — *this is X*, *this is not X* ([[reference-images#actors]]) | the `reference_images` block of the `.rehu`, inline, **sparse** (only images someone touched) | resource metadata: single writer, online-only edit in v1 ([[sync#overview]]); the layer every user sees by default |
+| **Per-user** | favorites (image keys), a construction overlay's fit per image ([[reference-images#construction-overlays]]) | the block's `users.<name>` map ([[field-schema#per-user-shared]]), sparse | per-user state: mergeable, offline-editable, writable through any node |
 
-**Render-time merge rule: the scan provides, the admin layer overrides, the current user's layer overrides
-that.** "Other users" is a *view* of their `users.<name>` entries and is never merged into anyone's rendering.
-The viewer offers the three as a toggle — **default (admin)** / **current user** / **other users** — which is a
-presentation rule in the spirit of [[field-schema#per-user-shared]]'s table rather than an access boundary:
-private is not secret, and the file is readable by anyone who has it. Editing a region while viewing another
-user's layer writes into the **current user's** entry, never theirs — that is the requested "user override".
+**Nothing authored is merged with what a model found, and nothing per-user with what is shared.** A region drawn by
+hand sits beside the boxes a scan stage files, as a hand-drawn redaction layer sits beside the scanner's finds:
+neither changes the other, a search reads both ([[reference-images#modes]]), and a re-run of a stage leaves the
+authored ones alone. The per-user layer holds only what is one user's by nature, a favorite and an overlay's fit.
+Another user's entries are never merged into anyone's rendering, though the file is readable by anyone who has it
+([[field-schema#per-user-shared]]: private is not secret), and an edit is written to the **current user's** entry.
 
 **Redaction has no per-user layer: every user sees the same.** What is made by hand for an image, its mode, its skip
 flag and its layers ([[reference-images#region-editor]]), is kept once for the record, in the shared authored layer,
@@ -857,6 +857,12 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   — the tagger and rules over the pose stage's keypoints ([[reference-images#scan-sidecar]]) — merged into
   one vocabulary at the higher confidence, both stamped.
 
+- **Regions in the results** *(proposed)*. A region made by hand ([[reference-images#region-editor]]) that is
+  enabled is a result beside whole images, matched by its own tags and shown as a crop of its image. One whose tags
+  name a part counts as that part's box, its size in frame the rectangle's, so a hand-marked head ranks among the
+  detected ones. The cross-pack index ([[reference-images#cross-pack-index]]) reads regions and an image's own tags
+  from the record's block, its one source that is not a sidecar.
+
 ## §18.11a Redaction scope: app, document, image
 
 [[[reference-images#redaction-scope]]]
@@ -916,14 +922,35 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   feed dynamic access grants" bullet ([[reference-images#open-questions]]). Recorded there as a
   forward-compatible note, not a commitment.
 
-## §18.12 The redaction panel
+## §18.12 The image panel: Redaction, Regions, Guides
 
 [[[reference-images#region-editor]]]
 
+**Status: decided, not built**, tab by tab as each says below.
+
+One panel holds what is made by hand for one image. It is in the maximized view of a record's content images, shown
+and hidden with **N**, at the right of the picture, as **T** shows and hides the thumbnail row. The Roots lightbox
+has none. It has a tab for each kind of work, and is remembered, its current tab with it, as the thumbnail row is.
+
+```text
+ [Redaction] [Regions] [Guides]
+```
+
+- **The current tab decides what a drag on the picture does** *(proposed)*: on Redaction, on a Manual image, it is
+  the lasso; on Regions it moves or resizes the current region; otherwise it takes the image out (#395), as it does
+  with the panel hidden.
+- **A tab that is not built is not there**, and the tab bar is hidden while there is one tab.
+- **Each tab has its own history** (#820): **Ctrl+Z** undoes the last step made on the current tab, for the image
+  shown, and never what another tab made; **Ctrl+Y** and **Ctrl+Shift+Z** redo it. The history is the session's,
+  lost when the app closes, and a setting says how many images keep theirs, 50 by default: past it, the image edited
+  longest ago loses its history and none of its changes.
+
+### The Redaction tab
+
 **Status: decided, not built** (the owner's design of 2026-12-31; the storage is #326, the drawing #814, the panel #327
 and the lasso #816). An earlier wish-list had a sub-dock with two previews, boxes that were moved and scaled, areas of
-several classes and a per-user toggle: none of it is kept for redaction. How **body regions** (person, head, hands,
-feet) are corrected is still open ([[reference-images#open-questions]]).
+several classes and a per-user toggle: none of it is kept for redaction.
+Rectangles that are moved and scaled are back in the Regions tab below, which is not redaction.
 
 A detector is wrong in two ways: it redacts what is not there, and it misses or misplaces what is. The fix for
 both is the same: the image is taken out of the detector's hands.
@@ -944,8 +971,8 @@ both is the same: the image is taken out of the detector's hands.
   - Setting an image to Manual for the first time fills its layers with what the scanner found of each class, each
     box a four-point outline, at any confidence.
   - Setting it back to Auto keeps the layers; they are not drawn until it is Manual again.
-- **The panel** is in the maximized view of a record's content images, shown and hidden with **N**, at the right of
-  the picture, as **T** shows and hides the thumbnail row. The Roots lightbox has none.
+- **The tab** is the panel's first: the mode and *Skip* on one line, the three rows, and under them the opacity
+  slider and *Reset*.
 
   ```text
   (o) Auto   ( ) Manual          [ ] Skip
@@ -954,7 +981,7 @@ both is the same: the image is taken out of the detector's hands.
   | [ ] Female Genitals              35% |
   | [ ] Male Genitals                 0% |
   +--------------------------------------+
-                                   Reset
+  ------------O-----               Reset
   ```
 
   - **Three rows**, drawn as the app's lists are, the current one highlighted. A row's **checkbox** shows or hides
@@ -964,6 +991,12 @@ both is the same: the image is taken out of the detector's hands.
   - **While the panel is shown, everything is on the picture, whatever the settings say**: every layer, and every
     find of the scanner at any confidence as a read-only outline with its confidence beside it. The current layer
     is in one color, the others in another.
+  - **The opacity slider** sets how see-through the areas are while the panel is shown, so that the picture under an
+    area can be judged, and one that is too big cut back with the lasso. It runs **from 0 to 1**: at 0 an area is
+    transparent and only its outline is shown, at 1 it is opaque, drawn as in normal operation. There is **one
+    value for the whole application**: where several images show the slider, all follow the one that is moved, and
+    each picture is redrawn. *Proposed*: the outline always at full strength; the value remembered across restarts;
+    on Auto it applies to the finds, on Manual to the layers; disabled while *Skip* is ticked.
 - **The lasso is the only tool** (#816). On Manual, a freehand stroke on the picture is closed and **added to the
   current layer**; with **Ctrl** it is **removed** from it. There is no button to add an area and none to delete
   one. A stroke over an outline merges with it, one elsewhere is a second outline, one removed from the middle
@@ -980,9 +1013,86 @@ both is the same: the image is taken out of the detector's hands.
 - **The detection markers** ([[reference-images#modes]]) of a Manual image follow its layers' checkboxes: yellow for
   nipples ticked, red for either genitals layer ticked, gray for none. A skipped image has the gray one.
 - **Proposed, not yet the owner's**: the panel at the right and not the left; the digits only while the panel is
-  shown; areas as see-through tints while the panel is shown, the real effect back as it is hidden; the radios, the
+  shown, and on this tab; the opacity slider's details, as marked with it; the radios, the slider, the
   rows and Reset disabled while Skip is ticked; and a drag on the picture being the lasso, not a drag out (#395),
   while the lasso can be used.
+
+### The Regions tab
+
+**Status: decided in outline, not built** (the owner's design of 2027-01-01; the storage is #326, the tab #819).
+
+A region is a rectangle on an image with tags of its own: a head at three quarters, a pair of hands, a face worth
+coming back to. It is an annotation and a bookmark, and to a search it is an image in its own right
+([[reference-images#modes]]). It answers what the dropped sub-dock left open, how body regions are corrected: the
+boxes a scan stage files ([[reference-images#scan-sidecar]]) are never edited, and a region made by hand sits beside
+them ([[reference-images#layers]]). So regions need no model installed.
+
+- **Per image, its own tags and a list of regions**, the record's, in the shared layer of the `reference_images`
+  block: every user sees and searches the same.
+  - A region is **a rectangle** in fractions of the image, upright as the app shows it, **a list of tags**, **an
+    enabled flag** and **an id**, so that a search result, and later a bookmark, can name it.
+  - A tag is a name, on the region or not: one plain list, no flag per tag.
+  - Regions may overlap, and there may be any number.
+- **The rows are an accordion**: the current one is expanded, the others are one line each.
+
+  ```text
+   [Redaction] [Regions] [Guides]
+  +----------------------------------------+
+  |                         Add new region |
+  |     | Whole image: male              | |
+  | [ ] | head, 3/4                    X | |
+  | [x] | feet                         X | |
+  | [x] | hand, male                   X | |
+  |     |--------------------------------| |
+  |     | [ hand              ] X        | |
+  |     | [                   ]          | |
+  |     |--------------------------------| |
+  |     | [x] male   [ ] fighter         | |
+  |     | [ ] swords                     | |
+  +----------------------------------------+
+  ```
+
+  - **The first row is the whole image**: the same editor, no rectangle, no checkbox and no X. Its tags are the
+    image's own, and tags chain from the pack to the image to the region.
+  - **A row's checkbox enables the region.** One that is not enabled is kept and is not searched.
+  - **A row's X deletes the region**, at once.
+  - **A row's top line is its tags**, comma-joined, the same text expanded or not.
+  - **Add new region**, a label that acts as a link, adds one and makes it current. A region is added and deleted
+    from the panel only: no drag on empty picture draws one, and no key deletes one.
+- **The expanded row edits the tags.**
+  - **An own tag is an edit input with an X.** Renaming it is typing in it. The last input is always empty: typing
+    in it makes it a tag, with a new empty one under it. An input emptied is a tag removed.
+  - **An inherited tag is a checkbox**: the image's tags first, then the pack's (`advertised_tags`, `extra_tags`,
+    [[field-schema#field-mapping]]). A tick puts that name on the region. They are plain checkboxes that wrap, as a
+    multiple-choice field's do, so a pack with many tags does not make the row a screen tall.
+  - The whole image's row expands the same way, its inherited tags being the pack's.
+- **Every change is a step that can be undone** (#820), making a region current included, as a selection is a step
+  in Blender.
+- **The inherited tags follow the record**: a tag added to the record's tags is in the list at once, and is ticked on
+  the record's regions.
+- **Nothing removes a region but its X.** When the image itself changes, its regions are kept for review
+  ([[reference-images#image-identity]]): deleting one that is no longer right is less work than drawing them all
+  again.
+- **The current region is edited on the picture**: dragged by a corner or a side to resize it, by its inside to move
+  it.
+- **Proposed, not yet the owner's**:
+  - a new region is a rectangle at the center of the picture, half its width and height, to be moved and resized
+    from there;
+  - a click on a rectangle makes its row current;
+  - with this tab current every region is outlined, its tags beside it, the current one with handles, one not
+    enabled dashed; redaction is drawn as the settings say, the see-through areas being the Redaction tab's;
+  - to a search a region is a crop of its image: shown as one, opened as the whole image with the region outlined,
+    and redacted as the image is;
+  - a region whose tags name a part counts as that part's box, its size in frame the rectangle's
+    ([[reference-images#modes]]);
+  - a library-wide rename of a tag (#559) covers an image's and a region's tags.
+- **An intention, not planned**: the part boxes of the pose stage listed on this tab as suggestions to adopt.
+
+### The Guides tab
+
+**Status: reserved.** The third tab is for drawing guides over the image, one or more at a time: Loomis's head, body
+guides. Nothing of it is designed here. The construction overlays of [[reference-images#construction-overlays]] are
+specified as a top-level dock; whether they become this tab is open ([[reference-images#open-questions]]).
 
 ## §18.13 360° sequences
 
@@ -1160,7 +1270,9 @@ projected and drawn with `QPainter`) is reproduced here only in what it decided.
   ([[reference-images#layers]]), so a corrected overlay survives reopening.
 - **The surface.** A top-level dock beside the browsers, fed by the current image of an image browser or a
   Content Images dock, so it needs no open document. It draws over the **original** image, never the working
-  image. Handles: translate, rotate, scale and incline for a head; joints for the mannequin.
+  image. Handles: translate, rotate, scale and incline for a head; joints for the mannequin. A **Guides** tab is
+  reserved in the image panel ([[reference-images#region-editor]]); whether the overlays move there is open
+  ([[reference-images#open-questions]]).
 - **Drawing comparison** ([[plugins#refimages-plugin]]'s exploratory critique — landmarks on the reference and
   on the user's drawing, deltas narrated) consumes the same landmark rows and belongs with this view when it
   is ever built.
@@ -1203,8 +1315,10 @@ working reference until #588 lands, which deletes it.
 
 Local to this document; the global list is [[appendices.open-questions#still-open]].
 
-- How body regions (person, head, hands, feet) are corrected, and whether an admin edits the shared layer directly
-  or promotes an override; redaction's own editor is decided ([[reference-images#region-editor]]).
+- **Guides: a tab of the image panel, or the top-level dock** of [[reference-images#construction-overlays]]. The tab
+  is reserved ([[reference-images#region-editor]]) and nothing of it is designed. How body regions (person, head,
+  hands, feet) are corrected is no longer open: the detected boxes are not edited, a region made by hand sits beside
+  them, and it is the record's.
 - **Redaction on an image with no person in it**: a detector finds parts in a mountain, a tank, an insect. *Skip*
   fixes one image, or a selection, by hand ([[reference-images#region-editor]]). Undecided: a person gate before the
   detector or before the drawing, which waits for the tagger or the part boxes
