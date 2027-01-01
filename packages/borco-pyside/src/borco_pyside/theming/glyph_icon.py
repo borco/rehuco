@@ -13,7 +13,7 @@ from PySide6.QtCore import QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QIconEngine, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
 
-from .utils import painted_pixmap
+from .utils import engine_icon, painted_pixmap
 
 
 class Glyph(NamedTuple):
@@ -40,7 +40,7 @@ def glyph_icon(glyph: str, family: str, color: QColor | QPalette.ColorRole) -> Q
         palette as it paints -- see :class:`GlyphIconEngine`.
     :returns: a scalable ``QIcon`` backed by a :class:`GlyphIconEngine`.
     """
-    return QIcon(GlyphIconEngine(glyph, family, color))
+    return engine_icon(GlyphIconEngine(glyph, family, color))
 
 
 class GlyphIconEngine(QIconEngine):

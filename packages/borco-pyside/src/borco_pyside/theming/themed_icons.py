@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication
 from .checked_chrome import CheckedToolButtonChrome
 from .glyph_icon import GlyphIconEngine
 from .svg_recolor import recolor_svg
-from .utils import painted_pixmap, read_resource_bytes
+from .utils import engine_icon, painted_pixmap, read_resource_bytes
 
 
 class PaletteSvgIconEngine(QIconEngine):
@@ -147,7 +147,7 @@ class ThemedIcons(QObject):
             return cached
         engine = PaletteSvgIconEngine(read_resource_bytes(path), flat=flat, role=role)
         self.__engines.append(engine)
-        icon = QIcon(engine)
+        icon = engine_icon(engine)
         self.__icons[key] = icon  # pylint: disable=unsupported-assignment-operation
         return icon
 
@@ -168,7 +168,7 @@ class ThemedIcons(QObject):
             return cached
         engine = GlyphIconEngine(glyph, family, color_role)
         self.__engines.append(engine)
-        icon = QIcon(engine)
+        icon = engine_icon(engine)
         self.__glyph_icons[key] = icon  # pylint: disable=unsupported-assignment-operation
         return icon
 

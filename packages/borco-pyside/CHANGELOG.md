@@ -9,6 +9,13 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+### Fixed
+
+- An icon drawn by one of the theming's own engines (`recolored_svg_icon`, `glyph_icon`, `themed_svg_icon`,
+  `themed_glyph_icon`) no longer brings the process down with a corrupted heap when the garbage collector frees it as
+  part of a reference cycle. PySide deleted the engine while the icon still owned it, and the icon deleted it again.
+  The new `theming.utils.engine_icon` builds such an icon safely.
+
 ## [0.5.3] - 2026-12-28
 
 No changes: every package is released under the monorepo's one number.
