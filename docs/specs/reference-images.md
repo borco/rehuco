@@ -857,8 +857,10 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
   — the tagger and rules over the pose stage's keypoints ([[reference-images#scan-sidecar]]) — merged into
   one vocabulary at the higher confidence, both stamped.
 
-- **Regions in the results** *(proposed)*. A region made by hand ([[reference-images#region-editor]]) that is
-  enabled is a result beside whole images, matched by its own tags and shown as a crop of its image. One whose tags
+- **Regions in the results.** A region made by hand ([[reference-images#region-editor]]) that is enabled is an
+  **extra result** of the image search, beside the images, and the search has a flag that leaves regions out or in,
+  in by default.
+  *Proposed:* a region is matched by its own tags and shown as a crop of its image. One whose tags
   name a part counts as that part's box, its size in frame the rectangle's, so a hand-marked head ranks among the
   detected ones. The cross-pack index ([[reference-images#cross-pack-index]]) reads regions and an image's own tags
   from the record's block, its one source that is not a sidecar.
@@ -936,12 +938,27 @@ has none. It has a tab for each kind of work, and is remembered, its current tab
  [Redaction] [Regions]
 ```
 
-- **The current tab decides what a drag on the picture does** *(proposed)*: on Redaction, on a Manual image, it is
-  the lasso; on Regions it draws a region or changes the current one; otherwise it takes the image out (#395), as it
-  does with the panel hidden.
+- **With the panel shown a plain drag is the current tab's tool.** On Redaction it adds to the layer, and Ctrl+drag
+  removes from it. On Regions Alt+drag draws a region, inside a drawn one too; over a region the pointer is the move
+  pointer and a plain drag moves it, as in Illustrator, and a plain drag that starts over no region does nothing.
+  On Guides a drag works only on a control point, which it moves,
+  and elsewhere does nothing. **The image is taken out by Ctrl+Alt+drag** (#395), on every tab; with the panel
+  hidden, by a plain drag as before.
+- **A region's handles and a guide's control points are shown only with their own tab current**, and only then can
+  one be selected or changed. With another tab current a region or a guide is at most drawn, if it is ticked above
+  the tabs, and no click or drag reaches it.
 - **A tab that is not built is not there**, and the tab bar is hidden while there is one tab.
+- **Above the tabs** is what is the image's and the picture's, not a tab's:
+  - **Hidden** (#821), in a *Current Image* group: such an image is not shown in the grid and not searched, unless
+    *Show hidden images* is ticked, in the *All Images* group above it and on
+    the Content Images toolbar. The image just ticked stays until another is shown, and a hidden image is
+    scanned as any other unless it is skipped.
+  - **Redactions, Regions, Guides** (#822), in the same group: what is shown, one value each for the app, also in the
+    settings. **A dragged or copied image is the picture as on screen** when the drag starts: what is switched off
+    is not in it.
 - **Each tab has its own history** (#820): **Ctrl+Z** undoes the last step made on the current tab, for the image
-  shown, and never what another tab made; **Ctrl+Y** and **Ctrl+Shift+Z** redo it. The history is the session's,
+  shown, and never what another tab made; **Ctrl+Y** and **Ctrl+Shift+Z** redo it. The keys act only while the panel
+  is shown. The history is the session's,
   lost when the app closes, and a setting says how many images keep theirs, 50 by default: past it, the image edited
   longest ago loses its history and none of its changes. An image changed other than by a step of the panel loses
   its history too. The setting is on a top-level *Undo* page of the settings.
@@ -996,8 +1013,9 @@ both is the same: the image is taken out of the detector's hands.
     area can be judged, and one that is too big cut back with the lasso. It runs **from 0 to 1**: at 0 an area is
     transparent and only its outline is shown, at 1 it is opaque, drawn as in normal operation. There is **one
     value for the whole application**: where several images show the slider, all follow the one that is moved, and
-    each picture is redrawn. The value is remembered across restarts. *Proposed*: the outline always at full
-    strength; on Auto it applies to the finds, on Manual to the layers; disabled while *Skip* is ticked.
+    each picture is redrawn. The value is remembered across restarts, the outline is always at full strength, and
+    the slider is disabled while *Skip* is ticked. *Proposed*: on Auto it applies to the finds, on Manual to the
+    layers.
 - **The lasso is the only tool** (#816). On Manual, a freehand stroke on the picture is closed and **added to the
   current layer**; with **Ctrl** it is **removed** from it. There is no button to add an area and none to delete
   one. A stroke over an outline merges with it, one elsewhere is a second outline, one removed from the middle
@@ -1032,8 +1050,12 @@ them ([[reference-images#layers]]). So regions need no model installed.
   block: every user sees and searches the same.
   - A region is **a rectangle** in fractions of the image, upright as the app shows it, **a list of tags**, **an
     enabled flag** and **an id**, so that a search result, and later a bookmark, can name it.
-  - A tag is a name, on the region or not: one plain list, no flag per tag.
-  - Regions may overlap, and there may be any number.
+  - A tag is a name, on the region or not. **What is ticked is what is stored, and what finds the region**: one list
+    of names, its own and the inherited ones ticked, and nothing stored as "not this one".
+  - Regions may overlap, and there may be any number. **The list's order is their order on the picture**, the first
+    row on top, and a row is dragged by its grab area, or moved by a shortcut, to another place in it, so that one
+    covered by
+    another can be reached.
 - **The rows are an accordion**: the current one is expanded, the others are one line each.
 
   ```text
@@ -1053,36 +1075,43 @@ them ([[reference-images#layers]]). So regions need no model installed.
   +----------------------------------------+
   ```
 
-  - **The first row is the whole image**: the same editor, no rectangle, no checkbox and no X. Its tags are the
+  - **The first row is the whole image**: a region the size of the image, which cannot be moved, resized or
+    deleted, under every rule a region is under, with no checkbox and no X. On the picture it is nothing: it cannot
+    be selected, a drag inside it moves nothing, and the pointer over it is never the move pointer. Its tags are the
     image's own, and tags chain from the pack to the image to the region.
   - **A row's checkbox enables the region.** One that is not enabled is kept and is not searched.
   - **A row's X deletes the region**, at once, and so does **Delete** for the current one.
   - **A row's top line is its tags**, comma-joined, the same text expanded or not.
   - **Add new region**, a label that acts as a link, adds one and makes it current: a rectangle at the center of
-    the picture, half its width and half its height. **A drag on empty picture draws one** too, and **a click on a
+    the picture, half its width and half its height. **Alt+drag draws one** too, anywhere, and **a click on a
     rectangle makes its row current**. Undo (#820) is what makes a key and a drag this quick safe.
 - **The expanded row edits the tags.**
   - **An own tag is an edit input with an X.** Renaming it is typing in it. The last input is always empty: typing
     in it makes it a tag, with a new empty one under it. An input emptied is a tag removed.
   - **An inherited tag is a checkbox**: the image's tags first, then the pack's (`advertised_tags`, `extra_tags`,
-    [[field-schema#field-mapping]]). A tick puts that name on the region. They are plain checkboxes that wrap, as a
+    [[field-schema#field-mapping]]). A new region starts with all of them ticked, and so does an image; unticking
+    one takes that name off. They are plain checkboxes that wrap, as a
     multiple-choice field's do, so a pack with many tags does not make the row a screen tall.
   - The whole image's row expands the same way, its inherited tags being the pack's.
 - **Every change is a step that can be undone** (#820), making a region current included, as a selection is a step
   in Blender.
 - **The inherited tags follow the record**: a tag added to the record's tags is in the list at once, and is ticked on
-  the record's regions.
+  every region and image the record has; one removed from the record is lost by all that had it.
 - **Nothing removes a region but its X.** When the image itself changes, its regions are kept for review
   ([[reference-images#image-identity]]): deleting one that is no longer right is less work than drawing them all
   again.
+- **With this tab current every region is outlined** on the picture.
+- **Shift held while a region is moved or resized makes the drag fine**: one pixel on screen for several of the
+  mouse, so that an edge can be placed exactly.
 - **The current region is edited on the picture**: dragged by a corner or a side to resize it, by its inside to move
   it.
 - **Proposed, not yet the owner's**:
-  - with this tab current no drag takes the image out (#395): one that starts on the current region moves it or
-    resizes it, and one that starts on empty picture draws a region; the lasso is the Redaction tab's, the handles
-    the Guides tab's;
-  - with this tab current every region is outlined, its tags beside it, the current one with handles, one not
-    enabled dashed; redaction is drawn as the settings say, the see-through areas being the Redaction tab's;
+  - a drag that moves a region makes it current; of several regions under the pointer the one moved is the current
+    one if it is among them, else the one highest in the list;
+  - the corners and sides that resize are the current region's only;
+  - a cyan square as the mark of a hidden image that *Show Hidden* shows (#821);
+  - beside a region's outline, which is decided: its tags next to it, handles on the current one, a dashed outline on
+    one not enabled; redaction is drawn as the settings say, the see-through areas being the Redaction tab's;
   - to a search a region is a crop of its image: shown as one, opened as the whole image with the region outlined,
     and redacted as the image is;
   - a region whose tags name a part counts as that part's box, its size in frame the rectangle's
@@ -1117,7 +1146,8 @@ or more at a time: Loomis's head, body guides. They are the construction overlay
   +----------------------------------------+
   ```
 
-- **Proposed, not yet the owner's**: a row's checkbox shows and hides its guide; what a kind can be set to, a grid's
+- **A row's checkbox shows and hides its guide.** The grid and the perspective guides are plain 2D geometry of #590;
+  Loomis and any other head cage come from the models of #588. *Proposed*: what a kind can be set to, a grid's
   spacing, is tried on the picture first, a control point dragged, before it gets a control in the row.
 
 ## §18.13 360° sequences
