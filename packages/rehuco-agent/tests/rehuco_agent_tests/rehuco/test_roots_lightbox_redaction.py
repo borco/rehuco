@@ -21,7 +21,7 @@ from pytestqt.qtbot import QtBot
 from rehuco_agent.fields.widgets import ImageLightbox
 from rehuco_agent.fields.widgets.detection_markers import DetectionMarker
 from rehuco_agent.fields.widgets.image_selector import PreviewLabel
-from rehuco_agent.fields.widgets.image_source import is_held, markers_of, redaction_of
+from rehuco_agent.fields.widgets.image_source import is_held, is_unredacted, markers_of, redaction_of
 from rehuco_agent.fields.widgets.redaction_effect import SOLID_COLOR, RedactionEffect
 from rehuco_agent.fields.widgets.thumbnail_row import ThumbnailRow
 from rehuco_agent.rehuco.roots_lightbox import ImagesOwner, RootsLightbox
@@ -350,3 +350,52 @@ def test_a_held_image_is_not_copied_and_a_redacted_one_is_copied_redacted(
     for image in (QImage(str(path)), mime.imageData()):
         assert isinstance(image, QImage)
         assert image.pixelColor(image.rect().center()).name() == SOLID_COLOR
+
+
+def test_an_image_nobody_has_looked_at_is_not_copied(
+    qtbot: QtBot, record: Path, lightbox: RootsLightbox, step: Step, analysis: AnalysisSettings
+) -> None:
+    """Shown as it is with *Tag and redact on read* off, it may show what is to be redacted (#817).
+
+    **Test steps:**
+
+    * with that off and redaction of copies on, open the pack and press Ctrl+C
+    * verify the clipboard is untouched
+    * turn redaction of copies off, press Ctrl+C, and verify the original is copied
+    """
+    del step
+    analysis.redact_exports = True
+    analysis.analyze_on_read = False
+    clipboard = QGuiApplication.clipboard()
+    clipboard.setText("before")
+
+    lightbox.open_archive(record.parent / "pack.zip", owner(record))
+    viewer = opened(qtbot, lightbox)
+    qtbot.waitUntil(lambda: middle_color(viewer) is not None, timeout=WAIT_TIMEOUT_MS)
+    qtbot.keyClick(viewer, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    assert clipboard.text() == "before"
+
+    analysis.redact_exports = False
+    qtbot.keyClick(viewer, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    assert clipboard.mimeData().hasUrls()
+
+
+def test_of_loose_images_only_a_records_content_lacks_a_look(
+    qtbot: QtBot, record: Path, lightbox: RootsLightbox, step: Step, analysis: AnalysisSettings
+) -> None:
+    """A screenshot beside it is not redacted, so it is never left out of a copy (#817).
+
+    **Test steps:**
+
+    * with *Tag and redact on read* off, open a loose picture and a screenshot beside it
+    * verify only the content picture is said to lack a look, and with redaction off, neither
+    """
+    del step
+    analysis.analyze_on_read = False
+    lightbox.open_images([record.parent / "loose.png", record.parent / "info00.png"], 0, owner(record))
+    viewer = opened(qtbot, lightbox)
+
+    assert [is_unredacted(viewer.source, index) for index in range(2)] == [True, False]
+
+    analysis.redaction_enabled = False
+    assert not is_unredacted(viewer.source, 0)

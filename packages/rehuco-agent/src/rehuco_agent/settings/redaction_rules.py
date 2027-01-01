@@ -81,6 +81,14 @@ class RedactionRules:
         regions = tuple((box.left, box.top, box.right, box.bottom) for box in boxes or () if self.__redacts(box))
         return Redaction(regions, self.effect) if regions else None
 
+    def lacks_a_look(self, boxes: Iterable[BlurBox] | None) -> bool:
+        """Whether an image may show what is to be redacted, with nobody knowing (#817).
+
+        :param boxes: the regions found in it, or ``None`` when nobody has looked.
+        :returns: whether nobody has looked, while any class is redacted.
+        """
+        return boxes is None and any(self.rule(one).redacted for one in BlurClass)
+
     def __redacts(self, box: BlurBox) -> bool:
         """Whether a region is redacted.
 

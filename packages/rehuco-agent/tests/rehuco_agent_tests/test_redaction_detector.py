@@ -4,7 +4,9 @@ step runs it.
 The models are never loaded: the detectors' own answers are stand-ins.
 """
 
+import sys
 from collections.abc import Iterator
+from importlib.util import find_spec, module_from_spec
 from pathlib import Path
 from typing import Final
 
@@ -103,7 +105,9 @@ def test_without_the_package_there_is_nothing_to_choose(mocker: MockerFixture) -
 
     * take the package away
     * verify no model is offered, none still works, and anything else says what is missing
+    * verify a download says so too
     """
+    small = downloadable_models()[0]
     mocker.patch.object(redaction_detector, "vision", None)
 
     assert not redaction_detector.has_vision()
@@ -113,6 +117,27 @@ def test_without_the_package_there_is_nothing_to_choose(mocker: MockerFixture) -
         assert problem_with(choice) == redaction_detector.NO_PACKAGE_TEXT
     with raises(ValueError, match="not installed"):
         hash_of(Path("mine.onnx"))
+    with raises(ValueError, match="not installed"):
+        download(small, print)
+
+
+def test_the_module_loads_where_the_package_is_not_installed(mocker: MockerFixture) -> None:
+    """The import of the package may fail: the module then has none, and says so.
+
+    **Test steps:**
+
+    * have the package's import fail, and run the module's code as a module of its own
+    * verify it has no package
+    """
+    mocker.patch.dict(sys.modules, {"rehuco_vision": None})
+    spec = find_spec(redaction_detector.__name__)
+    assert spec is not None and spec.loader is not None
+    without = module_from_spec(spec)
+
+    spec.loader.exec_module(without)
+
+    assert not without.has_vision()
+    assert redaction_detector.has_vision()
 
 
 # endregion

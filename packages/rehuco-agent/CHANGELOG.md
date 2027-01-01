@@ -35,12 +35,18 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 - The **Roots** view's maximized view holds back and redacts the images of a resource the same way the document's does.
   An image that belongs to no `.rehu` resource is shown as it is (#812).
 - **Redact images copied or dragged out**, on the same page and off to start with, hands over a redacted copy, named
-  `…__redacted`, from the *Content Images* dock and from a maximized view. An image still waiting to be redacted is not
-  handed over. A drag of a row in the *Roots* view still takes the original (#812).
+  `…__redacted`, from the *Content Images* dock and from a maximized view. An image still waiting to be redacted, or not
+  scanned yet, is not handed over. A drag of a row in the *Roots* view still takes the original (#812).
 - **Show detection markers**, on the same page and off to start with, puts small colored squares on each thumbnail of
   the *Content Images* dock and of a maximized view for what was found in its image: red for genitals, yellow for female
   nipples, gray for nothing. Every find counts, an unsure one too, whatever is redacted. An image the detector
   was not run on yet has none (#813).
+- **Several images at once** in the *Content Images* dock: Ctrl+click adds an image or takes it out, Shift+click and
+  Shift with the arrows take a range, and Ctrl+A takes the whole pack, or with *Redact Images* on, what of it was
+  scanned. On a folder's banner, Ctrl+click adds or takes out all its images and Shift+click extends the range over
+  them; a folded folder is one item of a range. *Copy* and a drag then hand over a file for each, and the status line
+  says what was left out. A copy of many runs in the background, with a banner to cancel it, and the clipboard keeps
+  what it had until all are ready (#817).
 - **What finds them** is chosen on the same page: a NudeNet model, downloaded from there with its size and its AGPL-3.0
   license shown, an ONNX file of your own, or a detection server on this computer. Their places are kept in the
   `.rehuimg` file. Images never leave the computer, and nothing is downloaded unasked. The installers include what this
@@ -48,6 +54,7 @@ released becomes the body of the GitHub Release, so each entry is written to be 
 
 ### Changed
 
+- A click on a folder's banner in the *Content Images* dock clears the selection, whichever folder it was in (#817).
 - **The macOS app needs macOS 14 or later**, for the library that runs the detectors (#324).
 
 ## [0.5.3] - 2026-12-28

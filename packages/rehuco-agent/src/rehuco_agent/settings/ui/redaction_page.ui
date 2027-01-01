@@ -57,7 +57,7 @@
       <item>
        <widget class="QCheckBox" name="redact_exports_check_box">
         <property name="toolTip">
-         <string>An image copied or dragged out is a redacted copy, under a name ending in __redacted. One still being redacted is not handed over at all.</string>
+         <string>An image copied or dragged out is a redacted copy, under a name ending in __redacted. One that is still to be redacted, or that was not scanned yet, is not handed over at all.</string>
         </property>
         <property name="text">
          <string>Redact images copied or dragged out</string>

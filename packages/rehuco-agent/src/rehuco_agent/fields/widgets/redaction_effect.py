@@ -11,7 +11,7 @@ from enum import StrEnum
 from typing import Final
 
 from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 
 
 class RedactionEffect(StrEnum):
@@ -46,28 +46,32 @@ CELLS: Final = {RedactionEffect.BLUR: 6, RedactionEffect.MOSAIC: 8}
 in a thumbnail as in the original."""
 
 
-def redacted(pixmap: QPixmap, redaction: Redaction | None) -> QPixmap:
+def redacted[Picture: (QPixmap, QImage)](picture: Picture, redaction: Redaction | None) -> Picture:
     """An image with its regions drawn over.
 
-    :param pixmap: the image, left as it is.
+    :param picture: the image, left as it is: a pixmap to be shown, or, off the GUI thread, where a pixmap is not to be
+        used, an image of a format `QPainter` draws on.
     :param redaction: what to draw; ``None`` for nothing.
-    :returns: a copy with the effect, or ``pixmap`` itself when there is nothing to draw.
+    :returns: a copy with the effect, or ``picture`` itself when there is nothing to draw.
     """
-    if redaction is None or pixmap.isNull():
-        return pixmap
-    areas = [area for region in redaction.regions if not (area := region_area(region, pixmap.size())).isEmpty()]
+    if redaction is None or picture.isNull():
+        return picture
+    areas = [area for region in redaction.regions if not (area := region_area(region, picture.size())).isEmpty()]
     # all made before any is drawn, so that regions that overlap each show the image and not one another
-    patches = [(area, make_patch(pixmap, area, redaction.effect)) for area in areas]
-    result = QPixmap(pixmap)
+    patches = [(area, make_patch(picture, area, redaction.effect)) for area in areas]
+    result = picture.copy()
     # the areas are in the image's own pixels, whatever screen it was decoded for
     result.setDevicePixelRatio(1.0)
     painter = QPainter(result)
     # replaced and not blended: a patch that is partly transparent would let the region show through
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
     for area, patch in patches:
-        painter.drawPixmap(area, patch)
+        if isinstance(patch, QImage):
+            painter.drawImage(area, patch)
+        else:
+            painter.drawPixmap(area, patch)
     painter.end()
-    result.setDevicePixelRatio(pixmap.devicePixelRatio())
+    result.setDevicePixelRatio(picture.devicePixelRatio())
     return result
 
 
@@ -84,20 +88,19 @@ def region_area(region: Region, size: QSize) -> QRect:
     return area & QRect(0, 0, size.width(), size.height())
 
 
-def make_patch(pixmap: QPixmap, area: QRect, effect: RedactionEffect) -> QPixmap:
+def make_patch[Picture: (QPixmap, QImage)](picture: Picture, area: QRect, effect: RedactionEffect) -> Picture:
     """What is drawn over one area.
 
-    :param pixmap: the image.
+    :param picture: the image.
     :param area: the area, in the image's own pixels.
     :param effect: the effect.
-    :returns: the patch, of the area's size.
+    :returns: the patch, of the area's size and the image's kind.
     """
+    patch = picture.copy(area)
+    patch.setDevicePixelRatio(1.0)
     if effect is RedactionEffect.SOLID:
-        patch = QPixmap(area.size())
         patch.fill(QColor(SOLID_COLOR))
         return patch
-    patch = pixmap.copy(area)
-    patch.setDevicePixelRatio(1.0)
     longer = max(area.width(), area.height())
     cells = min(CELLS[effect], longer)
     coarse = QSize(max(1, round(area.width() * cells / longer)), max(1, round(area.height() * cells / longer)))

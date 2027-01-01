@@ -22,6 +22,21 @@ def as_drawn_icon(path: str) -> QIcon:
     return QIcon(path)
 
 
+def engine_icon(engine: QIconEngine) -> QIcon:
+    """Build the ``QIcon`` drawn by ``engine``, an engine written in Python.
+
+    ``QIcon(engine)`` alone makes the engine's Python object a child of that one ``QIcon`` object. If the
+    garbage collector then clears the engine before the icon, PySide hands the engine back to Python, which
+    deletes it while the icon still owns it, and the icon deletes it again: the process dies of a corrupted
+    heap. A copy of the icon has no such child, so the copy is what is returned; the engine then lives until
+    Qt deletes it with the last copy of the icon.
+
+    :param engine: the engine, which the icon owns from here on.
+    :returns: the icon.
+    """
+    return QIcon(QIcon(engine))
+
+
 def read_resource_bytes(path: str) -> bytes:
     """Read ``path`` (Qt resource or filesystem) fully into memory.
 

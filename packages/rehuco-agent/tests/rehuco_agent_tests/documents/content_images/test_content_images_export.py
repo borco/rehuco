@@ -418,3 +418,173 @@ def test_the_panel_puts_copy_on_its_toolbar(
     toolbar = panel.findChild(QToolBar)
     assert isinstance(toolbar, QToolBar)
     assert toolbar.actions() == [panel.refresh_action, grid.copy_action]
+
+
+# region Several images
+
+
+@fixture
+def three(
+    exporting: ContentImagesView, content_model: ContentImagesModel, qtbot: QtBot, mocker: MockerFixture
+) -> ContentImagesView:
+    """The exporting grid over three images, all selected, with redacted exports on and the second one held back.
+
+    :param exporting: the grid.
+    :param content_model: its model.
+    :param qtbot: pytest-qt fixture.
+    :param mocker: pytest-mock fixture.
+    :returns: the grid.
+    """
+    content_model.set_entries([entry(PACK, name) for name in ("a.png", "b.png", "c.png")], REHU_DIRECTORY)
+    settle(qtbot, exporting, content_model)
+    exporter = getattr(exporting, "_ContentImagesView__exporter")
+    mocker.patch.object(exporter, "_ImageExporter__redacts", lambda: True)
+    mocker.patch("rehuco_agent.fields.widgets.image_export.is_held", side_effect=lambda _source, index: index == 1)
+    mocker.patch("rehuco_agent.fields.widgets.image_export.redaction_of", return_value=None)
+    exporting.select_all()
+    return exporting
+
+
+STAGED: Final = [f"rehu-{ID}__pack.zip__a.png", f"rehu-{ID}__pack.zip__c.png"]
+LEFT_OUT: Final = "Left out 1 image still to be redacted"
+
+
+@mark.usefixtures("clipboard")
+def test_a_lone_image_still_to_be_redacted_says_so(three: ContentImagesView) -> None:
+    """Why it is not copied, as it is on the disk and could be read (#817).
+
+    **Test steps:**
+
+    * with the second image held back, copy it alone
+    * verify the status line
+    """
+    said: list[str] = []
+    three.set_selected(1)
+    three.status_changed.connect(said.append)
+
+    three.copy_selected()
+
+    assert said == ["Could not copy pack.zip/b.png before it is redacted"]
+
+
+def test_a_drag_from_a_selected_image_takes_them_all(three: ContentImagesView, mocker: MockerFixture) -> None:
+    """A file for each, in browse order, with no pixels; what is left out is said (#817).
+
+    **Test steps:**
+
+    * with ``QDrag`` replaced and three images selected, one held back, drag the last
+    * verify the two files, no pixels, the status line, and the selection as it was
+    """
+    drag_class = mocker.patch("rehuco_agent.fields.widgets.image_export.QDrag")
+    said: list[str] = []
+    three.status_changed.connect(said.append)
+
+    press_and_drag(three, 2)
+
+    (mime,) = drag_class.return_value.setMimeData.call_args.args
+    assert [Path(url.toLocalFile()).name for url in mime.urls()] == STAGED
+    assert not mime.hasImage()
+    assert said[-1] == LEFT_OUT
+    assert three.selection == (0, 1, 2)
+
+
+def test_a_drag_from_an_image_that_is_not_selected_takes_it_alone(
+    three: ContentImagesView, mocker: MockerFixture
+) -> None:
+    """It becomes the selection first, as a click on it would make it (#817).
+
+    **Test steps:**
+
+    * with ``QDrag`` replaced and the first two selected, drag the third
+    * verify the third's file, and it alone selected
+    """
+    drag_class = mocker.patch("rehuco_agent.fields.widgets.image_export.QDrag")
+    three.set_selected(0)
+    QTest.keyClick(three, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+    assert three.selection == (0, 1)
+
+    press_and_drag(three, 2)
+
+    (mime,) = drag_class.return_value.setMimeData.call_args.args
+    assert [Path(url.toLocalFile()).name for url in mime.urls()] == STAGED[1:]
+    assert three.selection == (2,)
+
+
+@mark.usefixtures("clipboard")
+def test_copy_puts_a_file_for_each_selected_image_on_the_clipboard(three: ContentImagesView, qtbot: QtBot) -> None:
+    """In browse order and with no pixels, once all are staged; what is left out is said (#817).
+
+    **Test steps:**
+
+    * with three images selected, one held back, copy
+    * verify the clipboard and the status line
+    """
+    copies = three.copies
+    assert copies is not None
+    said: list[str] = []
+    three.status_changed.connect(said.append)
+
+    with qtbot.waitSignal(copies.finished):
+        three.copy_action.trigger()
+
+    held = QGuiApplication.clipboard().mimeData()
+    assert held is not None
+    assert [Path(url.toLocalFile()).name for url in held.urls()] == STAGED
+    assert not held.hasImage()
+    assert said == [LEFT_OUT]
+
+
+@mark.usefixtures("clipboard")
+@mark.parametrize("what", ["another copy", "another list"])
+def test_a_running_copy_ends_with_what_it_was_asked_of(
+    three: ContentImagesView, content_model: ContentImagesModel, mocker: MockerFixture, what: str
+) -> None:
+    """A lone image copied meanwhile is what stays on the clipboard, and a pack listed again is not the one that was
+    asked for (#817).
+
+    **Test steps:**
+
+    * start a copy whose thread never runs, and copy one image, or list the pack anew
+    * verify the running one's thread was told to stop
+    """
+    mocker.patch("rehuco_agent.documents.content_images.image_copies.threading.Thread")
+    three.copy_selected()
+    stop = getattr(three.copies, "_ImageCopies__stop")
+    assert not stop.is_set()
+
+    if what == "another copy":
+        three.set_selected(0)
+        three.copy_selected()
+    else:
+        content_model.set_entries([entry(PACK, "a.png")], REHU_DIRECTORY)
+        assert three.selection == ()
+
+    assert stop.is_set()
+
+
+@mark.usefixtures("clipboard")
+def test_a_complete_copy_takes_back_what_an_earlier_one_left_out(
+    three: ContentImagesView, qtbot: QtBot, mocker: MockerFixture
+) -> None:
+    """The status line goes back to the current image (#817).
+
+    **Test steps:**
+
+    * copy three images with one held back, release it, and copy again
+    * verify the status line said what was left out, then the current image
+    """
+    copies = three.copies
+    assert copies is not None
+    said: list[str] = []
+    three.status_changed.connect(said.append)
+
+    with qtbot.waitSignal(copies.finished):
+        three.copy_selected()
+    mocker.patch("rehuco_agent.fields.widgets.image_export.is_held", return_value=False)
+    with qtbot.waitSignal(copies.finished):
+        three.copy_selected()
+
+    assert said == [LEFT_OUT, "pack.zip/a.png"]
+
+
+# endregion

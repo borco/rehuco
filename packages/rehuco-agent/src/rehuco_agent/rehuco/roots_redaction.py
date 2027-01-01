@@ -69,6 +69,12 @@ class RecordImageSource(PathImageSource):
             return None
         return rules.redaction_of(self.__redaction.scan.blur_boxes(entry))
 
+    def is_unredacted(self, index: int) -> bool:
+        """Whether the image is a record's, is to be redacted, and nobody has looked for what in it (#817)."""
+        entry = self.__entries.get(self.key(index))
+        rules = self.__redaction.redacting.rules
+        return entry is not None and rules is not None and rules.lacks_a_look(self.__redaction.scan.blur_boxes(entry))
+
     def markers(self, index: int) -> tuple[DetectionMarker, ...]:
         """The markers on the image's thumbnail (#813); none while they are not shown."""
         entry = self.__entries.get(self.key(index))

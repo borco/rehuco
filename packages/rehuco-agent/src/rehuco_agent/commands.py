@@ -125,12 +125,21 @@ REFRESH_CONTENT_IMAGES: Final = Command(
 COPY_IMAGE: Final = Command(
     "images.copy",
     "Copy image",
-    "Copy the selected or shown image, to paste it into another app",
+    "Copy the selected images, or the one shown, to paste into another app",
     (QKeySequence.StandardKey.Copy,),
     # focused-only on purpose: app-wide, it would take Ctrl+C from every text field
     (CommandScope.DOCUMENT_FOCUSED,),
     # armed on the Content Images grid and on a lightbox, never both, and on no text field
     "images",
+)
+SELECT_ALL_IMAGES: Final = Command(
+    "document.content_images.select_all",
+    "Select all content images",
+    "Select every one of the resource's content images",
+    (QKeySequence.StandardKey.SelectAll,),
+    # the grid's alone: anywhere else, the key selects that place's own text or rows
+    WIDGET,
+    "content_images",
 )
 LICENSE_EDIT: Final = Command(
     "document.license.edit",
@@ -388,6 +397,7 @@ COMMANDS: Final = (
     REFRESH_FILES,
     REFRESH_CONTENT_IMAGES,
     COPY_IMAGE,
+    SELECT_ALL_IMAGES,
     PLAYER_PLAY_PAUSE,
     PLAYER_BACK,
     PLAYER_FORWARD,

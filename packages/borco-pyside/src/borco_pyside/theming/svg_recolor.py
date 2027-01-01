@@ -15,7 +15,7 @@ from PySide6.QtCore import QByteArray, QRect, QRectF, QSize
 from PySide6.QtGui import QColor, QIcon, QIconEngine, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
-from .utils import painted_pixmap
+from .utils import engine_icon, painted_pixmap
 
 
 def recolor_svg(svg: bytes, color: QColor) -> bytes:
@@ -93,7 +93,7 @@ def recolored_svg_icon(
     on_svg = recolor_svg(svg, on_color) if on_color is not None else None
     disabled_svg = recolor_svg(svg, disabled_color) if disabled_color is not None else None
     on_disabled_svg = recolor_svg(svg, on_disabled_color) if on_disabled_color is not None else None
-    return QIcon(RecoloredSvgIconEngine(recolor_svg(svg, color), on_svg, disabled_svg, on_disabled_svg))
+    return engine_icon(RecoloredSvgIconEngine(recolor_svg(svg, color), on_svg, disabled_svg, on_disabled_svg))
 
 
 class RecoloredSvgIconEngine(QIconEngine):  # pylint: disable=too-many-instance-attributes

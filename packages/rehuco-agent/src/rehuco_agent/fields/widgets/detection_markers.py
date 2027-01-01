@@ -30,8 +30,8 @@ class DetectionMarker(StrEnum):
 MARKER_SIZE: Final = 8
 """A marker's side, in pixels."""
 
-MARKER_INSET: Final = 4
-"""How far the first marker is from the image's left and top edges: clear of the current image's ring."""
+MARKER_INSET: Final = 8
+"""How far the first marker is from the image's left and top edges: clear of the ring of a selected image."""
 
 MARKER_GAP: Final = 3
 """The room between two markers, one under the other."""

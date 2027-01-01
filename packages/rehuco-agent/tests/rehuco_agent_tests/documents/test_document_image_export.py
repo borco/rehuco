@@ -7,17 +7,21 @@ exporter, and a type switch that rebuilds the form hands it over again.
 
 from pathlib import Path
 
+from borco_pyside.widgets import MessageBannerRow
 from PySide6.QtGui import QGuiApplication, QImage
 from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
+from rehuco_agent.documents.content_images import ImageCopies
 from rehuco_agent.documents.document_widget import DocumentWidget
 from rehuco_agent.documents.files_view import FilesView
 from rehuco_agent.documents.rehu_document_model import RehuDocumentModel
 from rehuco_agent.fields.fields_form import FieldsForm
+from rehuco_agent.fields.widgets import PathImageSource
 from rehuco_core import RehuDocument
 
 from .test_document_widget import (  # noqa: F401  # pylint: disable=unused-import
+    banner,
     content_images_view,
     files_dock,
     fixture_refimages_model,
@@ -97,3 +101,100 @@ def test_a_type_switch_hands_the_rebuilt_form_the_exporter_again(
 
     assert handed.call_count == 1
     assert handed.call_args.args[1] is exporter
+
+
+def start_copy(widget: DocumentWidget, mocker: MockerFixture) -> ImageCopies:
+    """Have the Content Images grid copy images in a thread that never answers, and its banner due.
+
+    :param widget: the document.
+    :param mocker: pytest-mock fixture.
+    :returns: what copies.
+    """
+    mocker.patch("rehuco_agent.documents.content_images.image_copies.threading.Thread")
+    copies = content_images_view(widget).copies
+    assert copies is not None
+    copies.copy(PathImageSource([Path("a.png"), Path("b.png")]), [0, 1])
+    delay = copies._ImageCopies__delay  # type: ignore[attr-defined]  # pylint: disable=protected-access
+    delay.stop()
+    delay.timeout.emit()
+    return copies
+
+
+def copy_rows(widget: DocumentWidget) -> list[MessageBannerRow]:
+    """The document's banners on a copy.
+
+    :param widget: the document.
+    :returns: them.
+    """
+    return [row for row in banner(widget).rows if row.text.startswith("Copying")]
+
+
+def test_a_copy_of_many_images_has_a_banner_in_the_document_with_a_cancel(
+    refimages_widget: DocumentWidget, qtbot: QtBot, mocker: MockerFixture
+) -> None:
+    """The document's own strip says what is copied and how far it is; its *Cancel* ends it (#817).
+
+    **Test steps:**
+
+    * start a copy of two images and let its banner come
+    * verify the text, click *Cancel*, and verify the banner is gone
+    """
+    copies = start_copy(refimages_widget, mocker)
+    (row,) = copy_rows(refimages_widget)
+    assert row.text == "Copying 2 images…"
+    assert row.live == "0 done"
+    assert row.action is not None
+    assert row.action.text() == "Cancel"
+
+    row.action.trigger()
+
+    qtbot.waitUntil(lambda: not copies.notice)
+    assert not copy_rows(refimages_widget)
+
+
+def test_closing_the_document_ends_its_copy(refimages_widget: DocumentWidget, mocker: MockerFixture) -> None:
+    """Nothing is put on the clipboard for a document that is gone (#817).
+
+    **Test steps:**
+
+    * start a copy and detach the document's sub-docks
+    * verify the copy is over
+    """
+    copies = start_copy(refimages_widget, mocker)
+    refimages_widget.sub_docks.detach()
+    assert not copies.notice
+
+
+def test_a_type_switch_that_drops_the_grid_ends_its_copy(
+    refimages_widget: DocumentWidget, refimages_model: RehuDocumentModel, mocker: MockerFixture
+) -> None:
+    """The banner goes with the grid (#817).
+
+    **Test steps:**
+
+    * start a copy and switch the document to a type with no Content Images
+    * verify the copy is over and the banner gone
+    """
+    start_copy(refimages_widget, mocker)
+    stop = mocker.spy(ImageCopies, "cancel")
+    refimages_model.resource_type = "tutorial"
+    assert stop.call_count >= 1
+    assert not copy_rows(refimages_widget)
+
+
+def test_a_preview_moving_to_another_record_ends_the_copy(
+    refimages_widget: DocumentWidget, refimages_model: RehuDocumentModel, mocker: MockerFixture
+) -> None:
+    """Also with the Content Images dock closed, when nothing is listed again: the banner is not the next record's
+    (#817).
+
+    **Test steps:**
+
+    * start a copy with the dock closed, and have the document leave the pack it listed
+    * verify the copy is over and the banner gone
+    """
+    del refimages_model
+    copies = start_copy(refimages_widget, mocker)
+    getattr(refimages_widget.sub_docks, "_DocumentSubDocks__leave_content_images")()
+    assert not copies.notice
+    assert not copy_rows(refimages_widget)

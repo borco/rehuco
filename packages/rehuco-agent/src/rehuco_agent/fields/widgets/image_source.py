@@ -150,7 +150,7 @@ def is_held(source: ImageSource, index: int) -> bool:
 
 
 @runtime_checkable
-class RedactedImageSource(Protocol):  # pylint: disable=too-few-public-methods
+class RedactedImageSource(Protocol):
     """An `ImageSource` whose images may have regions to be drawn over ([[reference-images#modes]], #325). What it loads
     is the image without that: whoever shows it draws it over, with
     :func:`~rehuco_agent.fields.widgets.redaction_effect.redacted`."""
@@ -162,6 +162,14 @@ class RedactedImageSource(Protocol):  # pylint: disable=too-few-public-methods
         :returns: it, or ``None`` for nothing.
         """
 
+    def is_unredacted(self, index: int) -> bool:  # pyright: ignore[reportReturnType]
+        """Whether the image at ``index`` is to be redacted and nobody has looked for what in it (#817). Only says so;
+        nothing is done about it. GUI thread only.
+
+        :param index: the position.
+        :returns: whether that is so; never while redaction is off.
+        """
+
 
 def redaction_of(source: ImageSource, index: int) -> Redaction | None:
     """:meth:`RedactedImageSource.redaction`, of any source.
@@ -171,6 +179,16 @@ def redaction_of(source: ImageSource, index: int) -> Redaction | None:
     :returns: what is to be drawn; nothing for a source that never has any.
     """
     return source.redaction(index) if isinstance(source, RedactedImageSource) else None
+
+
+def is_unredacted(source: ImageSource, index: int) -> bool:
+    """:meth:`RedactedImageSource.is_unredacted`, of any source.
+
+    :param source: the images.
+    :param index: the position.
+    :returns: whether the image may show what is to be redacted; never for a source whose images are not.
+    """
+    return isinstance(source, RedactedImageSource) and source.is_unredacted(index)
 
 
 @runtime_checkable
