@@ -209,6 +209,14 @@ that") without looking at the bug. So the reproducer reads like a small, well-be
 - **A closed window keeps its `QWindow` and loses its `handle()`.** On Windows, `QueryContinueDrag` sends the release
   that ends a drag to the window it started from and checks only the first, so the drop crashes. `QWindow.create()`
   gives the handle back, still hidden, on 6.11.3 to 6.12.1 (#784, #790, QTBUG-154110).
+- **The collector deletes a C++-owned child that it clears before its parent.** `SbkObject_tp_clear` calls
+  `removeParent` with its defaults, which hand the child back to Python; Python deletes it, and the C++ parent
+  deletes it again. `QIcon(engine)` with an engine written in Python is one such pair: the icon in a reference
+  cycle, the engine cleared first, and the process dies of a corrupted heap (`0xc0000374`) in `~QIcon`, on 6.11.1
+  and 6.11.3. Which is cleared first depends on what else is in the cycle, so it shows as a rare crash far from its
+  cause. Fixed in 6.12.0 (*Fix double deletion of parented objects in tp_clear*, under PYSIDE-2221): no report.
+  `borco_pyside.theming.utils.engine_icon` returns a copy of the icon, which has no child, and goes when the app
+  requires 6.12 (#817, #823).
 - **One `uv run` of a script at a time.** Parallel runs of the same PEP 723 script race on its cached environment
   and fail to install.
 - **The cyclic collector runs on whichever thread allocates.** Ordinary Python work on a pool thread can free a
