@@ -1102,7 +1102,8 @@ them ([[reference-images#layers]]). So regions need no model installed.
   again.
 - **With this tab current every region is outlined** on the picture.
 - **Shift held while a region is moved or resized makes the drag fine**: one pixel on screen for several of the
-  mouse, so that an edge can be placed exactly.
+  mouse, four to one, so that an edge can be placed exactly; a guide's control point the same. The shortcuts that
+  change a row's place are Ctrl+Up, Ctrl+Down, Ctrl+Home and Ctrl+End.
 - **The current region is edited on the picture**: dragged by a corner or a side to resize it, by its inside to move
   it.
 - **Proposed, not yet the owner's**:
