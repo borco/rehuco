@@ -117,6 +117,8 @@ class ContentImagesView(QAbstractScrollArea):  # pylint: disable=too-many-instan
         self.__model: Final = model
         self.__loader: Final = loader
         self.__exporter: Final = exporter
+        # the copy is the grid's, not the document's (#817): it ends when the pack is listed again, as when the dock is
+        # shown again. Should that prove a problem, the document is where it belongs, beside its downloads
         self.__copies: Final = ImageCopies(exporter, self) if exporter is not None else None
         if self.__copies is not None:
             self.__copies.finished.connect(self.__report_left_out)
