@@ -1,5 +1,6 @@
 """Tests for the steps that look at an image and who wants which (#803)."""
 
+from PIL import Image
 from pytest import mark, param
 from rehuco_core import (
     DEFAULT_ANALYSIS_STEPS,
@@ -29,11 +30,12 @@ def test_the_steps_there_are_have_nothing_to_run() -> None:
     **Test steps:**
 
     * ask for a scan's wish of the process-wide steps with redaction on
-    * verify both steps are in it, at version 0
+    * verify both steps are in it, at version 0, and find nothing in an image
     """
     wish = DEFAULT_ANALYSIS_STEPS.for_scan(redaction=True)
 
     assert [(step.name, step.version) for step in wish.steps] == [("tag", 0), ("redact", 0)]
+    assert [step.run(Image.new("L", (1, 1))) for step in wish.steps] == [StepFindings()] * 2
 
 
 @mark.parametrize(

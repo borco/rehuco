@@ -211,7 +211,7 @@ def test_without_the_package_a_saved_choice_is_kept(qtbot: QtBot, mocker: Mocker
 
     **Test steps:**
 
-    * build the editor without the package, and show a saved choice
+    * build the editor without the package, and show a saved choice, twice
     * verify it reads back and can be saved, the reason, and that no row but none is enabled
     * pick none, and verify the choice
     """
@@ -220,6 +220,7 @@ def test_without_the_package_a_saved_choice_is_kept(qtbot: QtBot, mocker: Mocker
     qtbot.addWidget(editor)
     editor.show()
 
+    editor.set_settings_value(value)
     editor.set_settings_value(value)
 
     assert editor.settings_value() == value
@@ -243,12 +244,13 @@ def test_a_model_is_downloaded_and_can_then_be_picked(
 
     **Test steps:**
 
-    * click Download, held half way, and verify the button says so and cannot be clicked again
+    * click Download, held half way and told of twice, and verify the button says so and cannot be clicked again
     * let it end, and verify the row can be picked, the button is gone and the choice is as it was
     """
     go_on = Event()
 
     def download(model: ModelDescriptor, progress: Callable[[int], None]) -> None:
+        progress(model.size // 2)
         progress(model.size // 2)
         assert go_on.wait(WAIT_SECONDS)
         there.add(model.key)
@@ -385,7 +387,7 @@ def test_a_server_is_asked_once_its_address_is_typed(
     **Test steps:**
 
     * type an address, and verify the row, that typing is said, and that no server was asked
-    * press Enter, and verify it was asked once
+    * press Enter twice, and verify it was asked once
     * type an address of another computer, and verify what is wrong
     """
     edit = child(editor, QLineEdit, "server_edit")
@@ -402,6 +404,7 @@ def test_a_server_is_asked_once_its_address_is_typed(
     qtbot.keyClick(edit, Qt.Key.Key_Return)
     assert not editor.is_typing
     qtbot.waitUntil(lambda: status(editor) == "tried server:http://localhost:80")
+    qtbot.keyClick(edit, Qt.Key.Key_Return)
     tried.assert_called_once()
 
     edit.clear()
