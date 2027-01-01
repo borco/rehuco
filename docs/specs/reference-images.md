@@ -933,17 +933,18 @@ and hidden with **N**, at the right of the picture, as **T** shows and hides the
 has none. It has a tab for each kind of work, and is remembered, its current tab with it, as the thumbnail row is.
 
 ```text
- [Redaction] [Regions] [Guides]
+ [Redaction] [Regions]
 ```
 
 - **The current tab decides what a drag on the picture does** *(proposed)*: on Redaction, on a Manual image, it is
-  the lasso; on Regions it moves or resizes the current region; otherwise it takes the image out (#395), as it does
-  with the panel hidden.
+  the lasso; on Regions it draws a region or changes the current one; otherwise it takes the image out (#395), as it
+  does with the panel hidden.
 - **A tab that is not built is not there**, and the tab bar is hidden while there is one tab.
 - **Each tab has its own history** (#820): **Ctrl+Z** undoes the last step made on the current tab, for the image
   shown, and never what another tab made; **Ctrl+Y** and **Ctrl+Shift+Z** redo it. The history is the session's,
   lost when the app closes, and a setting says how many images keep theirs, 50 by default: past it, the image edited
-  longest ago loses its history and none of its changes.
+  longest ago loses its history and none of its changes. An image changed other than by a step of the panel loses
+  its history too. The setting is on a top-level *Undo* page of the settings.
 
 ### The Redaction tab
 
@@ -995,8 +996,8 @@ both is the same: the image is taken out of the detector's hands.
     area can be judged, and one that is too big cut back with the lasso. It runs **from 0 to 1**: at 0 an area is
     transparent and only its outline is shown, at 1 it is opaque, drawn as in normal operation. There is **one
     value for the whole application**: where several images show the slider, all follow the one that is moved, and
-    each picture is redrawn. *Proposed*: the outline always at full strength; the value remembered across restarts;
-    on Auto it applies to the finds, on Manual to the layers; disabled while *Skip* is ticked.
+    each picture is redrawn. The value is remembered across restarts. *Proposed*: the outline always at full
+    strength; on Auto it applies to the finds, on Manual to the layers; disabled while *Skip* is ticked.
 - **The lasso is the only tool** (#816). On Manual, a freehand stroke on the picture is closed and **added to the
   current layer**; with **Ctrl** it is **removed** from it. There is no button to add an area and none to delete
   one. A stroke over an outline merges with it, one elsewhere is a second outline, one removed from the middle
@@ -1036,7 +1037,7 @@ them ([[reference-images#layers]]). So regions need no model installed.
 - **The rows are an accordion**: the current one is expanded, the others are one line each.
 
   ```text
-   [Redaction] [Regions] [Guides]
+   [Redaction] [Regions]
   +----------------------------------------+
   |                         Add new region |
   |     | Whole image: male              | |
@@ -1055,10 +1056,11 @@ them ([[reference-images#layers]]). So regions need no model installed.
   - **The first row is the whole image**: the same editor, no rectangle, no checkbox and no X. Its tags are the
     image's own, and tags chain from the pack to the image to the region.
   - **A row's checkbox enables the region.** One that is not enabled is kept and is not searched.
-  - **A row's X deletes the region**, at once.
+  - **A row's X deletes the region**, at once, and so does **Delete** for the current one.
   - **A row's top line is its tags**, comma-joined, the same text expanded or not.
-  - **Add new region**, a label that acts as a link, adds one and makes it current. A region is added and deleted
-    from the panel only: no drag on empty picture draws one, and no key deletes one.
+  - **Add new region**, a label that acts as a link, adds one and makes it current: a rectangle at the center of
+    the picture, half its width and half its height. **A drag on empty picture draws one** too, and **a click on a
+    rectangle makes its row current**. Undo (#820) is what makes a key and a drag this quick safe.
 - **The expanded row edits the tags.**
   - **An own tag is an edit input with an X.** Renaming it is typing in it. The last input is always empty: typing
     in it makes it a tag, with a new empty one under it. An input emptied is a tag removed.
@@ -1076,9 +1078,9 @@ them ([[reference-images#layers]]). So regions need no model installed.
 - **The current region is edited on the picture**: dragged by a corner or a side to resize it, by its inside to move
   it.
 - **Proposed, not yet the owner's**:
-  - a new region is a rectangle at the center of the picture, half its width and height, to be moved and resized
-    from there;
-  - a click on a rectangle makes its row current;
+  - with this tab current no drag takes the image out (#395): one that starts on the current region moves it or
+    resizes it, and one that starts on empty picture draws a region; the lasso is the Redaction tab's, the handles
+    the Guides tab's;
   - with this tab current every region is outlined, its tags beside it, the current one with handles, one not
     enabled dashed; redaction is drawn as the settings say, the see-through areas being the Redaction tab's;
   - to a search a region is a crop of its image: shown as one, opened as the whole image with the region outlined,
@@ -1090,9 +1092,9 @@ them ([[reference-images#layers]]). So regions need no model installed.
 
 ### The Guides tab
 
-**Status: reserved.** The third tab is for drawing guides over the image, one or more at a time: Loomis's head, body
-guides. Nothing of it is designed here. The construction overlays of [[reference-images#construction-overlays]] are
-specified as a top-level dock; whether they become this tab is open ([[reference-images#open-questions]]).
+**Status: its place is decided, nothing of it is designed.** The third tab is for drawing guides over the image, one
+or more at a time: Loomis's head, body guides. They are the construction overlays of
+[[reference-images#construction-overlays]], and the tab is added with them (#590): until then the panel has none.
 
 ## §18.13 360° sequences
 
@@ -1268,10 +1270,10 @@ projected and drawn with `QPainter`) is reproduced here only in what it decided.
   Quick 3D only if shaded planes are ever wanted. A user-adjusted **fit** — pose, proportions, which layers
   are visible — is **per-user state** per image, in the `users.<name>` layer like a favorite
   ([[reference-images#layers]]), so a corrected overlay survives reopening.
-- **The surface.** A top-level dock beside the browsers, fed by the current image of an image browser or a
-  Content Images dock, so it needs no open document. It draws over the **original** image, never the working
-  image. Handles: translate, rotate, scale and incline for a head; joints for the mannequin. A **Guides** tab is
-  reserved in the image panel ([[reference-images#region-editor]]); whether the overlays move there is open
+- **The surface.** A **Guides** tab of the image panel ([[reference-images#region-editor]]), after Redaction and
+  Regions, added with #590 and not before. It draws over the image the maximized view shows, the **original**, never
+  the working image. Handles: translate, rotate, scale and incline for a head; joints for the mannequin. An earlier
+  design had a top-level dock beside the browsers; the tab takes its place, its rows and controls not yet designed
   ([[reference-images#open-questions]]).
 - **Drawing comparison** ([[plugins#refimages-plugin]]'s exploratory critique — landmarks on the reference and
   on the user's drawing, deltas narrated) consumes the same landmark rows and belongs with this view when it
@@ -1315,8 +1317,8 @@ working reference until #588 lands, which deletes it.
 
 Local to this document; the global list is [[appendices.open-questions#still-open]].
 
-- **Guides: a tab of the image panel, or the top-level dock** of [[reference-images#construction-overlays]]. The tab
-  is reserved ([[reference-images#region-editor]]) and nothing of it is designed. How body regions (person, head,
+- **The Guides tab's rows and controls** ([[reference-images#region-editor]]). Where the overlays land, a third tab
+  of the image panel, is decided; nothing of the tab itself is designed. How body regions (person, head,
   hands, feet) are corrected is no longer open: the detected boxes are not edited, a region made by hand sits beside
   them, and it is the record's.
 - **Redaction on an image with no person in it**: a detector finds parts in a mountain, a tank, an insect. *Skip*
