@@ -1092,9 +1092,33 @@ them ([[reference-images#layers]]). So regions need no model installed.
 
 ### The Guides tab
 
-**Status: its place is decided, nothing of it is designed.** The third tab is for drawing guides over the image, one
+**Status: its place is decided, its layout is tentative.** The third tab is for drawing guides over the image, one
 or more at a time: Loomis's head, body guides. They are the construction overlays of
 [[reference-images#construction-overlays]], and the tab is added with them (#590): until then the panel has none.
+
+- **A guide is added by hand**, on the spot, and **edited live on the image**, by control points on the picture.
+  Controls under a guide, in its expanded row, are the fallback, added only where editing on the picture turns out
+  too complicated.
+- **The kinds, for a start**: Loomis and a grid; maybe 1-point and 2-point perspective; maybe another head cage.
+- **The rows are an accordion**, as the Regions tab's are: the current guide is expanded, where its kind is chosen
+  by radio buttons; the others are one line each, naming the kind and what sets it apart. A row has a checkbox and
+  an X that deletes the guide, and *Add new guides* adds one.
+
+  ```text
+   [Redaction] [Regions] [Guides]
+  +----------------------------------------+
+  |                         Add new guides |
+  | [ ] | Loomis                       X | |
+  | [x] | Grid, 10 px                  X | |
+  | [x] | ( ) Loomis                   X | |
+  |     | ( ) Grid                       | |
+  |     | (o) 1-point perspective        | |
+  |     | ( ) 2-point perspective        | |
+  +----------------------------------------+
+  ```
+
+- **Proposed, not yet the owner's**: a row's checkbox shows and hides its guide; what a kind can be set to, a grid's
+  spacing, is tried on the picture first, a control point dragged, before it gets a control in the row.
 
 ## §18.13 360° sequences
 
@@ -1273,7 +1297,10 @@ projected and drawn with `QPainter`) is reproduced here only in what it decided.
 - **The surface.** A **Guides** tab of the image panel ([[reference-images#region-editor]]), after Redaction and
   Regions, added with #590 and not before. It draws over the image the maximized view shows, the **original**, never
   the working image. Handles: translate, rotate, scale and incline for a head; joints for the mannequin. An earlier
-  design had a top-level dock beside the browsers; the tab takes its place, its rows and controls not yet designed
+  design had a top-level dock beside the browsers, fed by an image browser; the tab takes its place and needs none.
+  **A guide is added by hand**, on the spot, and used there: having guides at all comes before finding them, which
+  an image browser makes easier later. For a start a guide may last for the session only, the saved per-user fit
+  above being a later step, as is the automatic first fit. The tab's layout is tentative
   ([[reference-images#open-questions]]).
 - **Drawing comparison** ([[plugins#refimages-plugin]]'s exploratory critique — landmarks on the reference and
   on the user's drawing, deltas narrated) consumes the same landmark rows and belongs with this view when it
@@ -1318,7 +1345,7 @@ working reference until #588 lands, which deletes it.
 Local to this document; the global list is [[appendices.open-questions#still-open]].
 
 - **The Guides tab's rows and controls** ([[reference-images#region-editor]]). Where the overlays land, a third tab
-  of the image panel, is decided; nothing of the tab itself is designed. How body regions (person, head,
+  of the image panel, is decided; the tab's own layout is tentative. How body regions (person, head,
   hands, feet) are corrected is no longer open: the detected boxes are not edited, a region made by hand sits beside
   them, and it is the record's.
 - **Redaction on an image with no person in it**: a detector finds parts in a mountain, a tank, an insect. *Skip*
