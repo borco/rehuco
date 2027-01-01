@@ -5,11 +5,11 @@ from pathlib import Path
 from typing import Final
 from unittest.mock import MagicMock
 
-from PIL import Image
+from PIL import Image, PngImagePlugin
 from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtGui import QGuiApplication, QImage, QImageWriter, QPixmap
 from PySide6.QtWidgets import QWidget
-from pytest import fixture, mark
+from pytest import fixture, mark, raises
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.documents.content_images.content_images_model import ArchiveImageSource
@@ -20,7 +20,7 @@ from rehuco_agent.fields.widgets import (
     ScreenshotRowsImageSource,
     image_mime,
 )
-from rehuco_agent.fields.widgets.image_export import DRAG_PIXMAP_SIZE
+from rehuco_agent.fields.widgets.image_export import DRAG_PIXMAP_SIZE, ClipboardTurn, ExportReport
 from rehuco_agent.fields.widgets.redaction_effect import Redaction, RedactionEffect
 from rehuco_core import ArchiveCache, ContentImageEntry
 
@@ -114,6 +114,7 @@ class RedactedSource(PathImageSource):
     """A source that holds its images back, or has a region drawn over them, as a test says."""
 
     held = False
+    unredacted = False
     found: Redaction | None = Redaction(((0.0, 0.0, 0.5, 1.0),), RedactionEffect.SOLID)
 
     @property
@@ -130,6 +131,11 @@ class RedactedSource(PathImageSource):
         """See `~rehuco_agent.fields.widgets.image_source.RedactedImageSource`."""
         del index
         return self.found
+
+    def is_unredacted(self, index: int) -> bool:
+        """See `~rehuco_agent.fields.widgets.image_source.RedactedImageSource`."""
+        del index
+        return self.unredacted
 
 
 def exported(mime: QMimeData) -> Path:
@@ -212,6 +218,30 @@ def test_a_held_image_goes_out_only_while_exports_are_not_redacted(
     mime = ImageExporter(staging, lambda: ID, redacts=lambda: redacts).mime_data(source, 0)
 
     assert (mime is None) is redacts
+
+
+@mark.parametrize("redacts", [False, True])
+def test_an_image_nobody_has_looked_at_goes_out_only_while_exports_are_not_redacted(
+    staging: Path, resource: Path, mocker: MockerFixture, redacts: bool
+) -> None:
+    """It may show what is to be redacted. It is not asked to be held, which would have it analyzed (#817).
+
+    **Test steps:**
+
+    * export an image nobody has looked at, with redaction of exports on and off
+    * verify nothing is handed over with it on, and the original with it off, and that it was never asked to be held
+    """
+    source = RedactedSource([resource / "screenshots" / "a.png"], resource)
+    source.unredacted = True
+    source.found = None
+    asked = mocker.spy(source, "is_held")
+    exporter = ImageExporter(staging, lambda: ID, redacts=lambda: redacts)
+
+    staged = exporter.stage(exporter.plan(source, [0]))
+
+    assert staged.report == (ExportReport(0, 1, 0) if redacts else ExportReport(1, 0, 0))
+    assert exporter.is_withheld(source, 0) is redacts
+    asked.assert_not_called()
 
 
 def test_an_image_that_cannot_be_redacted_is_not_handed_over(staging: Path, resource: Path) -> None:
@@ -461,3 +491,188 @@ def test_every_source_reads_the_bytes_as_stored(resource: Path) -> None:
     assert rows.read(0) == data
     assert ArchiveImageSource([member], cache, resource).read(0) == b"member"
     cache.read.assert_called_once_with(member)
+
+
+# region Several images
+
+
+@mark.parametrize(
+    ("held", "failed", "text"),
+    [
+        (0, 0, ""),
+        (1, 0, "Left out 1 image still to be redacted"),
+        (0, 3, "Left out 3 images that could not be copied"),
+        (1, 2, "Left out 1 image still to be redacted and 2 that could not be copied"),
+        (12, 1, "Left out 12 images still to be redacted and 1 that could not be copied"),
+    ],
+)
+def test_a_report_says_how_many_were_left_out_and_why(held: int, failed: int, text: str) -> None:
+    """Nothing when every image was handed over (#817).
+
+    **Test steps:**
+
+    * build reports with none, one and several left out for either reason
+    * verify each text
+    """
+    assert ExportReport(4, held, failed).left_out == text
+
+
+def test_several_images_go_out_as_files_alone_in_the_order_asked_for(staging: Path, resource: Path) -> None:
+    """One file each and no pixels; one that cannot be read is left out and counted (#817).
+
+    **Test steps:**
+
+    * plan and stage three images, the second one missing
+    * verify the two files in order, no pixels, and the report
+    """
+    write_png(resource / "b.png")
+    source = PathImageSource([resource / "b.png", resource / "gone.png", resource / "screenshots" / "a.png"], resource)
+    exporter = ImageExporter(staging, lambda: ID)
+
+    staged = exporter.stage(exporter.plan(source, [0, 1, 2]))
+    mime = staged.mime_data()
+
+    assert mime is not None
+    assert [Path(url.toLocalFile()).name for url in mime.urls()] == [
+        f"rehu-{ID}__b.png",
+        f"rehu-{ID}__screenshots__a.png",
+    ]
+    assert not mime.hasImage()
+    assert staged.report == ExportReport(2, 0, 1)
+
+
+def test_the_only_file_left_of_several_carries_its_pixels(staging: Path, resource: Path) -> None:
+    """What is handed over decides, not how many were asked for (#817).
+
+    **Test steps:**
+
+    * stage a missing image and one that is there
+    * verify one file, with pixels
+    """
+    source = PathImageSource([resource / "gone.png", resource / "screenshots" / "a.png"], resource)
+    exporter = ImageExporter(staging, lambda: ID)
+
+    mime = exporter.stage(exporter.plan(source, [0, 1])).mime_data()
+
+    assert mime is not None
+    assert len(mime.urls()) == 1
+    assert mime.hasImage()
+
+
+def test_a_second_image_of_one_staged_name_is_left_out(staging: Path, resource: Path) -> None:
+    """A PNG and a GIF of one name are both redacted to a PNG: the first one's file is not written over (#817).
+
+    **Test steps:**
+
+    * stage a red and a blue image whose redacted copies share a name
+    * verify one file, with the first one's color, and the second counted as left out
+    """
+    for name, color in (("x.png", "#ff0000"), ("x.gif", "#0000ff")):
+        Image.new("RGB", (40, 20), color).save(resource / name)
+    exporter = ImageExporter(staging, lambda: ID, redacts=lambda: True)
+
+    staged = exporter.stage(exporter.plan(RedactedSource([resource / "x.png", resource / "x.gif"], resource), [0, 1]))
+
+    (file,) = staged.files
+    assert QImage(str(file)).pixelColor(35, 10).name() == "#ff0000"
+    assert staged.report == ExportReport(1, 0, 1)
+
+
+def test_staging_stops_when_it_is_told_to(staging: Path, resource: Path) -> None:
+    """It is told how many are done before each image, and goes no further than the answer allows (#817).
+
+    **Test steps:**
+
+    * stage two images, going on for the first only
+    * verify what was asked and the one file staged
+    """
+    write_png(resource / "b.png")
+    source = PathImageSource([resource / "b.png", resource / "screenshots" / "a.png"], resource)
+    exporter = ImageExporter(staging, lambda: ID)
+    asked: list[int] = []
+
+    def goes_on(done: int) -> bool:
+        asked.append(done)
+        return done < 1
+
+    staged = exporter.stage(exporter.plan(source, [0, 1]), goes_on)
+
+    assert asked == [0, 1]
+    assert [file.name for file in staged.files] == [f"rehu-{ID}__b.png"]
+
+
+def test_the_wait_cursor_stands_while_a_drags_files_are_staged_and_no_longer(
+    staging: Path, resource: Path, mocker: MockerFixture, qtbot: QtBot
+) -> None:
+    """Gone before the drag starts, and also when a read raises (#817).
+
+    **Test steps:**
+
+    * with ``QDrag`` replaced, drag two images and note the cursor at each read and at the drag
+    * have a read raise, and verify no wait cursor is left
+    """
+    widget = QWidget()
+    qtbot.addWidget(widget)
+    drag_class = mocker.patch("rehuco_agent.fields.widgets.image_export.QDrag")
+    write_png(resource / "b.png")
+    source = PathImageSource([resource / "b.png", resource / "screenshots" / "a.png"], resource)
+    exporter = ImageExporter(staging, lambda: ID)
+    cursors: list[Qt.CursorShape | None] = []
+
+    def note(*_args: object) -> None:
+        cursor = QGuiApplication.overrideCursor()
+        cursors.append(None if cursor is None else cursor.shape())
+
+    read = mocker.patch.object(source, "read", side_effect=lambda index: (note(), b"bytes of %d" % index)[1])
+    drag_class.return_value.exec.side_effect = note
+
+    assert exporter.drag_several(widget, source, [0, 1], QPixmap()) == ExportReport(2, 0, 0)
+    assert cursors == [Qt.CursorShape.WaitCursor, Qt.CursorShape.WaitCursor, None]
+
+    read.side_effect = RuntimeError("boom")
+    with raises(RuntimeError):
+        exporter.drag_several(widget, source, [0, 1], QPixmap())
+    assert QGuiApplication.overrideCursor() is None
+
+
+def test_the_clipboards_turn_is_the_applications(qtbot: QtBot, mocker: MockerFixture) -> None:
+    """One for the whole app, and none without an app (#817).
+
+    **Test steps:**
+
+    * ask for it twice, then with no application
+    * verify it is the same, and that the last raises
+    """
+    del qtbot
+    assert ClipboardTurn.instance() is ClipboardTurn.instance()
+    mocker.patch("rehuco_agent.fields.widgets.image_export.QCoreApplication").instance.return_value = None
+    with raises(RuntimeError):
+        ClipboardTurn.instance()
+
+
+# endregion
+
+
+def test_a_redacted_copy_has_none_of_the_originals_texts(staging: Path, resource: Path) -> None:
+    """An author or a comment kept in the image file does not leave with its redacted copy (#812).
+
+    **Test steps:**
+
+    * export, redacted, a PNG with an author and a comment
+    * verify the original has both, and the staged file and the pixels neither
+    """
+    texts = PngImagePlugin.PngInfo()
+    texts.add_text("Author", "Somebody")
+    texts.add_text("Comment", "private")
+    image = resource / "a.png"
+    Image.new("RGB", (40, 20), "#ffffff").save(image, pnginfo=texts)
+    assert sorted(QImage(str(image)).textKeys()) == ["Author", "Comment"]
+
+    mime = ImageExporter(staging, lambda: ID, redacts=lambda: True).mime_data(RedactedSource([image], resource), 0)
+
+    assert mime is not None
+    assert not QImage(str(exported(mime))).textKeys()
+    assert b"Somebody" not in exported(mime).read_bytes()
+    pixels = mime.imageData()
+    assert isinstance(pixels, QImage)
+    assert not pixels.textKeys()

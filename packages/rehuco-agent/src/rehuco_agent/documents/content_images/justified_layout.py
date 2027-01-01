@@ -11,7 +11,7 @@ Pure: no widget, no Qt type. The view paints from the table this produces and lo
 range through :meth:`PackedLayout.rows_between`.
 """
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -79,6 +79,49 @@ class PackedLayout:
         first = max(0, bisect_right(tops, top) - 1)
         last = bisect_right(tops, max(top, bottom - 1))
         return self.rows[first:last]
+
+    def image_rows(self) -> list[Row]:
+        """The rows of images -- no banners, no collapsed groups -- top to bottom."""
+        return [row for row in self.rows if row.banner is None]
+
+    def image_beside(self, index: int | None, forward: bool) -> int | None:
+        """The image shown next to one in browse order; from one that is hidden, the nearest shown that way.
+
+        :param index: the image; ``None`` for the first one shown.
+        :param forward: whether the next one is asked for, else the previous.
+        :returns: its index, or ``None`` past the ends.
+        """
+        shown = [image for row in self.image_rows() for image in range(row.first, row.last + 1)]
+        if index is None:
+            position = 0
+        else:
+            position = bisect_right(shown, index) if forward else bisect_left(shown, index) - 1
+        return shown[position] if 0 <= position < len(shown) else None
+
+    def image_in_next_row(self, index: int | None, down: bool) -> int | None:
+        """The image in the row next to one's whose center is nearest its own; from one that is hidden, the first of the
+        nearest row that way.
+
+        :param index: the image; ``None`` for the first one shown.
+        :param down: whether the row below is asked for, else the one above.
+        :returns: its index, or ``None`` past the ends.
+        """
+        rows = self.image_rows()
+        if index is None:
+            return rows[0].first if rows else None
+        if down:
+            position = bisect_right([row.first for row in rows], index)
+        else:
+            position = bisect_left([row.last for row in rows], index) - 1
+        if not 0 <= position < len(rows):
+            return None
+        x, _, width, _ = self.rects[index]
+        center = x + width / 2
+        row = rows[position]
+        return min(
+            range(row.first, row.last + 1),
+            key=lambda image: abs(self.rects[image][0] + self.rects[image][2] / 2 - center),
+        )
 
 
 def pack_rows(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals

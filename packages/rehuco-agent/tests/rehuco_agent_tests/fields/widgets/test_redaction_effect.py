@@ -180,3 +180,21 @@ def test_small_regions_are_drawn(effect: RedactionEffect) -> None:
 
     assert result.size() == image.size()
     assert {(12, 14), (35, 30), (58, 46)} <= changed(image, result)
+
+
+@mark.parametrize("effect", list(RedactionEffect))
+def test_a_picture_off_the_gui_thread_is_drawn_over_the_same(effect: RedactionEffect) -> None:
+    """A `QImage` gives the pixels a `QPixmap` does, and is left alone (#817).
+
+    **Test steps:**
+
+    * draw each effect over a region of an image, as both kinds
+    * verify no pixel differs between the two, and that the image given did not change
+    """
+    image = checkered()
+    redaction = Redaction((REGION,), effect)
+
+    result = redacted(image, redaction)
+
+    assert not changed(redacted(QPixmap.fromImage(image), redaction).toImage(), result)
+    assert not changed(checkered(), image)

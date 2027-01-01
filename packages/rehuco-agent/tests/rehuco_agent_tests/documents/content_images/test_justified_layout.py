@@ -2,6 +2,7 @@
 
 from typing import Final
 
+from pytest import mark
 from rehuco_agent.documents.content_images.justified_layout import (
     PLACEHOLDER_ASPECT,
     LayoutItem,
@@ -222,3 +223,66 @@ def test_an_empty_sequence_packs_to_nothing() -> None:
     layout = pack([])
 
     assert layout == PackedLayout((), (), 0)
+
+
+def hidden_middle() -> PackedLayout:
+    """Two rows of images with a collapsed group of two between them: 0 and 1, then 4 and 5.
+
+    :returns: the layout.
+    """
+    return pack(
+        [LayoutItem(2.0, "a"), LayoutItem(4.0)]
+        + [LayoutItem(1.0, "b", hidden=True), LayoutItem(1.0, hidden=True)]
+        + [LayoutItem(4.0, "c"), LayoutItem(2.0)]
+    )
+
+
+@mark.parametrize(
+    ("index", "forward", "reached"),
+    [(None, True, 0), (None, False, 0), (1, True, 4), (4, False, 1), (2, True, 4), (3, False, 1), (0, False, None)],
+)
+def test_the_image_beside_one_skips_what_is_hidden(index: int | None, forward: bool, reached: int | None) -> None:
+    """In browse order among the images shown, from a hidden one too; none past the ends (#817).
+
+    **Test steps:**
+
+    * step from images shown, hidden and absent, both ways, and past the last
+    * verify where each step lands
+    """
+    layout = hidden_middle()
+
+    assert layout.image_beside(index, forward) == reached
+    assert layout.image_beside(5, True) is None
+
+
+@mark.parametrize(
+    ("index", "down", "reached"),
+    [(None, True, 0), (0, True, 4), (1, True, 5), (5, False, 1), (2, True, 4), (3, False, 0), (0, False, None)],
+)
+def test_the_image_in_the_next_row_is_the_nearest_across(index: int | None, down: bool, reached: int | None) -> None:
+    """By the centers, over banners and collapsed groups; from a hidden image, the nearest row's first (#817).
+
+    **Test steps:**
+
+    * step a row from images shown, hidden and absent, both ways, and past the last row
+    * verify where each step lands
+    """
+    layout = hidden_middle()
+
+    assert layout.image_in_next_row(index, down) == reached
+    assert layout.image_in_next_row(4, True) is None
+
+
+def test_with_every_group_collapsed_there_is_no_image_to_step_to() -> None:
+    """Only banners are left (#817).
+
+    **Test steps:**
+
+    * pack one collapsed group and step from nothing
+    * verify no image is found
+    """
+    layout = pack([LayoutItem(1.0, "a", hidden=True)])
+
+    assert not layout.image_rows()
+    assert layout.image_beside(None, True) is None
+    assert layout.image_in_next_row(None, True) is None

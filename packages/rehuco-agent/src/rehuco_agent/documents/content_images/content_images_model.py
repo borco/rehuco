@@ -127,6 +127,11 @@ class ArchiveImageSource:  # pylint: disable=too-many-instance-attributes
         rules = self.__redacting.rules
         return None if rules is None else rules.redaction_of(self.__scan.blur_boxes(self.__entries[index]))
 
+    def is_unredacted(self, index: int) -> bool:
+        """Whether the image is to be redacted and nobody has looked for what in it (#817)."""
+        rules = self.__redacting.rules
+        return rules is not None and rules.lacks_a_look(self.__scan.blur_boxes(self.__entries[index]))
+
     def markers(self, index: int) -> tuple[DetectionMarker, ...]:
         """The markers on the image's thumbnail (#813); none while they are not shown."""
         if not self.__redacting.markers:

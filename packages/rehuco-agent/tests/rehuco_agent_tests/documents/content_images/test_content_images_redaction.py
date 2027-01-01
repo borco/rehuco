@@ -29,7 +29,7 @@ from rehuco_agent.fields.widgets.detection_markers import MARKER_INSET, MARKER_S
 from rehuco_agent.fields.widgets.image_export import ImageExporter
 from rehuco_agent.fields.widgets.image_lightbox import ImageLightbox
 from rehuco_agent.fields.widgets.image_selector import PreviewLabel
-from rehuco_agent.fields.widgets.image_source import PathImageSource, redaction_of
+from rehuco_agent.fields.widgets.image_source import PathImageSource, is_unredacted, redaction_of
 from rehuco_agent.fields.widgets.overlay_surface import OverlayMode
 from rehuco_agent.fields.widgets.redaction_effect import SOLID_COLOR, RedactionEffect
 from rehuco_agent.fields.widgets.thumbnail_row import ThumbnailRow
@@ -334,12 +334,16 @@ def test_a_source_that_knows_no_regions_is_shown_as_it_is(record: Path, tmp_path
     **Test steps:**
 
     * make a source as the Roots lightbox does, and one over files
-    * verify neither has anything to draw
+    * verify neither has anything to draw, nor anything that lacks a look
     """
     entries = enumerate_content_images(record)
 
-    assert redaction_of(ArchiveImageSource(entries, ArchiveCache(None), record.parent), 0) is None
-    assert redaction_of(PathImageSource([tmp_path / "info01.png"]), 0) is None
+    for source in (
+        ArchiveImageSource(entries, ArchiveCache(None), record.parent),
+        PathImageSource([tmp_path / "info01.png"]),
+    ):
+        assert redaction_of(source, 0) is None
+        assert not is_unredacted(source, 0)
 
 
 def test_an_image_taken_out_is_the_original(model: ContentImagesModel, tmp_path: Path) -> None:
@@ -444,3 +448,49 @@ def test_the_thumbnail_row_marks_what_was_found(qtbot: QtBot, model: ContentImag
     model.set_redaction(SOLID)
 
     qtbot.waitUntil(lambda: row_marker() == PAPER)
+
+
+def test_selecting_all_leaves_out_what_nobody_has_looked_at(
+    qtbot: QtBot, make_model: MakeModel, mocker: MockerFixture
+) -> None:
+    """With redaction on, an image that was not scanned may show what is to be redacted; with it off, every image is
+    selected (#817).
+
+    **Test steps:**
+
+    * have one of two images scanned, and select all with redaction on, with nothing said to be redacted, and off
+    * verify what is selected and what the status line says
+    * have none scanned, and verify nothing is selected
+    """
+    model = make_model()
+    model.set_analysis(enabled=True, redaction=True, redo_outdated=False)
+    source = model.source
+    qtbot.waitUntil(lambda: not source.is_held(1))
+    model.set_analysis(enabled=False, redaction=False, redo_outdated=False)
+    view = ContentImagesView(
+        model, ThumbnailLoader(), min_height=100, max_height=200, flags=ContentDisplayFlags(banners=False)
+    )
+    qtbot.addWidget(view)
+    view.resize(900, 300)
+    view.show()
+    qtbot.waitUntil(lambda: view.layout_table is not None)
+    said: list[str] = []
+    view.status_changed.connect(said.append)
+
+    model.set_redaction(SOLID)
+    view.select_all()
+    assert view.selection == (1,)
+    assert said[-1] == "Left out 1 image still to be redacted"
+
+    off = PartRule(redacted=False)
+    for rules in (RedactionRules(off, off, off), None):
+        view.set_selected(None)
+        model.set_redaction(rules)
+        view.select_all()
+        assert view.selection == (0, 1)
+        assert said[-1] == "pack.zip/a.png"
+
+    mocker.patch("rehuco_agent.documents.content_images.content_images_view.is_unredacted", return_value=True)
+    view.select_all()
+    assert not view.selection
+    assert said[-1] == "Left out 2 images still to be redacted"

@@ -446,7 +446,7 @@ for the steps on read; a scan asks for them over the whole pack. Nothing has to 
   redacted by whatever boxes it already has.
   - Only what is shown is analyzed; the rest of an open pack is extracted and left as it is (#805).
   - *Copy* and a drag out take the original, held back or not, unless they are redacted too (#812,
-    [[reference-images#modes]]): then an image still held back is not handed over.
+    [[reference-images#modes]]): then an image still held back, or not analyzed yet, is not handed over.
   - A record nothing may be kept of holds nothing back: there is nowhere to stamp what ran.
 - **A scan always brings a pack up to date**: *Scan Images* runs every wanted step on every image that lacks it or has
   it outdated, whatever the two *on read* settings say. It redacts only while redaction is on, as it was when the scan
@@ -678,15 +678,31 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
     and counting only while redaction is on. An image with something to redact goes out as a **new file**, in its
     own format where it can be written and else as PNG, turned upright and with none of its metadata; the pixels
     are the same. Its name marks it, `rehu-<origin>__foo.zip__bar__a__redacted.jpg`, so it never replaces a staged
-    original, and `parse_staged_name` reads the mark back. An image still held back is not handed over at all.
-    One with nothing to redact, or in which nobody has looked, goes out unchanged. It covers *Copy* and a drag
+    original, and `parse_staged_name` reads the mark back. An image still held back is not handed over at all,
+    nor is one in which nobody has looked yet, which *Scan Images* settles (the owner's decision, 2027-01-01). One
+    looked at with nothing to redact goes out unchanged, as does an image of no record. It covers *Copy* and a drag
     from the Content Images grid, its lightbox and thumbnail row, and the Roots view's lightbox; a drag of a Roots
     row or of the picture in its details pane takes the original.
-  - **Several at once** (#817, decided, not built). The Content Images grid selects several images: Ctrl and Shift
-    with a click and with the arrows, and Ctrl+A for all of them, keys of that dock alone. *Copy* and a drag then
-    take the whole selection out as a list of staged files, so an app that accepts several dropped files gets them
-    all. One image alone also carries its pixels, as above; several carry files only, a clipboard having room for
-    one picture. An image still held back is left out.
+  - **Several at once** (#817). The Content Images grid selects several images, and *Copy* and a drag take the whole
+    selection out as a list of staged files, in browse order, so an app that accepts several dropped files gets them
+    all. One file alone also carries its pixels, as above; several carry files only, a clipboard having room for one
+    picture.
+    - **On an image**, a click selects it alone, Ctrl with a click adds it or takes it out, and Shift with a click takes
+      the range from where the selection started. Shift with the arrows takes a range too, Ctrl+A the whole pack, and
+      Esc nothing; they are keys of the grid alone. **With redaction on, Ctrl+A leaves out the images in which nobody
+      has looked** for what is to be redacted, and the status line says how many. One of the selected images is the current one: the last one added
+      or the far end of the range, named by the status line and where the arrows go on from.
+    - **On a banner**, a click folds or unfolds the group and clears the selection. Ctrl with a click adds all the
+      group's images, or takes them out when all were in, and Shift with a click extends the range over the group;
+      neither changes the fold. **A folded group is one item**: a range that reaches or crosses it takes all its
+      images, and its banner has the selection's ring while they are selected.
+    - An image still to be redacted is left out while what goes out is redacted, as is one that cannot be read, and one
+      whose staged name another of the selection already has. The status line says how many, and why.
+    - **A copy is staged in the background**, and the clipboard keeps what it had until every file is there. One that
+      takes longer than half a second has a banner in the document, with how far it is and a *Cancel*. Whatever
+      is copied later in the app, closing the document and listing the pack again each end it too. One during which
+      what is redacted changes starts over, so that no original leaves after redacted exports are turned on. A drag
+      needs its files at once, so it waits for them behind the wait cursor. There is no limit on their number.
   - **A record's own screenshots are not taken back in.** The Images dock declines a drop whose image *is* one of that
     record's screenshots — the original of a drag out of this app (carried beside the staged copy), or the dropped file
     itself from a file manager — and acquires anything else: an image out of the pack (the way to make screenshots

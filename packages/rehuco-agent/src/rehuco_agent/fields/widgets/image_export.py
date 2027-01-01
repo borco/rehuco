@@ -11,19 +11,45 @@ the two can never hand over different things.
 
 The bytes are read on the GUI thread when the drag starts or the copy is asked for: one image, read through the same
 source the viewer decodes from -- an archive member through its `ArchiveCache`, whose handle discipline (#347) holds.
+
+**Several images** (#817) go out as a list of files and no pixels, a clipboard having room for one picture. What goes
+out is settled first, on the GUI thread (:meth:`ImageExporter.plan`), and staged next (:meth:`ImageExporter.stage`), on
+any thread: a copy of a whole pack is not to hold the app up, while a drag needs its files at once.
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, override
 
-from PySide6.QtCore import QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QObject, QPoint, QSize, Qt, QUrl
-from PySide6.QtGui import QDrag, QGuiApplication, QImage, QImageWriter, QMouseEvent, QPixmap
+from PySide6.QtCore import (
+    QBuffer,
+    QByteArray,
+    QCoreApplication,
+    QEvent,
+    QIODevice,
+    QMimeData,
+    QObject,
+    QPoint,
+    QSize,
+    Qt,
+    QUrl,
+    Signal,
+)
+from PySide6.QtGui import QDrag, QGuiApplication, QImage, QImageWriter, QMouseEvent, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 from rehuco_core import stage_image, staged_name
 
-from .image_source import ImageSource, PathImageSource, ScreenshotKey, decode_image, is_held, redaction_of
+from .image_source import (
+    ImageSource,
+    PathImageSource,
+    ScreenshotKey,
+    decode_image,
+    is_held,
+    is_unredacted,
+    redaction_of,
+)
 from .redaction_effect import Redaction, redacted
 
 LOG: Final = logging.getLogger(__name__)
@@ -46,6 +72,119 @@ ORIGINAL_FILE_MIME: Final = "application/x-rehuco-original-file"
 copy's URL says nothing of where the image came from, so a drop target in this app that must tell *its own screenshots*
 from anything else -- the Images dock, which would otherwise acquire a screenshot as a duplicate of itself -- reads
 this instead. Another app ignores it."""
+
+
+@dataclass(frozen=True, slots=True)
+class PlannedImage:
+    """One image to take out, as it was settled on the GUI thread.
+
+    :param index: its position in the source.
+    :param path_text: its path as the source describes it.
+    :param redaction: what is to be drawn over it; ``None`` for nothing.
+    """
+
+    index: int
+    path_text: str
+    redaction: Redaction | None
+
+
+@dataclass(frozen=True, slots=True)
+class ExportPlan:
+    """What is to be taken out of a source.
+
+    :param source: the images.
+    :param origin: what their staged names say they came from.
+    :param images: those that go out, in the order they were asked for.
+    :param held: how many do not, still to be redacted.
+    """
+
+    source: ImageSource
+    origin: str
+    images: tuple[PlannedImage, ...]
+    held: int
+
+
+@dataclass(frozen=True, slots=True)
+class ExportReport:
+    """What became of the images asked for.
+
+    :param handed_over: how many the other app gets.
+    :param held: how many were left out, still to be redacted.
+    :param failed: how many were left out because they could not be read, redacted or staged.
+    """
+
+    handed_over: int
+    held: int
+    failed: int
+
+    @property
+    def left_out(self) -> str:
+        """What the user is told about the images left out; empty with none."""
+        reasons = [
+            (self.held, "still to be redacted"),
+            (self.failed, "that could not be copied"),
+        ]
+        parts = [f"{count} {reason}" for count, reason in reasons if count]
+        if not parts:
+            return ""
+        count, _, rest = parts[0].partition(" ")
+        noun = "image" if count == "1" else "images"
+        return " and ".join([f"Left out {count} {noun} {rest}", *parts[1:]])
+
+
+@dataclass(frozen=True, slots=True)
+class StagedImages:
+    """A plan's images as staged.
+
+    :param plan: what was asked.
+    :param files: the staged files, in the plan's order.
+    :param lone: with exactly one file, which image it is and its bytes, whose pixels go along; else ``None``.
+    """
+
+    plan: ExportPlan
+    files: tuple[Path, ...]
+    lone: tuple[PlannedImage, bytes] | None
+
+    @property
+    def report(self) -> ExportReport:
+        """What became of the images asked for."""
+        return ExportReport(len(self.files), self.plan.held, len(self.plan.images) - len(self.files))
+
+    def mime_data(self) -> QMimeData | None:
+        """What a drop or a paste receives (GUI thread).
+
+        :returns: one file with its pixels, or several files alone; ``None`` with none.
+        """
+        if self.lone is not None:
+            image, data = self.lone
+            return image_mime(self.files[0], data, source_file(self.plan.source, image.index))
+        if not self.files:
+            return None
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(str(file)) for file in self.files])
+        return mime
+
+
+class ClipboardTurn(QObject):
+    """Says when something is copied, for a copy still being prepared to end (#817): there is one clipboard, and what
+    was asked for later is not to be replaced, wherever in the app either was asked for. A child of the application; GUI
+    thread only."""
+
+    taken = Signal()
+    """Fires as a copy is asked for, before anything is done for it."""
+
+    @classmethod
+    def instance(cls) -> ClipboardTurn:
+        """The application's one, made on first use.
+
+        :returns: it.
+        :raises RuntimeError: if there is no application.
+        """
+        app = QCoreApplication.instance()
+        if app is None:
+            raise RuntimeError("A clipboard needs an application.")
+        turn = app.findChild(ClipboardTurn, options=Qt.FindChildOption.FindDirectChildrenOnly)
+        return turn if turn is not None else ClipboardTurn(app)
 
 
 def image_mime(path: Path, data: bytes, original: Path | None = None) -> QMimeData:
@@ -79,9 +218,27 @@ def source_file(source: ImageSource, index: int) -> Path | None:
     return key if isinstance(key, Path) else None
 
 
+def pixels_alone(image: QImage) -> QImage:
+    """An image's pixels and color space in a new image, in a format `QPainter` draws on, and nothing else of it: the
+    texts a file carries (its author, its comments) stay with a `QImage` through every copy, and are written again.
+
+    :param image: the image.
+    :returns: the new one.
+    """
+    formats = QImage.Format
+    alpha = image.hasAlphaChannel()
+    result = QImage(image.size(), formats.Format_ARGB32_Premultiplied if alpha else formats.Format_RGB32)
+    result.setColorSpace(image.colorSpace())
+    painter = QPainter(result)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+    painter.drawImage(result.rect(), image)
+    painter.end()
+    return result
+
+
 def redacted_file(data: bytes, suffix: str, redaction: Redaction) -> tuple[bytes, str] | None:
     """An image with its regions drawn over, as the bytes of a new file (#812): in its own format where Qt can write
-    it, else as PNG. Turned upright, as it is shown, and with none of the original's metadata.
+    it, else as PNG. Turned upright, as it is shown, and with none of the original's metadata. On any thread.
 
     :param data: the image's bytes.
     :param suffix: its extension, dot included.
@@ -91,7 +248,7 @@ def redacted_file(data: bytes, suffix: str, redaction: Redaction) -> tuple[bytes
     image = decode_image(data, None)
     if image.isNull():
         return None
-    picture = redacted(QPixmap.fromImage(image), redaction).toImage()
+    picture = redacted(pixels_alone(image), redaction)
     name = suffix.lower().removeprefix(".")
     if suffix.lower() in JPEG_SUFFIXES:
         name = "jpeg"
@@ -232,42 +389,113 @@ class ImageExporter:
         source names in full, being outside the record's folder, is named by its file name alone.
 
         With redaction of exports on, an image that is redacted goes out as a new file under a marked name, and one
-        still held back to be redacted does not go out at all, so an original never leaves by accident.
+        still held back to be redacted, or that nobody has looked at, does not go out at all, so an original never
+        leaves by accident.
 
         :param source: the images.
         :param index: the one to stage.
         :returns: the mime data; ``None`` when the image is held back, or could not be read, redacted or staged, all
             of which is logged.
         """
-        path_text = source.describe(index).path_text
-        redaction = None
-        if self.__redacts is not None and self.__redacts():
-            if is_held(source, index):
+        return self.stage(self.plan(source, [index])).mime_data()
+
+    def is_withheld(self, source: ImageSource, index: int) -> bool:
+        """Whether an image is not to go out for not being redacted yet (GUI thread): held back for it, or with nobody
+        having looked for what is to be redacted in it (#817). One nobody has looked at is not asked to be held, which
+        would have it analyzed: a copy of a whole pack is not to put it all before what is on screen.
+
+        :param source: the images.
+        :param index: the one asked about.
+        :returns: whether that is so; never while exports are not redacted.
+        """
+        if self.__redacts is None or not self.__redacts():
+            return False
+        return is_unredacted(source, index) or is_held(source, index)
+
+    def plan(self, source: ImageSource, indexes: Sequence[int]) -> ExportPlan:
+        """Settle what of some images goes out, and how: what is asked of the source and the settings on the GUI thread
+        alone, so that :meth:`stage` may run on another.
+
+        :param source: the images.
+        :param indexes: those asked for.
+        :returns: the plan.
+        """
+        redacts = self.__redacts is not None and self.__redacts()
+        images: list[PlannedImage] = []
+        for index in indexes:
+            path_text = source.describe(index).path_text
+            if redacts and self.is_withheld(source, index):
                 LOG.info("Not copying %s out before it is redacted", path_text)
-                return None
-            redaction = redaction_of(source, index)
-        data = source.read(index)
+                continue
+            images.append(PlannedImage(index, path_text, redaction_of(source, index) if redacts else None))
+        return ExportPlan(source, self.__origin(), tuple(images), len(indexes) - len(images))
+
+    def is_current(self, plan: ExportPlan) -> bool:
+        """Whether every image of a plan would still go out, and as it was planned: what is held or redacted may have
+        changed while it was staged (GUI thread).
+
+        :param plan: the plan.
+        :returns: whether what was staged by it may be handed over.
+        """
+        return self.plan(plan.source, [image.index for image in plan.images]).images == plan.images
+
+    def stage(self, plan: ExportPlan, goes_on: Callable[[int], bool] | None = None) -> StagedImages:
+        """Read, redact and stage a plan's images, one after another; on any thread.
+
+        Two images whose staged names are one -- told apart only by characters a name cannot hold, by case, or by an
+        extension a redacted copy does not keep -- would be one file, so the second is left out.
+
+        :param plan: what to stage.
+        :param goes_on: told before each image how many are done, and answers whether to go on; ``None`` for always.
+        :returns: what was staged, up to where it was stopped.
+        """
+        files: dict[str, Path] = {}
+        lone: tuple[PlannedImage, bytes] | None = None
+        for done, image in enumerate(plan.images):
+            if goes_on is not None and not goes_on(done):
+                break
+            staged = self.__stage_one(plan, image, files)
+            if staged is not None:
+                file, data = staged
+                files[file.name.casefold()] = file
+                lone = (image, data) if len(files) == 1 else None
+        return StagedImages(plan, tuple(files.values()), lone)
+
+    def __stage_one(self, plan: ExportPlan, image: PlannedImage, staged: dict[str, Path]) -> tuple[Path, bytes] | None:
+        """Read, redact and stage one image.
+
+        :param plan: the plan it is of.
+        :param image: the image.
+        :param staged: the files staged before it, by their names in one case.
+        :returns: the staged file and its bytes; ``None`` when there is none, which is logged.
+        """
+        data = plan.source.read(image.index)
         if data is None:
-            LOG.warning("Could not read %s to copy it out", path_text)
+            LOG.warning("Could not read %s to copy it out", image.path_text)
             return None
-        relative = Path(path_text).name if Path(path_text).is_absolute() else path_text
+        relative = Path(image.path_text).name if Path(image.path_text).is_absolute() else image.path_text
         redacted_suffix = None
-        if redaction is not None:
-            written = redacted_file(data, Path(relative).suffix, redaction)
+        if image.redaction is not None:
+            written = redacted_file(data, Path(relative).suffix, image.redaction)
             if written is None:
-                LOG.warning("Could not redact %s to copy it out", path_text)
+                LOG.warning("Could not redact %s to copy it out", image.path_text)
                 return None
             data, redacted_suffix = written
-        staged = stage_image(self.__folder, staged_name(self.__origin(), relative, redacted_suffix), data)
-        return image_mime(staged, data, source_file(source, index)) if staged is not None else None
+        name = staged_name(plan.origin, relative, redacted_suffix)
+        if name.casefold() in staged:
+            LOG.warning("Could not copy %s out beside another image that is also named %s", image.path_text, name)
+            return None
+        file = stage_image(self.__folder, name, data)
+        return (file, data) if file is not None else None
 
     def copy(self, source: ImageSource, index: int) -> bool:
-        """Put one image on the clipboard, as a file and as pixels.
+        """Put one image on the clipboard, as a file and as pixels, ending a copy of several still being prepared.
 
         :param source: the images.
         :param index: the one to copy.
         :returns: whether it was copied.
         """
+        ClipboardTurn.instance().taken.emit()
         mime = self.mime_data(source, index)
         if mime is None:
             return False
@@ -312,9 +540,38 @@ class ImageExporter:
         :param picture: what to show under the pointer, shrunk to :data:`DRAG_PIXMAP_SIZE`; none when null.
         :returns: whether a drag was started.
         """
-        mime = self.mime_data(source, index)
-        if mime is None:
-            return False
+        return self.drag_several(widget, source, [index], picture).handed_over > 0
+
+    def drag_several(
+        self, widget: QWidget, source: ImageSource, indexes: Sequence[int], picture: QPixmap
+    ) -> ExportReport:
+        """Drag images out together, as a list of files, or one as :meth:`drag` does; returns once they are dropped or
+        abandoned. Every file is staged before the drag starts, behind the wait cursor.
+
+        :param widget: the widget the drag starts from.
+        :param source: the images.
+        :param indexes: those to drag.
+        :param picture: what to show under the pointer, as for :meth:`drag`.
+        :returns: what became of them; with none handed over, no drag was started.
+        """
+        QGuiApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            staged = self.stage(self.plan(source, indexes))
+            mime = staged.mime_data()
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+        if mime is not None:
+            self.__run_drag(widget, mime, picture)
+        return staged.report
+
+    @staticmethod
+    def __run_drag(widget: QWidget, mime: QMimeData, picture: QPixmap) -> None:
+        """Drag what was staged; returns once it is dropped or abandoned.
+
+        :param widget: the widget the drag starts from.
+        :param mime: what is dragged.
+        :param picture: what to show under the pointer.
+        """
         drag = QDrag(widget)
         drag.setMimeData(mime)
         if not picture.isNull():
@@ -331,4 +588,3 @@ class ImageExporter:
             drag.setPixmap(picture)
             drag.setHotSpot(QPoint(int(logical.width()) // 2, int(logical.height()) // 2))
         drag.exec(Qt.DropAction.CopyAction)
-        return True

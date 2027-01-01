@@ -85,7 +85,13 @@ from .active_viewer import ACTIVE_VIEWER
 from .catalog_roots import CatalogRoots
 from .checksum_actions import ChecksumActions
 from .checksum_view import ChecksumView
-from .content_images import ContentDisplayFlags, ContentImagesModel, ContentImagesPanel, ContentImagesView
+from .content_images import (
+    ContentDisplayFlags,
+    ContentImagesModel,
+    ContentImagesPanel,
+    ContentImagesView,
+    ImageCopies,
+)
 from .conversion_backup_actions import ConversionBackupActions
 from .document_fields import EDITOR_IMAGES_TAB, EDITOR_MAIN_TAB, VIEWER_DESCRIPTION_TAB, build_document_form
 from .files_view import FilesView
@@ -1215,6 +1221,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             self.__record_moves.detach()
         self.__scrapes.detach()
         self.__image_downloads.detach()
+        if self.__image_copies is not None:
+            self.__image_copies.detach()
         files_view = self.__files_dock.widget()
         if isinstance(files_view, FilesView):  # pragma: no branch -- the Files dock always holds one
             files_view.detach()
@@ -2128,6 +2136,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
 
         :param name: the dock's name.
         """
+        if name == CONTENT_IMAGES_DOCK_NAME and self.__image_copies is not None:
+            self.__image_copies.cancel()
         if name in (PLAYER_DOCK_NAME, TREE_DOCK_NAME, NOTES_DOCK_NAME) and self.__player_view is not None:
             self.__player_view.panels.detach()
         if name == PLAYER_DOCK_NAME and self.__player_view is not None:
@@ -2298,7 +2308,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             :attr:`~RehuDocumentModel.rename_held` names the record (#505) -- then the checksum and conversion-backup
             rows, then whatever `.ScrapeActions.notice` says about the current or last dropped scrape
             (#272), then whatever `.ImageDownloads.notice` says about an image acquisition in flight or
-            its last failure (#73).
+            its last failure (#73), then a row while many content images are being copied out, with its *Cancel* (#817).
         """
         model = self.__model
         notices = [Notice(MessageBannerSeverity.WARNING, reason.message) for reason in model.lock_reasons]
@@ -2347,7 +2357,14 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             )
         notices.extend(self.__scrapes.notice)
         notices.extend(self.__image_downloads.notice)
+        if self.__image_copies is not None:
+            notices.extend(self.__image_copies.notice)
         return notices
+
+    @property
+    def __image_copies(self) -> ImageCopies | None:
+        """What copies several images of the Content Images grid at once (#817), while there is that grid."""
+        return None if self.__content_images_view is None else self.__content_images_view.copies
 
     def __set_editors_locked(self, locked: bool) -> None:
         """Apply the document's lock to the editor docks -- a lock reason stands
@@ -3294,6 +3311,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         )
         view.set_previews_visible(settings.previews_visible)
         view.image_activated.connect(self.__on_content_image_activated)
+        if view.copies is not None:  # pragma: no branch -- this grid always has an exporter
+            view.copies.changed.connect(self.__show_banner)
         return view
 
     def __add_content_images_dock(self, view: ContentImagesView) -> QtAds.CDockWidget:
@@ -3551,6 +3570,8 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         content_model = self.__content_images_model
         if content_model is None:
             return
+        if self.__image_copies is not None:  # pragma: no branch -- a listed pack always has its grid
+            self.__image_copies.cancel()
         record = content_model.record_left_over
         if record is not None and self.__image_scans is not None:
             self.__image_scans.scan_what_is_left(record, self.__content_images_id)
