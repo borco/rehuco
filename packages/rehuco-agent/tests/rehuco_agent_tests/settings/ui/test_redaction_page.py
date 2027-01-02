@@ -10,7 +10,7 @@ from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 from rehuco_agent.fields.widgets.redaction_effect import RedactionEffect
 from rehuco_agent.settings import reference_images_settings
-from rehuco_agent.settings.redaction_rules import MAX_THRESHOLD, MIN_THRESHOLD, PartRule, RedactionRules
+from rehuco_agent.settings.redaction_rules import RedactionRules
 from rehuco_agent.settings.reference_images_settings import (
     AnalysisSettings,
     ReferenceImagesSettings,
@@ -21,6 +21,7 @@ from rehuco_agent.settings.ui.redaction_detector_editor import RedactionDetector
 from rehuco_agent.settings.ui.redaction_page import RedactionPage
 from rehuco_agent.settings.ui.settings_dialog import SettingsDialog
 from rehuco_agent.settings.ui.settings_frame_filter import SettingsFrameFilter
+from rehuco_core import MAX_THRESHOLD, MIN_THRESHOLD, PartRule
 
 SERVER: Final = "server:http://localhost:8080/infer"
 RULES: Final = RedactionRules(PartRule(False, 10), PartRule(True, 55), PartRule(False, 100), RedactionEffect.SOLID)

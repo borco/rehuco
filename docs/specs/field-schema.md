@@ -143,7 +143,8 @@ three entity types, `creator`, `collection` and `learning_path`. Fields fall int
 - **ReferenceImages only** — the count pair `advertised_count` / `current_count` (what the pack claims,
   and what counting its archived and loose images finds — [[data-model#resource-scoping]]); declares **no** duration
   ([[field-schema#duration-size]]), so the value
-  that leaked as `720` in tc4 has nowhere to land.
+  that leaked as `720` in tc4 has nowhere to land. Also `images`, what is made by hand for each image, and a map of the
+  same name for each user, with their favorites ([[reference-images#layers]], #326).
 - **Asset only** — the block in [[assets#block]]: `kind`, `licenses`, `formats`, `compatibility`, the store's dates,
   versions, size and advertised ranges, and the measured counts (#674, #705).
 - **Grouping entities** ([[plugins#grouping-entities]]) — metadata-only documents, the common core plus one own field

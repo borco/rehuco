@@ -54,10 +54,20 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 - A staged image may be a redacted copy: `staged_name` takes `redacted_suffix`, the extension it is written with,
   and marks the name `…__redacted.<ext>`; `parse_staged_name` reads the mark back (`StagedImageName.redacted`)
   (#812).
+- **What is made by hand for an image, kept in the `.rehu`** (#326): whether it is hidden or skipped, its redaction mode
+  and hand-drawn layers, its tags and its regions (`ImageMarks`, `read_image_marks`, `set_image_marks`), the same for
+  every user, and each user's favorites (`read_image_favorites`, `set_image_favorite`). `ImageMarks.redacted_areas` says
+  what is redacted in an image, `match_images` finds the marked images a re-pack renamed or changed, and
+  `follow_pack_tags` carries a change of the record's tags into the images' own. A map that cannot be read in full
+  makes the record read-only.
+- `PartRule` and its thresholds, moved here from `rehuco-agent` (#326).
 - `PROGRESS_UNIT_IMAGES`: a job that counts images (#323).
 
 ### Changed
 
+- The `reference_images` block is at version 5: an older version of the app opens a record saved with it read-only
+  (#326).
+- A `.rehu` may be 8 MiB, up from 1, and a list or map in it may have 100 000 entries, up from 10 000 (#326).
 - A record's `.rehuimg`, and its journal, is one of the app's own files (`FileKind.OWN_SCAN`): never content, never in a
   checksum record, and renamed with its record (#323).
 

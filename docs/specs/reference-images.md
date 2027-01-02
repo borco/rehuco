@@ -8,6 +8,7 @@
 
 - [#221: feat: browse a reference-images resource's content images (read-only viewer)](https://github.com/borco/rehuco/issues/221)
 - [#323: feat(core): scan sidecar skeleton — .rehuimg with application_id and migration chain; tier 0 and working images via a resumable task-queue job](https://github.com/borco/rehuco/issues/323)
+- [#326: feat(core): reference_images block — a redaction mode, a skip flag and three outline layers per image, regions with tags, per-user favorites (block-version bump + migration)](https://github.com/borco/rehuco/issues/326)
 - [#581: feat(core): the cross-pack index — tag bitmaps, ANN over embeddings, text over tags, built from sidecars](https://github.com/borco/rehuco/issues/581)
 - [#801: feat(core): .rehuimg version 2 and the shared scan store — the source's hash as a plain value, the pack's listing, step stamps; ArchiveCache in core](https://github.com/borco/rehuco/issues/801)
 
@@ -95,6 +96,48 @@ the `.rehu`: at a few kilobytes per image a 5 000-image pack becomes a 17 MB doc
 load, preserve-unknown and atomic-save rules ([[data-model#rehu-format]]) would rewrite on every rating edit and
 which every folder browse would parse to collect a title. That is a read-granularity problem, solved by a
 second file — not by moving the data off the resource.
+
+**The two authored layers' storage, as built (#326).** Nothing on screen writes it yet. A `reference_images` block, from
+its version 5, has an `images` map with an entry per image someone touched. A user's own map under `users`, saved in
+their `.rehuser` with the rest of it ([[data-model#single-file]]), has the same name and keys:
+
+```json
+"reference_images": {
+  "format_version": 5,
+  "images": {
+    "poses/a.jpg:1234567:0a1b2c3d:0": {
+      "xxh3": "0123456789abcdef",
+      "hidden": true,
+      "skip": true,
+      "mode": "manual",
+      "layers": {
+        "female_genitals": {"shown": false, "outlines": []},
+        "female_nipples": {"shown": true, "outlines": ["0.1,0.2 0.3,0.2 0.3,0.4 0.1,0.4"]},
+        "male_genitals": {"shown": false, "outlines": []}
+      },
+      "tags": ["male"],
+      "regions": [{"id": "5f0c…", "rect": [0.1, 0.1, 0.5, 0.5], "tags": ["hand"], "enabled": true}]
+    }
+  },
+  "users": {"admin": {"images": {"poses/a.jpg:1234567:0a1b2c3d:0": {"favorite": true}}}}
+}
+```
+
+- **An entry's key is the sidecar's own for the image** ([[reference-images#image-identity]]): its name, size, hash
+  value and date, joined by `:` and split from the right, since a name may hold one. The XXH3 is beside it when known.
+- **Only what differs from an untouched image is stored**, and an entry left with nothing goes. No `layers` means the
+  image was never set to Manual. No `tags` means it has its pack's tags, while an empty list means every one was taken
+  off.
+- **It is a map, so that two saves of one record are compared image by image** ([[data-model#write-integrity]]). Lists
+  of equal length are compared item by item, which could mix one image's layers with another's.
+- **An outline is one line of text**, its coordinates to five decimals. As JSON lists it would take one line for each
+  number: 21.7 KB against 3.8 KB for three layers of 40 points.
+- **An outline's direction says what it is** (the non-zero winding rule): an area runs clockwise as seen on screen, a
+  hole counterclockwise. By the even-odd rule, the overlap of two finds of one part would be left bare.
+- **A map that cannot be read in full makes the record read-only**, the current user's own included: nothing rebuilds
+  what was made by hand, so it is never saved over. A key an entry has that this build does not know is kept.
+- **A large pack fits**: a skipped image takes about 125 bytes, one redacted by hand 0.8 to 4 KB, and a record may have
+  8 MiB. One with 20 000 skipped images is 2.5 MiB, and takes about 0.2 s to open and as long to save.
 
 ## §18.3 Image identity and staleness
 
@@ -885,8 +928,8 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
 
 [[[reference-images#redaction-scope]]]
 
-**Status: the app-wide scope is built (#325); the document scope and the image's own say are decided, not built
-(#326 to #329, #814, #815, #818).**
+**Status: the app-wide scope is built (#325), and so is the storage of the image's own say (#326); that say on screen
+and the document scope are decided, not built (#327 to #329, #814, #815, #818).**
 
 - The master toggle above ([[reference-images#modes]]) is **app-wide, the same for every user**, and applies
   uniformly across every dock. Beneath it a **document** (a whole pack/zip) can **override** the app-wide default:
@@ -981,9 +1024,9 @@ has none. It has a tab for each kind of work, and is remembered, its current tab
 
 ### The Redaction tab
 
-**Status: decided, not built** (the owner's design of 2026-12-31; the storage is #326, the drawing #814, the panel #327
-and the lasso #816). An earlier wish-list had a sub-dock with two previews, boxes that were moved and scaled, areas of
-several classes and a per-user toggle: none of it is kept for redaction.
+**Status: decided; its storage is built** ([[reference-images#layers]], #326), the drawing (#814), the panel (#327) and
+the lasso (#816) are not (the owner's design of 2026-12-31). An earlier wish-list had a sub-dock with two previews,
+boxes that were moved and scaled, areas of several classes and a per-user toggle: none of it is kept for redaction.
 Rectangles that are moved and scaled are back in the Regions tab below, which is not redaction.
 
 A detector is wrong in two ways: it redacts what is not there, and it misses or misplaces what is. The fix for
@@ -1054,7 +1097,8 @@ both is the same: the image is taken out of the detector's hands.
 
 ### The Regions tab
 
-**Status: decided in outline, not built** (the owner's design of 2027-01-01; the storage is #326, the tab #819).
+**Status: decided in outline; its storage is built** ([[reference-images#layers]], #326), the tab (#819) is not (the
+owner's design of 2027-01-01).
 
 A region is a rectangle on an image with tags of its own: a head at three quarters, a pair of hands, a face worth
 coming back to. It is an annotation and a bookmark, and to a search it is an image in its own right

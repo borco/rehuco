@@ -22,9 +22,10 @@ from collections.abc import Collection
 from typing import Any, Final
 
 from .asset_license import AssetLicense
+from .image_marks import is_readable_favorites_map, is_readable_marks_map
 from .lock_reasons import LockReason, LockReasonKind
 from .migrations import current_block_version
-from .plugins import ASSET_KINDS, PluginRegistry
+from .plugins import ASSET_KINDS, IMAGES_KEY, PluginRegistry
 
 OPTIONAL_INT_CORE_KEYS: Final = ("original_size", "current_size")
 """Common-core optional integer scalars ([[field-schema#deferred-items]]): absent (or JSON ``null``)
@@ -306,6 +307,7 @@ def invalid_field_reasons(
     reasons.extend(invalid_string_reasons(core, primary_source))
     reasons.extend(invalid_scalar_reasons(core, active_block, active_user_map, primary_source))
     reasons.extend(invalid_asset_reasons(active_block, declared))
+    reasons.extend(invalid_image_reasons(active_block, active_user_map, declared))
     return reasons
 
 
@@ -438,6 +440,33 @@ def invalid_asset_reasons(active_block: dict[str, Any], declared: Collection[str
         if key in active_block and key in declared and coerced_str_map(active_block[key]) != active_block[key]:
             refuse(key, "a map of strings")
     return reasons
+
+
+def invalid_image_reasons(
+    active_block: dict[str, Any], active_user_map: dict[str, Any], declared: Collection[str]
+) -> list[LockReason]:
+    """One :attr:`~LockReasonKind.INVALID_FIELD` for each of the two ``images`` maps that does not read in full
+    ([[reference-images#layers]], #326): what was made by hand for the images, and this user's favorites. Nothing
+    rebuilds either, so an edit must not save over an entry this build cannot read.
+
+    :param active_block: the active plugin block's fields.
+    :param active_user_map: this document's own per-user submap, as stored.
+    :param declared: the field names the active type declares: another type's ``images`` is not this rule's to judge.
+    :returns: the reasons, the record's before the user's.
+    """
+    reasons: list[LockReason] = []
+    if IMAGES_KEY not in declared:
+        return reasons
+    if IMAGES_KEY in active_block and not is_readable_marks_map(active_block[IMAGES_KEY]):
+        reasons.append(LockReason(LockReasonKind.INVALID_FIELD, invalid_image_message("what was made by hand")))
+    if IMAGES_KEY in active_user_map and not is_readable_favorites_map(active_user_map[IMAGES_KEY]):
+        reasons.append(LockReason(LockReasonKind.INVALID_FIELD, invalid_image_message("your favorites")))
+    return reasons
+
+
+def invalid_image_message(what: str) -> str:
+    """The :attr:`~LockReasonKind.INVALID_FIELD` message for an ``images`` map that does not read in full."""
+    return f"{IMAGES_KEY}: {what} for the images cannot be read in full ([[reference-images#layers]])."
 
 
 def invalid_asset_message(key: str, expected: str) -> str:
