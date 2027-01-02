@@ -9,31 +9,14 @@ from dataclasses import dataclass, field, replace
 from typing import Final, Self, cast
 
 from PySide6.QtCore import QSettings
-from rehuco_core import BlurBox, BlurClass
+from rehuco_core import DEFAULT_THRESHOLD, MAX_THRESHOLD, MIN_THRESHOLD, BlurBox, BlurClass, PartRule
 
 from ..fields.widgets.redaction_effect import Redaction, RedactionEffect
-
-MIN_THRESHOLD: Final = 10
-MAX_THRESHOLD: Final = 100
-DEFAULT_THRESHOLD: Final = 25
-"""How sure the detector has to be of a region, in percent. None is kept from an ONNX model under the lowest."""
 
 EFFECT_KEY: Final = "redaction_effect"
 REDACTED_KEY: Final = "redact_{}"
 THRESHOLD_KEY: Final = "redact_{}_from"
 """The settings' keys; a class's two take its value."""
-
-
-@dataclass(frozen=True, slots=True)
-class PartRule:
-    """Whether one class of region is redacted.
-
-    :param redacted: whether it is.
-    :param threshold: how sure the detector has to be, in percent.
-    """
-
-    redacted: bool = True
-    threshold: int = DEFAULT_THRESHOLD
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +61,9 @@ class RedactionRules:
         :param boxes: the regions found in it, or ``None`` when nobody has looked.
         :returns: it, or ``None`` for nothing.
         """
-        regions = tuple((box.left, box.top, box.right, box.bottom) for box in boxes or () if self.__redacts(box))
+        regions = tuple(
+            (box.left, box.top, box.right, box.bottom) for box in boxes or () if self.rule(box.blur_class).redacts(box)
+        )
         return Redaction(regions, self.effect) if regions else None
 
     def lacks_a_look(self, boxes: Iterable[BlurBox] | None) -> bool:
@@ -88,15 +73,6 @@ class RedactionRules:
         :returns: whether nobody has looked, while any class is redacted.
         """
         return boxes is None and any(self.rule(one).redacted for one in BlurClass)
-
-    def __redacts(self, box: BlurBox) -> bool:
-        """Whether a region is redacted.
-
-        :param box: the region.
-        :returns: whether it is.
-        """
-        rule = self.rule(box.blur_class)
-        return rule.redacted and box.probability >= rule.threshold / 100
 
     @classmethod
     def load(cls, settings: QSettings) -> Self:

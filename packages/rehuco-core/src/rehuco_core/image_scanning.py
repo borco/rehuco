@@ -14,7 +14,8 @@ import xxhash
 from pi_heif import register_heif_opener
 from PIL import ExifTags, Image, ImageOps
 
-from .scan_sidecar import ScanKey, ScannedImage, WorkingImage
+from .image_keys import ScanKey
+from .scan_sidecar import ScannedImage, WorkingImage
 
 DEFAULT_WORKING_IMAGE_SIZE: Final = 512
 """How long a working image's long edge may be unless a caller says otherwise, in pixels."""

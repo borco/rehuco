@@ -53,6 +53,7 @@ from .archive_cache import ContentUnreadableError
 from .constants import CONTENT_IMAGE_EXTENSIONS, REHU_SUFFIX
 from .image_analysis import DEFAULT_IMAGE_ANALYZER, Analysis, AnalysisAsker, ImageAnalyzer
 from .image_extractor import DEFAULT_IMAGE_EXTRACTOR, Extraction, ImageAsker, ImageExtractor
+from .image_keys import ScanKey
 from .image_scanning import DEFAULT_WORKING_IMAGE_SIZE
 from .known_trash import is_known_trash
 from .preview_store import PreviewStore, RecordMovingError
@@ -61,7 +62,7 @@ from .rehu_content_images import ContentImageEntry, ContentImageListing, Content
 from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator
 from .resource_scoping import resource_name
 from .save_record_job import LOCKED_RETRY_SECONDS, OFFLINE_RETRY_SECONDS
-from .scan_sidecar import ImageScan, ScanKey, ScanSidecarError, scan_key
+from .scan_sidecar import ImageScan, ScanSidecarError, scan_key
 from .server_gate import ReadRank
 from .tasks import (
     DEFAULT_TASK_JOB_REGISTRY,

@@ -4,11 +4,11 @@ from typing import Any, Final
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QCheckBox, QSpinBox, QWidget
-from rehuco_core import BlurClass
+from rehuco_core import MAX_THRESHOLD, MIN_THRESHOLD, BlurClass, PartRule
 
 from ...fields.widgets.redaction_effect import RedactionEffect
 from ..persistent_settings import persistent_settings
-from ..redaction_rules import MAX_THRESHOLD, MIN_THRESHOLD, PartRule, RedactionRules
+from ..redaction_rules import RedactionRules
 from ..reference_images_settings import AnalysisSettings, shared_reference_images_settings
 from .redaction_page_ui import Ui_RedactionPage
 

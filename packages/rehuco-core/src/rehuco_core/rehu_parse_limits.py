@@ -17,26 +17,28 @@ Each returns the violation as a human-readable reason, or ``None`` when the payl
 the same shape :func:`~rehuco_core.rehu_locks.invalid_field_reasons` uses, so a caller turns a non-``None``
 result into a refusal (or, per file, a locked read-only open) without this module needing to know which.
 
-The caps below are picked against real converted data, which today runs a few kilobytes per file
-([[appendices.code-conventions]] test fixtures) -- each cap sits orders of magnitude above that, so it
-costs a legitimate file nothing, while still sitting far below the point a hostile payload would exhaust
-memory or noticeably stall the app.
+Most records run a few kilobytes. The largest honest one is a pack whose images were marked by hand
+([[reference-images#layers]], #326): the record holds an entry per marked image, about 125 bytes for a skipped one and
+0.8 to 4 KB for one redacted by hand. The caps leave room for a pack of tens of thousands, and a save checks none of
+them, so one set too low would let a record be written that no longer opens. A file at the byte cap takes about 0.35 s
+to check and parse, which is as long as a hostile one can stall the app.
 """
 
 from typing import Final
 
-MAX_FILE_BYTES: Final = 1024 * 1024
+MAX_FILE_BYTES: Final = 8 * 1024 * 1024
 """Byte cap on a ``.rehu``/``.tc`` file, checked against ``stat()`` before it is read into memory. Nothing
 in the format embeds binary data -- screenshots and videos are referenced by filename, not inlined -- so
-even a verbose description or a long ``sources``/``authors`` list stays well under this."""
+what fills a file is its images' marks: about 65 000 skipped ones, or 2 000 to 10 000 redacted by hand (#326)."""
 
 MAX_JSON_NESTING_DEPTH: Final = 100
 """Cap on JSON object/array nesting depth. A real ``.rehu`` nests 5 deep today; [[plugins#field-toolkit]]
 lets a plugin field legitimately nest arbitrarily, so this is set far above any plausible legitimate
 depth rather than at it."""
 
-MAX_COLLECTION_LENGTH: Final = 10_000
-"""Cap on the number of entries in any one JSON object or array in the parsed payload."""
+MAX_COLLECTION_LENGTH: Final = 100_000
+"""Cap on the number of entries in any one JSON object or array in the parsed payload: above the marked images the
+byte cap has room for."""
 
 MAX_STRING_LENGTH: Final = 256 * 1024
 """Cap on the length of any one JSON string in the parsed payload. Kept well below

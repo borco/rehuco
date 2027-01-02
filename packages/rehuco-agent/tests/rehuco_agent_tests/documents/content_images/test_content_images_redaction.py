@@ -33,7 +33,7 @@ from rehuco_agent.fields.widgets.image_source import PathImageSource, is_unredac
 from rehuco_agent.fields.widgets.overlay_surface import OverlayMode
 from rehuco_agent.fields.widgets.redaction_effect import SOLID_COLOR, RedactionEffect
 from rehuco_agent.fields.widgets.thumbnail_row import ThumbnailRow
-from rehuco_agent.settings.redaction_rules import PartRule, RedactionRules
+from rehuco_agent.settings.redaction_rules import RedactionRules
 from rehuco_core import (
     REDACT_STEP,
     AnalysisStep,
@@ -43,6 +43,7 @@ from rehuco_core import (
     BlurClass,
     ImageAnalyzer,
     ImageExtractor,
+    PartRule,
     PreviewStore,
     ServerGates,
     StepFindings,

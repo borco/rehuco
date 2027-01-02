@@ -31,6 +31,7 @@ from urllib.parse import quote
 
 from .analysis_steps import ModelIdentity, StepFindings, StepRecord
 from .blur_regions import BlurBox, BlurClass
+from .image_keys import ScanKey
 from .migrations import rehuimg
 from .rehu_content_images import ContentImageEntry
 from .scan_sidecar_names import scan_sidecar_path
@@ -40,12 +41,6 @@ SCAN_APPLICATION_ID: Final = int.from_bytes(b"RHIM")
 
 BUSY_TIMEOUT_SECONDS: Final = 5.0
 """How long an open waits for another connection's lock on the file: a batch's commit, or a read."""
-
-type ScanKey = tuple[str, int, str, int]
-"""An image's identity as the sidecar stores it: ``(name, size, hash_value, modified)``.
-
-The hash value is what the image's container records for it, as text, and is only ever compared with what the container
-says now; a loose image has none, and has its modification time in nanoseconds instead, which a member has as zero."""
 
 
 class ScanSidecarError(Exception):

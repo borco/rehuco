@@ -38,13 +38,13 @@ from weakref import WeakSet
 
 from .analysis_steps import REDACT_STEP, AnalysisStep, AnalysisWish, ModelIdentity, StepRecord
 from .blur_regions import BlurBox
+from .image_keys import ScanKey
 from .record_file_lock import locked_record
 from .rehu_content_images import ContentImageListing, ContentImageScanner
 from .rename_coordination import DEFAULT_RENAME_COORDINATOR, RenameCoordinator
 from .scan_sidecar import (
     ImageScan,
     ListedImage,
-    ScanKey,
     ScannedImage,
     ScanSidecar,
     ScanSidecarError,

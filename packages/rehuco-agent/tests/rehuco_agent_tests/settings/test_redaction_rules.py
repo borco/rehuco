@@ -4,16 +4,9 @@ from typing import Any, Final
 
 from pytest import fixture, mark, param
 from rehuco_agent.fields.widgets.redaction_effect import Redaction, RedactionEffect
-from rehuco_agent.settings.redaction_rules import (
-    DEFAULT_THRESHOLD,
-    MAX_THRESHOLD,
-    MIN_THRESHOLD,
-    PartRule,
-    RedactionRules,
-    read_threshold,
-)
+from rehuco_agent.settings.redaction_rules import RedactionRules, read_threshold
 from rehuco_agent.settings.reference_images_settings import ReferenceImagesSettings
-from rehuco_core import BlurBox, BlurClass
+from rehuco_core import DEFAULT_THRESHOLD, MAX_THRESHOLD, MIN_THRESHOLD, BlurBox, BlurClass, PartRule
 
 EDGES: Final = (0.1, 0.2, 0.3, 0.4)
 

@@ -547,7 +547,7 @@ def test_v0_to_v1_moves_exactly_the_per_user_subset_for_a_reference_images_block
     assert block["online"] is False
     assert block["collections"] == []  # pylint: disable=use-implicit-booleaness-not-comparison
     assert block["current_count"] is None
-    assert block["format_version"] == 4
+    assert block["format_version"] == 5
     assert "rating" not in block
     assert "viewed" not in block["users"]["admin"]
     assert "todo" not in block["users"]["admin"]
@@ -681,7 +681,7 @@ def test_current_block_version_is_the_chain_head_derived_not_declared() -> None:
     """ "What's current" is the highest target in a plugin's chain, not a number the plugin states about
     itself ([[plugins#plugin-blocks]]) -- so the tutorial chain (per-user map at v1, learning-path
     ``ref``s at v2, [[field-schema#learning-path-ownership]]) reads head ``2`` while the reference-images
-    one reads ``4``, having taken two steps the tutorial chain has no reason to (#195, #198); a plugin with no
+    one reads ``5``, having taken three steps the tutorial chain has no reason to (#195, #198, #326); a plugin with no
     chain (Collection, or any unknown key) reads ``0``.
 
     That the two now differ is the point of deriving the head per target rather than declaring one
@@ -689,11 +689,11 @@ def test_current_block_version_is_the_chain_head_derived_not_declared() -> None:
 
     **Test steps:**
 
-    * verify the tutorial head is ``2`` and the reference-images one ``4``
+    * verify the tutorial head is ``2`` and the reference-images one ``5``
     * verify a chainless builtin and an unknown key both read ``0``
     """
     assert current_block_version("tutorial") == 2
-    assert current_block_version("reference_images") == 4
+    assert current_block_version("reference_images") == 5
     assert current_block_version("collection") == 0
     assert current_block_version("audiopack") == 0
 
@@ -780,7 +780,7 @@ def test_v1_to_v2_leaves_a_block_with_no_learning_paths_untouched_but_stamped() 
 def test_v1_to_v2_runs_the_same_for_a_reference_images_block() -> None:
     """The reference-images plugin runs the **same** v1->v2 step -- the two plugins must not diverge
     *there*, the same trap the v0->v1 relocation guards against. (They do diverge from v3 on, deliberately;
-    the walk carries on to the chain's head, so this block ends stamped ``4``.)
+    the walk carries on to the chain's head, so this block ends stamped ``5``.)
 
     **Test steps:**
 
@@ -795,7 +795,7 @@ def test_v1_to_v2_runs_the_same_for_a_reference_images_block() -> None:
     migrate_block_data(block, "reference_images", "admin")
 
     assert block["users"]["admin"]["learning_paths"] == [{"title": "P", "index": 0, "ref": 1}]
-    assert block["format_version"] == 4
+    assert block["format_version"] == 5
 
 
 def test_v1_to_v2_skips_a_malformed_entry_without_spending_a_ref() -> None:
@@ -890,7 +890,7 @@ def test_v2_to_v3_drops_the_progress_flags_from_every_identity() -> None:
         "guest": {"favorite": True},
     }
     assert block["complete"] is True
-    assert block["format_version"] == 4
+    assert block["format_version"] == 5
 
 
 def test_v2_to_v3_leaves_the_tutorial_chain_alone() -> None:
@@ -916,7 +916,7 @@ def test_v2_to_v3_leaves_the_tutorial_chain_alone() -> None:
     assert tutorial["users"]["admin"] == fields
     assert tutorial["format_version"] == 2
     assert reference_images["users"]["admin"] == {}  # pylint: disable=use-implicit-booleaness-not-comparison
-    assert reference_images["format_version"] == 4
+    assert reference_images["format_version"] == 5
 
 
 def test_v2_to_v3_leaves_inline_flags_the_v1_step_declined_to_move() -> None:
@@ -966,8 +966,8 @@ def test_v2_to_v3_reads_a_malformed_users_map_without_crashing() -> None:
 
     assert not_a_map["users"] == "corrupt"
     assert entry_not_a_map["users"] == {"admin": "corrupt"}
-    assert not_a_map["format_version"] == 4
-    assert entry_not_a_map["format_version"] == 4
+    assert not_a_map["format_version"] == 5
+    assert entry_not_a_map["format_version"] == 5
 
 
 # endregion
@@ -992,7 +992,7 @@ def test_v3_to_v4_renames_the_count_to_current_count() -> None:
     assert block["current_count"] == 420
     assert "images_count" not in block
     assert block["complete"] is True
-    assert block["format_version"] == 4
+    assert block["format_version"] == 5
 
 
 def test_v3_to_v4_carries_a_malformed_count_verbatim() -> None:
@@ -1046,7 +1046,7 @@ def test_v3_to_v4_leaves_a_block_without_the_old_key_alone() -> None:
 
     assert "current_count" not in block
     assert "images_count" not in block
-    assert block["format_version"] == 4
+    assert block["format_version"] == 5
 
 
 def test_v3_to_v4_leaves_the_tutorial_chain_alone() -> None:
@@ -1067,6 +1067,31 @@ def test_v3_to_v4_leaves_the_tutorial_chain_alone() -> None:
     assert tutorial["images_count"] == 420
     assert "current_count" not in tutorial
     assert reference_images["current_count"] == 420
+
+
+# endregion
+
+
+# region Reference-images block layout v5 (#326, [[reference-images#layers]])
+
+
+def test_v4_to_v5_moves_only_the_stamp() -> None:
+    """The step that makes room for the images' marks reshapes nothing, and a tutorial does not take it (#326).
+
+    **Test steps:**
+
+    * migrate a v4 reference-images block with its counts, a user and an unknown field, and a tutorial block
+    * verify the first differs by its stamp alone, with no ``images`` made up, and the second is unchanged
+    """
+    fields = {"current_count": 420, "advertised_count": "400+", "stray": [1], "users": {"admin": {"rating": 4}}}
+    reference_images: dict[str, Any] = {"format_version": 4, **fields}
+    tutorial: dict[str, Any] = {"format_version": 2, **fields}
+
+    migrate_block_data(reference_images, "reference_images", "admin")
+    migrate_block_data(tutorial, "tutorial", "admin")
+
+    assert reference_images == {"format_version": 5, **fields}
+    assert tutorial == {"format_version": 2, **fields}
 
 
 # endregion

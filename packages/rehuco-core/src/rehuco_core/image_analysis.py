@@ -38,9 +38,9 @@ from .analysis_steps import (
     StepRecord,
     StepUnavailableError,
 )
+from .image_keys import ScanKey
 from .image_scanning import decode_error_text
 from .preview_store import PreviewStore
-from .scan_sidecar import ScanKey
 from .server_gate import GateTurn, ReadRank, next_turn
 
 LOG: Final = logging.getLogger(__name__)

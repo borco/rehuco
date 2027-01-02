@@ -75,8 +75,13 @@ reference-image pack has no notion of; you consult one, you don't get through it
 until #195, and a ``reference_images`` block that still carries them is stripped by that chain's v3 step
 (:mod:`~rehuco_core.migrations.reference_images.v3_drop_progress_flags`)."""
 
-REFERENCE_IMAGES_FIELD_NAMES: Final = ("advertised_count", "current_count")
-"""The **ReferenceImages-only** tier ([[field-schema#resource-types]]): the image count, as the claimed/
+IMAGES_KEY: Final = "images"
+"""The reference-images block's shared map of what was made by hand for an image, by image
+([[reference-images#layers]], #326), and the key of a user's own map of the same kind inside ``users``."""
+
+REFERENCE_IMAGES_FIELD_NAMES: Final = ("advertised_count", "current_count", IMAGES_KEY)
+"""The **ReferenceImages-only** tier ([[field-schema#resource-types]]): what was made by hand for its images
+(:data:`IMAGES_KEY`), and the image count, as the claimed/
 measured pair it splits into (#198) -- what the pack says it holds, and what counting its archives finds
 ([[data-model#resource-scoping]]). Deliberately **no** duration -- which is the point of declaring per type
 at all, since the value that leaked as `720` in tc4 now has nowhere to land.

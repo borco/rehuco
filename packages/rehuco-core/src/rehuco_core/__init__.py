@@ -159,6 +159,18 @@ from .external_tools import (
 )
 from .image_analysis import DEFAULT_IMAGE_ANALYZER, Analysis, AnalysisAsker, ImageAnalyzer
 from .image_extractor import DEFAULT_IMAGE_EXTRACTOR, Extraction, ImageAsker, ImageExtractor
+from .image_keys import ScanKey, image_key_text, parse_image_key
+from .image_marks import ImageMarks, ImageMatches, ImageRegion, RedactedArea, follow_pack_tags, match_images
+from .image_redaction import (
+    DEFAULT_THRESHOLD,
+    MAX_THRESHOLD,
+    MIN_THRESHOLD,
+    Outline,
+    PartRule,
+    RedactionLayer,
+    RedactionLayers,
+    RedactionMode,
+)
 from .image_scanning import (
     DEFAULT_WORKING_IMAGE_SIZE,
     MAX_WORKING_IMAGE_SIZE,
@@ -246,6 +258,7 @@ from .plugins import (
     FAB_STANDARD_LICENSE,
     FAB_UE_ONLY_LICENSE,
     FAB_UEFN_REFERENCE_ONLY_LICENSE,
+    IMAGES_KEY,
     PUBLIC_USERNAME,
     REFERENCE_IMAGES_FIELD_NAMES,
     REFERENCE_IMAGES_PLUGIN,
@@ -309,6 +322,7 @@ from .record_file_lock import (
     lock_path_for,
     locked_record,
 )
+from .record_image_marks import read_image_favorites, read_image_marks, set_image_favorite, set_image_marks
 from .record_merge import merge_write
 from .record_move_host import BUCKETS_GUARD, DEFAULT_RECORD_MOVE_HOST, RecordMoveHost, RecordMoveHosting
 from .record_versions import (
@@ -611,7 +625,6 @@ from .scan_sidecar import (
     SCAN_APPLICATION_ID,
     ImageScan,
     ListedImage,
-    ScanKey,
     ScannedImage,
     ScanSidecar,
     ScanSidecarError,
@@ -1000,6 +1013,7 @@ __all__ = [
     "DEFAULT_TEMPORARY_FOLDER_NAMING",
     "DEFAULT_TASK_JOB_REGISTRY",
     "DEFAULT_UNKNOWN_USERNAME",
+    "DEFAULT_THRESHOLD",
     "DEFAULT_WORKING_IMAGE_SIZE",
     "DETACHED_PHASES",
     "Extraction",
@@ -1040,6 +1054,7 @@ __all__ = [
     "NO_TRASH",
     "Trash",
     "HardlinkedRecord",
+    "IMAGES_KEY",
     "IMAGE_EXTENSIONS",
     "INDEX_KEY",
     "INFO_REHU_FILENAME",
@@ -1107,8 +1122,10 @@ __all__ = [
     "MAX_SCREENSHOT_SLOT",
     "MAX_SPLIT_LIMIT",
     "MAX_STRING_LENGTH",
+    "MAX_THRESHOLD",
     "MAX_WORKING_IMAGE_SIZE",
     "MIN_SPLIT_LIMIT",
+    "MIN_THRESHOLD",
     "MIN_WORKING_IMAGE_SIZE",
     "MOVABLE_JOB_STATES",
     "MappedRoot",
@@ -1124,6 +1141,10 @@ __all__ = [
     "MoveRecordJob",
     "MoveReservation",
     "NewPlace",
+    "RedactedArea",
+    "RedactionLayer",
+    "RedactionLayers",
+    "RedactionMode",
     "RedirectRequest",
     "Redirected",
     "MoveStep",
@@ -1152,6 +1173,8 @@ __all__ = [
     "PROGRESS_UNIT_RESOURCES",
     "PRUNE_REASONS",
     "PUBLIC_USERNAME",
+    "Outline",
+    "PartRule",
     "PartialOutputJob",
     "PartialRenameError",
     "PendingStep",
@@ -1267,6 +1290,9 @@ __all__ = [
     "REDACT_STEP",
     "TAG_STEP",
     "ImageExtractor",
+    "ImageMarks",
+    "ImageMatches",
+    "ImageRegion",
     "ImageScan",
     "InferenceBackend",
     "ScanImagesJob",
@@ -1423,6 +1449,7 @@ __all__ = [
     "excessive_entry_reason",
     "excessive_nesting_reason",
     "excluded_content_names",
+    "follow_pack_tags",
     "forget_checksums",
     "forget_progress",
     "free_libraries",
@@ -1496,6 +1523,8 @@ __all__ = [
     "machine_name",
     "max_join_limit",
     "merge_checksum_entries",
+    "image_key_text",
+    "match_images",
     "merge_users",
     "merge_write",
     "metadata_differences",
@@ -1534,7 +1563,10 @@ __all__ = [
     "reached_end",
     "read_archive_facts",
     "read_archive_images",
+    "parse_image_key",
     "read_content_chunks",
+    "read_image_favorites",
+    "read_image_marks",
     "read_last_video",
     "read_layouts",
     "read_license_terms",
@@ -1599,6 +1631,8 @@ __all__ = [
     "seed_from_legacy_manifest",
     "seek_seconds",
     "server_of",
+    "set_image_favorite",
+    "set_image_marks",
     "set_progress_entry",
     "set_videos",
     "settled_temporary_folder",
