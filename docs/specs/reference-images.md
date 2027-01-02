@@ -673,6 +673,7 @@ started. The order of building is the browser, then blur, then Pinterest browsin
 practice mode is deferred ([[reference-images#practice-sessions]]).
 
 - [#395: feat: drag or copy a content image out to other apps — a staged copy named by its origin, plus the pixels](https://github.com/borco/rehuco/issues/395)
+- [#814: feat(agent): a Manual or skipped image as drawn — its layers' outlines under the effect](https://github.com/borco/rehuco/issues/814)
 
 - **Browse a pack as it is** — the archive's members in zip order with natural sort
   ([[reference-images#image-identity]]). This is #221's surface, and needs only tier 0. Its tracer needs
@@ -800,6 +801,15 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
     and one of a part that is not redacted too.
   - A square is laid out in the screen's own pixels, so its outline is as wide on every side at any display scale.
   - The maximized image has none, and nothing is filtered by them.
+- **As built (#814)**: what is drawn over an image follows what its record says of it ([[reference-images#layers]]),
+  on every surface above and in a redacted copy.
+  - **Auto** draws as above. **Manual** draws each ticked layer whose part is switched on, whatever the thresholds and
+    the stored finds, and **a skipped image** draws nothing and is never held back.
+  - The effect is made for the box around a layer's outlines and clipped to them, so two parts of one class far apart
+    share one, its cells counted over both. A detected box is a four-point outline, drawn by the same code.
+  - The markers of a Manual image follow its ticked layers, and a skipped one has the gray one.
+  - A Manual or skipped image counts as looked at, so a redacted copy of it is handed over with no scan.
+  - An open view takes the record's word as the record is read; nothing on screen changes it yet (#327).
 - **Blur is per class, and the classes are distinct.** There are three: **male genitals**, **female
   genitals**, **female nipples**. The master toggle above switches blurring on and off; *what* is blurred
   while it is on is a setting of three independent switches, one per class, with no control that
@@ -928,8 +938,8 @@ practice mode is deferred ([[reference-images#practice-sessions]]).
 
 [[[reference-images#redaction-scope]]]
 
-**Status: the app-wide scope is built (#325), and so is the storage of the image's own say (#326); that say on screen
-and the document scope are decided, not built (#327 to #329, #814, #815, #818).**
+**Status: the app-wide scope is built (#325), and so are the storage of the image's own say (#326) and the drawing by
+it (#814); changing that say on screen and the document scope are decided, not built (#327 to #329, #815, #818).**
 
 - The master toggle above ([[reference-images#modes]]) is **app-wide, the same for every user**, and applies
   uniformly across every dock. Beneath it a **document** (a whole pack/zip) can **override** the app-wide default:
@@ -1024,8 +1034,8 @@ has none. It has a tab for each kind of work, and is remembered, its current tab
 
 ### The Redaction tab
 
-**Status: decided; its storage is built** ([[reference-images#layers]], #326), the drawing (#814), the panel (#327) and
-the lasso (#816) are not (the owner's design of 2026-12-31). An earlier wish-list had a sub-dock with two previews,
+**Status: decided; its storage** ([[reference-images#layers]], #326) **and the drawing** (#814) **are built**, the panel
+(#327) and the lasso (#816) are not (the owner's design of 2026-12-31). An earlier wish-list had a sub-dock with two previews,
 boxes that were moved and scaled, areas of several classes and a per-user toggle: none of it is kept for redaction.
 Rectangles that are moved and scaled are back in the Regions tab below, which is not redaction.
 

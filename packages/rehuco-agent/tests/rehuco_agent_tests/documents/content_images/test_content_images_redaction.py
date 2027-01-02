@@ -43,11 +43,16 @@ from rehuco_core import (
     BlurClass,
     ImageAnalyzer,
     ImageExtractor,
+    ImageMarks,
     PartRule,
     PreviewStore,
+    RedactionLayer,
+    RedactionLayers,
+    RedactionMode,
     ServerGates,
     StepFindings,
     enumerate_content_images,
+    scan_key,
 )
 
 pytestmark = mark.usefixtures("real_path_stat", "qapp")
@@ -365,6 +370,106 @@ def test_an_image_taken_out_is_the_original(model: ContentImagesModel, tmp_path:
     assert Path(mime.urls()[0].toLocalFile()).read_bytes() == source.read(0)
     picture = QImage(mime.imageData())
     assert color_at(picture, picture.rect(), 0.5) == PAPER
+
+
+LEFT: Final = ((0.0, 0.25), (0.2, 0.25), (0.2, 0.75), (0.0, 0.75))
+"""An outline drawn by hand at an image's left edge, away from :data:`BOX`."""
+
+BY_HAND: Final = ImageMarks(
+    mode=RedactionMode.MANUAL, layers=RedactionLayers(female_nipples=RedactionLayer(True, (LEFT,)))
+)
+"""An image on *Manual*, with that outline on its ticked layer."""
+
+
+def mark_first(model: ContentImagesModel, marks: ImageMarks) -> None:
+    """Give the first image marks.
+
+    :param model: the images.
+    :param marks: its marks.
+    """
+    model.set_marks({scan_key(model.entries[0]): marks})
+
+
+def test_every_open_surface_follows_an_images_mode_without_reading_it_again(
+    qtbot: QtBot, mocker: MockerFixture, model: ContentImagesModel, view: ContentImagesView, document: QWidget
+) -> None:
+    """A *Manual* image draws its layers and nothing found, and a skipped one nothing (#814).
+
+    **Test steps:**
+
+    * with redaction on, open a lightbox with its row beside the grid, and verify the found region is filled
+    * make the image *Manual*, and verify each surface fills the drawn outline instead, whatever the threshold
+    * skip it, and verify each shows it as it is
+    * take the marks away, and verify the found region is filled again, and that the image was read once in full
+    """
+    load = mocker.spy(ArchiveImageSource, "load")
+    qtbot.waitUntil(lambda: PAPER in {view.viewport().grab().toImage().pixelColor(10, 10).name()})
+    model.set_redaction(SOLID)
+    viewer = ImageLightbox(model.source, 0, OverlayMode.DOCUMENT_OVERLAY, document, strip_visible=True)
+    viewer.reveal()
+    row = viewer.findChild(ThumbnailRow)
+    assert row is not None
+    qtbot.waitUntil(lambda: row.thumbnail(0) is not None)
+
+    def row_colors() -> tuple[str, str]:
+        thumbnail = row.thumbnail(0)
+        assert thumbnail is not None
+        picture = thumbnail.toImage()
+        return color_at(picture, picture.rect(), 0.5), color_at(picture, picture.rect(), 0.1)
+
+    def shows(middle: str, left: str) -> None:
+        assert grid_colors(view) == lightbox_colors(viewer) == row_colors() == (middle, left)
+
+    shows(SOLID_COLOR, PAPER)
+
+    mark_first(model, BY_HAND)
+    shows(PAPER, SOLID_COLOR)
+
+    model.set_redaction(replace(SOLID, female_nipples=PartRule(threshold=100)))
+    shows(PAPER, SOLID_COLOR)
+
+    model.set_redaction(SOLID)
+    mark_first(model, replace(BY_HAND, skip=True))
+    shows(PAPER, PAPER)
+
+    model.set_marks({})
+    shows(SOLID_COLOR, PAPER)
+    assert [call.args[2] for call in load.call_args_list if call.args[2] is None] == [None]
+
+
+def test_a_manual_image_taken_out_redacted_has_the_screens_outlines(model: ContentImagesModel, tmp_path: Path) -> None:
+    """A copy is drawn over as the screen is (#814).
+
+    **Test steps:**
+
+    * with redaction of copies on, describe a *Manual* image for a paste
+    * verify the drawn outline is filled and the found region is not
+    """
+    model.set_redaction(SOLID)
+    mark_first(model, BY_HAND)
+
+    mime = ImageExporter(tmp_path / "staged", lambda: "origin", redacts=lambda: True).mime_data(model.source, 0)
+
+    assert mime is not None
+    picture = QImage(mime.imageData())
+    assert (color_at(picture, picture.rect(), 0.5), color_at(picture, picture.rect(), 0.1)) == (PAPER, SOLID_COLOR)
+
+
+def test_a_skipped_image_is_never_held_back(make_model: MakeModel) -> None:
+    """Nothing is drawn over it, so there is nothing to wait for (#814).
+
+    **Test steps:**
+
+    * list the images with redaction and on read on, none analyzed, the first skipped
+    * verify only the second is held
+    """
+    model = make_model()
+    model.set_redaction(SOLID)
+    model.set_analysis(enabled=True, redaction=True, redo_outdated=False)
+    mark_first(model, ImageMarks(skip=True))
+    source = model.source
+
+    assert [source.is_held(index) for index in range(2)] == [False, True]
 
 
 def corner_colors(picture: QImage, image: QRect) -> str:

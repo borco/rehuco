@@ -28,9 +28,13 @@ from rehuco_core import (
     ContentImageScanner,
     ImageAnalyzer,
     ImageExtractor,
+    ImageMarks,
     PreviewStore,
+    RehuDocument,
     RenameCoordinator,
+    ScanKey,
     list_archive_images,
+    read_image_marks,
 )
 
 from ..documents.content_images.content_images_model import ArchiveImageSource
@@ -86,9 +90,9 @@ class ListingSignals(QObject):
     :param pool: the pool the job runs on, which owns the sender.
     """
 
-    listed = Signal(int, list, object)
-    """``(generation, entries, store)``: what was found, and the record's `~rehuco_core.PreviewStore`, or ``None``
-    with no record."""
+    listed = Signal(int, list, object, object)
+    """``(generation, entries, store, marks)``: what was found, the record's `~rehuco_core.PreviewStore`, or ``None``
+    with no record, and what the record says by hand of its images."""
 
     def __init__(self, pool: QThreadPool) -> None:
         super().__init__(pool)
@@ -114,7 +118,8 @@ class ListingRequest:
 
 class ListingJob(QRunnable):
     """Reads what a viewer needs before it opens, off the GUI thread, over a share being slow to: an archive's
-    directory, which of some loose files are a record's content, and what is stored of the record's images.
+    directory, which of some loose files are a record's content, what is stored of the record's images and what the
+    record says of them.
 
     :param signals: the sender to answer through, already wired; released when the job is done.
     :param generation: which request this answers.
@@ -145,6 +150,7 @@ class ListingJob(QRunnable):
         try:
             entries: list[ContentImageEntry] = []
             store: PreviewStore | None = None
+            marks: dict[ScanKey, ImageMarks] = {}
             try:
                 entries = self.__entries()
                 record = self.__request.owner.record
@@ -152,10 +158,12 @@ class ListingJob(QRunnable):
                     loading = PreviewStore.of(record, self.__coordinator)
                     loading.load()
                     store = loading
+                    with self.__coordinator.holding():
+                        marks = read_image_marks(RehuDocument.load(record))
             except Exception:  # pylint: disable=broad-exception-caught
                 # the pool would swallow it and no answer would ever arrive: what was listed is shown as it is
                 LOG.exception("Listing the images of %s failed", self.__request.archive or self.__request.owner.folder)
-            self.__signals.listed.emit(self.__generation, entries, store)
+            self.__signals.listed.emit(self.__generation, entries, store, marks)
         finally:
             self.__signals.deleteLater()
 
@@ -265,13 +273,20 @@ class RootsLightbox(QObject):  # pylint: disable=too-many-instance-attributes
         job.setAutoDelete(True)
         pool.start(job)
 
-    @Slot(int, list, object)
-    def __on_listed(self, generation: int, entries: list[ContentImageEntry], store: PreviewStore | None) -> None:
+    @Slot(int, list, object, object)
+    def __on_listed(
+        self,
+        generation: int,
+        entries: list[ContentImageEntry],
+        store: PreviewStore | None,
+        marks: dict[ScanKey, ImageMarks],
+    ) -> None:
         """Open the viewer on a listing, unless a newer request has gone out since.
 
         :param generation: which request this answers.
         :param entries: the archive's images, or the loose files that are the record's content.
         :param store: what is stored of the record's images; ``None`` with no record.
+        :param marks: what the record says by hand of its images.
         """
         if generation != self.__generation:
             return
@@ -282,7 +297,7 @@ class RootsLightbox(QObject):  # pylint: disable=too-many-instance-attributes
             return
         redaction = None
         if store is not None:
-            redaction = RootsRedaction(store, self.__coordinator, self.__extractor, self.__analyzer, self)
+            redaction = RootsRedaction(store, self.__coordinator, self.__extractor, self.__analyzer, marks, self)
         cache: ArchiveCache | None = None
         source: ImageSource
         if request.archive is not None:

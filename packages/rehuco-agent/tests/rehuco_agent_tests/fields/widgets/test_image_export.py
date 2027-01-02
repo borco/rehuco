@@ -115,7 +115,7 @@ class RedactedSource(PathImageSource):
 
     held = False
     unredacted = False
-    found: Redaction | None = Redaction(((0.0, 0.0, 0.5, 1.0),), RedactionEffect.SOLID)
+    found: Redaction | None = Redaction(((((0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (0.0, 1.0)),),), RedactionEffect.SOLID)
 
     @property
     def releases(self) -> None:

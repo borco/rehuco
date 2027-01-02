@@ -11,8 +11,8 @@ the rest. Any other is read here, beside the extractor, and keeps nothing.
 """
 
 import threading
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Final, cast, override
 
@@ -40,9 +40,12 @@ from rehuco_core import (
     ContentImageEntry,
     ImageAnalyzer,
     ImageExtractor,
+    ImageMarks,
     PreviewStore,
     RenameCoordinator,
+    ScanKey,
     enumerate_content_images,
+    scan_key,
 )
 
 from ...fields.widgets.detection_markers import DetectionMarker, detection_markers
@@ -67,10 +70,49 @@ class Redacting:
 
     :param rules: which parts and how; ``None`` while redaction is off.
     :param markers: whether thumbnails carry markers for what was found (#813).
+    :param marks: what was made by hand for each of the record's images that has any (#814).
     """
 
     rules: RedactionRules | None = None
     markers: bool = False
+    marks: Mapping[ScanKey, ImageMarks] = field(default_factory=dict)
+
+    def marks_of(self, entry: ContentImageEntry) -> ImageMarks:
+        """One image's marks.
+
+        :param entry: the image.
+        :returns: them; those of an untouched image when it has none.
+        """
+        return self.marks.get(scan_key(entry)) or ImageMarks()
+
+    def redaction_of(self, scan: ScanReader, entry: ContentImageEntry) -> Redaction | None:
+        """What is to be drawn over an image now (#325).
+
+        :param scan: what is stored of it.
+        :param entry: the image.
+        :returns: it, or ``None`` for nothing.
+        """
+        if self.rules is None:
+            return None
+        return self.rules.redaction_of(scan.blur_boxes(entry), self.marks_of(entry))
+
+    def is_unredacted(self, scan: ScanReader, entry: ContentImageEntry) -> bool:
+        """Whether an image is to be redacted and nobody has looked for what in it (#817).
+
+        :param scan: what is stored of it.
+        :param entry: the image.
+        :returns: whether that is so.
+        """
+        return self.rules is not None and self.rules.lacks_a_look(scan.blur_boxes(entry), self.marks_of(entry))
+
+    def markers_of(self, scan: ScanReader, entry: ContentImageEntry) -> tuple[DetectionMarker, ...]:
+        """The markers on an image's thumbnail (#813).
+
+        :param scan: what is stored of it.
+        :param entry: the image.
+        :returns: them; none while they are not shown.
+        """
+        return detection_markers(scan.blur_boxes(entry), self.marks_of(entry)) if self.markers else ()
 
 
 class ArchiveImageSource:  # pylint: disable=too-many-instance-attributes
@@ -118,25 +160,24 @@ class ArchiveImageSource:  # pylint: disable=too-many-instance-attributes
         return self.__releases
 
     def is_held(self, index: int) -> bool:
-        """Whether the image waits to be tagged and redacted (#805)."""
-        return self.__analysis is not None and self.__analysis.holds(self.__entries[index])
+        """Whether the image waits to be tagged and redacted (#805); a skipped one never does (#814)."""
+        entry = self.__entries[index]
+        if self.__analysis is None or self.__redacting.marks_of(entry).skip:
+            return False
+        return self.__analysis.holds(entry)
 
     def redaction(self, index: int) -> Redaction | None:
-        """What is to be drawn over the image, by the settings as they are now (#325); nothing over one in which nobody
-        has looked for anything yet."""
-        rules = self.__redacting.rules
-        return None if rules is None else rules.redaction_of(self.__scan.blur_boxes(self.__entries[index]))
+        """What is to be drawn over the image, by its mode and the settings as they are now (#325); nothing over an
+        *Auto* one in which nobody has looked for anything yet."""
+        return self.__redacting.redaction_of(self.__scan, self.__entries[index])
 
     def is_unredacted(self, index: int) -> bool:
         """Whether the image is to be redacted and nobody has looked for what in it (#817)."""
-        rules = self.__redacting.rules
-        return rules is not None and rules.lacks_a_look(self.__scan.blur_boxes(self.__entries[index]))
+        return self.__redacting.is_unredacted(self.__scan, self.__entries[index])
 
     def markers(self, index: int) -> tuple[DetectionMarker, ...]:
         """The markers on the image's thumbnail (#813); none while they are not shown."""
-        if not self.__redacting.markers:
-            return ()
-        return detection_markers(self.__scan.blur_boxes(self.__entries[index]))
+        return self.__redacting.markers_of(self.__scan, self.__entries[index])
 
     def key(self, index: int) -> TierZeroKey:
         """The member's tier-0 key ([[reference-images#image-identity]])."""
@@ -496,6 +537,15 @@ class ContentImagesModel(QAbstractListModel):  # pylint: disable=too-many-instan
         if (rules, markers) != (self.__redacting.rules, self.__redacting.markers):
             self.__redacting.rules = rules
             self.__redacting.markers = markers
+            self.released.emit()
+
+    def set_marks(self, marks: Mapping[ScanKey, ImageMarks]) -> None:
+        """Say what was made by hand for the record's images (#814): an image's mode, its skip flag and its layers.
+
+        :param marks: the marks by image, of those that have any.
+        """
+        if marks != self.__redacting.marks:
+            self.__redacting.marks = dict(marks)
             self.released.emit()
 
     def __wish(self) -> AnalysisWish:

@@ -1,5 +1,5 @@
-"""Drawing over the regions of an image that are redacted ([[reference-images#modes]], #325), the same in the Content
-Images grid, the lightbox and its thumbnail row.
+"""Drawing over the areas of an image that are redacted ([[reference-images#modes]], #325, #814), the same in the
+Content Images grid, the lightbox and its thumbnail row.
 
 The effect is drawn on a copy as the image is shown. Neither the image's file nor the thumbnails kept in memory have it,
 so another choice of what is redacted is a repaint.
@@ -10,12 +10,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
-from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+from PySide6.QtCore import QPointF, QRect, QSize, Qt
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap, QPolygonF
+from rehuco_core import RedactedArea
 
 
 class RedactionEffect(StrEnum):
-    """What is drawn over a region. The values are the setting's: never renamed."""
+    """What is drawn over an area. The values are the setting's: never renamed."""
 
     BLUR = "blur"
     MOSAIC = "mosaic"
@@ -30,24 +31,32 @@ type Region = tuple[float, float, float, float]
 class Redaction:
     """What is to be drawn over one image.
 
-    :param regions: where; at least one.
+    :param areas: where; at least one. The outlines of one are filled together, by the non-zero winding rule.
     :param effect: what.
     """
 
-    regions: tuple[Region, ...]
+    areas: tuple[RedactedArea, ...]
     effect: RedactionEffect
 
 
 SOLID_COLOR: Final = "#303030"
-"""What a region is filled with."""
+"""What an area is filled with."""
 
 CELLS: Final = {RedactionEffect.BLUR: 6, RedactionEffect.MOSAIC: 8}
-"""How many colors are left along a region's longer side. Counted by the region and not in pixels, so as much is hidden
-in a thumbnail as in the original."""
+"""How many colors are left along the longer side of the box around an area. Counted by that box and not in pixels, so
+as much is hidden in a thumbnail as in the original."""
+
+EDGE_NUDGE: Final = 0.49
+"""How far, in pixels, an area's clip is shifted each way. Qt clips a pixel in by its center, which would leave one that
+is covered only in part bare; drawn through all the shifts, one covered by a hundredth or more is hidden."""
+
+FARTHEST: Final = 1e6
+"""How many times the image's size a point of an outline may be from it. A record may hold any number, and Qt draws
+nothing of a clip whose points are some 1e15 sizes away; one brought in from further moves no edge by a pixel."""
 
 
 def redacted[Picture: (QPixmap, QImage)](picture: Picture, redaction: Redaction | None) -> Picture:
-    """An image with its regions drawn over.
+    """An image with its areas drawn over.
 
     :param picture: the image, left as it is: a pixmap to be shown, or, off the GUI thread, where a pixmap is not to be
         used, an image of a format `QPainter` draws on.
@@ -56,23 +65,61 @@ def redacted[Picture: (QPixmap, QImage)](picture: Picture, redaction: Redaction 
     """
     if redaction is None or picture.isNull():
         return picture
-    areas = [area for region in redaction.regions if not (area := region_area(region, picture.size())).isEmpty()]
-    # all made before any is drawn, so that regions that overlap each show the image and not one another
-    patches = [(area, make_patch(picture, area, redaction.effect)) for area in areas]
+    size = picture.size()
+    boxed = [(region_area(outlines_box(area), size), area) for area in redaction.areas]
+    # all made before any is drawn, so that areas that overlap each show the image and not one another
+    patches = [
+        (box, area_path(area, size), make_patch(picture, box, redaction.effect))
+        for box, area in boxed
+        if not box.isEmpty()
+    ]
     result = picture.copy()
     # the areas are in the image's own pixels, whatever screen it was decoded for
     result.setDevicePixelRatio(1.0)
     painter = QPainter(result)
     # replaced and not blended: a patch that is partly transparent would let the region show through
     painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-    for area, patch in patches:
-        if isinstance(patch, QImage):
-            painter.drawImage(area, patch)
-        else:
-            painter.drawPixmap(area, patch)
+    shifts = (-EDGE_NUDGE, 0.0, EDGE_NUDGE)
+    for box, path, patch in patches:
+        for shift in (QPointF(dx, dy) for dx in shifts for dy in shifts):
+            painter.setClipPath(path.translated(shift))
+            if isinstance(patch, QImage):
+                painter.drawImage(box, patch)
+            else:
+                painter.drawPixmap(box, patch)
     painter.end()
     result.setDevicePixelRatio(picture.devicePixelRatio())
     return result
+
+
+def outlines_box(area: RedactedArea) -> Region:
+    """The box around an area's outlines.
+
+    :param area: the area; with at least one outline.
+    :returns: its edges, as fractions of the image.
+    """
+    across = [x for outline in area for x, _ in outline]
+    down = [y for outline in area for _, y in outline]
+    return min(across), min(down), max(across), max(down)
+
+
+def area_path(area: RedactedArea, size: QSize) -> QPainterPath:
+    """An area's outlines as a path over an image.
+
+    :param area: the area.
+    :param size: the image's size, in its own pixels.
+    :returns: the path, filled by the non-zero winding rule.
+    """
+    path = QPainterPath()
+    path.setFillRule(Qt.FillRule.WindingFill)
+    for outline in area:
+        points = [
+            QPointF(max(-FARTHEST, min(FARTHEST, x)) * size.width(), max(-FARTHEST, min(FARTHEST, y)) * size.height())
+            for x, y in outline
+        ]
+        path.addPolygon(QPolygonF(points))
+        path.closeSubpath()
+    return path
 
 
 def region_area(region: Region, size: QSize) -> QRect:
@@ -82,10 +129,10 @@ def region_area(region: Region, size: QSize) -> QRect:
     :param size: the image's size, in its own pixels.
     :returns: them, those covered in part included.
     """
-    left, top, right, bottom = region
+    # cut to the image first: an outline may reach any distance past it, and a `QRect` holds 32 bits
+    left, top, right, bottom = (max(0.0, min(1.0, edge)) for edge in region)
     x, y = math.floor(left * size.width()), math.floor(top * size.height())
-    area = QRect(x, y, math.ceil(right * size.width()) - x, math.ceil(bottom * size.height()) - y)
-    return area & QRect(0, 0, size.width(), size.height())
+    return QRect(x, y, math.ceil(right * size.width()) - x, math.ceil(bottom * size.height()) - y)
 
 
 def make_patch[Picture: (QPixmap, QImage)](picture: Picture, area: QRect, effect: RedactionEffect) -> Picture:

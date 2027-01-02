@@ -193,7 +193,7 @@ def is_unredacted(source: ImageSource, index: int) -> bool:
 
 @runtime_checkable
 class MarkedImageSource(Protocol):  # pylint: disable=too-few-public-methods
-    """An `ImageSource` whose thumbnails may carry markers for what a detector found ([[reference-images#modes]], #813),
+    """An `ImageSource` whose thumbnails may carry markers for what is in each image ([[reference-images#modes]], #813),
     painted with :func:`~rehuco_agent.fields.widgets.detection_markers.paint_detection_markers`."""
 
     def markers(self, index: int) -> tuple[DetectionMarker, ...]:  # pyright: ignore[reportReturnType]

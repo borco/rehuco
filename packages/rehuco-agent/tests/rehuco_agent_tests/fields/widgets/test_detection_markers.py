@@ -14,7 +14,7 @@ from rehuco_agent.fields.widgets.detection_markers import (
     detection_markers,
     paint_detection_markers,
 )
-from rehuco_core import BlurBox, BlurClass
+from rehuco_core import BlurBox, BlurClass, ImageMarks, RedactionLayer, RedactionLayers, RedactionMode
 
 pytestmark = mark.usefixtures("qapp")
 
@@ -56,7 +56,51 @@ def test_an_image_gets_a_marker_for_each_kind_found(
     * ask for the markers of regions of each kind, of none, and of an image nobody has looked at
     * verify them, from the top
     """
-    assert detection_markers(boxes) == markers
+    assert detection_markers(boxes, ImageMarks()) == markers
+
+
+@mark.parametrize("boxes", [None, (box(BlurClass.MALE_GENITALS), box(BlurClass.FEMALE_NIPPLES))])
+@mark.parametrize(
+    ("ticked", "markers"),
+    [
+        ((), (DetectionMarker.GRAY,)),
+        ((BlurClass.FEMALE_NIPPLES,), (YELLOW,)),
+        ((BlurClass.FEMALE_GENITALS,), (RED,)),
+        ((BlurClass.MALE_GENITALS,), (RED,)),
+        ((BlurClass.FEMALE_GENITALS, BlurClass.MALE_GENITALS), (RED,)),
+        ((BlurClass.FEMALE_NIPPLES, BlurClass.FEMALE_GENITALS), (RED, YELLOW)),
+        ((BlurClass.FEMALE_NIPPLES, BlurClass.MALE_GENITALS), (RED, YELLOW)),
+        (tuple(BlurClass), (RED, YELLOW)),
+    ],
+)
+def test_a_manual_image_gets_the_markers_of_its_ticked_layers(
+    boxes: tuple[BlurBox, ...] | None, ticked: tuple[BlurClass, ...], markers: tuple[DetectionMarker, ...]
+) -> None:
+    """The stored finds play no part (#814).
+
+    **Test steps:**
+
+    * tick some layers of a *Manual* image, with finds of other kinds stored or none looked for
+    * verify the markers follow the ticks
+    """
+    layers = RedactionLayers()
+    for one in ticked:
+        layers = layers.with_layer(one, RedactionLayer(True))
+
+    assert detection_markers(boxes, ImageMarks(mode=RedactionMode.MANUAL, layers=layers)) == markers
+
+
+@mark.parametrize("mode", list(RedactionMode))
+@mark.parametrize("boxes", [None, (box(BlurClass.MALE_GENITALS),)])
+def test_a_skipped_image_gets_the_gray_marker(boxes: tuple[BlurBox, ...] | None, mode: RedactionMode) -> None:
+    """Whatever was found or drawn (#814).
+
+    **Test steps:**
+
+    * ask for the markers of a skipped image in each mode
+    * verify the gray one alone
+    """
+    assert detection_markers(boxes, ImageMarks(skip=True, mode=mode)) == (DetectionMarker.GRAY,)
 
 
 def test_the_markers_are_painted_one_under_the_other_at_the_top_left() -> None:

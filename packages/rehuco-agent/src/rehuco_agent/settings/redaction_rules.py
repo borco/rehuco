@@ -9,7 +9,16 @@ from dataclasses import dataclass, field, replace
 from typing import Final, Self, cast
 
 from PySide6.QtCore import QSettings
-from rehuco_core import DEFAULT_THRESHOLD, MAX_THRESHOLD, MIN_THRESHOLD, BlurBox, BlurClass, PartRule
+from rehuco_core import (
+    DEFAULT_THRESHOLD,
+    MAX_THRESHOLD,
+    MIN_THRESHOLD,
+    BlurBox,
+    BlurClass,
+    ImageMarks,
+    PartRule,
+    RedactionMode,
+)
 
 from ..fields.widgets.redaction_effect import Redaction, RedactionEffect
 
@@ -55,23 +64,26 @@ class RedactionRules:
         """
         return replace(self, **{blur_class.value: rule})
 
-    def redaction_of(self, boxes: Iterable[BlurBox] | None) -> Redaction | None:
-        """What is to be drawn over an image.
+    def redaction_of(self, boxes: Iterable[BlurBox] | None, marks: ImageMarks) -> Redaction | None:
+        """What is to be drawn over an image, by its mode (#814).
 
         :param boxes: the regions found in it, or ``None`` when nobody has looked.
+        :param marks: what was made by hand for it.
         :returns: it, or ``None`` for nothing.
         """
-        regions = tuple(
-            (box.left, box.top, box.right, box.bottom) for box in boxes or () if self.rule(box.blur_class).redacts(box)
-        )
-        return Redaction(regions, self.effect) if regions else None
+        areas = marks.redacted_areas(boxes, {one: self.rule(one) for one in BlurClass})
+        return Redaction(areas, self.effect) if areas else None
 
-    def lacks_a_look(self, boxes: Iterable[BlurBox] | None) -> bool:
-        """Whether an image may show what is to be redacted, with nobody knowing (#817).
+    def lacks_a_look(self, boxes: Iterable[BlurBox] | None, marks: ImageMarks) -> bool:
+        """Whether an image may show what is to be redacted, with nobody knowing (#817). A *Manual* or skipped one has
+        been looked at by hand.
 
         :param boxes: the regions found in it, or ``None`` when nobody has looked.
+        :param marks: what was made by hand for it.
         :returns: whether nobody has looked, while any class is redacted.
         """
+        if marks.skip or marks.mode is RedactionMode.MANUAL:
+            return False
         return boxes is None and any(self.rule(one).redacted for one in BlurClass)
 
     @classmethod

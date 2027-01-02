@@ -67,7 +67,7 @@
       <item>
        <widget class="QCheckBox" name="detection_markers_check_box">
         <property name="toolTip">
-         <string>Put markers on a thumbnail for what the detector found in its image: red for genitals, yellow for female nipples, gray for nothing. Unsure finds count too, and parts that are not redacted.</string>
+         <string>Put markers on a thumbnail for what the detector found in its image: red for genitals, yellow for female nipples, gray for nothing. Unsure finds count too, and parts that are not redacted. An image redacted by hand is marked by its layers, and a skipped one is gray.</string>
         </property>
         <property name="text">
          <string>Show detection markers</string>
