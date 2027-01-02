@@ -41,6 +41,10 @@ released becomes the body of the GitHub Release, so each entry is written to be 
   the *Content Images* dock and of a maximized view for what was found in its image: red for genitals, yellow for female
   nipples, gray for nothing. Every find counts, an unsure one too, whatever is redacted. An image the detector
   was not run on yet has none (#813).
+- **An image a resource marks as redacted by hand, or as skipped,** is drawn that way everywhere above, in redacted
+  copies too: one redacted by hand has the areas drawn for it, of any shape, in place of what was found, and its
+  markers follow them; a skipped one is shown as it is, with a gray marker, and never waits. Nothing in the app marks an
+  image yet (#814).
 - **Several images at once** in the *Content Images* dock: Ctrl+click adds an image or takes it out, Shift+click and
   Shift with the arrows take a range, and Ctrl+A takes the whole pack, or with *Redact Images* on, what of it was
   scanned. On a folder's banner, Ctrl+click adds or takes out all its images and Shift+click extends the range over

@@ -33,6 +33,7 @@ from rehuco_core import (
     TaskQueue,
     backup_path,
     originals_to_back_up,
+    read_image_marks,
     staging_origin,
 )
 from rehuco_core.access import ResourceKey
@@ -1033,6 +1034,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
         self.__connect(model.lock_reasons_changed, self.__on_content_images_writable)  # type: ignore[attr-defined]
         self.__connect(model.gone_changed, self.__on_content_images_writable)  # type: ignore[attr-defined]
         self.__connect(model.reloaded, self.__on_content_images_writable)
+        self.__connect(model.reloaded, self.__on_content_images_marks)
 
         self.__apply_default_layout_action: Final = QAction("Apply Default Layout", host.widget)
         self.__apply_default_layout_action.setToolTip(APPLY_DEFAULT_LAYOUT_TOOLTIP)
@@ -2165,6 +2167,7 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             self.__content_images_model.set_active(ACTIVE_VIEWER.is_held_by(self))
             self.__content_images_model.set_moving(self.__is_record_moving())
             self.__set_analysis(self.__content_images_model)
+            self.__content_images_model.set_marks(read_image_marks(self.__model.document))
             self.__content_images_view = self.__build_content_images_view(self.__content_images_model)
             # connected after the view is built, so the view has taken the new source by the time this asks it
             self.__content_images_model.modelReset.connect(self.__open_held_view)
@@ -3533,6 +3536,11 @@ class DocumentSubDocks(QObject):  # pylint: disable=too-many-instance-attributes
             shared_excluded_files_settings().excluded_file_patterns,
             settings.working_image_size if self.__content_images_kept else None,
         )
+
+    def __on_content_images_marks(self) -> None:
+        """Hand the images' model what the record, as it has just been read, says of each by hand (#814)."""
+        if self.__content_images_model is not None:
+            self.__content_images_model.set_marks(read_image_marks(self.__model.document))
 
     def __on_content_images_writable(self) -> None:
         """List the images again when the record may be written that could not be, or the other way round; a load in

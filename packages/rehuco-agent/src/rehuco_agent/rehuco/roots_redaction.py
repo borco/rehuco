@@ -16,8 +16,10 @@ from rehuco_core import (
     ContentImageEntry,
     ImageAnalyzer,
     ImageExtractor,
+    ImageMarks,
     PreviewStore,
     RenameCoordinator,
+    ScanKey,
 )
 
 from ..documents.content_images.content_images_model import Redacting
@@ -25,7 +27,7 @@ from ..documents.content_images.pack_extraction import screen_rank
 from ..documents.content_images.scan_reader import ScanReader
 from ..documents.content_images.screen_analysis import ScreenAnalysis
 from ..fields.widgets import PathImageSource
-from ..fields.widgets.detection_markers import DetectionMarker, detection_markers
+from ..fields.widgets.detection_markers import DetectionMarker
 from ..fields.widgets.redaction_effect import Redaction
 from ..settings.reference_images_settings import shared_reference_images_settings
 
@@ -57,30 +59,26 @@ class RecordImageSource(PathImageSource):
         return self.__redaction.released
 
     def is_held(self, index: int) -> bool:
-        """Whether the image waits to be tagged and redacted."""
+        """Whether the image waits to be tagged and redacted; a skipped one never does (#814)."""
         entry = self.__entries.get(self.key(index))
-        return entry is not None and self.__redaction.analysis.holds(entry)
+        if entry is None or self.__redaction.redacting.marks_of(entry).skip:
+            return False
+        return self.__redaction.analysis.holds(entry)
 
     def redaction(self, index: int) -> Redaction | None:
-        """What is to be drawn over the image, by the settings as they are now."""
+        """What is to be drawn over the image, by its mode and the settings as they are now."""
         entry = self.__entries.get(self.key(index))
-        rules = self.__redaction.redacting.rules
-        if entry is None or rules is None:
-            return None
-        return rules.redaction_of(self.__redaction.scan.blur_boxes(entry))
+        return None if entry is None else self.__redaction.redacting.redaction_of(self.__redaction.scan, entry)
 
     def is_unredacted(self, index: int) -> bool:
         """Whether the image is a record's, is to be redacted, and nobody has looked for what in it (#817)."""
         entry = self.__entries.get(self.key(index))
-        rules = self.__redaction.redacting.rules
-        return entry is not None and rules is not None and rules.lacks_a_look(self.__redaction.scan.blur_boxes(entry))
+        return entry is not None and self.__redaction.redacting.is_unredacted(self.__redaction.scan, entry)
 
     def markers(self, index: int) -> tuple[DetectionMarker, ...]:
         """The markers on the image's thumbnail (#813); none while they are not shown."""
         entry = self.__entries.get(self.key(index))
-        if entry is None or not self.__redaction.redacting.markers:
-            return ()
-        return detection_markers(self.__redaction.scan.blur_boxes(entry))
+        return () if entry is None else self.__redaction.redacting.markers_of(self.__redaction.scan, entry)
 
 
 class RootsRedaction(QObject):
@@ -91,25 +89,27 @@ class RootsRedaction(QObject):
     :param coordinator: the rename barrier to read inside.
     :param extractor: who makes an image's working image.
     :param analyzer: who tags and redacts it.
+    :param marks: what was made by hand for the record's images, as the record was read (#814).
     :param parent: optional Qt parent.
     """
 
     released = Signal()
     """Fires when what is held, or what is drawn over an image, may have changed."""
 
-    def __init__(
+    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
         self,
         store: PreviewStore,
         coordinator: RenameCoordinator,
         extractor: ImageExtractor,
         analyzer: ImageAnalyzer,
+        marks: Mapping[ScanKey, ImageMarks],
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self.__store: Final = store
         self.__analyzer: Final = analyzer
         self.scan: Final = ScanReader(store)
-        self.redacting: Final = Redacting()
+        self.redacting: Final = Redacting(marks=dict(marks))
         settings = shared_reference_images_settings()
         rank = screen_rank(True)
         self.analysis: Final = ScreenAnalysis(

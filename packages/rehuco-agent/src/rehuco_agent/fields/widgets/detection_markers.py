@@ -1,8 +1,9 @@
-"""The markers on a thumbnail for what the detector found in its image ([[reference-images#modes]], #813): small colored
-squares, painted the same by the Content Images grid and the lightbox's thumbnail row.
+"""The markers on a thumbnail for what is in its image ([[reference-images#modes]], #813): small colored squares,
+painted the same by the Content Images grid and the lightbox's thumbnail row.
 
-They say what was **found**, not what is drawn over: every region kept counts, one under its threshold and one of a
-part that is not redacted too.
+On an *Auto* image they say what was **found**, not what is drawn over: every region kept counts, one under its
+threshold and one of a part that is not redacted too. On a *Manual* one they say which of its layers are ticked, and a
+skipped one has the gray one (#814).
 """
 
 from collections.abc import Iterable
@@ -11,7 +12,7 @@ from typing import Final
 
 from PySide6.QtCore import QPointF, QRect, QRectF
 from PySide6.QtGui import QColor, QPainter
-from rehuco_core import BlurBox, BlurClass
+from rehuco_core import BlurBox, BlurClass, ImageMarks, RedactionLayers, RedactionMode
 
 
 class DetectionMarker(StrEnum):
@@ -40,15 +41,22 @@ OUTLINE: Final = QColor(0, 0, 0, 170)
 """What a marker is outlined with, so it reads on a picture of its own color."""
 
 
-def detection_markers(boxes: Iterable[BlurBox] | None) -> tuple[DetectionMarker, ...]:
+def detection_markers(boxes: Iterable[BlurBox] | None, marks: ImageMarks) -> tuple[DetectionMarker, ...]:
     """The markers of one image.
 
     :param boxes: the regions found in it, or ``None`` when nobody has looked.
-    :returns: them, from the top; none for an image nobody has looked at.
+    :param marks: what was made by hand for it.
+    :returns: them, from the top; none for an *Auto* image nobody has looked at.
     """
-    if boxes is None:
+    if marks.skip:
+        return (DetectionMarker.GRAY,)
+    if marks.mode is RedactionMode.MANUAL:
+        layers = marks.layers or RedactionLayers()
+        found = {one for one in BlurClass if layers.layer(one).shown}
+    elif boxes is None:
         return ()
-    found = {box.blur_class for box in boxes}
+    else:
+        found = {box.blur_class for box in boxes}
     if not found:
         return (DetectionMarker.GRAY,)
     markers: list[DetectionMarker] = []

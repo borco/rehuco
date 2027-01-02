@@ -22,7 +22,7 @@ from rehuco_agent.fields.widgets import ImageLightbox
 from rehuco_agent.fields.widgets.detection_markers import DetectionMarker
 from rehuco_agent.fields.widgets.image_selector import PreviewLabel
 from rehuco_agent.fields.widgets.image_source import is_held, is_unredacted, markers_of, redaction_of
-from rehuco_agent.fields.widgets.redaction_effect import SOLID_COLOR, RedactionEffect
+from rehuco_agent.fields.widgets.redaction_effect import SOLID_COLOR, Redaction, RedactionEffect
 from rehuco_agent.fields.widgets.thumbnail_row import ThumbnailRow
 from rehuco_agent.rehuco.roots_lightbox import ImagesOwner, RootsLightbox
 from rehuco_agent.settings.redaction_rules import RedactionRules
@@ -35,11 +35,19 @@ from rehuco_core import (
     BlurClass,
     ImageAnalyzer,
     ImageExtractor,
+    ImageMarks,
     PreviewStore,
+    RedactionLayer,
+    RedactionLayers,
+    RedactionMode,
+    RehuDocument,
     RenameCoordinator,
     ServerGates,
     StepFindings,
+    list_archive_images,
     parse_staged_name,
+    scan_key,
+    set_image_marks,
 )
 
 pytestmark = mark.usefixtures("real_path_stat", "qapp")
@@ -399,3 +407,37 @@ def test_of_loose_images_only_a_records_content_lacks_a_look(
 
     analysis.redaction_enabled = False
     assert not is_unredacted(viewer.source, 0)
+
+
+def test_what_the_record_says_of_an_image_by_hand_counts_here_too(
+    qtbot: QtBot, record: Path, lightbox: RootsLightbox, step: Step, analysis: AnalysisSettings
+) -> None:
+    """A skipped image is neither held nor redacted, and a *Manual* one draws its layers (#814).
+
+    **Test steps:**
+
+    * have the record skip the pack's first image and give the second a hand-drawn layer
+    * open the pack with the step not finished, and verify the first is not held and shown as it is
+    * let the step finish, and verify the second draws the layer's outline and not the found region
+    """
+    del analysis
+    left = ((0.0, 0.25), (0.2, 0.25), (0.2, 0.75), (0.0, 0.75))
+    layers = RedactionLayers(female_nipples=RedactionLayer(True, (left,)))
+    first, second = (scan_key(entry) for entry in list_archive_images(record.parent / "pack.zip", (".png",)))
+    document = RehuDocument({"type": "ReferenceImages", "sources": [{"title": "pack"}]}, record)
+    set_image_marks(
+        document, {first: ImageMarks(skip=True), second: ImageMarks(mode=RedactionMode.MANUAL, layers=layers)}
+    )
+    document.save()
+
+    lightbox.open_archive(record.parent / "pack.zip", owner(record))
+    viewer = opened(qtbot, lightbox)
+
+    assert not is_held(viewer.source, 0)
+    assert redaction_of(viewer.source, 0) is None
+    qtbot.waitUntil(lambda: middle_color(viewer) == PAPER, timeout=WAIT_TIMEOUT_MS)
+
+    step.released.set()
+    qtbot.waitUntil(lambda: not is_held(viewer.source, 1), timeout=WAIT_TIMEOUT_MS)
+
+    assert redaction_of(viewer.source, 1) == Redaction(((left,),), RedactionEffect.SOLID)

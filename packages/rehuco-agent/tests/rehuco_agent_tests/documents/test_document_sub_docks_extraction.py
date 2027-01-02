@@ -39,6 +39,7 @@ from rehuco_core import (
     BlurClass,
     ContentImageEntry,
     ImageAnalyzer,
+    ImageMarks,
     LockReason,
     LockReasonKind,
     MoveRecordJob,
@@ -46,7 +47,10 @@ from rehuco_core import (
     RehuDocument,
     ScanImagesJob,
     TaskQueue,
+    enumerate_content_images,
+    scan_key,
     scan_sidecar_path,
+    set_image_marks,
 )
 
 from rehuco_agent_tests.documents.content_images.conftest import png_bytes
@@ -275,7 +279,7 @@ def test_an_open_dock_redraws_as_the_redaction_settings_change(
         settings.redaction_enabled = True
     drawn = redaction_of(images.source, 0)
     assert drawn is not None
-    assert (len(drawn.regions), drawn.effect) == (1, RedactionEffect.BLUR)
+    assert (len(drawn.areas), drawn.effect) == (1, RedactionEffect.BLUR)
 
     with qtbot.waitSignal(images.released):
         settings.rules = replace(settings.rules, effect=RedactionEffect.SOLID)
@@ -286,7 +290,7 @@ def test_an_open_dock_redraws_as_the_redaction_settings_change(
     with qtbot.waitSignal(images.released):
         settings.rules = replace(settings.rules, female_nipples=PartRule(redacted=False))
     drawn = redaction_of(images.source, 0)
-    assert drawn is None or not drawn.regions
+    assert drawn is None
 
     assert markers_of(images.source, 0) == ()
     with qtbot.waitSignal(images.released):
@@ -296,6 +300,39 @@ def test_an_open_dock_redraws_as_the_redaction_settings_change(
     with qtbot.waitSignal(images.released):
         settings.redaction_enabled = False
     assert markers_of(images.source, 0) == ()
+
+
+def test_an_open_dock_follows_the_records_marks_as_it_is_read(
+    open_record: OpenRecord, record: Path, mocker: MockerFixture, qtbot: QtBot
+) -> None:
+    """What the record says of an image by hand reaches the dock as it opens and as it is read again (#814).
+
+    **Test steps:**
+
+    * skip an image in the record, open it with redaction on, and verify nothing is to be drawn over that image
+    * write it as no longer skipped, revert the document, and verify the region is drawn over
+    """
+    box = BlurBox(BlurClass.FEMALE_NIPPLES, 0.5, 0.25, 0.25, 0.75, 0.75)
+    mocker.patch.object(ScanReader, "blur_boxes", return_value=(box,))
+    shared_reference_images_settings().analysis.redaction_enabled = True
+    key = scan_key(enumerate_content_images(record)[0])
+
+    def write(marks: ImageMarks) -> None:
+        document = RehuDocument.load(record)
+        set_image_marks(document, {key: marks})
+        document.save()
+
+    write(ImageMarks(skip=True))
+    widget = open_record(record)
+    images = images_of(widget)
+
+    assert [redaction_of(images.source, index) is None for index in range(2)] == [True, False]
+
+    write(ImageMarks())
+    with qtbot.waitSignal(images.released):
+        widget.model.revert()
+
+    assert redaction_of(images.source, 0) is not None
 
 
 def test_a_change_of_the_analysis_settings_passes_a_document_without_content_images(
