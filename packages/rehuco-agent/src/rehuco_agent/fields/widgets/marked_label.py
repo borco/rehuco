@@ -20,7 +20,7 @@ TEXT_STRETCH: Final = 1000
 class MarkedLabel(QWidget):
     """An :class:`~borco_pyside.widgets.ElidedLabel` followed by one icon per marker.
 
-    The text keeps the label's own behavior -- middle-elided to the width it is given, a link when it has a target --
+    The text keeps the label's default behavior -- cut in the middle to fit the width, a link when it has a target --
     but is capped at what the full text needs, so the icons sit right after it rather than at the row's end; when the
     row is squeezed the text elides first and the icons keep their place. The icons are recolored to the palette's
     text color, the disabled one for a disabled widget, and follow a theme switch.

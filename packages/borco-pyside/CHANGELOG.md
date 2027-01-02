@@ -9,6 +9,11 @@ Changelogs are per package in this monorepo, matching the per-package release ta
 
 ## [Unreleased]
 
+### Added
+
+- `ElidedLabel.elide_mode`, also a keyword of its constructor: where the text is cut. The middle stays the default;
+  `ElideRight` keeps the start of a sentence, `ElideLeft` its end (#824).
+
 ### Fixed
 
 - An icon drawn by one of the theming's own engines (`recolored_svg_icon`, `glyph_icon`, `themed_svg_icon`,

@@ -1,4 +1,4 @@
-"""Tests for ElidedLabel: middle-eliding to fit width, optional hyperlink, and never the full text as a tooltip.
+"""Tests for ElidedLabel: eliding to fit width, optional hyperlink, and never the full text as a tooltip.
 
 The offscreen test platform's font metrics are unreliable (a prior test loading application fonts
 can leave the default font with zero-width metrics), so the tests that exercise *whether* text
@@ -11,6 +11,7 @@ from typing import Final
 from borco_pyside.widgets import ElidedLabel
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPalette
+from pytest import mark
 from pytest_mock import MockerFixture
 from pytestqt.qtbot import QtBot
 
@@ -307,6 +308,152 @@ def test_resize_event_re_elides(qtbot: QtBot, mocker: MockerFixture) -> None:
     label.setFixedWidth(50)
 
     qtbot.waitUntil(lambda: label.text() == "X…Y")
+
+
+# endregion
+
+
+# region elide mode (mocked metrics, cutting where the mode says)
+def cut_by_mode(text: str, mode: Qt.TextElideMode, width: int) -> str:
+    """Stand in for ``QFontMetrics.elidedText``: below 100 pixels, keep three characters on the side ``mode`` keeps.
+
+    :param text: the full text.
+    :param mode: where to cut.
+    :param width: the width to fit.
+    :returns: the text, whole at 100 pixels or more.
+    """
+    if width >= 100:
+        return text
+    if mode == Qt.TextElideMode.ElideRight:
+        return text[:3] + ELLIPSIS
+    if mode == Qt.TextElideMode.ElideLeft:
+        return ELLIPSIS + text[-3:]
+    return text[:2] + ELLIPSIS + text[-1:]
+
+
+@mark.parametrize(
+    ("mode", "shown"),
+    [
+        (None, "ab…f"),
+        (Qt.TextElideMode.ElideRight, "abc…"),
+        (Qt.TextElideMode.ElideLeft, "…def"),
+    ],
+)
+def test_the_mode_says_where_the_text_is_cut(
+    qtbot: QtBot, mocker: MockerFixture, mode: Qt.TextElideMode | None, shown: str
+) -> None:
+    """A label cuts the middle of its text unless told to cut its end or its start.
+
+    **Test steps:**
+
+    * mock ``elidedText`` to cut where the mode it is given says
+    * build a narrow label, set the mode unless the default is tried, then the value
+    * verify which part of the text is kept
+    """
+    mocker.patch.object(QFontMetrics, "elidedText", side_effect=cut_by_mode)
+    label = ElidedLabel()
+    qtbot.addWidget(label)
+    label.setFixedWidth(50)
+    if mode is not None:
+        label.elide_mode = mode
+
+    label.set_text("abcdef")
+
+    assert label.text() == shown
+
+
+def test_the_mode_given_at_construction_is_the_one_used(qtbot: QtBot, mocker: MockerFixture) -> None:
+    """A label built with a mode cuts its text there, with nothing set after.
+
+    **Test steps:**
+
+    * mock ``elidedText`` to cut where the mode says
+    * build a narrow label that cuts its end and set a value
+    * verify the property reads the mode given and the start of the text is kept
+    """
+    mocker.patch.object(QFontMetrics, "elidedText", side_effect=cut_by_mode)
+    label = ElidedLabel(elide_mode=Qt.TextElideMode.ElideRight)
+    qtbot.addWidget(label)
+    label.setFixedWidth(50)
+
+    label.set_text("abcdef")
+
+    assert label.elide_mode == Qt.TextElideMode.ElideRight
+    assert label.text() == "abc…"
+
+
+def test_a_change_of_mode_re_renders_at_once(qtbot: QtBot, mocker: MockerFixture) -> None:
+    """A label already showing its text cuts it anew when the mode changes.
+
+    **Test steps:**
+
+    * mock ``elidedText`` to cut where the mode says, and set a value on a narrow label
+    * change the mode and verify the shown text follows, with no fresh ``set_text``
+    """
+    mocker.patch.object(QFontMetrics, "elidedText", side_effect=cut_by_mode)
+    label = ElidedLabel()
+    qtbot.addWidget(label)
+    label.setFixedWidth(50)
+    label.set_text("abcdef")
+
+    label.elide_mode = Qt.TextElideMode.ElideRight
+
+    assert label.text() == "abc…"
+
+
+def test_a_resize_keeps_the_mode(qtbot: QtBot, mocker: MockerFixture) -> None:
+    """The mode outlasts a resize: a label shrunk again is cut where it was told to be.
+
+    **Test steps:**
+
+    * mock ``elidedText`` to cut where the mode says, and show a wide label that cuts its end
+    * shrink it and wait for the resize to cut the end
+    """
+    mocker.patch.object(QFontMetrics, "elidedText", side_effect=cut_by_mode)
+    label = ElidedLabel()
+    qtbot.addWidget(label)
+    label.elide_mode = Qt.TextElideMode.ElideRight
+    label.resize(200, 30)
+    label.show()
+    qtbot.waitExposed(label)
+    label.set_text("abcdef")
+    assert label.text() == "abcdef"
+
+    label.setFixedWidth(50)
+
+    qtbot.waitUntil(lambda: label.text() == "abc…")
+
+
+@mark.parametrize(
+    "mode",
+    [
+        Qt.TextElideMode.ElideLeft,
+        Qt.TextElideMode.ElideRight,
+        Qt.TextElideMode.ElideMiddle,
+        Qt.TextElideMode.ElideNone,
+    ],
+)
+def test_every_mode_keeps_the_link_the_tooltip_and_the_height(qtbot: QtBot, mode: Qt.TextElideMode) -> None:
+    """Whatever the mode, the link goes to the full target, the tooltip is the caller's, and the height is the same.
+
+    **Test steps:**
+
+    * build a narrow ``rich`` label and read its height hint with plain text
+    * set the mode, then a link with a tooltip
+    * verify the anchor's target, the tooltip and the height hint
+    """
+    label = ElidedLabel(rich=True)
+    qtbot.addWidget(label)
+    label.setFixedWidth(60)
+    label.set_text(LONG_TEXT)
+    height = label.sizeHint().height()
+
+    label.elide_mode = mode
+    label.set_text(LONG_TEXT, href="https://example.com/full/target", tooltip="<b>given</b>")
+
+    assert label.text().startswith('<a href="https://example.com/full/target" ')
+    assert label.toolTip() == "<b>given</b>"
+    assert label.sizeHint().height() == height
 
 
 # endregion

@@ -1,16 +1,19 @@
-"""A `QLabel` that middle-elides its text to fit its width, optionally keeping a hyperlink target."""
+"""A `QLabel` that elides its text to fit its width, optionally keeping a hyperlink target."""
 
 import html
 from typing import override
 
-from PySide6.QtCore import QEvent, QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPalette, QResizeEvent
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
 
+from ..core import SimpleProperty
+
 
 class ElidedLabel(QLabel):
-    """A `QLabel` that middle-elides its text to whatever width it is given, re-eliding on resize, so
-    a long value never forces the label (or its layout neighbors) wider than the space available.
+    """A `QLabel` that elides its text to whatever width it is given, re-eliding on resize, so a long value
+    never forces the label (or its layout neighbors) wider than the space available. It cuts the middle of the
+    text unless :attr:`elide_mode` says otherwise.
 
     Its horizontal size policy is ``Ignored`` -- the label takes the width the layout hands it and
     shortens the text to fit, rather than dictating width from its content. Set the content with
@@ -23,9 +26,24 @@ class ElidedLabel(QLabel):
     :param rich: (keyword) draw plain text as escaped rich text too, so the label is as tall with a link as
         without one -- a rich-text label is a little taller than a plain one, which would make a label that
         turns into a link and back change height.
+    :param elide_mode: (keyword) where the text is cut, the initial :attr:`elide_mode`; a label promoted in a
+        ``.ui`` file gets only its parent, and sets the property after.
     """
 
-    def __init__(self, parent: QWidget | None = None, *, rich: bool = False) -> None:
+    elide_mode_changed = Signal(object)
+
+    elide_mode = SimpleProperty(Qt.TextElideMode.ElideMiddle)
+    """Where the text is cut: the middle by default, as a path's two ends matter most; ``ElideRight`` for a
+    sentence, or a name followed by details, where the start is read first. Setting it re-renders the label at
+    once; ``set_elide_mode`` is the slot-usable setter."""
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        rich: bool = False,
+        elide_mode: Qt.TextElideMode = Qt.TextElideMode.ElideMiddle,
+    ) -> None:
         super().__init__(parent)
         self.__rich = rich
         self.__full = ""
@@ -35,6 +53,8 @@ class ElidedLabel(QLabel):
         policy = self.sizePolicy()
         policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
         self.setSizePolicy(policy)
+        self.elide_mode = elide_mode
+        self.elide_mode_changed.connect(self.__render)
 
     def set_text(self, text: str, href: str = "", hint: str = "", tooltip: str = "") -> None:
         """Set the full text (and optional hyperlink target), then render it elided to the current width.
@@ -93,14 +113,14 @@ class ElidedLabel(QLabel):
         super().changeEvent(event)
 
     def __render(self) -> None:
-        """Re-render the label with the full text middle-elided to the current width. The tooltip is only ever the
+        """Re-render the label with the full text elided to the current width. The tooltip is only ever the
         one the caller gave, or the link's hint: never the full text, which for a long value covers half the screen
         (#709)."""
         if not self.__full:
             self.setText("")
             self.setToolTip("")
             return
-        elided = self.fontMetrics().elidedText(self.__full, Qt.TextElideMode.ElideMiddle, self.width())
+        elided = self.fontMetrics().elidedText(self.__full, self.elide_mode, self.width())
         # the format is set explicitly per branch: under the default ``AutoText`` a plain name is
         # parsed as markup only when it happens to contain a ``<``, so escaping it would show ``&amp;``
         # literally while not escaping would mangle a ``<`` -- plain text is plain, a link is rich.

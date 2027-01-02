@@ -15,7 +15,8 @@ from ..colors import WARNING_COLOR
 
 
 class LocationLine(ElidedLabel):
-    """The location text, middle-elided to fit, drawn as a link while there is something to open.
+    """The location text, cut in the middle to fit (`ElidedLabel`'s default, which suits a path), drawn as a link
+    while there is something to open.
 
     The link is underlined in the palette's link color, which `ElidedLabel` re-draws on a palette change,
     so a live theme toggle reaches it. Clicking it emits :attr:`open_requested`; this widget reveals
